@@ -1,0 +1,1 @@
+export const semgrepPrSmokeCheck = true;
