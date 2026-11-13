@@ -147,9 +147,9 @@ export function runMainExecutorWithGuard(runner, guard, ...args) {
   return entry.invoke(guard, args);
 }
 
-export function assertBoundMainRunner(runner, db, installation, policy) {
+export function assertBoundMainRunner(runner, db, installation, policy, generation, epoch, spoolStore) {
   const entry = typeof runner === 'function' ? mainRunners.get(runner) : undefined;
-  if (!entry || entry.db !== db || entry.installationId !== installation || entry.policyVersion !== policy || !entry.available() || process.env.NODE_ENV === 'production') throw new Error('external executor unavailable');
+  if (!entry || entry.db !== db || entry.installationId !== installation || entry.policyVersion !== policy || entry.generationId !== generation || entry.epochId !== epoch || typeof spoolStore !== 'string' || !spoolStore || entry.storeId === spoolStore || !entry.available() || process.env.NODE_ENV === 'production') throw new Error('external executor unavailable');
   return true;
 }
 
@@ -637,7 +637,7 @@ export function createAsyncCommitExecutor({ db, authority, assertFence, installa
     try { return await action(...args); } finally { scopedGuard = null; }
   }
   if (resourceKind === 'main' && requireScopedGuard) {
-    mainRunners.set(run, Object.freeze({ db, installationId, policyVersion, available: () => !closed && !uncertain && !busy && !scopedGuard, invoke: (guard, args) => withScopedGuard(guard, run, args) }));
+    mainRunners.set(run, Object.freeze({ db, installationId, storeId, generationId, epochId, policyVersion, available: () => !closed && !uncertain && !busy && !scopedGuard, invoke: (guard, args) => withScopedGuard(guard, run, args) }));
     const operations = { reconcileCommitted, reconcileUncommitted, installRecoveryBarrier, rehearseAcceptedProvider, rehearseConsentGrant };
     mainExecutors.set(result, (guard, operation, args) => withScopedGuard(guard, operations[operation], args));
   }

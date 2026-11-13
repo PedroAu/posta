@@ -287,7 +287,7 @@ function createPrivateSpool(options, orderedSpool) {
             checkFence(activeGuard);
             if (getMainRunner) {
               activeMainRunner = getMainRunner();
-              assertBoundMainRunner(activeMainRunner, mainDb, config.installationId, config.policyVersion);
+              assertBoundMainRunner(activeMainRunner, mainDb, config.installationId, config.policyVersion, config.generationId, config.epochId, config.storeId);
               checkFence(activeGuard);
             }
             if (candidateProvenance) {

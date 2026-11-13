@@ -395,6 +395,32 @@ test('bound recovery rejects a main executor from a different installation befor
   } finally { await recovery?.close(); mainExecutor.close(); mainDb.close(); await f.close(); }
 });
 
+test('bound recovery rejects stale generation, stale epoch and shared authority store before any barrier', async () => {
+  for (const identity of [
+    { storeId: 'main', generationId: 'old', epochId: 'e' },
+    { storeId: 'main', generationId: 'g', epochId: 'old' },
+    { storeId: 's', generationId: 'g', epochId: 'e' },
+  ]) {
+    const f = fixture();
+    const mainDb = new DatabaseSync(join(f.spoolPath, '..', 'wrong-generation-main.sqlite'));
+    const authority = { async reserve() {}, async confirm() {}, async observe() {} };
+    const executor = createAsyncCommitExecutor({ db: mainDb, authority, assertFence: () => true,
+      installationId: 'i', ...identity, policyVersion: 'p', integrityKey: Buffer.alloc(32, 9),
+      genesis: { position: '0', version: '0', commitment: 'a'.repeat(64), snapshot: 'b'.repeat(64) },
+      maxRows: 1000, maxBytes: 100000, maxJournalEntries: 100, resourceKind: 'main', requireScopedGuard: true });
+    let recovery;
+    try {
+      recovery = createBoundPrivateAsyncRecovery({ spool: f.spool, mainDb, getMainRunner: () => executor.run,
+        policy: { allowCurrent: true, allowHistorical: false }, verifySns: async () => {}, batchSize: 1 });
+      await assert.rejects(recovery.drain(), /reconciliation/);
+      assert.equal(f.external.prepare('SELECT count(*) n FROM log').get().n, 0);
+      const read = new DatabaseSync(f.spoolPath, { readOnly: true });
+      try { assert.equal(read.prepare('SELECT count(*) n FROM intake_spool_conflicts').get().n, 0); }
+      finally { read.close(); }
+    } finally { await recovery?.close(); executor.close(); mainDb.close(); await f.close(); }
+  }
+});
+
 test('bound recovery rejects missing provenance schema before creating its spool barrier', async () => {
   const f = fixture();
   const mainDb = new DatabaseSync(join(f.spoolPath, '..', 'missing-provenance.sqlite'));

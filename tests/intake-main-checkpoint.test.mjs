@@ -339,13 +339,13 @@ test('bound runner preflight rejects a different database, a wrapper and a close
   const authority = { async reserve() {}, async confirm() {}, async observe() {} };
   const executor = createAsyncCommitExecutor({ ...f.opts, authority, genesis: f.genesis, maxJournalEntries: 10, resourceKind: 'main', requireScopedGuard: true });
   try {
-    assert.equal(assertBoundMainRunner(executor.run, f.db, 'i', 'p'), true);
-    assert.throws(() => assertBoundMainRunner(executor.run, other, 'i', 'p'), /unavailable/);
-    assert.throws(() => assertBoundMainRunner(executor.run, f.db, 'other-installation', 'p'), /unavailable/);
-    assert.throws(() => assertBoundMainRunner(executor.run, f.db, 'i', 'other-policy'), /unavailable/);
-    assert.throws(() => assertBoundMainRunner((...args) => executor.run(...args), f.db, 'i', 'p'), /unavailable/);
+    assert.equal(assertBoundMainRunner(executor.run, f.db, 'i', 'p', 'g', 'e', 'spool'), true);
+    assert.throws(() => assertBoundMainRunner(executor.run, other, 'i', 'p', 'g', 'e', 'spool'), /unavailable/);
+    assert.throws(() => assertBoundMainRunner(executor.run, f.db, 'other-installation', 'p', 'g', 'e', 'spool'), /unavailable/);
+    assert.throws(() => assertBoundMainRunner(executor.run, f.db, 'i', 'other-policy', 'g', 'e', 'spool'), /unavailable/);
+    assert.throws(() => assertBoundMainRunner((...args) => executor.run(...args), f.db, 'i', 'p', 'g', 'e', 'spool'), /unavailable/);
     executor.close();
-    assert.throws(() => assertBoundMainRunner(executor.run, f.db, 'i', 'p'), /unavailable/);
+    assert.throws(() => assertBoundMainRunner(executor.run, f.db, 'i', 'p', 'g', 'e', 'spool'), /unavailable/);
   } finally { executor.close(); other.close(); f.db.close(); }
 });
 
