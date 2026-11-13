@@ -1,0 +1,20 @@
+
+> posta-email-platform@0.1.0 test:e2e
+> playwright test
+
+
+Running 9 tests using 1 worker
+
+(node:42475) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ✓  1 tests/e2e/platform.spec.ts:5:1 › campaign composer persists content, saves template and generates local emails (4.8s)
+  ✓  2 tests/e2e/platform.spec.ts:67:1 › contact CRUD, CSV import, segment membership and cancelation (1.0s)
+  ✓  3 tests/e2e/platform.spec.ts:125:1 › journey creation and dry-run simulation (417ms)
+  ✓  4 tests/e2e/platform.spec.ts:139:1 › new account starts empty and survives logout/login (637ms)
+  ✓  5 tests/e2e/platform.spec.ts:171:1 › desktop and mobile render, keyboard focus and accessibility (972ms)
+  ✓  6 tests/e2e/platform.spec.ts:203:1 › loading, failed save, preserved content and retry feedback (1.7s)
+  ✓  7 tests/e2e/queue-and-contacts.spec.ts:4:1 › campaign queue can pause, resume existing jobs and cancel from the panel (893ms)
+  ✓  8 tests/e2e/queue-and-contacts.spec.ts:103:1 › editing contact name/tag and applying tags to filtered contacts preserves cancellation (756ms)
+  ✓  9 tests/e2e/queue-and-contacts.spec.ts:156:1 › contact editing and bulk tag selection remain accessible on mobile (1.2s)
+
+  9 passed (13.3s)

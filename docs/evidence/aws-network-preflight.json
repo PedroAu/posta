@@ -1,0 +1,36 @@
+{
+  "checked_at_utc": "2026-10-13T13:33:15.557379+00:00",
+  "identity": {
+    "UserId": "620444453976",
+    "Account": "620444453976",
+    "Arn": "arn:aws:iam::620444453976:root"
+  },
+  "region": "us-east-2",
+  "public_default_subnets": [
+    {
+      "VpcId": "vpc-003b04d62a61f3353",
+      "PublicSubnetId": "subnet-0a6889beceffe0316",
+      "AvailabilityZone": "us-east-2a",
+      "AvailableIpAddressCount": 4091
+    },
+    {
+      "VpcId": "vpc-003b04d62a61f3353",
+      "PublicSubnetId": "subnet-0356d33b9310fe00f",
+      "AvailabilityZone": "us-east-2b",
+      "AvailableIpAddressCount": 4091
+    },
+    {
+      "VpcId": "vpc-003b04d62a61f3353",
+      "PublicSubnetId": "subnet-0b62d904e2baac5b6",
+      "AvailabilityZone": "us-east-2c",
+      "AvailableIpAddressCount": 4091
+    }
+  ],
+  "on_demand_standard_vcpu_quota": 5.0,
+  "resolved_arm_ami": "ami-0e3f190416bd3e077",
+  "read_only": true,
+  "limitations": [
+    "No quota usage calculation; check existing instance consumption.",
+    "Network ACL and existing DNS/resource conflicts require review before change sets."
+  ]
+}

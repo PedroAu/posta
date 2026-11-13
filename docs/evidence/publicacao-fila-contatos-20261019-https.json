@@ -1,0 +1,27 @@
+{
+  "verifiedAt": "2026-10-20T01:08:06.274518+00:00",
+  "url": "https://posta.rhcursos.com.br",
+  "checks": {
+    "/api/health": {
+      "status": 200
+    },
+    "/api/session": {
+      "status": 200,
+      "publicDemoAndRegistrationDisabled": true
+    },
+    "/api/state": {
+      "status": 401
+    },
+    "/": {
+      "status": 200,
+      "assets": [
+        "/assets/index-CUvQjCZ1.js",
+        "/assets/index-DGcxrrxt.css"
+      ]
+    }
+  },
+  "assetChecks": {
+    "/assets/index-CUvQjCZ1.js": 200,
+    "/assets/index-DGcxrrxt.css": 200
+  }
+}

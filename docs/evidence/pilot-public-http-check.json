@@ -1,0 +1,56 @@
+{
+  "checked_at": "2026-10-13T14:25:53.151610+00:00",
+  "base_url": "https://posta.rhcursos.com.br",
+  "tls_verification": true,
+  "dns_override": "Cloudflare IP verified with authoritative DNS and DoH; Chrome normal hostname also loaded",
+  "checks": [
+    {
+      "path": "/api/health",
+      "method": "GET",
+      "http": 200,
+      "expected": 200,
+      "passed": true,
+      "body": "{\"ok\":true}"
+    },
+    {
+      "path": "/api/session",
+      "method": "GET",
+      "http": 200,
+      "expected": 200,
+      "passed": true,
+      "body": "{\"user\":null,\"demoAvailable\":false,\"registrationAvailable\":false}"
+    },
+    {
+      "path": "/api/bootstrap",
+      "method": "GET",
+      "http": 401,
+      "expected": 401,
+      "passed": true,
+      "body": "{\"error\":\"Entre na sua conta para continuar.\"}"
+    },
+    {
+      "path": "/api/auth/demo",
+      "method": "POST",
+      "http": 403,
+      "expected": 403,
+      "passed": true,
+      "body": "{\"error\":\"Demonstração indisponível.\"}"
+    },
+    {
+      "path": "/api/auth/register",
+      "method": "POST",
+      "http": 403,
+      "expected": 403,
+      "passed": true,
+      "body": "{\"error\":\"Cadastro público desabilitado. Use sua conta existente.\"}"
+    },
+    {
+      "path": "/webhooks/ses",
+      "method": "POST",
+      "http": 403,
+      "expected": 403,
+      "passed": true,
+      "body": "Forbidden"
+    }
+  ]
+}

@@ -1,0 +1,52 @@
+{
+  "task": "validateNextStory",
+  "mode": "strict-local-sequential",
+  "target": "docs/stories/1.1.story.md",
+  "executedAt": "2026-11-03T20:01:29-03:00",
+  "verdict": "GO",
+  "validation_result": true,
+  "implementationReadinessScore": 9.2,
+  "confidence": "high",
+  "inputHashes": {
+    "docs/stories/1.1.story.md": "47a5ce67a8523dc06e0b9c3d06a7103a94a4a76a91ad7e246b173e0d664e294b",
+    "docs/stories/0.1.story.md": "c8e0d59de9dafd1bc0bfefabc4c0bcc6c5833b7af6866efbf1172edf5910212b",
+    "docs/qa/gates/0.1-migracoes-versionadas-e-preflight-operacional-por-cli.yml": "3c3dbe1c28f98fc546b9b8135c96d1376d3bb52be9c8f48f29020a6d5d8f7741",
+    "docs/qa/story-0.1-dev-regate8-20261103.md": "fde6d3e18cb1678db258c7a7bf393d19dd004c23ac37c8fb9fe1757c7c10c567",
+    "server/migrations/runner.mjs": "4dd30b094c31a6455c9fc211bfe657f34b36e47bacc39790eb09899fa28a03fa",
+    "server/migrations/0001-current-schema.mjs": "0708ce94c1f7465d92bf16ee3642dd9e779a6df0b2fad492d4f03e4df7874c41",
+    "docs/architecture/decisions/ADR-002-aprovacao-janela-finalidade.md": "884df553b344e97584111a62a9695d701e2d49a498a77ab26c2a1659efbd5bc0",
+    "docs/architecture/decisions/ADR-001-aiox-story-lifecycle-validation.md": "4ad13fcb588d14539bde08ed0fca62c34fdaddc4f7457040d7a23d84dfcfc90d",
+    "docs/product/posta-core-parity-prd.md": "c645a8ff403c59426c177e9992662a648e2855889575f077bc377e2b5a869f1f",
+    "docs/architecture/posta-core-parity-architecture.md": "0e8dfc4f22ee27e327d4ffb937a1cda63cb45aeaabfdcd0a4838b0b11f7fd9f3",
+    ".aiox-core/constitution.md": "1a866487cbe49bf480e79d466a685981be1fda57ef91beda7d77963f23de5df1",
+    ".aiox-core/core-config.yaml": "e6936566189ecd2b666d176f81a3b3deb2c5f48480f575b099e23f8c7d35324e",
+    ".aiox-core/development/tasks/validate-next-story.md": "277faba94cba30ac3773159d641fc2b8a345efd70dcfef6bae15f8a6280128ea",
+    ".aiox-core/product/templates/story-tmpl.yaml": "0b64b49e5332cbce7d36da1ff40495628cb6ce650855b752dc82372706d41e13"
+  },
+  "storyOutputHash": "9fe34132b3db6311031d1e93a79a817bb80ee76d979b753be6e8b75fccca9033",
+  "preconditions": {"currentStatusBefore": "Draft", "changeLogPresent": true, "dependencyStory0_1": "Done", "dependencyQaGate": "CONCERNS", "dependencyHashesMatchTechnicalGate": true},
+  "checks": {
+    "template": "PASS: mandatory sections, agent placeholders for future lifecycle and canonical disabled CodeRabbit notice present",
+    "assignment": "PASS: @dev executor, @architect quality gate and non-empty appropriate tools",
+    "sourceTree": "PASS: referenced backend, frontend and test paths exist; review endpoint and simulation-only scheduler confirmed in server/app.mjs",
+    "ui": "N/A for full UI: Story 1.5 owns operator flow; 1.1 limits client changes to contract compatibility",
+    "acceptanceCriteria": "PASS: seven measurable criteria map to tasks; ADR-002 addresses purpose, explicit UTC window, invalidation, expiry and concurrency",
+    "testing": "PASS: fixture migration/rollback, tenant, concurrency, stale approval, suppressed contacts, temporal boundaries and four constitutional commands specified",
+    "security": "PASS for draft: session/tenant authority, no provider call, no general-log audiences and fail-closed validity specified",
+    "sequence": "PASS: 0.1 Done with CONCERNS; versioned migration and contracts precede UI and scheduling",
+    "coderabbit": "SKIPPED: disabled in core-config; canonical notice and manual review fallback present",
+    "antiHallucination": "PASS: ADR-002 resolves prior INV-01 conflict without arbitrary duration, and 1.2 is named as future consumer",
+    "devReadiness": "PASS: tasks and observable acceptance/test scenarios permit scoped local implementation"
+  },
+  "previousCriticalIssue": {"id": "STORY-1.1-VALIDITY", "status": "RESOLVED_IN_DRAFT", "evidence": "AC1-4,7; Contrato funcional e concorrência; Testing; ADR-002"},
+  "criticalIssues": [],
+  "warnings": [
+    {"id": "DEPENDENCY-CONCERNS", "finding": "0.1 QA CONCERNS requires preventing file replacement/rename and copied-database restore validation before operational migration; local readiness does not prove production readiness."},
+    {"id": "FUTURE-1.2-RECONCILIATION", "finding": "Story 1.2 remains Draft and must adopt and validate ADR-002 temporal rules before its implementation."},
+    {"id": "FRAMEWORK-DRIFT", "finding": "ADR-001 documents absent legacy runners and template Ready/Approved drift; validation is sequential and auditable rather than an unavailable runner."},
+    {"id": "GATES", "finding": "The four commands exist and are specified. This draft validation did not rerun the suite; QA 0.1 evidence applies only to its reviewed bytes, and implementation must rerun all gates."}
+  ],
+  "poChecklist": {"projectType": "brownfield", "integration": "PASS for draft", "migrationRollback": "PASS for planned fixture verification; operational restore remains unverified", "externalDependencies": "N/A for local implementation", "ui": "deferred to Story 1.5", "greenfield": "N/A"},
+  "statusDecision": {"before": "Draft", "after": "Ready", "changeLogVersion": "0.3.4"},
+  "scope": "Validation and lifecycle documentation only. No code, operational database, environment, send gate, provider, deployment, network or message action."
+}

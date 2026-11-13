@@ -1,0 +1,107 @@
+{
+    "Changes": [
+        {
+            "Type": "Resource",
+            "ResourceChange": {
+                "Action": "Add",
+                "LogicalResourceId": "EventsKeyAlias",
+                "ResourceType": "AWS::KMS::Alias",
+                "Scope": [],
+                "Details": []
+            }
+        },
+        {
+            "Type": "Resource",
+            "ResourceChange": {
+                "Action": "Add",
+                "LogicalResourceId": "EventsKey",
+                "ResourceType": "AWS::KMS::Key",
+                "Scope": [],
+                "Details": []
+            }
+        },
+        {
+            "Type": "Resource",
+            "ResourceChange": {
+                "Action": "Add",
+                "LogicalResourceId": "EventsTopicPolicy",
+                "ResourceType": "AWS::SNS::TopicPolicy",
+                "Scope": [],
+                "Details": []
+            }
+        },
+        {
+            "Type": "Resource",
+            "ResourceChange": {
+                "Action": "Add",
+                "LogicalResourceId": "EventsTopic",
+                "ResourceType": "AWS::SNS::Topic",
+                "Scope": [],
+                "Details": []
+            }
+        },
+        {
+            "Type": "Resource",
+            "ResourceChange": {
+                "Action": "Add",
+                "LogicalResourceId": "MarketingConfigurationSet",
+                "ResourceType": "AWS::SES::ConfigurationSet",
+                "Scope": [],
+                "Details": []
+            }
+        },
+        {
+            "Type": "Resource",
+            "ResourceChange": {
+                "Action": "Add",
+                "LogicalResourceId": "MarketingEventDestination",
+                "ResourceType": "AWS::SES::ConfigurationSetEventDestination",
+                "Scope": [],
+                "Details": []
+            }
+        }
+    ],
+    "ChangeSetName": "posta-initial-20261013",
+    "ChangeSetId": "arn:aws:cloudformation:us-east-2:620444453976:changeSet/posta-initial-20261013/703df566-822a-4b22-9690-6f2c3066f786",
+    "StackId": "arn:aws:cloudformation:us-east-2:620444453976:stack/posta-events/ee3e3290-c70a-11f1-8c25-0acc57f4cb4d",
+    "StackName": "posta-events",
+    "Description": null,
+    "Parameters": [
+        {
+            "ParameterKey": "ConfigurationSetName",
+            "ParameterValue": "posta-marketing"
+        },
+        {
+            "ParameterKey": "TopicName",
+            "ParameterValue": "posta-ses-events"
+        }
+    ],
+    "CreationTime": "2026-10-13T13:35:18.642000+00:00",
+    "ExecutionStatus": "AVAILABLE",
+    "Status": "CREATE_COMPLETE",
+    "StatusReason": null,
+    "NotificationARNs": [],
+    "RollbackConfiguration": {},
+    "Capabilities": [],
+    "Tags": [
+        {
+            "Key": "Owner",
+            "Value": "RH-Cursos"
+        },
+        {
+            "Key": "Application",
+            "Value": "Posta"
+        }
+    ],
+    "ParentChangeSetId": null,
+    "IncludeNestedStacks": false,
+    "RootChangeSetId": null,
+    "OnStackFailure": null,
+    "ImportExistingResources": null,
+    "StackDriftStatus": null,
+    "DeploymentMode": null,
+    "DeploymentConfig": {
+        "Mode": "STANDARD",
+        "DisableRollback": false
+    }
+}

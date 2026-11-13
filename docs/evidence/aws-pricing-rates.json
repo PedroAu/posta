@@ -1,0 +1,148 @@
+{
+  "checked_at": "2026-10-12",
+  "region": "us-east-2",
+  "currency": "USD",
+  "rates": {
+    "gp3_gib_month": {
+      "usd": "0.0800000000",
+      "unit": "GB-Mo",
+      "sku": "M6UGCCQ3CDJQAA37",
+      "rate_code": "M6UGCCQ3CDJQAA37.JRTCKXETXF.6YS6EN2CT7",
+      "description": "$0.08 per GB-month of General Purpose (gp3) provisioned storage - US East (Ohio)",
+      "effective_date": "2026-10-01",
+      "publication_date": "2026-10-12T19:39:25Z",
+      "source": "https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonEC2/current/us-east-2/index.csv"
+    },
+    "ec2_hour": {
+      "usd": "0.0168000000",
+      "unit": "Hrs",
+      "sku": "YM2XN39USBQN9AZ5",
+      "rate_code": "YM2XN39USBQN9AZ5.JRTCKXETXF.6YS6EN2CT7",
+      "description": "$0.0168 per On Demand Linux t4g.small Instance Hour",
+      "effective_date": "2026-10-01",
+      "publication_date": "2026-10-12T19:39:25Z",
+      "source": "https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonEC2/current/us-east-2/index.csv"
+    },
+    "s3_gib_month": {
+      "usd": "0.0230000000",
+      "unit": "GB-Mo",
+      "sku": "YPGKVRB2EKTVDJDT",
+      "rate_code": "YPGKVRB2EKTVDJDT.JRTCKXETXF.PGHJ3S3EYE",
+      "description": "$0.023 per GB - first 50 TB / month of storage used",
+      "begin_range": "0",
+      "end_range": "51200",
+      "effective_date": "2026-10-01T00:00:00Z",
+      "publication_date": "2026-10-12T17:53:18Z",
+      "source": "https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonS3/current/us-east-2/index.json"
+    },
+    "s3_put": {
+      "usd": "0.0000050000",
+      "unit": "Requests",
+      "sku": "GJKK9PMSTKPNGZS9",
+      "rate_code": "GJKK9PMSTKPNGZS9.JRTCKXETXF.6YS6EN2CT7",
+      "description": "$0.005 per 1,000 PUT, COPY, POST, or LIST requests",
+      "begin_range": "0",
+      "end_range": "Inf",
+      "effective_date": "2026-10-01T00:00:00Z",
+      "publication_date": "2026-10-12T17:53:18Z",
+      "source": "https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonS3/current/us-east-2/index.json"
+    },
+    "s3_get": {
+      "usd": "0.0000004000",
+      "unit": "Requests",
+      "sku": "DJEKB32FV4HNZJZY",
+      "rate_code": "DJEKB32FV4HNZJZY.JRTCKXETXF.6YS6EN2CT7",
+      "description": "$0.004 per 10,000 GET and all other requests",
+      "begin_range": "0",
+      "end_range": "Inf",
+      "effective_date": "2026-10-01T00:00:00Z",
+      "publication_date": "2026-10-12T17:53:18Z",
+      "source": "https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonS3/current/us-east-2/index.json"
+    },
+    "sns_publish": {
+      "usd": "0.0000005000",
+      "unit": "Requests",
+      "sku": "X7V4MHE7G6GM98JT",
+      "rate_code": "X7V4MHE7G6GM98JT.JRTCKXETXF.VNJQCFJPS4",
+      "description": "$0.50 per 1,000,000 Amazon SNS API Requests per month thereafter",
+      "begin_range": "1000000",
+      "end_range": "Inf",
+      "effective_date": "2026-02-01T00:00:00Z",
+      "publication_date": "2026-09-15T15:19:44Z",
+      "source": "https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonSNS/current/us-east-2/index.json"
+    },
+    "sns_https": {
+      "usd": "0.0000006000",
+      "unit": "Notifications",
+      "sku": "UV4EJCBYPECYH8N7",
+      "rate_code": "UV4EJCBYPECYH8N7.JRTCKXETXF.FF8BMSDA2R",
+      "description": "$0.06 per 100,000 Amazon SNS HTTP/HTTPS Notifications thereafter",
+      "begin_range": "100000",
+      "end_range": "Inf",
+      "effective_date": "2026-02-01T00:00:00Z",
+      "publication_date": "2026-09-15T15:19:44Z",
+      "source": "https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonSNS/current/us-east-2/index.json"
+    },
+    "kms_key_month": {
+      "usd": "1.0000000000",
+      "unit": "Keys",
+      "sku": "FEMX7ZQ4DJ6QE2KP",
+      "rate_code": "FEMX7ZQ4DJ6QE2KP.JRTCKXETXF.6YS6EN2CT7",
+      "description": "$1 per customer managed KMS key version in US East (Ohio)",
+      "begin_range": "0",
+      "end_range": "Inf",
+      "effective_date": "2025-07-01T00:00:00Z",
+      "publication_date": "2026-09-11T12:46:01Z",
+      "source": "https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/awskms/current/us-east-2/index.json"
+    },
+    "kms_request": {
+      "usd": "0.0000030000",
+      "unit": "Requests",
+      "sku": "9XXHSZC4PS7S6AY2",
+      "rate_code": "9XXHSZC4PS7S6AY2.JRTCKXETXF.6YS6EN2CT7",
+      "description": "$0.03 per 10000 KMS requests in US East (Ohio)",
+      "begin_range": "0",
+      "end_range": "Inf",
+      "effective_date": "2025-07-01T00:00:00Z",
+      "publication_date": "2026-09-11T12:46:01Z",
+      "source": "https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/awskms/current/us-east-2/index.json"
+    },
+    "ipv4_hour": {
+      "usd": "0.0050000000",
+      "unit": "Hrs",
+      "sku": "8HFJK44D9234XNWA",
+      "rate_code": "8HFJK44D9234XNWA.JRTCKXETXF.6YS6EN2CT7",
+      "description": "$0.005 per In-use public IPv4 address per hour",
+      "begin_range": "0",
+      "end_range": "Inf",
+      "effective_date": "2026-09-01T00:00:00Z",
+      "publication_date": "2026-09-17T19:05:28Z",
+      "source": "https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonVPC/current/us-east-2/index.json"
+    },
+    "internet_gib": {
+      "usd": "0.0900000000",
+      "unit": "GB",
+      "sku": "36H7S3NU9B7S3UT5",
+      "rate_code": "36H7S3NU9B7S3UT5.JRTCKXETXF.Q3Z75P77EN",
+      "description": "$0.090 per GB - first 10 TB / month data transfer out beyond the global free tier",
+      "begin_range": "0",
+      "end_range": "10240",
+      "effective_date": "2026-06-01T00:00:00Z",
+      "publication_date": "2026-09-16T13:22:08Z",
+      "source": "https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AWSDataTransfer/current/us-east-2/index.json"
+    },
+    "ses_1000": {
+      "usd": "0.16",
+      "unit": "1000 outbound recipients",
+      "description": "Essentials marginal tier 0-10M/month",
+      "source": "https://aws.amazon.com/ses/pricing/",
+      "plan_evidence": "ses-pricing-current.json"
+    },
+    "ses_data_gib": {
+      "usd": "0.12",
+      "unit": "GB email data allowance",
+      "source": "https://aws.amazon.com/ses/pricing/",
+      "description": "Conservative payload allowance; no inline attachments planned"
+    }
+  }
+}

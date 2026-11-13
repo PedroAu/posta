@@ -1,0 +1,645 @@
+// Candidate internal executor for ADR-018. This module does not establish an
+// authority or an irrevocable host fence and must not be used to grant ACK,
+// clean, cutover or permission to send. The caller must own a private SQLite
+// connection, trusted authority and continuous exclusion across every await.
+import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
+import { frame } from "./envelope.mjs";
+import { computeSpoolCommitment, computeCandidateOrderedSpoolCommitmentAsync } from "./spool-checkpoint.mjs";
+import { computeMainCommitmentAsync } from "./main-checkpoint.mjs";
+import { requireSynchronousGuard } from "./guard-result.mjs";
+import { loadMigrations } from "../migrations/runner.mjs";
+import { SUPPRESSION_LOOKUP_SQL } from "../migrations/0009-suppression-lookup.mjs";
+import { inspectJournalledMigrationPreflight, inspectJournalledMigrationPostflight, inspectJournalledCandidate0010Preflight, inspectJournalledCandidate0010Postflight } from "./journalled-migration-preflight.mjs";
+import { CONSENT_SUPPRESSION_GUARD_SQL } from "../migrations/0010-consent-suppression-guard.mjs";
+import { generationHandoverGenesisCommitment, matchesGenerationHandoverNewHead, matchesGenerationHandoverOldHead, verifyGenerationHandoverSnapshots } from './generation-handover.mjs';
+
+// Explicit administrative provisioning is separate; this module never runs
+// these statements. Unknown/old schema or missing genesis must fail closed.
+import { FRESHNESS_JOURNAL_SCHEMA } from './journal-schema.mjs';
+export { FRESHNESS_JOURNAL_SCHEMA } from './journal-schema.mjs';
+
+const MAX = (1n << 64n) - 1n;
+const ID = /^[A-Za-z0-9._-]{1,128}$/;
+const HASH = /^[a-f0-9]{64}$/;
+const types = new Set(["schema", "open", "nonce", "binding", "intent", "conflict", "quarantine", "replay-main", "replay-spool", "checkpoint", "provider-completion", "consent-grant"]);
+const journalTypes = new Set([...types, ...[...types].map((type) => `cancel-${type}`)]);
+const normalize = (s) => s.replace(/\s+/g, " ").trim();
+function number(s) {
+  if (typeof s !== "string" || !/^(0|[1-9][0-9]{0,19})$/.test(s) || BigInt(s) > MAX) throw new Error("external journal unavailable");
+  return BigInt(s);
+}
+function bytes(row, name) {
+  const v = row[name];
+  if (row[`${name}_type`] !== "text" || !(v instanceof Uint8Array) || v.byteLength > 128) throw new Error("external journal unavailable");
+  const result = Buffer.from(v).toString("ascii");
+  if (!Buffer.from(result, "ascii").equals(Buffer.from(v))) throw new Error("external journal unavailable");
+  return result;
+}
+function readFields(columns) {
+  return columns.flatMap((name) => [`typeof("${name}") AS "${name}_type"`, `CAST("${name}" AS BLOB) AS "${name}"`]).join(",");
+}
+
+// The callback sees a revocable transaction view, never a connection handle.
+// Both preparing a new statement and using a previously prepared statement
+// check the same lifetime. This is not a sandbox against a caller that already
+// holds `db`; the operational composition must own that handle exclusively.
+// Exact private statement registry: neither SQL variants nor additional methods are accepted.
+const SPOOL_STATEMENTS = new Map([
+  ["SELECT DISTINCT i.key_id,i.epoch_id,g.verifier FROM intake_spool_intents AS i LEFT JOIN intake_material_guards AS g ON g.installation=i.installation AND g.purpose='payload' AND g.key_id=i.key_id AND g.epoch_id=i.epoch_id WHERE i.installation=?", ["all", ["binding", "binding-check", "intent"]]],
+  ["SELECT epoch_id,verifier FROM intake_material_guards WHERE installation=? AND purpose=? AND key_id=?", ["get", ["binding-check", "intent"]]],
+  ["SELECT purpose,key_id,epoch_id,verifier FROM intake_material_guards WHERE installation=? AND purpose=? AND key_id=?", ["get", ["binding"]]],
+  ["SELECT purpose,key_id,epoch_id FROM intake_material_guards WHERE installation=? AND verifier=?", ["get", ["binding"]]],
+  ["INSERT INTO intake_material_guards(installation,purpose,key_id,epoch_id,verifier) VALUES(?,?,?,?,?)", ["run", ["binding"]]],
+  ["SELECT key_id,epoch_id,verifier,identity_version FROM intake_dedup_key_guards WHERE installation=?", ["get", ["binding", "binding-check", "intent"]]],
+  ["SELECT 1 FROM intake_spool_intents WHERE installation=? LIMIT 1", ["get", ["binding", "binding-check", "intent"]]],
+  ["SELECT 1 FROM intake_spool_conflicts LIMIT 1", ["get", ["binding", "binding-check", "intent"]]],
+  ["INSERT INTO intake_dedup_key_guards VALUES(?,?,?,?,2)", ["run", ["binding"]]],
+  ["SELECT prefix,counter,exhausted FROM intake_nonce_epochs WHERE installation=? AND purpose=? AND epoch=?", ["get", ["nonce"]]],
+  ["UPDATE intake_nonce_epochs SET counter=?,exhausted=? WHERE installation=? AND purpose=? AND epoch=? AND counter=? AND exhausted=0", ["run", ["nonce"]]],
+  ["INSERT OR IGNORE INTO intake_spool_conflicts(delivery,detected_at) VALUES (?,?)", ["run", ["conflict", "quarantine"]]],
+  ["DELETE FROM intake_spool_conflicts WHERE delivery=? AND detected_at='POSTA_INTERNAL_REPLAY_BARRIER_V1'", ["run", ["conflict"]]],
+  ["UPDATE intake_spool_intents SET state='quarantine' WHERE delivery=?", ["run", ["conflict", "quarantine"]]],
+  ["SELECT COUNT(*) AS count FROM intake_spool_intents", ["get", ["intent"]]],
+  ["INSERT INTO intake_spool_intents VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", ["run", ["intent"]]],
+  ["SELECT COALESCE(MAX(sequence),0) AS last FROM intake_candidate_receipt_order", ["get", ["intent"]]],
+  ["INSERT INTO intake_candidate_receipt_order(sequence,intent_id) VALUES(?,?)", ["run", ["intent"]]],
+  ["UPDATE intake_spool_intents SET state='quarantine' WHERE id=? AND installation=? AND tenant=? AND state IN ('pending','applied')", ["run", ["replay-quarantine"]]],
+  ["UPDATE intake_spool_intents SET state='applied' WHERE id=? AND installation=? AND tenant=? AND state IN ('pending','applied')", ["run", ["replay-spool"]]],
+]);
+
+// Main-database replay has its own fixed, journalled mutation scope. The
+// statements are deliberately exact; transaction and schema SQL are excluded.
+const MAIN_STATEMENTS = new Map([
+  ["SELECT 1 FROM users WHERE id=? AND tenant=?", ["get", ["consent-grant"]]],
+  ["SELECT typeof(email) AS email_type,CAST(email AS BLOB) AS email_bytes,status,consent FROM contacts WHERE tenant=? AND id=?", ["get", ["consent-grant"]]],
+  ["SELECT 1 FROM suppressions WHERE tenant=? AND email=? COLLATE NOCASE", ["get", ["consent-grant"]]],
+  ["SELECT email FROM suppressions WHERE tenant=? AND email=? COLLATE NOCASE LIMIT 2", ["all", ["replay-main"]]],
+  ["SELECT 1 FROM intake_suppression_causes_candidate WHERE tenant=? AND email=? COLLATE NOCASE LIMIT 1", ["get", ["replay-main"]]],
+  ["SELECT cause,observed_at FROM intake_suppression_causes_candidate WHERE tenant=? AND email=? COLLATE NOCASE AND source_ref=?", ["get", ["replay-main"]]],
+  ["INSERT INTO intake_suppression_causes_candidate VALUES(?,?,?,?,?)", ["run", ["replay-main"]]],
+  ["INSERT INTO intake_subscription_epochs VALUES(?,?,?,?,1)", ["run", ["consent-grant"]]],
+  [SUPPRESSION_LOOKUP_SQL, ["run", ["schema-0009"]]],
+  [CONSENT_SUPPRESSION_GUARD_SQL, ["run", ["schema-0010"]]],
+  ["INSERT INTO schema_migrations(id,name,checksum,applied_at,reversible,description) VALUES(?,?,?,?,?,?)", ["run", ["schema-0009", "schema-0010"]]],
+  ["SELECT a.state,a.provider_id,a.finished_at,a.channel FROM maintenance_send_attempts a JOIN maintenance_operations o ON o.operation_id=a.operation_id JOIN meta m ON m.key=o.lease_key WHERE a.attempt_id=? AND a.tenant_id=? AND a.job_id=? AND o.installation_id=? AND o.kind='worker' AND o.state='open' AND m.value='worker'", ["get", ["provider-completion"]]],
+  ["SELECT status,mode,provider_id FROM jobs WHERE tenant=? AND id=?", ["get", ["provider-completion"]]],
+  ["UPDATE maintenance_send_attempts SET state='accepted',finished_at=?,provider_id=? WHERE attempt_id=? AND tenant_id=? AND job_id=? AND state='prepared' AND provider_id IS NULL AND finished_at IS NULL", ["run", ["provider-completion"]]],
+  ["UPDATE jobs SET status='accepted',provider_id=?,error=NULL WHERE tenant=? AND id=? AND status='processing' AND mode='ses' AND provider_id IS NULL", ["run", ["provider-completion"]]],
+  ["SELECT payload_digest FROM intake_replay_applied WHERE installation=? AND intent_id=?", ["get", ["replay-main"]]],
+  ["SELECT j.id AS job_id,typeof(j.contact) AS contact_type,CAST(j.contact AS BLOB) AS contact_bytes,typeof(j.email) AS email_type,CAST(j.email AS BLOB) AS email_bytes,e.epoch_id,e.purpose_id,e.current FROM jobs j JOIN intake_job_consent b ON b.job=j.id AND b.tenant=j.tenant AND b.contact=j.contact JOIN intake_subscription_epochs e ON e.tenant=b.tenant AND e.contact=b.contact AND e.epoch_id=b.epoch_id AND e.purpose_id=b.purpose_id WHERE e.epoch_id=? AND e.purpose_id=? AND j.id=? AND j.tenant=?", ["get", ["replay-main"]]],
+  ["SELECT typeof(email) AS email_type,CAST(email AS BLOB) AS email_bytes FROM contacts WHERE tenant=? AND id=?", ["get", ["replay-main"]]],
+  ["SELECT id FROM contacts WHERE tenant=? AND email=? COLLATE NOCASE LIMIT 2", ["all", ["replay-main"]]],
+  ["SELECT typeof(epoch_id) AS epoch_type,CAST(epoch_id AS BLOB) AS epoch_bytes,typeof(purpose_id) AS purpose_type,CAST(purpose_id AS BLOB) AS purpose_bytes,current FROM intake_subscription_epochs WHERE tenant=? AND contact=? LIMIT 129", ["all", ["replay-main"]]],
+  ["UPDATE intake_subscription_epochs SET current=0 WHERE tenant=? AND contact=? AND current=1", ["run", ["replay-main"]]],
+  ["INSERT INTO intake_consent_audit VALUES(?,?,?,?,?,?,?,?,?)", ["run", ["replay-main", "consent-grant"]]],
+  ["INSERT OR IGNORE INTO intake_replay_effects(installation,tenant,epoch_id,purpose_id) VALUES(?,?,?,?)", ["run", ["replay-main"]]],
+  ["INSERT OR IGNORE INTO suppressions(tenant,email,created) VALUES(?,?,?)", ["run", ["replay-main"]]],
+  ["UPDATE contacts SET status='unsubscribed' WHERE tenant=? AND id=? AND email=?", ["run", ["replay-main"]]],
+  ["UPDATE contacts SET status='unsubscribed' WHERE tenant=? AND email=? COLLATE NOCASE", ["run", ["replay-main"]]],
+  ["UPDATE jobs SET status='suppressed' WHERE tenant=? AND email=? COLLATE NOCASE AND status='queued'", ["run", ["replay-main"]]],
+  ["UPDATE jobs SET status='suppressed' WHERE tenant=? AND (email=? COLLATE NOCASE OR contact=?) AND status='queued'", ["run", ["replay-main"]]],
+  ["INSERT INTO intake_replay_applied(installation,intent_id,payload_digest,applied_at) VALUES(?,?,?,?)", ["run", ["replay-main"]]],
+  ["SELECT typeof(id) AS id_type,CAST(id AS BLOB) AS id_bytes,typeof(tenant) AS tenant_type,CAST(tenant AS BLOB) AS tenant_bytes,typeof(email) AS email_type,CAST(email AS BLOB) AS email_bytes FROM jobs WHERE provider_id=? AND mode IN ('ses','ses-test')", ["all", ["replay-main"]]],
+  ["SELECT 1 FROM provider_events WHERE id=?", ["get", ["replay-main"]]],
+  ["SELECT digest_version,digest,mapping_digest FROM sns_event_identities WHERE topic_arn=? AND message_id=?", ["get", ["replay-main"]]],
+  ["INSERT INTO sns_event_identities VALUES(?,?,2,?,?)", ["run", ["replay-main"]]],
+  ["SELECT status FROM job_feedback WHERE job=?", ["get", ["replay-main"]]],
+  ["INSERT INTO job_feedback(job,status,created) VALUES(?,?,?) ON CONFLICT(job) DO UPDATE SET status=excluded.status,created=excluded.created", ["run", ["replay-main"]]],
+]);
+
+function transactionScope(db, fence, phase, statements) {
+  let active = true;
+  function check() {
+    if (!active || db.isTransaction !== true) throw new Error("transaction capability unavailable");
+    fence();
+    if (!active || db.isTransaction !== true) throw new Error("transaction capability unavailable");
+  }
+  const view = Object.freeze({
+    get isTransaction() { check(); return true; },
+    prepare(sql) {
+      check();
+      if (typeof sql !== "string" || (!statements.has(sql) || !statements.get(sql)[1].includes(phase))) throw new Error("transaction capability unavailable");
+      const statement = db.prepare(sql);
+      check();
+      return Object.freeze(Object.fromEntries([statements.get(sql)[0]].map((method) => [method, (...args) => { check(); const result = statement[method](...args); check(); return result; }])));
+    },
+  });
+  return { view, revoke() { active = false; } };
+}
+
+/** `authority` is a trusted private capability implementing reserve, confirm,
+ * observe. It must validate its own external identity and CAS; a mock or HTTP
+ * caller is not authority. Each result only confirms protocol sequencing.
+ *
+ * The supplied genesis is an independently provisioned anchor, never inferred
+ * from a missing DB/row. Any uncertainty poisons this instance until an
+ * independently reviewed recovery procedure reopens it. No secrets or payload
+ * bytes are stored in the journal; its HMAC commits to the protected snapshot.
+ */
+const mainRunners = new WeakMap();
+const mainExecutors = new WeakMap();
+
+// Internal experimental composition. Only an original main executor runner
+// can be bound; a caller-provided wrapper cannot pretend to enforce a guard.
+export function runMainExecutorWithGuard(runner, guard, ...args) {
+  const entry = typeof runner === 'function' ? mainRunners.get(runner) : undefined;
+  if (!entry || typeof guard !== 'function' || process.env.NODE_ENV === 'production') throw new Error('external executor unavailable');
+  return entry.invoke(guard, args);
+}
+
+export function assertBoundMainRunner(runner, db, installation, policy) {
+  const entry = typeof runner === 'function' ? mainRunners.get(runner) : undefined;
+  if (!entry || entry.db !== db || entry.installationId !== installation || entry.policyVersion !== policy || !entry.available() || process.env.NODE_ENV === 'production') throw new Error('external executor unavailable');
+  return true;
+}
+
+export function runMainExecutorOperationWithGuard(executor, guard, operation, ...args) {
+  const invoke = executor && mainExecutors.get(executor);
+  if (!invoke || typeof guard !== 'function' || !['reconcileCommitted', 'reconcileUncommitted', 'installRecoveryBarrier', 'rehearseAcceptedProvider', 'rehearseConsentGrant'].includes(operation) || process.env.NODE_ENV === 'production') throw new Error('external executor unavailable');
+  return invoke(guard, operation, args);
+}
+
+export function createAsyncCommitExecutor({ db, authority, assertFence, installationId, storeId, generationId, epochId, policyVersion, integrityKey, genesis, maxRows, maxBytes, maxJournalEntries, resourceKind = "spool", orderedSpool = false, requireScopedGuard = false }) {
+  if (!db || db.isTransaction !== false || !authority || ["reserve", "confirm", "observe"].some((x) => typeof authority[x] !== "function") || typeof assertFence !== "function" || ![installationId, storeId, generationId, epochId, policyVersion].every((v) => typeof v === "string" && ID.test(v)) || !(integrityKey instanceof Uint8Array) || integrityKey.byteLength !== 32 || !genesis || !Number.isSafeInteger(maxJournalEntries) || maxJournalEntries < 1 || !Number.isSafeInteger(maxRows) || maxRows < 0 || !Number.isSafeInteger(maxBytes) || maxBytes < 1) throw new Error("external executor unavailable");
+  if (!["spool", "main"].includes(resourceKind)) throw new Error("external executor unavailable");
+  if (typeof requireScopedGuard !== 'boolean' || (requireScopedGuard && (resourceKind !== 'main' || process.env.NODE_ENV === 'production'))) throw new Error('external executor unavailable');
+  if (typeof orderedSpool !== 'boolean' || (orderedSpool && (resourceKind !== 'spool' || process.env.NODE_ENV === 'production'))) throw new Error("external executor unavailable");
+  const initial = Object.freeze({ position: String(genesis.position), version: String(genesis.version), commitment: genesis.commitment, snapshot: genesis.snapshot });
+  number(initial.position); number(initial.version);
+  if (!HASH.test(initial.commitment) || !HASH.test(initial.snapshot)) throw new Error("external executor unavailable");
+  const key = Buffer.from(integrityKey);
+  let closed = false;
+  let busy = false;
+  let uncertain = false;
+  let scopedGuard = null;
+  const schemaCapability = Symbol("private schema rehearsal");
+  const providerCapability = Symbol("private provider rehearsal");
+  const consentCapability = Symbol("private consent rehearsal");
+
+  function fence() {
+    if (closed || uncertain) throw new Error("external executor unavailable");
+    if (requireScopedGuard && !scopedGuard) throw new Error("external executor unavailable");
+    requireSynchronousGuard(assertFence(), "external executor unavailable");
+    if (scopedGuard) requireSynchronousGuard(scopedGuard(), "external executor unavailable");
+    if (closed || uncertain) throw new Error("external executor unavailable");
+  }
+  function transactionFence() {
+    fence();
+    if (db.isTransaction !== true) throw new Error("external transaction unavailable");
+  }
+  // `isTransaction` alone cannot distinguish our transaction from one that
+  // replaced it while an async operation was suspended. A private random
+  // savepoint lets cleanup refuse to touch a replacement transaction. This is
+  // defense in depth; the caller must still exclusively own the connection.
+  function beginOwned(mode) {
+    if (db.isTransaction !== false) throw new Error("external transaction unavailable");
+    const marker = `posta_owned_${randomUUID().replaceAll('-', '')}`;
+    db.exec(mode === 'write' ? 'BEGIN IMMEDIATE' : 'BEGIN');
+    try { db.exec(`SAVEPOINT ${marker}`); return marker; }
+    catch (error) { try { db.exec('ROLLBACK'); } catch {} throw error; }
+  }
+  function verifyOwned(marker) {
+    transactionFence();
+    // Release and recreate without an async gap. If the original transaction
+    // ended, RELEASE fails before we can commit or roll back the replacement.
+    db.exec(`RELEASE SAVEPOINT ${marker}`);
+    db.exec(`SAVEPOINT ${marker}`);
+    transactionFence();
+  }
+  function rollbackOwned(marker) {
+    if (!marker || db.isTransaction !== true) return;
+    try {
+      db.exec(`ROLLBACK TO SAVEPOINT ${marker}`);
+      db.exec(`RELEASE SAVEPOINT ${marker}`);
+      db.exec('ROLLBACK');
+    } catch { /* Never roll back a transaction whose marker is absent. */ }
+  }
+  // Detect writes performed on this connection while an asynchronous local
+  // inspection is in progress, including writes subsequently rolled back.
+  // This complements, but does not replace, exclusive ownership of the DB.
+  function inspectionRevision() {
+    const changes = db.prepare('SELECT total_changes() AS changes').get()?.changes;
+    const schema = db.prepare('PRAGMA main.schema_version').get()?.schema_version;
+    if (!Number.isSafeInteger(changes) || !Number.isSafeInteger(schema)) throw new Error('handover inspection unavailable');
+    return `${changes}:${schema}`;
+  }
+  function snapshot() {
+    const options = { db, installationId, storeId, generationId, epochId, policyVersion, integrityKey: key, assertFence: fence, maxRows, maxBytes };
+    const checked = (result) => {
+      if (result.version !== (resourceKind === "spool" ? (orderedSpool ? 3 : 2) : 1) || result.clean !== false || !HASH.test(result.commitment)) throw new Error("external executor unavailable");
+      return result.commitment;
+    };
+    if (orderedSpool) return computeCandidateOrderedSpoolCommitmentAsync(options).then(checked);
+    return resourceKind === "spool" ? checked(computeSpoolCommitment(options)) : computeMainCommitmentAsync(options).then(checked);
+  }
+  function chain(previous, operationId, operationType, position, version, state) {
+    return createHmac("sha256", key).update(frame([resourceKind === "main" ? "posta/freshness-journal/main/v1" : orderedSpool ? "posta/freshness-journal/ordered-candidate/v1" : "posta/freshness-journal/v1", installationId, storeId, generationId, epochId, policyVersion, previous, operationId, operationType, position, version, state])).digest("hex");
+  }
+  function verifyJournal() {
+    if (db.isTransaction !== true) throw new Error("external journal unavailable");
+    const rows = db.prepare("SELECT name,type,typeof(sql) sql_type,CAST(sql AS BLOB) sql_bytes,tbl_name FROM main.sqlite_schema WHERE name IN ('posta_freshness_head','posta_freshness_log') OR (tbl_name IN ('posta_freshness_head','posta_freshness_log') AND type IN ('trigger','index') AND sql IS NOT NULL)").all();
+    const schemaMatches = (row, name, expected) => {
+      if (row.name !== name || row.tbl_name !== name || row.type !== "table" || row.sql_type !== "text" || !(row.sql_bytes instanceof Uint8Array) || row.sql_bytes.length > 4096) return false;
+      try {
+        const source = new TextDecoder("utf-8", { fatal: true }).decode(row.sql_bytes);
+        return !source.includes("\0") && Buffer.from(source).equals(Buffer.from(row.sql_bytes)) && normalize(source) === normalize(expected);
+      } catch { return false; }
+    };
+    if (rows.length !== 2 || !rows.some((r) => schemaMatches(r, "posta_freshness_head", FRESHNESS_JOURNAL_SCHEMA.head)) || !rows.some((r) => schemaMatches(r, "posta_freshness_log", FRESHNESS_JOURNAL_SCHEMA.log))) throw new Error("external journal unavailable");
+    const headRows = db.prepare(`SELECT singleton,typeof(singleton) AS singleton_type,${readFields(["position", "version", "commitment", "snapshot"])} FROM main.posta_freshness_head`).all();
+    if (headRows.length !== 1 || headRows[0].singleton_type !== "integer" || headRows[0].singleton !== 1) throw new Error("external journal unavailable");
+    const head = Object.fromEntries(["position", "version", "commitment", "snapshot"].map((x) => [x, bytes(headRows[0], x)]));
+    let current = initial;
+    let count = 0;
+    let last;
+    const fields = ["position", "version", "operation_id", "operation_type", "prior_commitment", "snapshot", "commitment"];
+    const query = `SELECT ${readFields(fields)} FROM main.posta_freshness_log ORDER BY length(CAST(position AS BLOB)),CAST(position AS BLOB)`;
+    for (const raw of db.prepare(query).iterate()) {
+      if (++count > maxJournalEntries) throw new Error("external journal unavailable");
+      fence();
+      const row = Object.fromEntries(fields.map((x) => [x, bytes(raw, x)]));
+      if (!ID.test(row.operation_id) || !journalTypes.has(row.operation_type) || !HASH.test(row.snapshot) || !HASH.test(row.commitment) || row.prior_commitment !== current.commitment || number(current.position) >= MAX || number(current.version) > MAX - 2n || number(row.position) !== number(current.position) + 1n || number(row.version) !== number(current.version) + 2n || (row.operation_type.startsWith("cancel-") && row.snapshot !== current.snapshot)) throw new Error("external journal unavailable");
+      const expected = chain(current.commitment, row.operation_id, row.operation_type, row.position, row.version, row.snapshot);
+      if (!timingSafeEqual(Buffer.from(expected, "hex"), Buffer.from(row.commitment, "hex"))) throw new Error("external journal unavailable");
+      current = { position: row.position, version: row.version, commitment: row.commitment, snapshot: row.snapshot };
+      last = row;
+    }
+    if (Object.keys(current).some((x) => head[x] !== current[x])) throw new Error("external journal unavailable");
+    const checked = (actualSnapshot) => {
+      if (resourceKind === "main" || orderedSpool) transactionFence();
+      if (actualSnapshot !== head.snapshot) throw new Error("external journal unavailable");
+      return { ...head, count, last };
+    };
+    const actualSnapshot = snapshot();
+    return resourceKind === "spool" && !orderedSpool ? checked(actualSnapshot) : actualSnapshot.then(checked);
+  }
+
+  // The host guard spans both reads. Local journal validation authenticates
+  // the snapshot; the mediator checks that its version is still current,
+  // including at genesis. This observation cannot fence a competing writer.
+  async function verifyOrderedSpoolHead() {
+    if (!orderedSpool || closed || uncertain || busy || db.isTransaction !== false || typeof authority.observeHead !== "function") throw new Error("spool authority unavailable");
+    busy = true;
+    async function readHead() {
+      let marker;
+      try {
+        fence();
+        marker = beginOwned("read");
+        const head = await verifyJournal();
+        verifyOwned(marker);
+        db.exec("ROLLBACK");
+        marker = undefined;
+        return { expectedVersion: head.version, previousPosition: head.position, previousCommitment: head.commitment };
+      } finally { rollbackOwned(marker); }
+    }
+    try {
+      const head = await readHead();
+      fence();
+      const remote = await authority.observeHead(Object.freeze(head));
+      fence();
+      if (remote?.transport !== "RESPONSE_RECEIVED" || remote.remoteState !== "CONFIRMED" ||
+          remote.clean !== false || remote.admission !== false || remote.ack !== false) throw new Error("spool authority unavailable");
+      const after = await readHead();
+      if (Object.keys(head).some(key => head[key] !== after[key])) throw new Error("spool authority unavailable");
+      fence();
+    } catch {
+      uncertain = true;
+      throw new Error("spool authority unavailable");
+    } finally { busy = false; }
+  }
+
+  // Local-only handover preflight: authenticate the existing chain, bind its
+  // head to the signed transition, and compare both spool snapshots under
+  // one owned read transaction. It never certifies the remote authority or
+  // grants permission to change generation, acknowledge or resume sending.
+  async function inspectGenerationHandover(verified, { newIntegrityKey, newPolicyVersion } = {}) {
+    if (process.env.NODE_ENV === 'production' || !orderedSpool || closed || uncertain || busy || db.isTransaction !== false) throw new Error('handover inspection unavailable');
+    busy = true;
+    let marker;
+    try {
+      fence();
+      marker = beginOwned('read');
+      const revision = inspectionRevision();
+      const head = await verifyJournal();
+      verifyOwned(marker);
+      if (inspectionRevision() !== revision) throw new Error('handover inspection unavailable');
+      if (!matchesGenerationHandoverOldHead(verified, { installationId, storeId, generationId, epochId }, { position: head.position, version: head.version, commitment: head.commitment, snapshot: head.snapshot })) throw new Error('handover inspection unavailable');
+      await verifyGenerationHandoverSnapshots(verified, { db, oldIntegrityKey: key, newIntegrityKey, oldPolicyVersion: policyVersion, newPolicyVersion, assertFence: fence, maxRows, maxBytes });
+      verifyOwned(marker);
+      if (inspectionRevision() !== revision) throw new Error('handover inspection unavailable');
+      db.exec('ROLLBACK'); marker = undefined;
+      fence();
+      return Object.freeze({ localChainAndSnapshotsMatch: true, clean: false, admission: false, ack: false });
+    } catch {
+      uncertain = true;
+      throw new Error('handover inspection unavailable');
+    } finally { rollbackOwned(marker); busy = false; }
+  }
+
+  // Validate a staged new-generation copy before any new journal entry. This
+  // read does not prove remote handover, host exclusion, or disk durability.
+  async function inspectNewGenerationHandover(verified) {
+    if (process.env.NODE_ENV === 'production' || !orderedSpool || closed || uncertain || busy || db.isTransaction !== false) throw new Error('handover inspection unavailable');
+    busy = true;
+    let marker;
+    try {
+      fence();
+      marker = beginOwned('read');
+      const revision = inspectionRevision();
+      const head = await verifyJournal();
+      verifyOwned(marker);
+      if (inspectionRevision() !== revision) throw new Error('handover inspection unavailable');
+      if (head.count !== 0 || !matchesGenerationHandoverNewHead(verified, { installationId, storeId, generationId, epochId }, { position: head.position, version: head.version, commitment: head.commitment, snapshot: head.snapshot })) throw new Error('handover inspection unavailable');
+      const expected = generationHandoverGenesisCommitment(verified.handover, key);
+      if (!timingSafeEqual(Buffer.from(expected, 'hex'), Buffer.from(head.commitment, 'hex'))) throw new Error('handover inspection unavailable');
+      verifyOwned(marker);
+      if (inspectionRevision() !== revision) throw new Error('handover inspection unavailable');
+      db.exec('ROLLBACK'); marker = undefined;
+      fence();
+      return Object.freeze({ stagedGenesisMatches: true, clean: false, admission: false, ack: false });
+    } catch {
+      uncertain = true;
+      throw new Error('handover inspection unavailable');
+    } finally { rollbackOwned(marker); busy = false; }
+  }
+
+  // Recovery is deliberately a separate, one-shot instance: a completed
+  // observation does not authorize a new mutation or a public HTTP ACK.
+  // Hold the SQLite writer transaction and the caller's exclusive fence over
+  // both authority requests; the journal and protected data are rechecked.
+  async function reconcileCommitted() {
+    if (closed || uncertain || busy || db.isTransaction !== false) throw new Error("external recovery unavailable");
+    busy = true;
+    let marker;
+    try {
+      fence();
+      marker = beginOwned('write');
+      const before = resourceKind === "spool" && !orderedSpool ? verifyJournal() : await verifyJournal(); verifyOwned(marker);
+      const row = before.last;
+      if (!row || number(row.version) < 2n || number(row.position) < 1n) throw new Error("external recovery unavailable");
+      const cancelled = row.operation_type.startsWith("cancel-");
+      const request = Object.freeze({ operationId: row.operation_id, operationType: cancelled ? row.operation_type.slice(7) : row.operation_type, expectedVersion: (number(row.version) - 2n).toString(), previousCommitment: row.prior_commitment, previousPosition: (number(row.position) - 1n).toString(), position: row.position, nextCommitment: row.commitment });
+      let result = await authority.observe(request);
+      verifyOwned(marker);
+      if (result?.transport !== "RESPONSE_RECEIVED") throw new Error("external recovery unavailable");
+      if (!cancelled && result.remoteState === "PREPARED") {
+        // Even an unknown response may have committed. Always re-observe;
+        // only the coordinated authority snapshot decides the outcome.
+        try { await authority.confirm(request); } catch {}
+        verifyOwned(marker);
+        result = await authority.observe(request);
+        verifyOwned(marker);
+      }
+      if (result?.transport !== "RESPONSE_RECEIVED" || result.remoteState !== (cancelled ? "CANCELLED" : "CONFIRMED")) throw new Error("external recovery unavailable");
+      const after = resourceKind === "spool" && !orderedSpool ? verifyJournal() : await verifyJournal(); verifyOwned(marker);
+      if (["position", "version", "commitment", "snapshot", "count"].some((field) => after[field] !== before[field])) throw new Error("external recovery unavailable");
+      db.exec("ROLLBACK");
+      marker = undefined;
+      return Object.freeze({ reconciled: true, operationId: row.operation_id, clean: false, httpAcknowledgementPermitted: false });
+    } catch {
+      rollbackOwned(marker);
+      throw new Error("external recovery uncertain");
+    } finally { uncertain = true; busy = false; }
+  }
+
+  // If the prior reservation was dispatched but is not yet visible, a read of
+  // absence is not proof it cannot arrive. Compete for the exact journal head
+  // with a durable CANCELLING barrier instead. Reconciliation is a separate
+  // one-shot operation; a lost response may mean this barrier was installed.
+  async function installRecoveryBarrier() {
+    if (closed || uncertain || busy || db.isTransaction !== false || typeof authority.installRecoveryBarrier !== "function") throw new Error("external recovery unavailable");
+    busy = true;
+    let marker;
+    try {
+      fence(); marker = beginOwned('write');
+      const head = resourceKind === "spool" && !orderedSpool ? verifyJournal() : await verifyJournal(); verifyOwned(marker);
+      if (head.count >= maxJournalEntries || number(head.version) > MAX - 2n || number(head.position) >= MAX) throw new Error("external recovery unavailable");
+      const request = Object.freeze({ operationId: randomUUID(), operationType: "checkpoint", expectedVersion: head.version, previousCommitment: head.commitment, previousPosition: head.position });
+      const result = await authority.installRecoveryBarrier(request); verifyOwned(marker);
+      if (result?.transport !== "RESPONSE_RECEIVED") throw new Error("external recovery unavailable");
+      const observed = await authority.observe(request); verifyOwned(marker);
+      if (observed?.transport !== "RESPONSE_RECEIVED" || observed.remoteState !== "CANCELLING") throw new Error("external recovery unavailable");
+      const after = resourceKind === "spool" && !orderedSpool ? verifyJournal() : await verifyJournal(); verifyOwned(marker);
+      if (["position", "version", "commitment", "snapshot", "count"].some((field) => after[field] !== head[field])) throw new Error("external recovery unavailable");
+      db.exec("ROLLBACK"); marker = undefined;
+      return Object.freeze({ barrierRecorded: true, clean: false, httpAcknowledgementPermitted: false });
+    } catch {
+      rollbackOwned(marker);
+      throw new Error("external recovery uncertain");
+    } finally { uncertain = true; busy = false; }
+  }
+
+  // The exclusive SQLite writer and externally enforced fence must span every
+  // await. The durable authority claim competes with confirmation and retains
+  // the operation identity through crashes. One-shot; never grants ACK.
+  async function reconcileUncommitted() {
+    if (closed || uncertain || busy || db.isTransaction !== false || ["discoverPrepared", "claimCancellation", "finalizeCancellation"].some((name) => typeof authority[name] !== "function")) throw new Error("external recovery unavailable");
+    busy = true;
+    let marker;
+    try {
+      fence(); marker = beginOwned('write');
+      let head = resourceKind === "spool" && !orderedSpool ? verifyJournal() : await verifyJournal(); verifyOwned(marker);
+      const found = await authority.discoverPrepared(); verifyOwned(marker);
+      if (found?.transport !== "RESPONSE_RECEIVED" || !["PREPARED", "CANCELLING"].includes(found.remoteState) || !found.operation) throw new Error("external recovery unavailable");
+      const op = found.operation;
+      if (!ID.test(op.operationId) || !types.has(op.operationType) || !HASH.test(op.previousCommitment)) throw new Error("external recovery unavailable");
+      const previousVersion = number(op.expectedVersion), previousPosition = number(op.previousPosition);
+      if (previousVersion > MAX - 2n || previousPosition >= MAX) throw new Error("external recovery unavailable");
+      const already = head.last?.operation_id === op.operationId && head.last.operation_type === `cancel-${op.operationType}` && head.last.prior_commitment === op.previousCommitment && head.version === (previousVersion + 2n).toString() && head.position === (previousPosition + 1n).toString();
+      const atPrevious = head.version === op.expectedVersion && head.position === op.previousPosition && head.commitment === op.previousCommitment;
+      if (!atPrevious && !already) throw new Error("external recovery unavailable");
+      if (found.remoteState === "PREPARED") {
+        if (!atPrevious) throw new Error("external recovery unavailable");
+        const claimed = await authority.claimCancellation(op); verifyOwned(marker);
+        if (claimed?.transport !== "RESPONSE_RECEIVED") throw new Error("external recovery unavailable");
+      }
+      const state = await authority.observe(op); verifyOwned(marker);
+      if (state?.transport !== "RESPONSE_RECEIVED" || state.remoteState !== "CANCELLING") throw new Error("external recovery unavailable");
+      if (atPrevious) {
+        if (head.count >= maxJournalEntries) throw new Error("external recovery unavailable");
+        const beforeCount = head.count, beforeSnapshot = head.snapshot;
+        const position = (previousPosition + 1n).toString(), version = (previousVersion + 2n).toString();
+        const operationType = `cancel-${op.operationType}`;
+        const commitment = chain(head.commitment, op.operationId, operationType, position, version, head.snapshot);
+        db.prepare("INSERT INTO main.posta_freshness_log VALUES(?,?,?,?,?,?,?)").run(position, version, op.operationId, operationType, head.commitment, head.snapshot, commitment);
+        const changed = db.prepare("UPDATE main.posta_freshness_head SET position=?,version=?,commitment=?,snapshot=? WHERE singleton=1 AND position=? AND version=? AND commitment=? AND snapshot=?").run(position, version, commitment, head.snapshot, head.position, head.version, head.commitment, head.snapshot);
+        if (changed.changes !== 1) throw new Error("external recovery unavailable");
+        verifyOwned(marker); db.exec("COMMIT"); marker = undefined;
+        fence(); marker = beginOwned('write');
+        head = resourceKind === "spool" && !orderedSpool ? verifyJournal() : await verifyJournal(); verifyOwned(marker);
+        if (head.count !== beforeCount + 1 || head.snapshot !== beforeSnapshot || head.position !== position || head.version !== version || head.commitment !== commitment || head.last?.operation_id !== op.operationId || head.last.operation_type !== operationType) throw new Error("external recovery unavailable");
+      }
+      const request = Object.freeze({ ...op, position: head.position, nextCommitment: head.commitment });
+      const finalized = await authority.finalizeCancellation(request); verifyOwned(marker);
+      if (finalized?.transport !== "RESPONSE_RECEIVED") throw new Error("external recovery unavailable");
+      const observed = await authority.observe(request); verifyOwned(marker);
+      if (observed?.transport !== "RESPONSE_RECEIVED" || observed.remoteState !== "CANCELLED") throw new Error("external recovery unavailable");
+      const after = resourceKind === "spool" && !orderedSpool ? verifyJournal() : await verifyJournal(); verifyOwned(marker);
+      if (["position", "version", "commitment", "snapshot", "count"].some((field) => after[field] !== head[field])) throw new Error("external recovery unavailable");
+      db.exec("ROLLBACK"); marker = undefined;
+      return Object.freeze({ reconciled: true, operationId: op.operationId, clean: false, httpAcknowledgementPermitted: false });
+    } catch {
+      rollbackOwned(marker);
+      throw new Error("external recovery uncertain");
+    } finally { uncertain = true; busy = false; }
+  }
+
+  async function run({ db: selected, phase }, action, capability) {
+    if (closed || uncertain || busy || selected !== db || db.isTransaction !== false || typeof action !== "function") throw new Error("external executor unavailable");
+    const phases = resourceKind === "spool" ? ["binding", "binding-check", "nonce", "intent", "conflict", "quarantine", "replay-spool", "replay-quarantine"] : ["replay-main", "schema-0009", "schema-0010", "provider-completion", "consent-grant"];
+    if (!phases.includes(phase)) throw new Error("external executor unavailable");
+    if (["schema-0009", "schema-0010"].includes(phase) && capability !== schemaCapability) throw new Error("external executor unavailable");
+    if (phase === 'provider-completion' && capability !== providerCapability) throw new Error("external executor unavailable");
+    if (phase === 'consent-grant' && capability !== consentCapability) throw new Error("external executor unavailable");
+    const operationType = ["schema-0009", "schema-0010"].includes(phase) ? "schema" : phase === "binding-check" ? "binding" : phase === "replay-quarantine" ? "quarantine" : phase;
+    if (!types.has(operationType)) throw new Error("external executor unavailable");
+    busy = true;
+    let marker;
+    let reserved = false;
+    try {
+      fence();
+      marker = beginOwned('read');
+      const previous = resourceKind === "spool" && !orderedSpool ? verifyJournal() : await verifyJournal(); verifyOwned(marker);
+      db.exec("ROLLBACK");
+      marker = undefined;
+      fence();
+      if (previous.count >= maxJournalEntries || number(previous.position) >= MAX || number(previous.version) > MAX - 2n) throw new Error("external journal unavailable");
+      const operationId = randomUUID();
+      const request = Object.freeze({ operationId, operationType, expectedVersion: previous.version, previousCommitment: previous.commitment, previousPosition: previous.position });
+      const reservation = await authority.reserve(request);
+      reserved = true; // A lost response might also have reserved remotely.
+      fence();
+      if (reservation?.transport !== "RESPONSE_RECEIVED") throw new Error("external reservation uncertain");
+      // DynamoDB may replay an old success for an idempotency token after the
+      // state advanced. Confirm the exact operation is currently PREPARED
+      // before starting a local write; this observation is not a host fence.
+      const prepared = await authority.observe(request);
+      fence();
+      if (prepared?.transport !== "RESPONSE_RECEIVED" || prepared.remoteState !== "PREPARED") throw new Error("external reservation uncertain");
+      marker = beginOwned('write');
+      const current = resourceKind === "spool" && !orderedSpool ? verifyJournal() : await verifyJournal(); verifyOwned(marker);
+      if (["position", "version", "commitment", "snapshot"].some((x) => current[x] !== previous[x])) throw new Error("external journal changed");
+      fence();
+      const scope = transactionScope(db, () => verifyOwned(marker), phase, resourceKind === "spool" ? SPOOL_STATEMENTS : MAIN_STATEMENTS);
+      let value;
+      try { value = action(scope.view); }
+      finally { scope.revoke(); }
+      if (value && typeof value.then === "function") {
+        // Rejection does not cancel the continuation; the transaction view is
+        // already revoked so its late statements cannot access this handle.
+        Promise.resolve(value).catch(() => {});
+        throw new Error("asynchronous transaction unsupported");
+      }
+      fence();
+      const nextSnapshot = resourceKind === "spool" && !orderedSpool ? snapshot() : await snapshot(); verifyOwned(marker);
+      const position = (number(previous.position) + 1n).toString();
+      const version = (number(previous.version) + 2n).toString();
+      const nextCommitment = chain(previous.commitment, operationId, operationType, position, version, nextSnapshot);
+      db.prepare("INSERT INTO main.posta_freshness_log VALUES(?,?,?,?,?,?,?)").run(position, version, operationId, operationType, previous.commitment, nextSnapshot, nextCommitment);
+      const changed = db.prepare("UPDATE main.posta_freshness_head SET position=?,version=?,commitment=?,snapshot=? WHERE singleton=1 AND position=? AND version=? AND commitment=? AND snapshot=?").run(position, version, nextCommitment, nextSnapshot, previous.position, previous.version, previous.commitment, previous.snapshot);
+      if (changed.changes !== 1) throw new Error("external journal changed");
+      verifyOwned(marker);
+      db.exec("COMMIT");
+      marker = undefined;
+      fence();
+      const confirmation = Object.freeze({ ...request, position, nextCommitment });
+      const confirmed = await authority.confirm(confirmation);
+      fence();
+      if (confirmed?.transport !== "RESPONSE_RECEIVED") throw new Error("external confirmation uncertain");
+      const observed = await authority.observe(confirmation);
+      fence();
+      if (observed?.transport !== "RESPONSE_RECEIVED" || observed.remoteState !== "CONFIRMED") throw new Error("external confirmation uncertain");
+      // Internal sequencing result only; this is not an HTTP receipt.
+      return Object.freeze({ confirmed: true, value, clean: false, httpAcknowledgementPermitted: false });
+    } catch {
+      rollbackOwned(marker);
+      // Even an exception before a response can mean the remote reservation
+      // landed. No later write is permitted in this executor instance.
+      uncertain = true;
+      throw new Error(reserved ? "external commit uncertain" : "external reservation uncertain");
+    } finally { busy = false; }
+  }
+
+  // Only a local rehearsal: the caller still needs separately attested backup,
+  // source identity and physical fencing before any operational migration.
+  async function rehearseSchema0009() {
+    if (process.env.NODE_ENV === "production" || resourceKind !== "main" || process.env.SEND_ENABLED !== "false" || process.env.TEST_SEND_ENABLED !== "false") throw new Error("schema rehearsal unavailable");
+    const migrations = (await loadMigrations()).filter(item => item.id <= '0009');
+    const migration = migrations.at(-1);
+    if (!migration || migration.id !== "0009" || migration.name !== "suppression-lookup") throw new Error("schema rehearsal unavailable");
+    const env = Object.freeze({ SEND_ENABLED: "false", TEST_SEND_ENABLED: "false" });
+    return run({ db, phase: "schema-0009" }, tx => {
+      if (tx.isTransaction !== true) throw new Error("schema rehearsal unavailable");
+      inspectJournalledMigrationPreflight({ db, migrations, env });
+      tx.prepare(SUPPRESSION_LOOKUP_SQL).run();
+      tx.prepare("INSERT INTO schema_migrations(id,name,checksum,applied_at,reversible,description) VALUES(?,?,?,?,?,?)")
+        .run(migration.id, migration.name, migration.checksum, new Date().toISOString(), migration.reversible ? 1 : 0, migration.description);
+      inspectJournalledMigrationPostflight({ db, migrations, env });
+      if (tx.isTransaction !== true) throw new Error("schema rehearsal unavailable");
+      return Object.freeze({ schemaVersion: "0009", backupVerified: false, migrationAuthorized: false });
+    }, schemaCapability);
+  }
+
+  async function rehearseCandidate0010() {
+    if (process.env.NODE_ENV === "production" || resourceKind !== "main" || process.env.SEND_ENABLED !== "false" || process.env.TEST_SEND_ENABLED !== "false") throw new Error("schema rehearsal unavailable");
+    const migrations = await loadMigrations();
+    const migration = migrations.at(-1);
+    if (migrations.at(-2)?.id !== '0009' || migration?.id !== '0010' || migration.name !== 'consent-suppression-guard') throw new Error("schema rehearsal unavailable");
+    const env = Object.freeze({ SEND_ENABLED: "false", TEST_SEND_ENABLED: "false" });
+    return run({ db, phase:"schema-0010" }, tx => {
+      inspectJournalledCandidate0010Preflight({ db, migrations, env });
+      tx.prepare(CONSENT_SUPPRESSION_GUARD_SQL).run();
+      tx.prepare("INSERT INTO schema_migrations(id,name,checksum,applied_at,reversible,description) VALUES(?,?,?,?,?,?)")
+        .run(migration.id,migration.name,migration.checksum,new Date().toISOString(),migration.reversible ? 1 : 0,migration.description);
+      inspectJournalledCandidate0010Postflight({ db, migrations, env });
+      return Object.freeze({ schemaVersion:'0010', backupVerified:false, migrationAuthorized:false });
+    }, schemaCapability);
+  }
+
+  // Local-only integration rehearsal. The caller supplies a synthetic provider
+  // result; this method does not verify an actual provider response or send.
+  async function rehearseAcceptedProvider({ tenantId, jobId, attemptId, providerId }) {
+    if (process.env.NODE_ENV === 'production' || resourceKind !== 'main' || process.env.SEND_ENABLED !== 'false' || process.env.TEST_SEND_ENABLED !== 'false' || ![tenantId,jobId,attemptId].every(value=>typeof value==='string' && ID.test(value)) || typeof providerId!=='string' || !/^[\x21-\x7e]{1,200}$/.test(providerId)) throw new Error('provider rehearsal unavailable');
+    return run({db,phase:'provider-completion'},tx=>{
+      const attempt=tx.prepare("SELECT a.state,a.provider_id,a.finished_at,a.channel FROM maintenance_send_attempts a JOIN maintenance_operations o ON o.operation_id=a.operation_id JOIN meta m ON m.key=o.lease_key WHERE a.attempt_id=? AND a.tenant_id=? AND a.job_id=? AND o.installation_id=? AND o.kind='worker' AND o.state='open' AND m.value='worker'").get(attemptId,tenantId,jobId,installationId);
+      const job=tx.prepare("SELECT status,mode,provider_id FROM jobs WHERE tenant=? AND id=?").get(tenantId,jobId);
+      if (!attempt || attempt.state!=='prepared' || attempt.channel!=='worker' || attempt.provider_id!==null || attempt.finished_at!==null || !job || job.status!=='processing' || job.mode!=='ses' || job.provider_id!==null) throw new Error('provider rehearsal unavailable');
+      const stamp=new Date().toISOString();
+      if (tx.prepare("UPDATE maintenance_send_attempts SET state='accepted',finished_at=?,provider_id=? WHERE attempt_id=? AND tenant_id=? AND job_id=? AND state='prepared' AND provider_id IS NULL AND finished_at IS NULL").run(stamp,providerId,attemptId,tenantId,jobId).changes!==1) throw new Error('provider rehearsal unavailable');
+      if (tx.prepare("UPDATE jobs SET status='accepted',provider_id=?,error=NULL WHERE tenant=? AND id=? AND status='processing' AND mode='ses' AND provider_id IS NULL").run(providerId,tenantId,jobId).changes!==1) throw new Error('provider rehearsal unavailable');
+      return Object.freeze({recorded:true});
+    },providerCapability);
+  }
+
+  // Synthetic-only grant for an already subscribed, unsuppressed contact.
+  // It never removes a suppression or establishes consent evidence validity.
+  async function rehearseConsentGrant({ tenant, contact, purpose, actor, evidence, now }) {
+    const ident = value => typeof value === 'string' && /^[A-Za-z0-9._:-]{1,128}$/.test(value);
+    if (process.env.NODE_ENV === 'production' || resourceKind !== 'main' || process.env.SEND_ENABLED !== 'false' || process.env.TEST_SEND_ENABLED !== 'false' || ![tenant, contact, purpose, actor].every(ident) || typeof evidence !== 'string' || !evidence.trim() || Buffer.byteLength(evidence) > 2048 || !(now instanceof Date) || !Number.isFinite(now.getTime())) throw new Error('consent rehearsal unavailable');
+    const created = now.toISOString(), epoch = randomUUID(), auditId = randomUUID();
+    return run({ db, phase: 'consent-grant' }, tx => {
+      if (!tx.prepare('SELECT 1 FROM users WHERE id=? AND tenant=?').get(actor, tenant)) throw new Error('consent rehearsal unavailable');
+      const person = tx.prepare('SELECT typeof(email) AS email_type,CAST(email AS BLOB) AS email_bytes,status,consent FROM contacts WHERE tenant=? AND id=?').get(tenant, contact);
+      if (!person || person.status !== 'subscribed' || person.consent !== 1 || person.email_type !== 'text' || !(person.email_bytes instanceof Uint8Array) || person.email_bytes.length < 1 || person.email_bytes.length > 1024 || person.email_bytes.includes(0)) throw new Error('consent rehearsal unavailable');
+      let email;
+      try { email = new TextDecoder('utf-8', { fatal: true }).decode(person.email_bytes); } catch { throw new Error('consent rehearsal unavailable'); }
+      if (!Buffer.from(email, 'utf8').equals(Buffer.from(person.email_bytes)) || tx.prepare('SELECT 1 FROM suppressions WHERE tenant=? AND email=? COLLATE NOCASE').get(tenant, email)) throw new Error('consent rehearsal unavailable');
+      tx.prepare('INSERT INTO intake_subscription_epochs VALUES(?,?,?,?,1)').run(tenant, contact, epoch, purpose);
+      tx.prepare('INSERT INTO intake_consent_audit VALUES(?,?,?,?,?,?,?,?,?)').run(auditId, tenant, contact, epoch, purpose, actor, 'grant', evidence, created);
+      return Object.freeze({ epochId: epoch });
+    }, consentCapability);
+  }
+
+  const result = Object.freeze({ run, verifyOrderedSpoolHead, inspectGenerationHandover, inspectNewGenerationHandover, rehearseSchema0009, rehearseCandidate0010, rehearseAcceptedProvider, rehearseConsentGrant, reconcileCommitted, reconcileUncommitted, installRecoveryBarrier, status: () => Object.freeze({ clean: false, httpAcknowledgementPermitted: false, uncertain }), close() { closed = true; key.fill(0); } });
+  async function withScopedGuard(guard, action, args) {
+    if (closed || uncertain || busy || scopedGuard) throw new Error('external executor unavailable');
+    scopedGuard = guard;
+    try { return await action(...args); } finally { scopedGuard = null; }
+  }
+  if (resourceKind === 'main' && requireScopedGuard) {
+    mainRunners.set(run, Object.freeze({ db, installationId, policyVersion, available: () => !closed && !uncertain && !busy && !scopedGuard, invoke: (guard, args) => withScopedGuard(guard, run, args) }));
+    const operations = { reconcileCommitted, reconcileUncommitted, installRecoveryBarrier, rehearseAcceptedProvider, rehearseConsentGrant };
+    mainExecutors.set(result, (guard, operation, args) => withScopedGuard(guard, operations[operation], args));
+  }
+  return result;
+}

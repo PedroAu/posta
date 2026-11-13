@@ -1,0 +1,15 @@
+{
+  "checkedAt": "2026-10-12T20:46:57.476Z",
+  "scope": "Synthetic direct SQLite store insertion inside a transaction; no network or emails.",
+  "version": "before scoped contact read",
+  "samples": [
+    {
+      "contacts": 1000,
+      "durationMs": 999
+    },
+    {
+      "contacts": 2000,
+      "durationMs": 3914
+    }
+  ]
+}

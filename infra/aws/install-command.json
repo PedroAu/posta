@@ -1,0 +1,16 @@
+{
+  "DocumentName": "AWS-RunShellScript",
+  "InstanceIds": [
+    "i-088289af2e249c75e"
+  ],
+  "Comment": "Install approved Posta package and isolated owner database; sends disabled",
+  "TimeoutSeconds": 1200,
+  "Parameters": {
+    "commands": [
+      "#!/bin/bash\nset -euo pipefail\numask 077\ncloud-init status --wait\n/usr/bin/docker compose version\ntest ! -e /opt/posta/data/posta.sqlite\naws s3 cp s3://posta-host-storagebucket-utonebke37ib/releases/posta-source-20261013.tgz /tmp/posta-source.tgz --region us-east-2 --only-show-errors\nprintf '%s  %s\\n' '3016fd8eb4da830ae3abc1cc419d52870f54e73bfe2c54bdb8ea685123293433' /tmp/posta-source.tgz | sha256sum -c -\n\ntar -xzf /tmp/posta-source.tgz -C /opt/posta/app\naws s3 cp s3://posta-host-storagebucket-utonebke37ib/backups/posta-owner-migration-20261013.sqlite /tmp/posta-owner.sqlite --region us-east-2 --only-show-errors\nprintf '%s  %s\n' b332c1cb8774e6687090c4aef71355dce242361fb264c90d6ca01f6f6fb27221 /tmp/posta-owner.sqlite | sha256sum -c -\ninstall -o 1000 -g 1000 -m 0600 /tmp/posta-owner.sqlite /opt/posta/data/posta.sqlite\ncat > /opt/posta/app/infra/aws/production.env <<'POSTA_ENV'\nAPP_URL=https://posta.rhcursos.com.br\nEMAIL_PROVIDER=ses\nAWS_REGION=us-east-2\nSES_OWNER_EMAIL=pedro@rhcursos.com.br\nVERIFIED_SENDER_EMAIL=pedro@rhcursos.com.br\nSES_IDENTITY=rhcursos.com.br\nSES_CONFIGURATION_SET=posta-marketing\nSES_SNS_TOPIC_ARN=arn:aws:sns:us-east-2:620444453976:posta-ses-events\nSES_SNS_SUBSCRIPTION_ARN=\nSEND_ENABLED=false\nPOSTA_ENV\nchmod 0600 /opt/posta/app/infra/aws/production.env\nsystemctl start posta.service\nsystemctl is-active posta.service\ncd /opt/posta/app\n/usr/bin/docker compose -f infra/aws/compose.yaml ps\n/usr/bin/docker compose -f infra/aws/compose.yaml exec -T app node -e \"fetch('http://127.0.0.1:4311/api/health').then(async r=>{console.log('App health',r.status);if(!r.ok)process.exit(1)})\"\n"
+    ],
+    "executionTimeout": [
+      "1200"
+    ]
+  }
+}

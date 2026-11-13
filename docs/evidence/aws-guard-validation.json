@@ -1,0 +1,28 @@
+{
+  "checked_at": "2026-10-13",
+  "guard_version": "cfn-guard 3.2.1",
+  "templates": [
+    {
+      "template": "posta-host",
+      "sha256": "d83fc6a2afad8dc2a5db601f990f88d432a832d9738bab59e956b94dbbcfddbf",
+      "bytes": 21619,
+      "schema_findings": 0,
+      "failed_groups": 0,
+      "guard_evidence": "docs/evidence/posta-host-guard-final.json",
+      "pass_groups": 10,
+      "skip_groups": 2
+    },
+    {
+      "template": "posta-events",
+      "sha256": "2b88c4b218bebae497bc8d8b333e5e4c024d6a3f84edfff5d56aacbba1b3cd87",
+      "bytes": 8592,
+      "schema_findings": 0,
+      "failed_groups": 0,
+      "guard_evidence": "docs/evidence/posta-events-guard-final.json",
+      "pass_groups": 2,
+      "skip_groups": 10
+    }
+  ],
+  "scope": "Selected official AWS baseline plus explicit Posta constraints; not universal certification.",
+  "remote_predeploy_validation": false
+}

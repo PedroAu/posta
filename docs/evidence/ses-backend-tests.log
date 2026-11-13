@@ -1,0 +1,44 @@
+
+> posta-email-platform@0.1.0 test
+> node --test tests/*.test.mjs
+
+✔ backup captures committed WAL writes and restores a consistent private database (248.55375ms)
+✔ API requires authentication and blocks foreign-origin mutations (52.227417ms)
+✔ registration hashes passwords and sessions are HttpOnly; login/logout work (111.120458ms)
+✔ organizations cannot read, update, duplicate or delete another tenant campaign (12.734042ms)
+✔ contacts validate email and require consent; duplicate emails are normalized (41.103041ms)
+✔ CSV imports quoted fields, rejects bad lines, skips duplicates and requires consent (38.715ms)
+✔ deletion preserves suppression across import (36.357625ms)
+✔ simulation uses persistent queue and never invokes SMTP (39.515ms)
+✔ campaign queue excludes unsubscribed, unconsented and different tags (7.912375ms)
+✔ canceling a contact after enqueue suppresses queued mail (39.106959ms)
+✔ preview is independent from campaign state; cross-tenant inbox reads are blocked (40.199667ms)
+✔ real sends fail closed without a configured provider (37.128792ms)
+✔ SMTP adapter records acceptance and signed-recipient cancellation prevents future delivery (38.709959ms)
+✔ ambiguous SMTP errors are never automatically retried (39.125ms)
+✔ schedule persists and due campaigns run through the local queue (39.186583ms)
+✔ automation simulation traces steps without mail (5.287125ms)
+✔ renderer escapes HTML, sanitizes URLs, personalizes names and adds unsubscribe footer (0.134125ms)
+✔ contacts and campaigns persist after the database is closed and reopened (6.383292ms)
+✔ all suppressed recipients never mark a campaign as sent (38.57075ms)
+✔ SES diagnostics and send gates block sandbox, demo accounts and unrelated owners (71.538625ms)
+✔ SES queue sends through v2, records acceptance and supports one-click cancellation (38.817625ms)
+✔ SES remaining quota includes jobs already queued; ambiguous errors are not retried (39.288208ms)
+✔ SES permission errors clear readiness and never disclose AWS internals (34.627167ms)
+✔ SES requires a confirmed feedback pipeline before it allows a real campaign (46.06375ms)
+✔ SNS feedback is authenticated, deduplicated and scoped by SES message plus recipient (75.550625ms)
+✔ production disables public registration, demo and HTTP-origin mutations (4.728416ms)
+✔ SNS validates real RSA signatures for v1, v2 and subscription confirmations (7.972291ms)
+✔ SNS rejects tampered payloads, topics, algorithms and future timestamps (3.834667ms)
+✔ SNS never fetches untrusted, redirected or oversized certificates (5.617125ms)
+✔ public unsubscribe origin rejects local, IP and credential-bearing URLs (3.76175ms)
+✔ unregistered SES identity preserves account diagnostics and blocks sending (1.183791ms)
+✔ SES feedback ignores unsupported types and asks SNS to retry an early event (3.501958ms)
+ℹ tests 32
+ℹ suites 0
+ℹ pass 32
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 1109.7315

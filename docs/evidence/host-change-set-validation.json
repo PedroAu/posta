@@ -1,0 +1,25 @@
+{
+    "OperationEvents": [
+        {
+            "EventId": "f5e0c51c-1654-4411-8d95-080cd5c32adf",
+            "StackId": "arn:aws:cloudformation:us-east-2:620444453976:stack/posta-host/e07d6270-c70a-11f1-aa8e-063523f1a0d5",
+            "OperationId": "8e4fb1b4-c942-4288-86c5-df3a3e04ad7b",
+            "OperationType": "CREATE_CHANGESET",
+            "OperationStatus": "SUCCEEDED",
+            "EventType": "STACK_EVENT",
+            "Timestamp": "2026-10-13T13:34:59.148000+00:00",
+            "StartTime": "2026-10-13T13:34:55.692000+00:00",
+            "EndTime": "2026-10-13T13:34:59.148000+00:00"
+        },
+        {
+            "EventId": "b12d7bd9-1c20-4792-82db-a1cea37d4712",
+            "StackId": "arn:aws:cloudformation:us-east-2:620444453976:stack/posta-host/e07d6270-c70a-11f1-aa8e-063523f1a0d5",
+            "OperationId": "8e4fb1b4-c942-4288-86c5-df3a3e04ad7b",
+            "OperationType": "CREATE_CHANGESET",
+            "OperationStatus": "IN_PROGRESS",
+            "EventType": "STACK_EVENT",
+            "Timestamp": "2026-10-13T13:34:55.692000+00:00",
+            "StartTime": "2026-10-13T13:34:55.692000+00:00"
+        }
+    ]
+}

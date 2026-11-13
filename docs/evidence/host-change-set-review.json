@@ -1,0 +1,142 @@
+{
+    "Changes": [
+        {
+            "Type": "Resource",
+            "ResourceChange": {
+                "Action": "Add",
+                "LogicalResourceId": "InstanceProfile",
+                "ResourceType": "AWS::IAM::InstanceProfile",
+                "Scope": [],
+                "Details": []
+            }
+        },
+        {
+            "Type": "Resource",
+            "ResourceChange": {
+                "Action": "Add",
+                "LogicalResourceId": "InstanceRole",
+                "ResourceType": "AWS::IAM::Role",
+                "Scope": [],
+                "Details": []
+            }
+        },
+        {
+            "Type": "Resource",
+            "ResourceChange": {
+                "Action": "Add",
+                "LogicalResourceId": "Instance",
+                "ResourceType": "AWS::EC2::Instance",
+                "Scope": [],
+                "Details": []
+            }
+        },
+        {
+            "Type": "Resource",
+            "ResourceChange": {
+                "Action": "Add",
+                "LogicalResourceId": "OriginIpAssociation",
+                "ResourceType": "AWS::EC2::EIPAssociation",
+                "Scope": [],
+                "Details": []
+            }
+        },
+        {
+            "Type": "Resource",
+            "ResourceChange": {
+                "Action": "Add",
+                "LogicalResourceId": "OriginIp",
+                "ResourceType": "AWS::EC2::EIP",
+                "Scope": [],
+                "Details": []
+            }
+        },
+        {
+            "Type": "Resource",
+            "ResourceChange": {
+                "Action": "Add",
+                "LogicalResourceId": "OriginSecurityGroup",
+                "ResourceType": "AWS::EC2::SecurityGroup",
+                "Scope": [],
+                "Details": []
+            }
+        },
+        {
+            "Type": "Resource",
+            "ResourceChange": {
+                "Action": "Add",
+                "LogicalResourceId": "StorageBucketPolicy",
+                "ResourceType": "AWS::S3::BucketPolicy",
+                "Scope": [],
+                "Details": []
+            }
+        },
+        {
+            "Type": "Resource",
+            "ResourceChange": {
+                "Action": "Add",
+                "LogicalResourceId": "StorageBucket",
+                "ResourceType": "AWS::S3::Bucket",
+                "Scope": [],
+                "Details": []
+            }
+        }
+    ],
+    "ChangeSetName": "posta-initial-20261013",
+    "ChangeSetId": "arn:aws:cloudformation:us-east-2:620444453976:changeSet/posta-initial-20261013/8e4fb1b4-c942-4288-86c5-df3a3e04ad7b",
+    "StackId": "arn:aws:cloudformation:us-east-2:620444453976:stack/posta-host/e07d6270-c70a-11f1-aa8e-063523f1a0d5",
+    "StackName": "posta-host",
+    "Description": null,
+    "Parameters": [
+        {
+            "ParameterKey": "IdentityDomain",
+            "ParameterValue": "rhcursos.com.br"
+        },
+        {
+            "ParameterKey": "VpcId",
+            "ParameterValue": "vpc-003b04d62a61f3353"
+        },
+        {
+            "ParameterKey": "SenderEmail",
+            "ParameterValue": "pedro@rhcursos.com.br"
+        },
+        {
+            "ParameterKey": "PublicSubnetId",
+            "ParameterValue": "subnet-0a6889beceffe0316"
+        },
+        {
+            "ParameterKey": "LatestAmi",
+            "ParameterValue": "/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-arm64",
+            "ResolvedValue": "ami-0e3f190416bd3e077"
+        }
+    ],
+    "CreationTime": "2026-10-13T13:34:55.634000+00:00",
+    "ExecutionStatus": "AVAILABLE",
+    "Status": "CREATE_COMPLETE",
+    "StatusReason": null,
+    "NotificationARNs": [],
+    "RollbackConfiguration": {},
+    "Capabilities": [
+        "CAPABILITY_IAM"
+    ],
+    "Tags": [
+        {
+            "Key": "Owner",
+            "Value": "RH-Cursos"
+        },
+        {
+            "Key": "Application",
+            "Value": "Posta"
+        }
+    ],
+    "ParentChangeSetId": null,
+    "IncludeNestedStacks": false,
+    "RootChangeSetId": null,
+    "OnStackFailure": null,
+    "ImportExistingResources": null,
+    "StackDriftStatus": null,
+    "DeploymentMode": null,
+    "DeploymentConfig": {
+        "Mode": "STANDARD",
+        "DisableRollback": false
+    }
+}

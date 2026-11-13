@@ -1,0 +1,48 @@
+schema: 1
+story: '0.1'
+story_title: 'Migrações versionadas e preflight operacional por CLI'
+gate: CONCERNS
+status_reason: 'Os oito critérios foram validados localmente em fixtures; o controle da identidade do arquivo ainda depende de quiescência operacional contra substituição concorrente.'
+reviewer: 'Quinn (Test Architect)'
+reviewed_revision: 'working-tree-sha256:5cbe679e1bf6f801407e5746619e1c79d660d6acc76882d042c110746b77379d'
+updated: '2026-11-03T19:55:37-03:00'
+top_issues:
+  - id: 'REL-001'
+    severity: medium
+    finding: 'O nome e inode consultados não provam a identidade do descritor SQLite após substituição concorrente do arquivo ou diretório.'
+    suggested_action: 'Antes de migração operacional, garantir quiescência e proteção do diretório; investigar vinculação ao descritor em plataforma suportada e testar substituição concorrente.'
+    suggested_owner: dev
+waiver: { active: false }
+quality_score: 80
+evidence:
+  tests_reviewed: 90
+  trace:
+    ac_covered: [1, 2, 3, 4, 5, 6, 7, 8]
+    ac_gaps: []
+  commands:
+    migrations: 'PASS 22/22'
+    lint: 'PASS 43 arquivos'
+    typecheck: 'PASS'
+    tests: 'PASS 90/90; externalSends=0 no cenário sintético de capacidade'
+    build: 'PASS'
+  source_hashes_match: 'docs/qa/story-0.1-dev-regate8-20261103.md'
+  digest_method: 'SHA-256 da saída de shasum -a 256, na ordem: runner, baseline, CLI, backup Python, db.mjs, testes, fixture, guia, package.json, story pré-QA.'
+nfr_validation:
+  security: { status: PASS, notes: 'Gates permanecem inalterados; testes isolados sem provedor.' }
+  performance: { status: PASS, notes: 'Não houve benchmark de produção; testes locais concluíram.' }
+  reliability: { status: CONCERNS, notes: 'Quiescência do caminho SQLite exigida; substituição concorrente não foi coberta.' }
+  maintainability: { status: CONCERNS, notes: 'Comparação conservadora pode recusar DDL equivalente; validadores futuros exigem testes.' }
+recommendations:
+  immediate:
+    - action: 'Em eventual operação real, verificar compatibilidade em cópia, impedir substituição de arquivos e ensaiar restauração antes de autorizar migração.'
+      refs: ['docs/migracoes.md']
+  future:
+    - action: 'Testar e fortalecer identidade do descritor contra substituição concorrente.'
+      refs: ['server/migrations/runner.mjs']
+    - action: 'Exigir testes abrangentes para o contrato validateSchema de cada migration futura.'
+      refs: ['server/migrations/0001-current-schema.mjs']
+review_limits:
+  - 'CodeRabbit desabilitado; revisão manual.'
+  - 'Sem commit base; digest descreve os arquivos listados antes do registro QA.'
+  - 'Nenhuma base operacional, configuração de ambiente, provedor, deploy ou envio foi acessado nesta revisão.'
+  - 'Não comprova compatibilidade da base real nem autoriza migração operacional.'

@@ -1,0 +1,22 @@
+{
+    "CommandId": "249faa8f-d6d0-4fd2-b05a-eb3cb9258e52",
+    "InstanceId": "i-088289af2e249c75e",
+    "Comment": "Apply approved 305 historical tags using existing SQLite file owner; keep send gates disabled",
+    "DocumentName": "AWS-RunShellScript",
+    "DocumentVersion": "$DEFAULT",
+    "PluginName": "aws:runShellScript",
+    "ResponseCode": 0,
+    "ExecutionStartDateTime": "2026-10-20T01:07:02.658Z",
+    "ExecutionElapsedTime": "PT34.28S",
+    "ExecutionEndDateTime": "2026-10-20T01:07:36.658Z",
+    "Status": "Success",
+    "StatusDetails": "Success",
+    "StandardOutputContent": "{\"bothSendGatesDisabled\":true}\n{\"dataOwnerAccessVerified\":true,\"user\":1000}\n{\"databaseIntegrity\": \"ok\", \"contactsTotal\": 2445, \"manifestContacts\": 1683, \"pendingTags\": 305, \"alreadyClassified\": 1378, \"processingJobs\": 0, \"jobsByModeStatus\": [{\"mode\": \"local\", \"status\": \"preview\", \"count\": 1}, {\"mode\": \"ses-test\", \"status\": \"accepted\", \"count\": 1}]}\n{\"databaseIntegrity\": \"ok\", \"contactsTotal\": 2445, \"manifestContacts\": 1683, \"pendingTags\": 305, \"alreadyClassified\": 1378, \"processingJobs\": 0, \"jobsByModeStatus\": [{\"mode\": \"local\", \"status\": \"preview\", \"count\": 1}, {\"mode\": \"ses-test\", \"status\": \"accepted\", \"count\": 1}]}\n{\"verified\":true,\"changed\":305,\"alreadyClassified\":1378,\"total\":1683,\"sendEnabled\":false}\n{\"databaseIntegrity\": \"ok\", \"contactsTotal\": 2445, \"manifestContacts\": 1683, \"pendingTags\": 0, \"alreadyClassified\": 1683, \"processingJobs\": 0, \"jobsByModeStatus\": [{\"mode\": \"local\", \"status\": \"preview\", \"count\": 1}, {\"mode\": \"ses-test\", \"status\": \"accepted\", \"count\": 1}]}\n{\"health\":200,\"sendEnabled\":false,\"testSendEnabled\":false}\n{\"databaseIntegrity\": \"ok\", \"contactsTotal\": 2445, \"manifestContacts\": 1683, \"pendingTags\": 0, \"alreadyClassified\": 1683, \"processingJobs\": 0, \"jobsByModeStatus\": [{\"mode\": \"local\", \"status\": \"preview\", \"count\": 1}, {\"mode\": \"ses-test\", \"status\": \"accepted\", \"count\": 1}]}\nTag transaction and deployment complete\n",
+    "StandardOutputUrl": "",
+    "StandardErrorContent": " Container aws-app-1 Stopping \n Container aws-app-1 Stopped \n(node:1) ExperimentalWarning: SQLite is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)\n Container aws-app-1 Recreate \n Container aws-app-1 Recreated \n Container aws-app-1 Starting \n Container aws-app-1 Started \n Container aws-app-1 Waiting \n Container aws-app-1 Healthy \n",
+    "StandardErrorUrl": "",
+    "CloudWatchOutputConfig": {
+        "CloudWatchLogGroupName": "",
+        "CloudWatchOutputEnabled": false
+    }
+}

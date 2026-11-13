@@ -1,0 +1,52 @@
+services:
+  app:
+    build:
+      context: ../..
+    restart: unless-stopped
+    init: true
+    env_file: ./production.env
+    environment:
+      NODE_ENV: production
+      BIND_HOST: 0.0.0.0
+      DATABASE_PATH: /app/data/posta.sqlite
+      DEMO_ENABLED: "false"
+      REGISTRATION_ENABLED: "false"
+      TRUST_PROXY: "1"
+    expose:
+      - "4311"
+    volumes:
+      - /opt/posta/data:/app/data
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 768m
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+  caddy:
+    image: caddy:2-alpine@sha256:78bd35025c7ba85961dd149ae670315129954e77abe2383ac47c89106b35ade9
+    restart: unless-stopped
+    depends_on:
+      app:
+        condition: service_healthy
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+volumes:
+  caddy_data:
+  caddy_config:

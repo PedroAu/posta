@@ -1,0 +1,16 @@
+{
+  "DocumentName": "AWS-RunShellScript",
+  "InstanceIds": [
+    "i-088289af2e249c75e"
+  ],
+  "Comment": "Read-only preflight before approved Posta release and historical tag update",
+  "TimeoutSeconds": 120,
+  "Parameters": {
+    "commands": [
+      "#!/bin/bash\nset -euo pipefail\ncd /opt/posta/app/infra/aws\nsystemctl is-active docker\nsystemctl is-active posta.service\ndocker compose ps --format json\npython3 - <<'CHECK'\nimport json,subprocess,sqlite3\nx=json.loads(subprocess.check_output(['docker','inspect','aws-app-1']))[0]\ne=dict(v.split('=',1) for v in x['Config']['Env'] if '=' in v)\nassert e.get('APP_URL')=='https://posta.rhcursos.com.br'\nassert e.get('SES_OWNER_EMAIL')=='pedro@rhcursos.com.br'\nprint(json.dumps({'currentImage':x['Image'],'sendEnabled':e.get('SEND_ENABLED'),'testSendEnabled':e.get('TEST_SEND_ENABLED'),'provider':e.get('EMAIL_PROVIDER'),'staticCredentialsPresent':any(e.get(k) for k in ['AWS_ACCESS_KEY_ID','AWS_SECRET_ACCESS_KEY','AWS_SESSION_TOKEN'])}))\ndb=sqlite3.connect('file:/opt/posta/data/posta.sqlite?mode=ro',uri=True)\nassert db.execute('PRAGMA integrity_check').fetchone()[0]=='ok'\nowner=db.execute('SELECT tenant FROM users WHERE email=?',('pedro@rhcursos.com.br',)).fetchone();assert owner\nprint(json.dumps({'integrity':'ok','ownerWorkspaceContacts':db.execute('SELECT COUNT(*) FROM contacts WHERE tenant=?',owner).fetchone()[0],'processingJobs':db.execute(\"SELECT COUNT(*) FROM jobs WHERE status='processing'\").fetchone()[0],'jobsByModeStatus':db.execute('SELECT mode,status,COUNT(*) FROM jobs GROUP BY mode,status').fetchall(),'scheduledCampaigns':db.execute(\"SELECT COUNT(*) FROM entities WHERE kind='campaigns' AND json_extract(data,'$.status')='scheduled'\").fetchone()[0]}))\nCHECK\ndf -Pm /opt/posta\nsystemctl is-active posta-backup.timer\n"
+    ],
+    "executionTimeout": [
+      "120"
+    ]
+  }
+}

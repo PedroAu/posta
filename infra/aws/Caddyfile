@@ -1,0 +1,15 @@
+{
+	# Runtime errors can contain bearer tokens in request paths and referers.
+	# Keep the error itself while removing those fields from structured logs.
+	log {
+		format filter {
+			request>uri delete
+			request>headers>Referer delete
+		}
+	}
+}
+
+posta.rhcursos.com.br {
+	encode zstd gzip
+	reverse_proxy app:4311
+}

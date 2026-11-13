@@ -1,0 +1,60 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { sign } from 'node:crypto';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { observeDirectDrill } from '../scripts/sns-direct-drill-observe.mjs';
+import { createSnsVerifier, snsStringToSign } from '../server/ses-events.mjs';
+
+test('observador de ensaio exige recursos isolados e publica uma única vez', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'posta-direct-observer-'));
+  try {
+    const templatePath = join(dir, 'drill.json');
+    execFileSync(process.execPath, ['scripts/prepare-sns-direct-drill.mjs', 'infra/aws/candidates/sns-event-direct-queue.json', templatePath]);
+    const template = JSON.parse(readFileSync(templatePath, 'utf8'));
+    const stackName = 'posta-sns-direct-drill-0123456789ab';
+    const topic = `arn:aws:sns:us-east-2:620444453976:${stackName}-DrillTopic-abc`;
+    const queue = `https://sqs.us-east-2.amazonaws.com/620444453976/${stackName}-EventQueue-abc`;
+    const queueArn = `arn:aws:sqs:us-east-2:620444453976:${stackName}-EventQueue-abc`;
+    const failureArn = `arn:aws:sqs:us-east-2:620444453976:${stackName}-FailureQueue-abc`;
+    const key = 'arn:aws:kms:us-east-2:620444453976:key/12345678-1234-1234-1234-123456789abc';
+    const subscription = `${topic}:subscription`;
+    const outputs = { DrillTopicArn: topic, EventQueueUrl: queue, EventQueueArn: queueArn, KeyArn: key, SubscriptionFailureQueueArn: failureArn, SubscriptionArn: subscription };
+    const marker = 'POSTA_DIRECT_DRILL_0123456789abcdef0123456789abcdef';
+    const cert = readFileSync(new URL('./fixtures/sns-synthetic-cert/cert.pem', import.meta.url));
+    const privateKey = readFileSync(new URL('./fixtures/sns-synthetic-cert/key.pem', import.meta.url));
+    const envelope = { Type: 'Notification', TopicArn: topic, Message: marker, MessageId: 'test-id', Timestamp: new Date().toISOString(), SignatureVersion: '2', SigningCertURL: 'https://sns.us-east-2.amazonaws.com/SimpleNotificationService-test.pem' };
+    envelope.Signature = sign('RSA-SHA256', Buffer.from(snsStringToSign(envelope)), privateKey).toString('base64');
+    let calls = [], fail = '';
+    const aws = async (...args) => {
+      const op = args.slice(0, 2).join('/'); calls.push(op);
+      if (op === fail) throw new Error('synthetic failure');
+      if (op === 'sts/get-caller-identity') return { Account: '620444453976', Arn: 'arn:aws:iam::620444453976:root' };
+      if (op === 'cloudformation/describe-stacks') return { Stacks: [{ StackName: stackName, StackStatus: 'CREATE_COMPLETE', Outputs: Object.entries(outputs).map(([OutputKey, OutputValue]) => ({ OutputKey, OutputValue })) }] };
+      if (op === 'cloudformation/get-template') return { TemplateBody: template };
+      if (op === 'sqs/get-queue-attributes') return { Attributes: { QueueArn: queueArn, KmsMasterKeyId: key, MessageRetentionPeriod: '1209600', MaximumMessageSize: '1048576' } };
+      if (op === 'sns/list-subscriptions-by-topic') return { Subscriptions: [{ Protocol: 'sqs', Endpoint: queueArn, SubscriptionArn: subscription }] };
+      if (op === 'sns/get-subscription-attributes') return { Attributes: { RawMessageDelivery: 'false', RedrivePolicy: JSON.stringify({ deadLetterTargetArn: failureArn }) } };
+      if (op === 'sns/publish') return { MessageId: 'test-id' };
+      if (op === 'sqs/receive-message') return { Messages: [{ Body: JSON.stringify(envelope) }] };
+      throw new Error('unexpected request');
+    };
+    const verify = createSnsVerifier({ topicArn: topic, region: 'us-east-2', fetchCertificate: async () => new Response(cert) });
+    const options = { stackName, templatePath, aws, marker, verify: (_topic, value) => verify(value) };
+    assert.deepEqual(await observeDirectDrill(options), { status: 'verified', signatureVerified: true, deletePermitted: false });
+    assert.equal(calls.filter(op => op === 'sns/publish').length, 1);
+    assert.equal(calls.some(op => op === 'sqs/delete-message'), false);
+    calls = []; fail = 'sns/publish';
+    await assert.rejects(observeDirectDrill(options));
+    assert.equal(calls.filter(op => op === 'sns/publish').length, 1);
+    assert.equal(calls.includes('sqs/receive-message'), false);
+    calls = []; fail = '';
+    await assert.rejects(observeDirectDrill({ ...options, verify: async () => false }));
+    assert.equal(calls.filter(op => op === 'sns/publish').length, 1);
+    calls = [];
+    await assert.rejects(observeDirectDrill({ ...options, stackName: 'posta-host' }));
+    assert.equal(calls.length, 0);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});

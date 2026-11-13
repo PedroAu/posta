@@ -1,0 +1,25 @@
+PRAGMA foreign_keys=ON;
+CREATE TABLE tenants(id TEXT PRIMARY KEY,name TEXT NOT NULL,demo INTEGER NOT NULL DEFAULT 0,settings TEXT NOT NULL);
+CREATE TABLE users(id TEXT PRIMARY KEY,tenant TEXT NOT NULL REFERENCES tenants(id),email TEXT UNIQUE NOT NULL,name TEXT NOT NULL,password TEXT NOT NULL);
+CREATE TABLE sessions(token TEXT PRIMARY KEY,user TEXT NOT NULL REFERENCES users(id),expires INTEGER NOT NULL);
+CREATE TABLE entities(id TEXT PRIMARY KEY,tenant TEXT NOT NULL REFERENCES tenants(id),kind TEXT NOT NULL,data TEXT NOT NULL,created TEXT NOT NULL);
+CREATE INDEX entity_scope ON entities(tenant,kind);
+CREATE TABLE contacts(id TEXT PRIMARY KEY,tenant TEXT NOT NULL REFERENCES tenants(id),email TEXT NOT NULL,name TEXT NOT NULL,tag TEXT NOT NULL,status TEXT NOT NULL,consent INTEGER NOT NULL,source TEXT NOT NULL,created TEXT NOT NULL,UNIQUE(tenant,email));
+CREATE TABLE suppressions(tenant TEXT NOT NULL,email TEXT NOT NULL,created TEXT NOT NULL,PRIMARY KEY(tenant,email));
+CREATE TABLE jobs(id TEXT PRIMARY KEY,tenant TEXT NOT NULL,campaign TEXT NOT NULL,contact TEXT NOT NULL,email TEXT NOT NULL,status TEXT NOT NULL,mode TEXT NOT NULL,html TEXT NOT NULL,subject TEXT NOT NULL,sender TEXT NOT NULL,reply_to TEXT NOT NULL,token TEXT NOT NULL UNIQUE,provider_id TEXT,error TEXT,created TEXT NOT NULL,UNIQUE(campaign,contact,mode));
+CREATE INDEX job_scope ON jobs(tenant,status);
+CREATE TABLE meta(key TEXT PRIMARY KEY,value TEXT NOT NULL);
+CREATE TABLE provider_events(id TEXT PRIMARY KEY,provider_id TEXT NOT NULL,type TEXT NOT NULL,created TEXT NOT NULL);
+CREATE TABLE job_feedback(job TEXT PRIMARY KEY REFERENCES jobs(id),status TEXT NOT NULL,created TEXT NOT NULL);
+CREATE INDEX job_provider ON jobs(provider_id);
+
+INSERT INTO tenants VALUES('tenant-fixture','Workspace sintético',0,'{"senderEmail":"fixture@example.invalid","sendMode":"local"}');
+INSERT INTO users VALUES('user-fixture','tenant-fixture','owner@example.invalid','Operador Fixture','!');
+INSERT INTO sessions VALUES('session-fixture','user-fixture',1792969200);
+INSERT INTO contacts VALUES('contact-fixture','tenant-fixture','contact@example.invalid','Contato Fixture','Curso','unsubscribed',1,'fixture','2026-10-25T12:00:00.000Z');
+INSERT INTO suppressions VALUES('tenant-fixture','contact@example.invalid','2026-10-25T12:01:00.000Z');
+INSERT INTO entities VALUES('campaign-fixture','tenant-fixture','campaigns','{"name":"Campanha Fixture","status":"paused","sendMode":"local"}','2026-10-25T12:02:00.000Z');
+INSERT INTO jobs VALUES('job-fixture','tenant-fixture','campaign-fixture','contact-fixture','contact@example.invalid','suppressed','local','<p>fixture</p>','Fixture','fixture@example.invalid','reply@example.invalid','token-fixture',NULL,NULL,'2026-10-25T12:03:00.000Z');
+INSERT INTO job_feedback VALUES('job-fixture','complained','2026-10-25T12:04:00.000Z');
+INSERT INTO provider_events VALUES('event-fixture','provider-fixture','Complaint','2026-10-25T12:04:00.000Z');
+INSERT INTO meta VALUES('signing_key','fixture-not-a-secret');

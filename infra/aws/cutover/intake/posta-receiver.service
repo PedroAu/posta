@@ -1,0 +1,32 @@
+[Unit]
+Description=Posta unsubscribe and event receiver
+Requires=posta-receiver.socket
+Requisite=posta-coordinator.service
+PartOf=posta-coordinator.service
+After=posta-coordinator.service posta-receiver.socket
+
+[Service]
+Type=notify
+NotifyAccess=main
+TimeoutStartSec=30
+TimeoutStopSec=10
+SendSIGKILL=yes
+FinalKillSignal=SIGKILL
+User=posta-receiver
+Group=posta-channel
+Sockets=posta-receiver.socket
+ExecStart=/usr/bin/python3 -I -B /opt/posta/current/scripts/posta-intake-peer.py receiver /opt/posta/current/bin/node /opt/posta/current/server/intake/receiver-service.mjs
+Environment=NODE_ENV=production
+UMask=0077
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+InaccessiblePaths=-/opt/posta/data -/var/lib/posta-coordinator
+ProtectControlGroups=yes
+KillMode=control-group
+Restart=no

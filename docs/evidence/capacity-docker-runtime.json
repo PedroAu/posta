@@ -1,0 +1,8 @@
+{
+  "node": "v22.23.3",
+  "contacts": 15000,
+  "categories": 3,
+  "nonRoot": true,
+  "externalSends": 0,
+  "scope": "Synthetic in-memory store validation inside production image; no network, published ports or real contacts."
+}

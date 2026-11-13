@@ -1,0 +1,22 @@
+{
+  "source": "/Users/pedroaugusto/Documents/Pedro/Emails/data/releases/posta-import-test-ui-20261013.tgz",
+  "sha256": "adeb7e31695793ad7af99a40823ca376a0f1bf1106c87e4785fd98c1e4362e9c",
+  "bytes": 95229,
+  "tests": {
+    "passed": 42,
+    "failed": 0,
+    "scope": "local backend with fake SES/SNS; includes import, owner-only test, concurrency and feedback"
+  },
+  "build": "passed",
+  "deployed": true,
+  "SEND_ENABLED": false,
+  "TEST_SEND_ENABLED": true,
+  "test_recipient": "pedro@rhcursos.com.br",
+  "authorization": "User requested one reviewed campaign delivery test to this recipient",
+  "created_at": "2026-10-13T16:03:02.118725+00:00",
+  "deployment_command_id": "d4e1f4cb-8b67-466f-9645-61e8310f26fe",
+  "uploaded_private_s3": true,
+  "image_sha256": "3ffe776bde5cac6f15193191f39cb30e950810641c8cac96d1475ea03e7f7587",
+  "previous_release_sha256": "99ce85ddf5fd9c69be85dd2ed617fd5e8f4a5ff4125fbd4f557d715a7f83b7df",
+  "previous_deployment_command_id": "cbd25300-eb6d-4f29-bec0-ad2bb73a30a1"
+}

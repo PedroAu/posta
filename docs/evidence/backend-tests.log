@@ -1,0 +1,30 @@
+
+> posta-email-platform@0.1.0 test
+> node --test tests/*.test.mjs
+
+✔ API requires authentication and blocks foreign-origin mutations (41.237583ms)
+✔ registration hashes passwords and sessions are HttpOnly; login/logout work (109.242667ms)
+✔ organizations cannot read, update, duplicate or delete another tenant campaign (12.299166ms)
+✔ contacts validate email and require consent; duplicate emails are normalized (42.180334ms)
+✔ CSV imports quoted fields, rejects bad lines, skips duplicates and requires consent (40.792667ms)
+✔ deletion preserves suppression across import (37.820208ms)
+✔ simulation uses persistent queue and never invokes SMTP (42.865666ms)
+✔ campaign queue excludes unsubscribed, unconsented and different tags (5.94925ms)
+✔ canceling a contact after enqueue suppresses queued mail (40.009834ms)
+✔ preview is independent from campaign state; cross-tenant inbox reads are blocked (42.343709ms)
+✔ real sends fail closed without a configured provider (38.690209ms)
+✔ SMTP adapter records acceptance and signed-recipient cancellation prevents future delivery (40.781542ms)
+✔ ambiguous SMTP errors are never automatically retried (38.47875ms)
+✔ schedule persists and due campaigns run through the local queue (44.168084ms)
+✔ automation simulation traces steps without mail (5.500084ms)
+✔ renderer escapes HTML, sanitizes URLs, personalizes names and adds unsubscribe footer (0.239625ms)
+✔ contacts and campaigns persist after the database is closed and reopened (6.2595ms)
+✔ all suppressed recipients never mark a campaign as sent (40.125292ms)
+ℹ tests 18
+ℹ suites 0
+ℹ pass 18
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 763.363875

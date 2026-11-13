@@ -1,0 +1,111 @@
+{
+    "Changes": [
+        {
+            "Type": "Resource",
+            "ResourceChange": {
+                "Action": "Modify",
+                "LogicalResourceId": "Instance",
+                "PhysicalResourceId": "i-088289af2e249c75e",
+                "ResourceType": "AWS::EC2::Instance",
+                "Replacement": "Conditional",
+                "Scope": [
+                    "Properties"
+                ],
+                "Details": [
+                    {
+                        "Target": {
+                            "Attribute": "Properties",
+                            "Name": "UserData",
+                            "RequiresRecreation": "Conditionally"
+                        },
+                        "Evaluation": "Static",
+                        "ChangeSource": "DirectModification"
+                    }
+                ]
+            }
+        },
+        {
+            "Type": "Resource",
+            "ResourceChange": {
+                "Action": "Modify",
+                "LogicalResourceId": "OriginIpAssociation",
+                "PhysicalResourceId": "eipassoc-062c8e48b7c321070",
+                "ResourceType": "AWS::EC2::EIPAssociation",
+                "Replacement": "Conditional",
+                "Scope": [
+                    "Properties"
+                ],
+                "Details": [
+                    {
+                        "Target": {
+                            "Attribute": "Properties",
+                            "Name": "InstanceId",
+                            "RequiresRecreation": "Always"
+                        },
+                        "Evaluation": "Dynamic",
+                        "ChangeSource": "ResourceReference",
+                        "CausingEntity": "Instance"
+                    }
+                ]
+            }
+        }
+    ],
+    "ChangeSetName": "posta-buildx-bootstrap-20261013",
+    "ChangeSetId": "arn:aws:cloudformation:us-east-2:620444453976:changeSet/posta-buildx-bootstrap-20261013/e6949e90-1123-43b7-83fe-061aa27aec39",
+    "StackId": "arn:aws:cloudformation:us-east-2:620444453976:stack/posta-host/e07d6270-c70a-11f1-aa8e-063523f1a0d5",
+    "StackName": "posta-host",
+    "Description": null,
+    "Parameters": [
+        {
+            "ParameterKey": "IdentityDomain",
+            "ParameterValue": "rhcursos.com.br"
+        },
+        {
+            "ParameterKey": "VpcId",
+            "ParameterValue": "vpc-003b04d62a61f3353"
+        },
+        {
+            "ParameterKey": "SenderEmail",
+            "ParameterValue": "pedro@rhcursos.com.br"
+        },
+        {
+            "ParameterKey": "PublicSubnetId",
+            "ParameterValue": "subnet-0a6889beceffe0316"
+        },
+        {
+            "ParameterKey": "LatestAmi",
+            "ParameterValue": "/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-arm64",
+            "ResolvedValue": "ami-0e3f190416bd3e077"
+        }
+    ],
+    "CreationTime": "2026-10-13T13:49:33.162000+00:00",
+    "ExecutionStatus": "AVAILABLE",
+    "Status": "CREATE_COMPLETE",
+    "StatusReason": null,
+    "NotificationARNs": [],
+    "RollbackConfiguration": {},
+    "Capabilities": [
+        "CAPABILITY_IAM"
+    ],
+    "Tags": [
+        {
+            "Key": "Owner",
+            "Value": "RH-Cursos"
+        },
+        {
+            "Key": "Application",
+            "Value": "Posta"
+        }
+    ],
+    "ParentChangeSetId": null,
+    "IncludeNestedStacks": false,
+    "RootChangeSetId": null,
+    "OnStackFailure": null,
+    "ImportExistingResources": null,
+    "StackDriftStatus": null,
+    "DeploymentMode": null,
+    "DeploymentConfig": {
+        "Mode": "STANDARD",
+        "DisableRollback": false
+    }
+}

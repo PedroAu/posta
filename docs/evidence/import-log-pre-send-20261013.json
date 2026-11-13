@@ -1,0 +1,16 @@
+{
+  "status": "success",
+  "stdout": "",
+  "return_value": {
+    "status": "Success",
+    "stdout": "(node:7) ExperimentalWarning: SQLite is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)\nPosta API: http://0.0.0.0:4311\n{\"event\":\"contact_import\",\"requestId\":\"42ee27ed-c184-46e5-899a-b6c33fa15755\",\"status\":200,\"rows\":1,\"imported\":0,\"duplicates\":1,\"invalid\":0}\n{\"sendEnabled\":\"false\",\"internalTestEnabled\":\"true\",\"pendingJobs\":0,\"contacts\":1,\"campaigns\":[{\"id\":\"c0a7cefd-1d91-4068-9819-b084b546d451\",\"name\":\"Piloto RH Cursos — teste técnico\",\"subject\":\"RH Cursos — teste do piloto Posta\",\"senderEmail\":\"pedro@rhcursos.com.br\",\"replyTo\":\"pedro@rhcursos.com.br\",\"segment\":\"Piloto interno\",\"status\":\"draft\"}]}\n",
+    "stderr": "(node:91) ExperimentalWarning: SQLite is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)\n"
+  },
+  "api_calls": [
+    {
+      "service": "ssm",
+      "operation": "GetCommandInvocation",
+      "status": "success"
+    }
+  ]
+}

@@ -1,0 +1,100 @@
+{
+  "name": "/Users/pedroaugusto/Documents/Pedro/Emails/infra/aws/posta-events.json",
+  "metadata": {},
+  "status": "SKIP",
+  "not_compliant": [],
+  "not_applicable": [
+    "EC2_INSTANCE_PROFILE_ATTACHED"
+  ],
+  "compliant": []
+}{
+  "name": "/Users/pedroaugusto/Documents/Pedro/Emails/infra/aws/posta-events.json",
+  "metadata": {},
+  "status": "SKIP",
+  "not_compliant": [],
+  "not_applicable": [
+    "EC2_SECURITY_GROUP_INGRESS_OPEN_TO_WORLD_RULE"
+  ],
+  "compliant": []
+}{
+  "name": "/Users/pedroaugusto/Documents/Pedro/Emails/infra/aws/posta-events.json",
+  "metadata": {},
+  "status": "SKIP",
+  "not_compliant": [],
+  "not_applicable": [
+    "INCOMING_SSH_DISABLED"
+  ],
+  "compliant": []
+}{
+  "name": "/Users/pedroaugusto/Documents/Pedro/Emails/infra/aws/posta-events.json",
+  "metadata": {},
+  "status": "SKIP",
+  "not_compliant": [],
+  "not_applicable": [
+    "S3_BUCKET_PUBLIC_READ_PROHIBITED"
+  ],
+  "compliant": []
+}{
+  "name": "/Users/pedroaugusto/Documents/Pedro/Emails/infra/aws/posta-events.json",
+  "metadata": {},
+  "status": "SKIP",
+  "not_compliant": [],
+  "not_applicable": [
+    "S3_BUCKET_PUBLIC_WRITE_PROHIBITED"
+  ],
+  "compliant": []
+}{
+  "name": "/Users/pedroaugusto/Documents/Pedro/Emails/infra/aws/posta-events.json",
+  "metadata": {},
+  "status": "SKIP",
+  "not_compliant": [],
+  "not_applicable": [
+    "S3_BUCKET_SERVER_SIDE_ENCRYPTION_ENABLED"
+  ],
+  "compliant": []
+}{
+  "name": "/Users/pedroaugusto/Documents/Pedro/Emails/infra/aws/posta-events.json",
+  "metadata": {},
+  "status": "SKIP",
+  "not_compliant": [],
+  "not_applicable": [
+    "S3_BUCKET_SSL_REQUESTS_ONLY"
+  ],
+  "compliant": []
+}{
+  "name": "/Users/pedroaugusto/Documents/Pedro/Emails/infra/aws/posta-events.json",
+  "metadata": {},
+  "status": "SKIP",
+  "not_compliant": [],
+  "not_applicable": [
+    "S3_BUCKET_VERSIONING_ENABLED"
+  ],
+  "compliant": []
+}{
+  "name": "/Users/pedroaugusto/Documents/Pedro/Emails/infra/aws/posta-events.json",
+  "metadata": {},
+  "status": "SKIP",
+  "not_compliant": [],
+  "not_applicable": [
+    "SECURITY_GROUP_EGRESS_ALL_PROTOCOLS_RULE"
+  ],
+  "compliant": []
+}{
+  "name": "/Users/pedroaugusto/Documents/Pedro/Emails/infra/aws/posta-events.json",
+  "metadata": {},
+  "status": "SKIP",
+  "not_compliant": [],
+  "not_applicable": [
+    "SECURITY_GROUP_INGRESS_ALL_PROTOCOLS_RULE"
+  ],
+  "compliant": []
+}{
+  "name": "/Users/pedroaugusto/Documents/Pedro/Emails/infra/aws/posta-events.json",
+  "metadata": {},
+  "status": "PASS",
+  "not_compliant": [],
+  "not_applicable": [],
+  "compliant": [
+    "SNS_ENCRYPTED_KMS"
+  ]
+}

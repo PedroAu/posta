@@ -1,0 +1,9 @@
+{
+  "contacts": 15000,
+  "categories": 3,
+  "eligibleQueued": 14997,
+  "importMs": 376,
+  "queueMs": 217,
+  "externalSends": 0,
+  "scope": "Synthetic HTTP API, in-memory SQLite, fake SES/SNS; no worker execution or real SendEmail."
+}

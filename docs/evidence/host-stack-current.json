@@ -1,0 +1,84 @@
+{
+    "Stacks": [
+        {
+            "StackId": "arn:aws:cloudformation:us-east-2:620444453976:stack/posta-host/e07d6270-c70a-11f1-aa8e-063523f1a0d5",
+            "StackName": "posta-host",
+            "ChangeSetId": "arn:aws:cloudformation:us-east-2:620444453976:changeSet/posta-buildx-bootstrap-20261013/e6949e90-1123-43b7-83fe-061aa27aec39",
+            "Description": "Posta persistent host and private backups, with HTTPS origin restricted to Cloudflare and one SQLite worker.",
+            "Parameters": [
+                {
+                    "ParameterKey": "IdentityDomain",
+                    "ParameterValue": "rhcursos.com.br"
+                },
+                {
+                    "ParameterKey": "VpcId",
+                    "ParameterValue": "vpc-003b04d62a61f3353"
+                },
+                {
+                    "ParameterKey": "SenderEmail",
+                    "ParameterValue": "pedro@rhcursos.com.br"
+                },
+                {
+                    "ParameterKey": "PublicSubnetId",
+                    "ParameterValue": "subnet-0a6889beceffe0316"
+                },
+                {
+                    "ParameterKey": "LatestAmi",
+                    "ParameterValue": "/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-arm64",
+                    "ResolvedValue": "ami-0e3f190416bd3e077"
+                }
+            ],
+            "CreationTime": "2026-10-13T13:34:55.634000+00:00",
+            "LastUpdatedTime": "2026-10-13T13:51:19.220000+00:00",
+            "RollbackConfiguration": {},
+            "StackStatus": "UPDATE_COMPLETE",
+            "DisableRollback": false,
+            "DeploymentConfig": {
+                "Mode": "STANDARD",
+                "DisableRollback": false
+            },
+            "NotificationARNs": [],
+            "Capabilities": [
+                "CAPABILITY_IAM"
+            ],
+            "Outputs": [
+                {
+                    "OutputKey": "ApplicationRoleArn",
+                    "OutputValue": "arn:aws:iam::620444453976:role/posta-host-InstanceRole-OwLNLUCMThlw"
+                },
+                {
+                    "OutputKey": "InstanceId",
+                    "OutputValue": "i-088289af2e249c75e"
+                },
+                {
+                    "OutputKey": "OriginIPv4",
+                    "OutputValue": "3.15.92.70"
+                },
+                {
+                    "OutputKey": "PrivateStorageBucket",
+                    "OutputValue": "posta-host-storagebucket-utonebke37ib"
+                }
+            ],
+            "Tags": [
+                {
+                    "Key": "Owner",
+                    "Value": "RH-Cursos"
+                },
+                {
+                    "Key": "Application",
+                    "Value": "Posta"
+                }
+            ],
+            "EnableTerminationProtection": false,
+            "DriftInformation": {
+                "StackDriftStatus": "NOT_CHECKED"
+            },
+            "LastOperations": [
+                {
+                    "OperationType": "UPDATE_STACK",
+                    "OperationId": "3e542cdd-d0f6-45cb-bd71-e950ba7c4538"
+                }
+            ]
+        }
+    ]
+}

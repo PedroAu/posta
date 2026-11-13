@@ -1,0 +1,14 @@
+{
+  "ProductionAccessEnabled": true,
+  "SendingEnabled": true,
+  "SendQuota": {
+    "Max24HourSend": 50000.0,
+    "MaxSendRate": 14.0,
+    "SentLast24Hours": 0.0
+  },
+  "ReviewDetails": {
+    "Status": "GRANTED",
+    "CaseId": "179190436700903"
+  },
+  "checked_at": "2026-10-13T15:16:50.151179+00:00"
+}

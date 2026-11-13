@@ -1,0 +1,7 @@
+installation:
+  mode: project-development
+  scope: local-only
+  framework_path: .aiox-core
+  remote_operations: false
+  created_on: 2026-10-25
+

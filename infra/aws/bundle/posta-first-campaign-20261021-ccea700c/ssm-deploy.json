@@ -1,0 +1,11 @@
+{
+  "DocumentName": "AWS-RunShellScript",
+  "InstanceIds": ["i-088289af2e249c75e"],
+  "Comment": "Publish fixed audience and create EMA-01 draft; both send gates remain disabled",
+  "TimeoutSeconds": 1800,
+  "Parameters": {
+    "commands": [
+      "#!/bin/bash\nset -euo pipefail\numask 077\naws s3 cp s3://posta-host-storagebucket-utonebke37ib/releases/posta-first-campaign-20261021-ccea700c/deploy.sh /tmp/posta-first-campaign-deploy.sh --region us-east-2 --only-show-errors\nprintf '%s  %s\\n' 30f0b0f00d6652bd79296aaeb5c84f10ea581874d130363ace178176e1ce5017 /tmp/posta-first-campaign-deploy.sh | sha256sum -c -\nbash /tmp/posta-first-campaign-deploy.sh"
+    ]
+  }
+}

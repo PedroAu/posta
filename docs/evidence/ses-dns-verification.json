@@ -1,0 +1,20 @@
+[
+  {
+    "name": "dawm7ovjokco4qg3w35glgzomgvb5qsc._domainkey.rhcursos.com.br",
+    "expected": "dawm7ovjokco4qg3w35glgzomgvb5qsc.dkim.amazonses.com",
+    "observed": "dawm7ovjokco4qg3w35glgzomgvb5qsc.dkim.amazonses.com.",
+    "match": true
+  },
+  {
+    "name": "o2pt6qkqqztqc6hu5ohce5lrslywfbs3._domainkey.rhcursos.com.br",
+    "expected": "o2pt6qkqqztqc6hu5ohce5lrslywfbs3.dkim.amazonses.com",
+    "observed": "o2pt6qkqqztqc6hu5ohce5lrslywfbs3.dkim.amazonses.com.",
+    "match": true
+  },
+  {
+    "name": "humehrshsicwygnzwymp5qo32a4aztu3._domainkey.rhcursos.com.br",
+    "expected": "humehrshsicwygnzwymp5qo32a4aztu3.dkim.amazonses.com",
+    "observed": "humehrshsicwygnzwymp5qo32a4aztu3.dkim.amazonses.com.",
+    "match": true
+  }
+]

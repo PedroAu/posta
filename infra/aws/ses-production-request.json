@@ -1,0 +1,10 @@
+{
+  "MailType": "MARKETING",
+  "WebsiteURL": "https://www.rhcursos.com.br/",
+  "ContactLanguage": "EN",
+  "UseCaseDescription": "RH Cursos is a Brazilian provider of professional courses and training. We will use our own Posta application at https://posta.rhcursos.com.br for course announcements and related educational updates, sent from pedro@rhcursos.com.br with the rhcursos.com.br domain.\n\nThe owner states that contacts are customers/students who register to receive communications through the website form and course registration. We will preserve their authorization records before importing them. Replies and customer requests will be handled in our existing business email mailbox.\n\nWe are starting an internal pilot. Sending frequency has not yet been decided. We will begin with an owner-authorized delivery test and small, reviewed campaigns before expanding. The desired capacity is up to 15,000 recipients for a campaign across all categories; this is a capacity target, not an observed daily volume or an already approved quota.\n\nThe domain and DKIM are verified. The public HTTPS SNS endpoint validates signed notifications and the subscription is confirmed. The application processes delivery, bounce and complaint events, suppresses hard bounces and complaints, preserves suppression on reimport, and generates individual unsubscribe links and one-click unsubscribe headers. These controls passed controlled tests; live email delivery is still to be tested. Public account registration is disabled and the application is restricted to our owner account. Sending remains disabled while we prepare the pilot, and no live campaigns have been sent.",
+  "AdditionalContactEmailAddresses": [
+    "pedro@rhcursos.com.br"
+  ],
+  "ProductionAccessEnabled": true
+}

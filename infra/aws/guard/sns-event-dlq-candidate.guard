@@ -1,0 +1,59 @@
+# Checks a small set of candidate invariants; it does not simulate IAM or SNS.
+let queues = Resources.*[ Type == 'AWS::SQS::Queue' ]
+let keys = Resources.*[ Type == 'AWS::KMS::Key' ]
+let policies = Resources.*[ Type == 'AWS::SQS::QueuePolicy' ]
+let sns_allow = Resources.*[ Type == 'AWS::SQS::QueuePolicy' ].Properties.PolicyDocument.Statement[ Sid == 'AllowPostaTopic' ]
+let tls_deny = Resources.*[ Type == 'AWS::SQS::QueuePolicy' ].Properties.PolicyDocument.Statement[ Sid == 'DenyInsecureTransport' ]
+let policy_statements = Resources.*[ Type == 'AWS::SQS::QueuePolicy' ].Properties.PolicyDocument.Statement[*]
+let policy_count = count(%policies)
+let statement_count = count(%policy_statements)
+
+rule POSTA_DLQ_QUEUE_ENCRYPTED_AND_RETAINED {
+  %queues !empty
+  %queues.Properties.KmsMasterKeyId.'Fn::GetAtt'[0] == 'EventDlqKey'
+  %queues.Properties.KmsMasterKeyId.'Fn::GetAtt'[1] == 'Arn'
+  %queues.Properties.MessageRetentionPeriod.Ref == 'RetentionSeconds'
+  %queues.DeletionPolicy == 'Retain'
+  %queues.UpdateReplacePolicy == 'Retain'
+}
+
+rule POSTA_DLQ_KEY_ROTATED_AND_RETAINED {
+  %keys !empty
+  %keys.Properties.EnableKeyRotation == true
+  %keys.DeletionPolicy == 'Retain'
+  %keys.UpdateReplacePolicy == 'Retain'
+}
+
+rule POSTA_DLQ_SNS_SOURCE_AND_TLS {
+  %policies !empty
+  %policy_count == 1
+  %statement_count == 2
+  %sns_allow !empty
+  %tls_deny !empty
+  %sns_allow.Effect == 'Allow'
+  %sns_allow.Principal.Service == 'sns.amazonaws.com'
+  %sns_allow.Action == 'sqs:SendMessage'
+  %sns_allow.Resource.'Fn::GetAtt'[0] == 'EventDlq'
+  %sns_allow.Resource.'Fn::GetAtt'[1] == 'Arn'
+  %sns_allow.Condition.ArnEquals.'aws:SourceArn'.'Fn::Sub' == 'arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:posta-ses-events'
+  %tls_deny.Effect == 'Deny'
+  %tls_deny.Principal == '*'
+  %tls_deny.Action == 'sqs:*'
+  %tls_deny.Resource.'Fn::GetAtt'[0] == 'EventDlq'
+  %tls_deny.Resource.'Fn::GetAtt'[1] == 'Arn'
+  %tls_deny.Condition.Bool.'aws:SecureTransport' == 'false'
+}
+
+rule POSTA_DLQ_ALARM_CONFIGURED {
+  Resources.EventDlqVisibleAlarm.Type == 'AWS::CloudWatch::Alarm'
+  Resources.EventDlqInFlightAlarm.Type == 'AWS::CloudWatch::Alarm'
+  Resources.EventDlqAgeAlarm.Type == 'AWS::CloudWatch::Alarm'
+  Resources.EventDlqVisibleAlarm.Properties.MetricName == 'ApproximateNumberOfMessagesVisible'
+  Resources.EventDlqInFlightAlarm.Properties.MetricName == 'ApproximateNumberOfMessagesNotVisible'
+  Resources.EventDlqVisibleAlarm.Properties.AlarmActions[*].Ref == 'AlarmTopicArn'
+  Resources.EventDlqInFlightAlarm.Properties.AlarmActions[*].Ref == 'AlarmTopicArn'
+  Resources.EventDlqAgeAlarm.Properties.AlarmActions[*].Ref == 'AlarmTopicArn'
+  Resources.EventDlqVisibleAlarm.Properties.InsufficientDataActions[*].Ref == 'AlarmTopicArn'
+  Resources.EventDlqInFlightAlarm.Properties.InsufficientDataActions[*].Ref == 'AlarmTopicArn'
+  Resources.EventDlqAgeAlarm.Properties.InsufficientDataActions[*].Ref == 'AlarmTopicArn'
+}

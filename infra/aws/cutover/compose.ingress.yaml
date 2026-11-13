@@ -1,0 +1,16 @@
+# Merge with infra/aws/compose.yaml. Relative paths use the base file's directory.
+services:
+  caddy:
+    volumes:
+      - type: bind
+        source: ./cutover/Caddyfile
+        target: /etc/caddy/Caddyfile
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: /run/posta-public-intake
+        target: /run/posta-public-intake
+        read_only: true
+        bind:
+          create_host_path: false

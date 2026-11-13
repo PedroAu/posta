@@ -1,0 +1,47 @@
+schema: 1
+story: '0.3'
+story_title: 'Ensaio sintético de spool e replay idempotente'
+gate: CONCERNS
+status_reason: 'Os oito critérios da fatia sintética foram revisados e os gates locais passaram; o isolamento não cobre código hostil no mesmo processo nem toda corrida de filesystem.'
+reviewer: 'Quinn (Test Architect)'
+reviewed_revision: 'working-tree-sha256:ec4c90d5938c8b82c76d5251a5a673afb8a75d7bc13430f65fb9529fe849cc50'
+updated: '2026-11-03T23:30:18-03:00'
+top_issues:
+  - id: 'TEST-001'
+    severity: medium
+    finding: 'A prova de isolamento depende de host, daemon e código de teste confiáveis e não elimina TOCTOU ou acesso hostil no mesmo namespace.'
+    suggested_action: 'Não reutilizar o harness como fronteira de segurança ou mecanismo operacional da Story 0.2.'
+    suggested_owner: dev
+waiver: { active: false }
+quality_score: 90
+evidence:
+  trace:
+    ac_covered: [1, 2, 3, 4, 5, 6, 7, 8]
+    ac_gaps: []
+  directed_tests: '16/16 PASS; Node local'
+  gates: 'lint, typecheck, npm test e build: exit 0'
+  isolation: '16 pares de contêineres documentados pelo desenvolvimento; hashes dos cinco arquivos conferidos; série não repetida pelo QA'
+  provenance: 'SHA-256 do manifesto shasum dos nove insumos revisados, anterior às alterações QA da story'
+nfr_validation:
+  security:
+    status: CONCERNS
+    notes: 'Isolamento e privacidade verificados apenas em fixture sintética sob fronteira declarada.'
+  performance:
+    status: PASS
+    notes: 'O harness dirigido concluiu localmente; não há meta de throughput operacional nesta story.'
+  reliability:
+    status: PASS
+    notes: 'Falhas injetadas antes e depois dos commits, duplicidade e quarentena exercitadas.'
+  maintainability:
+    status: PASS
+    notes: 'Capacidade opaca, probes de teste nomeados e limites documentados.'
+recommendations:
+  immediate: []
+  future:
+    - action: 'Definir retenção, autenticação, fencing, ACK e cutover para a Story 0.2 sem inferir prontidão desta prova.'
+      refs: ['docs/stories/0.2.story.md']
+review_limits:
+  - 'Sem commit-base; revisão identificada por digest de insumos locais.'
+  - 'CodeRabbit desabilitado; revisão manual.'
+  - 'Sem receptor HTTP, ACK real, SNS real, dados operacionais, rede externa ou deploy.'
+  - 'Os casos multifíxture deliberados não provam isolamento contra código hostil no mesmo namespace.'

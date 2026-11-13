@@ -1,0 +1,30 @@
+{
+  "date": "2026-10-13",
+  "source": "Direct owner replies in this chat",
+  "channels": [
+    "website form",
+    "course registration"
+  ],
+  "frequency": "not yet decided",
+  "incoming_requests": "existing business mailbox; no Posta inbound inbox requested",
+  "owner_login_reported": true,
+  "owner_login_browser_verified": true,
+  "request_submitted": true,
+  "send_authorized": false,
+  "consent_records_or_form_not_audited": true,
+  "ses_production_request_submitted": true,
+  "ses_production_review_status": "GRANTED",
+  "ses_production_access": true,
+  "last_verified_at": "2026-10-13T16:11:25.439Z",
+  "local_preview_created": true,
+  "physical_address_deferred_to_editable_settings": true,
+  "ses_send_quota_24h": 50000,
+  "ses_max_send_rate": 14,
+  "send_enabled": false,
+  "physical_address_blank": true,
+  "campaign_send_authorized": false,
+  "test_send_authorized": true,
+  "test_recipient": "pedro@rhcursos.com.br",
+  "test_delivered_to_destination_server": true,
+  "test_messages_sent": 1
+}

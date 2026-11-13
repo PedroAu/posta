@@ -1,0 +1,22 @@
+{
+    "CommandId": "b5e8f8f6-dd8c-477e-a512-86ccea6042b5",
+    "InstanceId": "i-088289af2e249c75e",
+    "Comment": "",
+    "DocumentName": "AWS-RunShellScript",
+    "DocumentVersion": "$DEFAULT",
+    "PluginName": "aws:runShellScript",
+    "ResponseCode": 0,
+    "ExecutionStartDateTime": "2026-10-13T13:47:52.830Z",
+    "ExecutionElapsedTime": "PT2.356S",
+    "ExecutionEndDateTime": "2026-10-13T13:47:54.830Z",
+    "Status": "Success",
+    "StatusDetails": "Success",
+    "StandardOutputContent": "arn:aws:sts::620444453976:assumed-role/posta-host-InstanceRole-OwLNLUCMThlw/i-088289af2e249c75e\n{\"ownerReady\":true,\"tenants\":1,\"contacts\":0,\"jobs\":0,\"integrity\":\"ok\",\"sendEnabled\":\"false\",\"staticAWSKeyPresent\":false,\"awsProfilePresent\":false}\n/api/auth/demo 403\n/api/auth/register 403\n/webhooks/ses 403\n{\n  \"mode\": \"ses\",\n  \"sender\": \"pedro@rhcursos.com.br\",\n  \"region\": \"us-east-2\",\n  \"identity\": \"rhcursos.com.br\",\n  \"ready\": false,\n  \"canCheck\": true,\n  \"diagnostics\": {\n    \"checkedAt\": \"2026-10-13T13:47:54.383Z\",\n    \"error\": \"\",\n    \"checks\": [\n      {\n        \"label\": \"Envios habilitados pelo administrador\",\n        \"ok\": false\n      },\n      {\n        \"label\": \"Remetente definido no servidor\",\n        \"ok\": true\n      },\n      {\n        \"label\": \"Endereço público HTTPS\",\n        \"ok\": true\n      },\n      {\n        \"label\": \"Conta proprietária definida\",\n        \"ok\": true\n      },\n      {\n        \"label\": \"SES com envio ativo\",\n        \"ok\": true\n      },\n      {\n        \"label\": \"Acesso de produção aprovado\",\n        \"ok\": false\n      },\n      {\n        \"label\": \"Remetente verificado\",\n        \"ok\": true\n      },\n      {\n        \"label\": \"DKIM autenticado\",\n        \"ok\": true\n      },\n      {\n        \"label\": \"Cota de envio disponível\",\n        \"ok\": true\n      },\n      {\n        \"label\": \"Eventos SES/SNS conectados ao endpoint\",\n        \"ok\": false\n      }\n    ],\n    \"account\": {\n      \"sandbox\": true,\n      \"sendingEnabled\": true,\n      \"max24HourSend\": 200,\n      \"maxSendRate\": 1,\n      \"remaining\": 200\n    },\n    \"identity\": {\n      \"verified\": true,\n      \"dkimStatus\": \"SUCCESS\",\n      \"dns\": [\n        {\n          \"type\": \"CNAME\",\n          \"name\": \"dawm7ovjokco4qg3w35glgzomgvb5qsc._domainkey.rhcursos.com.br\",\n          \"value\": \"dawm7ovjokco4qg3w35glgzomgvb5qsc.dkim.amazonses.com\"\n        },\n        {\n          \"type\": \"CNAME\",\n          \"name\": \"o2pt6qkqqztqc6hu5ohce5lrslywfbs3._domainkey.rhcursos.com.br\",\n          \"value\": \"o2pt6qkqqztqc6hu5ohce5lrslywfbs3.dkim.amazonses.com\"\n        },\n        {\n          \"type\": \"CNAME\",\n          \"name\": \"humehrshsicwygnzwymp5qo32a4aztu3._domainkey.rhcursos.com.br\",\n          \"value\": \"humehrshsicwygnzwymp5qo32a4aztu3.dkim.amazonses.com\"\n        }\n      ]\n    }\n  }\n}\nactive\ntotal 112\n-rw-------. 1 root root 114688 Oct 13 13:47 posta-20261013T134754Z.sqlite\n",
+    "StandardOutputUrl": "",
+    "StandardErrorContent": "(node:101) ExperimentalWarning: SQLite is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)\n",
+    "StandardErrorUrl": "",
+    "CloudWatchOutputConfig": {
+        "CloudWatchLogGroupName": "",
+        "CloudWatchOutputEnabled": false
+    }
+}

@@ -1,0 +1,22 @@
+{
+    "CommandId": "34ef25de-e637-4000-9113-eb0ee025e5c5",
+    "InstanceId": "i-088289af2e249c75e",
+    "Comment": "Install approved Posta package and isolated owner database; sends disabled",
+    "DocumentName": "AWS-RunShellScript",
+    "DocumentVersion": "$DEFAULT",
+    "PluginName": "aws:runShellScript",
+    "ResponseCode": 1,
+    "ExecutionStartDateTime": "2026-10-13T13:41:23.507Z",
+    "ExecutionElapsedTime": "PT19.042S",
+    "ExecutionEndDateTime": "2026-10-13T13:41:42.507Z",
+    "Status": "Failed",
+    "StatusDetails": "Failed",
+    "StandardOutputContent": "\nstatus: done\nDocker Compose version v5.6.0\n/tmp/posta-source.tgz: OK\n/tmp/posta-owner.sqlite: OK\n",
+    "StandardOutputUrl": "",
+    "StandardErrorContent": "Job for posta.service failed because the control process exited with error code.\nSee \"systemctl status posta.service\" and \"journalctl -xeu posta.service\" for details.\nfailed to run commands: exit status 1",
+    "StandardErrorUrl": "",
+    "CloudWatchOutputConfig": {
+        "CloudWatchLogGroupName": "",
+        "CloudWatchOutputEnabled": false
+    }
+}

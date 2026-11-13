@@ -1,0 +1,44 @@
+# Additional application constraints; official AWS baseline is in ./aws.
+let instances = Resources.*[ Type == 'AWS::EC2::Instance' ]
+let groups = Resources.*[ Type == 'AWS::EC2::SecurityGroup' ]
+let keys = Resources.*[ Type == 'AWS::KMS::Key' ]
+let sns_policies = Resources.*[ Type == 'AWS::SNS::TopicPolicy' ]
+let buckets = Resources.*[ Type == 'AWS::S3::Bucket' ]
+
+rule POSTA_INSTANCE_BOUNDARIES when %instances !empty {
+  %instances.Properties.InstanceType == 't4g.small'
+  %instances.Properties.CreditSpecification.CPUCredits == 'standard'
+  %instances.Properties.MetadataOptions.HttpTokens == 'required'
+  %instances.Properties.BlockDeviceMappings[*].Ebs.Encrypted == true
+  %instances.Properties.BlockDeviceMappings[*].Ebs.DeleteOnTermination == false
+  %instances.Properties.BlockDeviceMappings[*].Ebs.VolumeSize == 20
+  %instances.Properties.DisableApiTermination == true
+  %instances.DeletionPolicy == 'Retain'
+  %instances.UpdateReplacePolicy == 'Retain'
+}
+
+rule POSTA_WEB_ONLY_INGRESS when %groups !empty {
+  %groups.Properties.SecurityGroupIngress[*].IpProtocol == 'tcp'
+  %groups.Properties.SecurityGroupIngress[*].FromPort IN [80, 443]
+  %groups.Properties.SecurityGroupIngress[*].ToPort IN [80, 443]
+}
+
+rule POSTA_KEEP_BACKUPS_PRIVATE_AND_RETAIN_BUCKET when %buckets !empty {
+  %buckets.DeletionPolicy == 'Retain'
+  %buckets.UpdateReplacePolicy == 'Retain'
+  %buckets.Properties.VersioningConfiguration.Status == 'Enabled'
+}
+
+rule POSTA_ROTATE_AND_RETAIN_EVENT_KEYS when %keys !empty {
+  %keys.Properties.EnableKeyRotation == true
+  %keys.DeletionPolicy == 'Retain'
+  %keys.UpdateReplacePolicy == 'Retain'
+}
+
+rule POSTA_SES_PUBLISHER_SCOPE when %sns_policies !empty {
+  %sns_policies.Properties.PolicyDocument.Statement[*].Effect == 'Allow'
+  %sns_policies.Properties.PolicyDocument.Statement[*].Principal.Service == 'ses.amazonaws.com'
+  %sns_policies.Properties.PolicyDocument.Statement[*].Action == 'sns:Publish'
+  %sns_policies.Properties.PolicyDocument.Statement[*].Condition.StringEquals.'aws:SourceAccount' exists
+  %sns_policies.Properties.PolicyDocument.Statement[*].Condition.ArnEquals.'aws:SourceArn' exists
+}

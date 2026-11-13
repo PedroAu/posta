@@ -1,0 +1,48 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "ReadOhioSESAccount",
+      "Effect": "Allow",
+      "Action": ["ses:GetAccount", "ses:ListEmailIdentities"],
+      "Resource": "*",
+      "Condition": { "StringEquals": { "aws:RequestedRegion": "us-east-2" } }
+    },
+    {
+      "Sid": "ReadOwnedIdentity",
+      "Effect": "Allow",
+      "Action": "ses:GetEmailIdentity",
+      "Resource": "arn:aws:ses:us-east-2:620444453976:identity/rhcursos.com.br",
+      "Condition": { "StringEquals": { "aws:RequestedRegion": "us-east-2" } }
+    },
+    {
+      "Sid": "ReadPostaEventConfiguration",
+      "Effect": "Allow",
+      "Action": "ses:GetConfigurationSetEventDestinations",
+      "Resource": "arn:aws:ses:us-east-2:620444453976:configuration-set/posta-marketing",
+      "Condition": { "StringEquals": { "aws:RequestedRegion": "us-east-2" } }
+    },
+    {
+      "Sid": "ReadOhioSNSSubscriptionMetadata",
+      "Effect": "Allow",
+      "Action": "sns:GetSubscriptionAttributes",
+      "Resource": "*",
+      "Condition": { "StringEquals": { "aws:RequestedRegion": "us-east-2" } }
+    },
+    {
+      "Sid": "SendOnlyApprovedSender",
+      "Effect": "Allow",
+      "Action": "ses:SendEmail",
+      "Resource": [
+        "arn:aws:ses:us-east-2:620444453976:identity/rhcursos.com.br",
+        "arn:aws:ses:us-east-2:620444453976:configuration-set/posta-marketing"
+      ],
+      "Condition": {
+        "StringEquals": {
+          "aws:RequestedRegion": "us-east-2",
+          "ses:FromAddress": "pedro@rhcursos.com.br"
+        }
+      }
+    }
+  ]
+}

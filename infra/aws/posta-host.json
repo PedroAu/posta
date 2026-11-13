@@ -1,0 +1,676 @@
+{
+  "AWSTemplateFormatVersion": "2010-09-09",
+  "Description": "Posta persistent host and private backups, with HTTPS origin restricted to Cloudflare and one SQLite worker.",
+  "Metadata": {
+    "AWSToolsMetrics": {
+      "AWSAgentToolkit": "aws-cloudformation@2"
+    },
+    "com.aws.cloudformation.Context": {
+      "ref": [
+        {
+          "at": "docs/aws-implantacao.md",
+          "has": "Staged deployment, costs, access and recovery"
+        }
+      ],
+      "must": [
+        "Do not execute before access and recurring cost approval.",
+        "Bootstrap the owner before publishing DNS.",
+        "SES production and feedback pipeline remain separate gates."
+      ]
+    }
+  },
+  "Parameters": {
+    "VpcId": {
+      "Type": "AWS::EC2::VPC::Id",
+      "Description": "Existing VPC, reviewed before provisioning."
+    },
+    "PublicSubnetId": {
+      "Type": "AWS::EC2::Subnet::Id",
+      "Description": "Existing public subnet with internet gateway route in the chosen VPC."
+    },
+    "LatestAmi": {
+      "Type": "AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>",
+      "Default": "/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-arm64"
+    },
+    "IdentityDomain": {
+      "Type": "String",
+      "Default": "rhcursos.com.br",
+      "AllowedPattern": "[a-z0-9.-]+",
+      "MaxLength": 253
+    },
+    "SenderEmail": {
+      "Type": "String",
+      "Default": "pedro@rhcursos.com.br",
+      "AllowedPattern": "[A-Za-z0-9._+-]+@[A-Za-z0-9.-]+",
+      "MaxLength": 254
+    }
+  },
+  "Resources": {
+    "StorageBucket": {
+      "Type": "AWS::S3::Bucket",
+      "DeletionPolicy": "Retain",
+      "UpdateReplacePolicy": "Retain",
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Private application releases and WAL-consistent backups.",
+          "must": [
+            "Block all public access.",
+            "Encrypt objects; keep data after stack removal."
+          ]
+        }
+      },
+      "Properties": {
+        "PublicAccessBlockConfiguration": {
+          "BlockPublicAcls": true,
+          "IgnorePublicAcls": true,
+          "BlockPublicPolicy": true,
+          "RestrictPublicBuckets": true
+        },
+        "BucketEncryption": {
+          "ServerSideEncryptionConfiguration": [
+            {
+              "ServerSideEncryptionByDefault": {
+                "SSEAlgorithm": "AES256"
+              }
+            }
+          ]
+        },
+        "VersioningConfiguration": {
+          "Status": "Enabled"
+        },
+        "LifecycleConfiguration": {
+          "Rules": [
+            {
+              "Id": "RetainRecentBackups",
+              "Status": "Enabled",
+              "Prefix": "backups/",
+              "ExpirationInDays": 30,
+              "NoncurrentVersionExpiration": {
+                "NoncurrentDays": 1
+              }
+            },
+            {
+              "Id": "RemoveExpiredBackupMarkers",
+              "Status": "Enabled",
+              "Prefix": "backups/",
+              "ExpiredObjectDeleteMarker": true
+            }
+          ]
+        }
+      }
+    },
+    "StorageBucketPolicy": {
+      "Type": "AWS::S3::BucketPolicy",
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Enforce TLS for every object transfer; native boolean matches the AWS guard rule.",
+          "must": [
+            "Never permit anonymous access."
+          ]
+        }
+      },
+      "Properties": {
+        "Bucket": {
+          "Ref": "StorageBucket"
+        },
+        "PolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Deny",
+              "Principal": "*",
+              "Action": "s3:*",
+              "Resource": [
+                {
+                  "Fn::GetAtt": [
+                    "StorageBucket",
+                    "Arn"
+                  ]
+                },
+                {
+                  "Fn::Sub": "${StorageBucket.Arn}/*"
+                }
+              ],
+              "Condition": {
+                "Bool": {
+                  "aws:SecureTransport": false
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    "InstanceRole": {
+      "Type": "AWS::IAM::Role",
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Temporary EC2 credentials for the chosen sender and private backups.",
+          "must": [
+            "No static keys.",
+            "Only approved sender and region.",
+            "No IAM administration permissions."
+          ]
+        }
+      },
+      "Properties": {
+        "AssumeRolePolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "ec2.amazonaws.com"
+              },
+              "Action": "sts:AssumeRole"
+            }
+          ]
+        },
+        "ManagedPolicyArns": [
+          {
+            "Fn::Sub": "arn:${AWS::Partition}:iam::aws:policy/AmazonSSMManagedInstanceCore"
+          }
+        ],
+        "Policies": [
+          {
+            "PolicyName": "PostaSES",
+            "PolicyDocument": {
+              "Version": "2012-10-17",
+              "Statement": [
+                {
+                  "Sid": "ReadOhioSESAccount",
+                  "Effect": "Allow",
+                  "Action": [
+                    "ses:GetAccount",
+                    "ses:ListEmailIdentities"
+                  ],
+                  "Resource": "*",
+                  "Condition": {
+                    "StringEquals": {
+                      "aws:RequestedRegion": {
+                        "Ref": "AWS::Region"
+                      }
+                    }
+                  }
+                },
+                {
+                  "Sid": "ReadOwnedIdentity",
+                  "Effect": "Allow",
+                  "Action": "ses:GetEmailIdentity",
+                  "Resource": {
+                    "Fn::Sub": "arn:${AWS::Partition}:ses:${AWS::Region}:${AWS::AccountId}:identity/${IdentityDomain}"
+                  },
+                  "Condition": {
+                    "StringEquals": {
+                      "aws:RequestedRegion": {
+                        "Ref": "AWS::Region"
+                      }
+                    }
+                  }
+                },
+                {
+                  "Sid": "ReadPostaEventConfiguration",
+                  "Effect": "Allow",
+                  "Action": "ses:GetConfigurationSetEventDestinations",
+                  "Resource": {
+                    "Fn::Sub": "arn:${AWS::Partition}:ses:${AWS::Region}:${AWS::AccountId}:configuration-set/posta-marketing"
+                  },
+                  "Condition": {
+                    "StringEquals": {
+                      "aws:RequestedRegion": {
+                        "Ref": "AWS::Region"
+                      }
+                    }
+                  }
+                },
+                {
+                  "Sid": "ReadOhioSNSSubscriptionMetadata",
+                  "Effect": "Allow",
+                  "Action": "sns:GetSubscriptionAttributes",
+                  "Resource": "*",
+                  "Condition": {
+                    "StringEquals": {
+                      "aws:RequestedRegion": {
+                        "Ref": "AWS::Region"
+                      }
+                    }
+                  }
+                },
+                {
+                  "Sid": "SendOnlyApprovedSender",
+                  "Effect": "Allow",
+                  "Action": "ses:SendEmail",
+                  "Resource": [
+                    {
+                      "Fn::Sub": "arn:${AWS::Partition}:ses:${AWS::Region}:${AWS::AccountId}:identity/${IdentityDomain}"
+                    },
+                    {
+                      "Fn::Sub": "arn:${AWS::Partition}:ses:${AWS::Region}:${AWS::AccountId}:configuration-set/posta-marketing"
+                    }
+                  ],
+                  "Condition": {
+                    "StringEquals": {
+                      "aws:RequestedRegion": {
+                        "Ref": "AWS::Region"
+                      },
+                      "ses:FromAddress": {
+                        "Ref": "SenderEmail"
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "PolicyName": "PostaFiles",
+            "PolicyDocument": {
+              "Version": "2012-10-17",
+              "Statement": [
+                {
+                  "Effect": "Allow",
+                  "Action": "s3:GetObject",
+                  "Resource": [
+                    {
+                      "Fn::Sub": "${StorageBucket.Arn}/releases/*"
+                    },
+                    {
+                      "Fn::Sub": "${StorageBucket.Arn}/backups/*"
+                    }
+                  ]
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": "s3:PutObject",
+                  "Resource": {
+                    "Fn::Sub": "${StorageBucket.Arn}/backups/*"
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    "InstanceProfile": {
+      "Type": "AWS::IAM::InstanceProfile",
+      "Properties": {
+        "Roles": [
+          {
+            "Ref": "InstanceRole"
+          }
+        ]
+      },
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Attach temporary credentials to the single worker.",
+          "must": [
+            "Use only this stack role."
+          ]
+        }
+      }
+    },
+    "OriginSecurityGroup": {
+      "Type": "AWS::EC2::SecurityGroup",
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Origin reachable only through Cloudflare; administration uses SSM.",
+          "must": [
+            "No SSH ingress.",
+            "Refresh Cloudflare ranges before deployment.",
+            "Do not share the group."
+          ]
+        }
+      },
+      "Properties": {
+        "GroupDescription": "Posta HTTPS origin through Cloudflare only",
+        "VpcId": {
+          "Ref": "VpcId"
+        },
+        "SecurityGroupIngress": [
+          {
+            "IpProtocol": "tcp",
+            "FromPort": 80,
+            "ToPort": 80,
+            "CidrIp": "173.245.48.0/20"
+          },
+          {
+            "IpProtocol": "tcp",
+            "FromPort": 80,
+            "ToPort": 80,
+            "CidrIp": "103.21.244.0/22"
+          },
+          {
+            "IpProtocol": "tcp",
+            "FromPort": 80,
+            "ToPort": 80,
+            "CidrIp": "103.22.200.0/22"
+          },
+          {
+            "IpProtocol": "tcp",
+            "FromPort": 80,
+            "ToPort": 80,
+            "CidrIp": "103.31.4.0/22"
+          },
+          {
+            "IpProtocol": "tcp",
+            "FromPort": 80,
+            "ToPort": 80,
+            "CidrIp": "141.101.64.0/18"
+          },
+          {
+            "IpProtocol": "tcp",
+            "FromPort": 80,
+            "ToPort": 80,
+            "CidrIp": "108.162.192.0/18"
+          },
+          {
+            "IpProtocol": "tcp",
+            "FromPort": 80,
+            "ToPort": 80,
+            "CidrIp": "190.93.240.0/20"
+          },
+          {
+            "IpProtocol": "tcp",
+            "FromPort": 80,
+            "ToPort": 80,
+            "CidrIp": "188.114.96.0/20"
+          },
+          {
+            "IpProtocol": "tcp",
+            "FromPort": 80,
+            "ToPort": 80,
+            "CidrIp": "197.234.240.0/22"
+          },
+          {
+            "IpProtocol": "tcp",
+            "FromPort": 80,
+            "ToPort": 80,
+            "CidrIp": "198.41.128.0/17"
+          },
+          {
+            "IpProtocol": "tcp",
+            "FromPort": 80,
+            "ToPort": 80,
+            "CidrIp": "162.158.0.0/15"
+          },
+          {
+            "IpProtocol": "tcp",
+            "FromPort": 80,
+            "ToPort": 80,
+            "CidrIp": "104.16.0.0/13"
+          },
+          {
+            "IpProtocol": "tcp",
+            "FromPort": 80,
+            "ToPort": 80,
+            "CidrIp": "104.24.0.0/14"
+          },
+          {
+            "IpProtocol": "tcp",
+            "FromPort": 80,
+            "ToPort": 80,
+            "CidrIp": "172.64.0.0/13"
+          },
+          {
+            "IpProtocol": "tcp",
+            "FromPort": 80,
+            "ToPort": 80,
+            "CidrIp": "131.0.72.0/22"
+          },
+          {
+            "IpProtocol": "tcp",
+            "FromPort": 443,
+            "ToPort": 443,
+            "CidrIp": "173.245.48.0/20"
+          },
+          {
+            "IpProtocol": "tcp",
+            "FromPort": 443,
+            "ToPort": 443,
+            "CidrIp": "103.21.244.0/22"
+          },
+          {
+            "IpProtocol": "tcp",
+            "FromPort": 443,
+            "ToPort": 443,
+            "CidrIp": "103.22.200.0/22"
+          },
+          {
+            "IpProtocol": "tcp",
+            "FromPort": 443,
+            "ToPort": 443,
+            "CidrIp": "103.31.4.0/22"
+          },
+          {
+            "IpProtocol": "tcp",
+            "FromPort": 443,
+            "ToPort": 443,
+            "CidrIp": "141.101.64.0/18"
+          },
+          {
+            "IpProtocol": "tcp",
+            "FromPort": 443,
+            "ToPort": 443,
+            "CidrIp": "108.162.192.0/18"
+          },
+          {
+            "IpProtocol": "tcp",
+            "FromPort": 443,
+            "ToPort": 443,
+            "CidrIp": "190.93.240.0/20"
+          },
+          {
+            "IpProtocol": "tcp",
+            "FromPort": 443,
+            "ToPort": 443,
+            "CidrIp": "188.114.96.0/20"
+          },
+          {
+            "IpProtocol": "tcp",
+            "FromPort": 443,
+            "ToPort": 443,
+            "CidrIp": "197.234.240.0/22"
+          },
+          {
+            "IpProtocol": "tcp",
+            "FromPort": 443,
+            "ToPort": 443,
+            "CidrIp": "198.41.128.0/17"
+          },
+          {
+            "IpProtocol": "tcp",
+            "FromPort": 443,
+            "ToPort": 443,
+            "CidrIp": "162.158.0.0/15"
+          },
+          {
+            "IpProtocol": "tcp",
+            "FromPort": 443,
+            "ToPort": 443,
+            "CidrIp": "104.16.0.0/13"
+          },
+          {
+            "IpProtocol": "tcp",
+            "FromPort": 443,
+            "ToPort": 443,
+            "CidrIp": "104.24.0.0/14"
+          },
+          {
+            "IpProtocol": "tcp",
+            "FromPort": 443,
+            "ToPort": 443,
+            "CidrIp": "172.64.0.0/13"
+          },
+          {
+            "IpProtocol": "tcp",
+            "FromPort": 443,
+            "ToPort": 443,
+            "CidrIp": "131.0.72.0/22"
+          }
+        ],
+        "SecurityGroupEgress": [
+          {
+            "IpProtocol": "tcp",
+            "FromPort": 80,
+            "ToPort": 80,
+            "CidrIp": "0.0.0.0/0"
+          },
+          {
+            "IpProtocol": "tcp",
+            "FromPort": 443,
+            "ToPort": 443,
+            "CidrIp": "0.0.0.0/0"
+          },
+          {
+            "IpProtocol": "tcp",
+            "FromPort": 53,
+            "ToPort": 53,
+            "CidrIp": "0.0.0.0/0"
+          },
+          {
+            "IpProtocol": "udp",
+            "FromPort": 53,
+            "ToPort": 53,
+            "CidrIp": "0.0.0.0/0"
+          }
+        ]
+      }
+    },
+    "Instance": {
+      "Type": "AWS::EC2::Instance",
+      "DeletionPolicy": "Retain",
+      "UpdateReplacePolicy": "Retain",
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "One persistent ARM host fits the SQLite and single-worker MVP.",
+          "must": [
+            "No horizontal replicas.",
+            "Retain disk and take a backup before replacement.",
+            "HTTPS and owner bootstrap precede public traffic.",
+            "IMDSv2 required; hop limit 2 for containers."
+          ]
+        }
+      },
+      "Properties": {
+        "ImageId": {
+          "Ref": "LatestAmi"
+        },
+        "InstanceType": "t4g.small",
+        "IamInstanceProfile": {
+          "Ref": "InstanceProfile"
+        },
+        "CreditSpecification": {
+          "CPUCredits": "standard"
+        },
+        "DisableApiTermination": true,
+        "MetadataOptions": {
+          "HttpTokens": "required",
+          "HttpEndpoint": "enabled",
+          "HttpPutResponseHopLimit": 2
+        },
+        "NetworkInterfaces": [
+          {
+            "DeviceIndex": "0",
+            "AssociatePublicIpAddress": true,
+            "SubnetId": {
+              "Ref": "PublicSubnetId"
+            },
+            "GroupSet": [
+              {
+                "Ref": "OriginSecurityGroup"
+              }
+            ]
+          }
+        ],
+        "BlockDeviceMappings": [
+          {
+            "DeviceName": "/dev/xvda",
+            "Ebs": {
+              "VolumeSize": 20,
+              "VolumeType": "gp3",
+              "Encrypted": true,
+              "DeleteOnTermination": false
+            }
+          }
+        ],
+        "Tags": [
+          {
+            "Key": "Name",
+            "Value": {
+              "Fn::Sub": "${AWS::StackName}-posta"
+            }
+          }
+        ],
+        "UserData": {
+          "Fn::Base64": {
+            "Fn::Sub": "#!/bin/bash\nset -euo pipefail\numask 077\ndnf install -y docker python3 awscli-2\nsystemctl enable --now docker\ninstall -d /usr/local/lib/docker/cli-plugins /opt/posta/app /opt/posta/data /opt/posta/backups\ncd /tmp\ncurl --fail --location --proto '=https' --tlsv1.2 -o docker-compose-linux-aarch64 https://github.com/docker/compose/releases/download/v5.6.0/docker-compose-linux-aarch64\ncurl --fail --location --proto '=https' --tlsv1.2 -o docker-compose-linux-aarch64.sha256 https://github.com/docker/compose/releases/download/v5.6.0/docker-compose-linux-aarch64.sha256\nsha256sum -c docker-compose-linux-aarch64.sha256\ninstall -m 0755 docker-compose-linux-aarch64 /usr/local/lib/docker/cli-plugins/docker-compose\ncurl --fail --location --proto '=https' --tlsv1.2 -o docker-buildx https://github.com/docker/buildx/releases/download/v0.38.0/buildx-v0.38.0.linux-arm64\nprintf '%s  %s\\n' '38e890e1a162bfdbf32fbe91404991dc4fc28e55b0de901b34374a061bab4d2c' docker-buildx | sha256sum -c -\ninstall -m 0755 docker-buildx /usr/local/lib/docker/cli-plugins/docker-buildx\nchown 1000:1000 /opt/posta/data\nchmod 0700 /opt/posta/data /opt/posta/backups\ncat > /etc/systemd/system/posta.service <<'POSTA_SERVICE'\n[Unit]\nDescription=Posta application and HTTPS proxy\nRequires=docker.service\nAfter=docker.service network-online.target\nConditionPathExists=/opt/posta/app/infra/aws/production.env\n[Service]\nType=oneshot\nRemainAfterExit=yes\nWorkingDirectory=/opt/posta/app\nExecStart=/usr/bin/docker compose -f infra/aws/compose.yaml up --build --detach\nExecStop=/usr/bin/docker compose -f infra/aws/compose.yaml down\nTimeoutStartSec=600\n[Install]\nWantedBy=multi-user.target\nPOSTA_SERVICE\ncat > /usr/local/bin/posta-backup <<'POSTA_BACKUP'\n#!/bin/bash\nset -euo pipefail\numask 077\nPOSTA_BACKUP_FILE=/opt/posta/backups/posta-$(date -u +%Y%m%dT%H%M%SZ).sqlite\npython3 /opt/posta/app/scripts/backup-sqlite.py /opt/posta/data/posta.sqlite \"$POSTA_BACKUP_FILE\"\naws s3 cp \"$POSTA_BACKUP_FILE\" \"s3://${StorageBucket}/backups/$(basename \"$POSTA_BACKUP_FILE\")\" --region ${AWS::Region} --sse AES256 --only-show-errors\nbash /opt/posta/app/scripts/verify-s3-backup.sh \"$POSTA_BACKUP_FILE\" \"s3://${StorageBucket}/backups/$(basename \"$POSTA_BACKUP_FILE\")\" \"${AWS::Region}\"\nfind /opt/posta/backups -name 'posta-*.sqlite' -type f -mmin +10080 -delete\nPOSTA_BACKUP\nchmod 0700 /usr/local/bin/posta-backup\ncat > /etc/systemd/system/posta-backup.service <<'POSTA_BACKUP_SERVICE'\n[Unit]\nDescription=Consistent private SQLite backup\n[Service]\nType=oneshot\nExecStart=/usr/local/bin/posta-backup\nPOSTA_BACKUP_SERVICE\ncat > /etc/systemd/system/posta-backup.timer <<'POSTA_BACKUP_TIMER'\n[Unit]\nDescription=Daily Posta backup\n[Timer]\nOnCalendar=*-*-* 06:00:00 UTC\nPersistent=true\nRandomizedDelaySec=300\n[Install]\nWantedBy=timers.target\nPOSTA_BACKUP_TIMER\nsystemctl daemon-reload\nsystemctl enable posta.service\nsystemctl enable --now posta-backup.timer\n"
+          }
+        }
+      }
+    },
+    "OriginIp": {
+      "Type": "AWS::EC2::EIP",
+      "DeletionPolicy": "Retain",
+      "UpdateReplacePolicy": "Retain",
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Stable DNS target; public IPv4 incurs hourly charges.",
+          "must": [
+            "Release explicitly after decommission approval."
+          ]
+        }
+      },
+      "Properties": {
+        "Domain": "vpc"
+      }
+    },
+    "OriginIpAssociation": {
+      "Type": "AWS::EC2::EIPAssociation",
+      "Properties": {
+        "AllocationId": {
+          "Fn::GetAtt": [
+            "OriginIp",
+            "AllocationId"
+          ]
+        },
+        "InstanceId": {
+          "Ref": "Instance"
+        }
+      },
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Attach the DNS target to the persistent origin.",
+          "must": [
+            "Update DNS only after validating the new origin."
+          ]
+        }
+      }
+    }
+  },
+  "Outputs": {
+    "InstanceId": {
+      "Value": {
+        "Ref": "Instance"
+      }
+    },
+    "OriginIPv4": {
+      "Value": {
+        "Ref": "OriginIp"
+      }
+    },
+    "PrivateStorageBucket": {
+      "Value": {
+        "Ref": "StorageBucket"
+      }
+    },
+    "ApplicationRoleArn": {
+      "Value": {
+        "Fn::GetAtt": [
+          "InstanceRole",
+          "Arn"
+        ]
+      }
+    }
+  }
+}

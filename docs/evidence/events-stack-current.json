@@ -1,0 +1,65 @@
+{
+    "Stacks": [
+        {
+            "StackId": "arn:aws:cloudformation:us-east-2:620444453976:stack/posta-events/ee3e3290-c70a-11f1-8c25-0acc57f4cb4d",
+            "StackName": "posta-events",
+            "ChangeSetId": "arn:aws:cloudformation:us-east-2:620444453976:changeSet/posta-initial-20261013/703df566-822a-4b22-9690-6f2c3066f786",
+            "Description": "Posta encrypted SES feedback; HTTPS subscription confirmed separately after origin deployment.",
+            "Parameters": [
+                {
+                    "ParameterKey": "ConfigurationSetName",
+                    "ParameterValue": "posta-marketing"
+                },
+                {
+                    "ParameterKey": "TopicName",
+                    "ParameterValue": "posta-ses-events"
+                }
+            ],
+            "CreationTime": "2026-10-13T13:35:18.642000+00:00",
+            "LastUpdatedTime": "2026-10-13T13:36:11.279000+00:00",
+            "RollbackConfiguration": {},
+            "StackStatus": "CREATE_COMPLETE",
+            "DisableRollback": false,
+            "DeploymentConfig": {
+                "Mode": "STANDARD",
+                "DisableRollback": false
+            },
+            "NotificationARNs": [],
+            "Outputs": [
+                {
+                    "OutputKey": "ConfigurationSet",
+                    "OutputValue": "posta-marketing"
+                },
+                {
+                    "OutputKey": "TopicArn",
+                    "OutputValue": "arn:aws:sns:us-east-2:620444453976:posta-ses-events",
+                    "Description": "SES_SNS_TOPIC_ARN; subscription remains pending."
+                },
+                {
+                    "OutputKey": "KeyArn",
+                    "OutputValue": "arn:aws:kms:us-east-2:620444453976:key/12e82ac4-8fca-4185-a4f5-0760ea51d173"
+                }
+            ],
+            "Tags": [
+                {
+                    "Key": "Owner",
+                    "Value": "RH-Cursos"
+                },
+                {
+                    "Key": "Application",
+                    "Value": "Posta"
+                }
+            ],
+            "EnableTerminationProtection": false,
+            "DriftInformation": {
+                "StackDriftStatus": "NOT_CHECKED"
+            },
+            "LastOperations": [
+                {
+                    "OperationType": "CREATE_STACK",
+                    "OperationId": "e25534e8-9453-4438-aadf-7e5ba9e70b1a"
+                }
+            ]
+        }
+    ]
+}

@@ -1,0 +1,7 @@
+{
+  "checked_at": "2026-10-13T15:14:39.284210+00:00",
+  "commandId": "aff9f188-60fa-4869-88a4-b813ed144ed1",
+  "status": "Success",
+  "output": "{\"contacts\":0,\"jobs\":[{\"mode\":\"local\",\"status\":\"preview\",\"count\":1}],\"sendEnabled\":\"false\",\"staticCredentials\":false,\"health\":200}\n",
+  "error": "(node:480) ExperimentalWarning: SQLite is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)\n"
+}

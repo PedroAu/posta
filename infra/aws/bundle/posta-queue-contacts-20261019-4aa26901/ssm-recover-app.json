@@ -1,0 +1,16 @@
+{
+  "DocumentName": "AWS-RunShellScript",
+  "InstanceIds": [
+    "i-088289af2e249c75e"
+  ],
+  "Comment": "Resume tested Posta image with both send gates disabled; inspect data ownership",
+  "TimeoutSeconds": 180,
+  "Parameters": {
+    "commands": [
+      "#!/bin/bash\nset -euo pipefail\ncd /opt/posta/app/infra/aws\ndocker compose up -d --no-build --force-recreate --wait --wait-timeout 120 app\npython3 - <<'CHECK'\nimport json,subprocess,os\nx=json.loads(subprocess.check_output(['docker','inspect','aws-app-1']))[0];e=dict(v.split('=',1) for v in x['Config']['Env'] if '=' in v)\nassert e['SEND_ENABLED']=='false' and e['TEST_SEND_ENABLED']=='false'\nprint(json.dumps({'image':x['Image'],'health':x['State']['Health']['Status'],'sendEnabled':False,'testSendEnabled':False,'mounts':[{k:m.get(k) for k in ('Source','Destination','RW')} for m in x['Mounts']]}))\nfor p in ['/opt/posta/data','/opt/posta/data/posta.sqlite','/opt/posta/operations/posta-queue-contacts-20261019-4aa26901']:\n s=os.stat(p);print(json.dumps({'path':p,'uid':s.st_uid,'gid':s.st_gid,'mode':oct(s.st_mode&0o777),'realPath':os.path.realpath(p)}))\nCHECK\n"
+    ],
+    "executionTimeout": [
+      "180"
+    ]
+  }
+}

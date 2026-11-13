@@ -1,0 +1,64 @@
+{
+  "checked_at": "2026-10-12",
+  "currency": "USD",
+  "region": "us-east-2",
+  "approved": true,
+  "approved_at": "2026-10-13",
+  "operational_reference_usd": "35",
+  "provisioned": true,
+  "ses_plan": "ESSENTIALS",
+  "fixed_and_allowances_usd": {
+    "EC2 t4g.small Linux / 730h": "12.2640000000",
+    "EBS gp3 / 20 GiB": "1.6000000000",
+    "IPv4 / 730h": "3.6500000000",
+    "KMS / 1 versao de chave": "1.0000000000",
+    "KMS / reuso SNS 300s, 1 publicador": "0.0525600000",
+    "S3 / 32 backups de 0,5 GiB + releases 0,1 GiB": "0.37030000000",
+    "S3 / 2500 PUT e 100 GET": "0.0125400000",
+    "Internet / provisao de 10 GiB": "0.9000000000"
+  },
+  "base_usd_unrounded": "19.84940000000",
+  "kms_requests_assumption": "17520",
+  "s3_gib_assumption": "16.1",
+  "scenarios": [
+    {
+      "recipients_per_month": 15000,
+      "ses_usd": "2.40",
+      "email_data_allowance_usd": "0.085830688476562500",
+      "sns_usd": "0.0330000000",
+      "sns_cloudflare_data_allowance_usd": "0.16479492187500000000",
+      "total_usd_unrounded": "22.53302561035156250000",
+      "total_usd": "22.53"
+    },
+    {
+      "recipients_per_month": 60000,
+      "ses_usd": "9.60",
+      "email_data_allowance_usd": "0.3433227539062500",
+      "sns_usd": "0.1320000000",
+      "sns_cloudflare_data_allowance_usd": "0.659179687500000000",
+      "total_usd_unrounded": "30.583902441406250000",
+      "total_usd": "30.58"
+    },
+    {
+      "recipients_per_month": 450000,
+      "ses_usd": "72.00",
+      "email_data_allowance_usd": "2.57492065429687500",
+      "sns_usd": "0.9900000000",
+      "sns_cloudflare_data_allowance_usd": "4.9438476562500000000",
+      "total_usd_unrounded": "100.3581683105468750000",
+      "total_usd": "100.36"
+    }
+  ],
+  "free_tier_discount_applied": false,
+  "excluded": [
+    "Taxes and currency conversion",
+    "Existing AWS resources",
+    "Additional retention, larger backups, retries and traffic beyond assumptions",
+    "Future KMS rotated versions, optional add-ons or infrastructure upgrades"
+  ],
+  "limitations": [
+    "Estimate is not a hard billing ceiling.",
+    "Single host, no high availability; production load remains unverified.",
+    "SES production approval and a separate sending authorization are required."
+  ]
+}

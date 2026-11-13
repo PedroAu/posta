@@ -1,0 +1,57 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "RunApprovedPostaHostCommand",
+      "Effect": "Allow",
+      "Action": [
+        "ssm:SendCommand"
+      ],
+      "Resource": [
+        "arn:aws:ec2:us-east-2:620444453976:instance/i-088289af2e249c75e",
+        "arn:aws:ssm:us-east-2::document/AWS-RunShellScript"
+      ],
+      "Condition": {
+        "DateLessThan": {
+          "aws:CurrentTime": "2026-10-21T00:48:52Z"
+        },
+        "StringEquals": {
+          "aws:RequestedRegion": "us-east-2"
+        }
+      }
+    },
+    {
+      "Sid": "ReadCommandResultInOhio",
+      "Effect": "Allow",
+      "Action": [
+        "ssm:GetCommandInvocation"
+      ],
+      "Resource": "*",
+      "Condition": {
+        "DateLessThan": {
+          "aws:CurrentTime": "2026-10-21T00:48:52Z"
+        },
+        "StringEquals": {
+          "aws:RequestedRegion": "us-east-2"
+        }
+      }
+    },
+    {
+      "Sid": "TransferThisPostaReleaseOnly",
+      "Effect": "Allow",
+      "Action": [
+        "s3:PutObject",
+        "s3:GetObject"
+      ],
+      "Resource": [
+        "arn:aws:s3:::posta-host-storagebucket-utonebke37ib/releases/posta-queue-contacts-20261019-4aa26901/*",
+        "arn:aws:s3:::posta-host-storagebucket-utonebke37ib/backups/posta-queue-contacts-20261019-4aa26901/tags.json"
+      ],
+      "Condition": {
+        "DateLessThan": {
+          "aws:CurrentTime": "2026-10-21T00:48:52Z"
+        }
+      }
+    }
+  ]
+}

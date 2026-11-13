@@ -1,0 +1,16 @@
+{
+  "DocumentName": "AWS-RunShellScript",
+  "InstanceIds": [
+    "i-088289af2e249c75e"
+  ],
+  "Comment": "Update Posta pilot: send status and postal address validation; keep sends disabled",
+  "TimeoutSeconds": 1200,
+  "Parameters": {
+    "commands": [
+      "#!/bin/bash\nset -euo pipefail\numask 077\ncd /opt/posta/app/infra/aws\ngrep -qx 'SEND_ENABLED=false' production.env\ngrep -qx 'SES_SNS_SUBSCRIPTION_ARN=arn:aws:sns:us-east-2:620444453976:posta-ses-events:cc3abf70-d466-4d4f-8324-992678b91d8c' production.env\ndf -Pm /opt/posta | awk 'NR==2 && $4 < 2048 { exit 1 }'\n/usr/local/bin/posta-backup\ndocker tag \"$(docker inspect --format '{{.Image}}' aws-app-1)\" posta-pilot-before-20261013\naws s3 cp s3://posta-host-storagebucket-utonebke37ib/releases/posta-source-pilot-20261013.tgz /tmp/posta-source-pilot.tgz --region us-east-2 --only-show-errors\nprintf '%s  %s\\n' '469aea673ee670441e666fde4b26898bb3d0ae67da7f86e27cd66643cbde8876' /tmp/posta-source-pilot.tgz | sha256sum -c -\ntar -xzf /tmp/posta-source-pilot.tgz -C /opt/posta/app\ndocker compose build app\ndocker compose up -d --no-build --wait --wait-timeout 120 app\ndocker exec aws-app-1 node --input-type=module -e \"const r=await fetch('http://127.0.0.1:4311/api/health'); if(!r.ok) process.exit(1); if(process.env.SEND_ENABLED!=='false') process.exit(1); console.log(JSON.stringify({health:r.status,sendEnabled:false,subscriptionConfigured:!!process.env.SES_SNS_SUBSCRIPTION_ARN}));\"\n"
+    ],
+    "executionTimeout": [
+      "1200"
+    ]
+  }
+}

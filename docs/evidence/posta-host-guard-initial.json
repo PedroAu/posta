@@ -1,0 +1,125 @@
+{
+  "name": "/Users/pedroaugusto/Documents/Pedro/Emails/infra/aws/posta-host.json",
+  "metadata": {},
+  "status": "PASS",
+  "not_compliant": [],
+  "not_applicable": [],
+  "compliant": [
+    "EC2_INSTANCE_PROFILE_ATTACHED"
+  ]
+}{
+  "name": "/Users/pedroaugusto/Documents/Pedro/Emails/infra/aws/posta-host.json",
+  "metadata": {},
+  "status": "PASS",
+  "not_compliant": [],
+  "not_applicable": [],
+  "compliant": [
+    "EC2_SECURITY_GROUP_INGRESS_OPEN_TO_WORLD_RULE"
+  ]
+}{
+  "name": "/Users/pedroaugusto/Documents/Pedro/Emails/infra/aws/posta-host.json",
+  "metadata": {},
+  "status": "SKIP",
+  "not_compliant": [],
+  "not_applicable": [
+    "INCOMING_SSH_DISABLED"
+  ],
+  "compliant": []
+}{
+  "name": "/Users/pedroaugusto/Documents/Pedro/Emails/infra/aws/posta-host.json",
+  "metadata": {},
+  "status": "PASS",
+  "not_compliant": [],
+  "not_applicable": [],
+  "compliant": [
+    "S3_BUCKET_PUBLIC_READ_PROHIBITED"
+  ]
+}{
+  "name": "/Users/pedroaugusto/Documents/Pedro/Emails/infra/aws/posta-host.json",
+  "metadata": {},
+  "status": "PASS",
+  "not_compliant": [],
+  "not_applicable": [],
+  "compliant": [
+    "S3_BUCKET_PUBLIC_WRITE_PROHIBITED"
+  ]
+}{
+  "name": "/Users/pedroaugusto/Documents/Pedro/Emails/infra/aws/posta-host.json",
+  "metadata": {},
+  "status": "PASS",
+  "not_compliant": [],
+  "not_applicable": [],
+  "compliant": [
+    "S3_BUCKET_SERVER_SIDE_ENCRYPTION_ENABLED"
+  ]
+}{
+  "name": "/Users/pedroaugusto/Documents/Pedro/Emails/infra/aws/posta-host.json",
+  "metadata": {},
+  "status": "FAIL",
+  "not_compliant": [
+    {
+      "Rule": {
+        "name": "S3_BUCKET_SSL_REQUESTS_ONLY",
+        "metadata": {},
+        "messages": {
+          "custom_message": null,
+          "error_message": null
+        },
+        "checks": [
+          {
+            "Clause": {
+              "Unary": {
+                "check": {
+                  "UnResolvedContext": " %ssl_secure_bucket_policies not EMPTY  "
+                },
+                "context": " %ssl_secure_bucket_policies not EMPTY  ",
+                "messages": {
+                  "custom_message": ";    Violation: Bucket policies must feature a statement to enforce TLS usage.;    Fix: Set a bucket policy statement to '\"Action\":\"s3:*\",\"Effect\":\"Deny\",\"Principal\":\"*\",\"Resource\":\"*\",\"Condition\":{\"Bool\":{\"aws:SecureTransport\":false}}' .;  ",
+                  "error_message": "Check was not compliant as variable in context [ %ssl_secure_bucket_policies not EMPTY  ] was not empty"
+                }
+              }
+            }
+          }
+        ]
+      }
+    }
+  ],
+  "not_applicable": [],
+  "compliant": []
+}{
+  "name": "/Users/pedroaugusto/Documents/Pedro/Emails/infra/aws/posta-host.json",
+  "metadata": {},
+  "status": "PASS",
+  "not_compliant": [],
+  "not_applicable": [],
+  "compliant": [
+    "S3_BUCKET_VERSIONING_ENABLED"
+  ]
+}{
+  "name": "/Users/pedroaugusto/Documents/Pedro/Emails/infra/aws/posta-host.json",
+  "metadata": {},
+  "status": "PASS",
+  "not_compliant": [],
+  "not_applicable": [],
+  "compliant": [
+    "SECURITY_GROUP_EGRESS_ALL_PROTOCOLS_RULE"
+  ]
+}{
+  "name": "/Users/pedroaugusto/Documents/Pedro/Emails/infra/aws/posta-host.json",
+  "metadata": {},
+  "status": "PASS",
+  "not_compliant": [],
+  "not_applicable": [],
+  "compliant": [
+    "SECURITY_GROUP_INGRESS_ALL_PROTOCOLS_RULE"
+  ]
+}{
+  "name": "/Users/pedroaugusto/Documents/Pedro/Emails/infra/aws/posta-host.json",
+  "metadata": {},
+  "status": "SKIP",
+  "not_compliant": [],
+  "not_applicable": [
+    "SNS_ENCRYPTED_KMS"
+  ],
+  "compliant": []
+}

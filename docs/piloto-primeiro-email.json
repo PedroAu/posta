@@ -1,0 +1,38 @@
+{
+  "status": "DRAFT_ONLY",
+  "proposedRecipient": "pedro@rhcursos.com.br",
+  "approvedForSending": false,
+  "campaign": {
+    "name": "Piloto RH Cursos — teste técnico",
+    "subject": "RH Cursos — teste do piloto Posta",
+    "preheader": "Conferência de conteúdo e personalização antes da primeira campanha.",
+    "senderName": "RH Cursos",
+    "senderEmail": "pedro@rhcursos.com.br",
+    "replyTo": "pedro@rhcursos.com.br",
+    "segment": "Piloto interno",
+    "blocks": [
+      {
+        "id": "piloto-title",
+        "type": "heading",
+        "content": "Olá, {{nome}}",
+        "url": "",
+        "color": "#45354d"
+      },
+      {
+        "id": "piloto-body",
+        "type": "text",
+        "content": "Este é o email de teste proposto para o piloto da Posta na RH Cursos. A conferência inclui a apresentação da mensagem, a personalização e o link abaixo. Esta prévia ainda não foi enviada.",
+        "url": "",
+        "color": "#45354d"
+      },
+      {
+        "id": "piloto-link",
+        "type": "button",
+        "content": "Abrir o site da RH Cursos",
+        "url": "https://www.rhcursos.com.br/",
+        "color": "#45354d"
+      }
+    ],
+    "scheduledAt": null
+  }
+}

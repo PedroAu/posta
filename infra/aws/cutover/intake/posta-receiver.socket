@@ -1,0 +1,12 @@
+[Unit]
+Description=Posta public intake for the HTTPS proxy
+PartOf=posta-coordinator.service
+
+[Socket]
+ListenStream=/run/posta-public-intake/http.sock
+FileDescriptorName=public-intake
+SocketUser=root
+SocketMode=0600
+DirectoryMode=0750
+RemoveOnStop=yes
+FlushPending=yes

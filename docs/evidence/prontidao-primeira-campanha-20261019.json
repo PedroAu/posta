@@ -1,0 +1,61 @@
+{
+  "commandId": "6c40cfac-f96b-496c-9f81-9e767b7f585b",
+  "verifiedAt": "2026-10-20T01:14:01.861Z",
+  "readOnly": true,
+  "emailsSent": 0,
+  "runtimeAndWorkspace": {
+    "health": "healthy",
+    "sendEnabled": "false",
+    "testSendEnabled": "false",
+    "postalAddressPresent": false,
+    "postalAddressLooksLikeEmail": false,
+    "senderMatchesConfigured": true,
+    "replyToPresent": true,
+    "eligibleContacts": 2445,
+    "queuedOrProcessingJobs": 0,
+    "draftCampaigns": 1
+  },
+  "providerChecks": [
+    {
+      "label": "Envios habilitados pelo administrador",
+      "ok": false
+    },
+    {
+      "label": "Remetente definido no servidor",
+      "ok": true
+    },
+    {
+      "label": "Endereço público HTTPS",
+      "ok": true
+    },
+    {
+      "label": "Conta proprietária definida",
+      "ok": true
+    },
+    {
+      "label": "SES com envio ativo",
+      "ok": true
+    },
+    {
+      "label": "Acesso de produção aprovado",
+      "ok": true
+    },
+    {
+      "label": "Remetente verificado",
+      "ok": true
+    },
+    {
+      "label": "DKIM autenticado",
+      "ok": true
+    },
+    {
+      "label": "Cota de envio disponível",
+      "ok": true
+    },
+    {
+      "label": "Eventos SES/SNS conectados ao endpoint",
+      "ok": true
+    }
+  ],
+  "providerError": ""
+}

@@ -1,0 +1,14 @@
+# Candidate only: no install section; do not expose without cutover review.
+[Unit]
+Description=Posta paired intake socket candidate
+BindsTo=posta-coordinator.service
+PartOf=posta-coordinator.service
+
+[Socket]
+ListenStream=/run/posta-public-intake/http.sock
+FileDescriptorName=public-intake
+SocketUser=root
+SocketMode=0600
+DirectoryMode=0750
+RemoveOnStop=yes
+FlushPending=yes

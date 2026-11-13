@@ -1,0 +1,132 @@
+{
+  "AWSTemplateFormatVersion": "2010-09-09",
+  "Description": "PROPOSTA NAO IMPLANTADA: fila SNS para falhas de entrega de eventos Posta; nao altera assinatura existente.",
+  "Parameters": {
+    "RetentionSeconds": {
+      "Type": "Number",
+      "MinValue": 60,
+      "MaxValue": 1209600,
+      "Description": "Prazo explicitamente aprovado; a fila elimina mensagens apos esse periodo."
+    },
+    "AlarmTopicArn": {
+      "Type": "String",
+      "AllowedPattern": "^arn:aws:sns:us-east-2:620444453976:[A-Za-z0-9_-]+$",
+      "Description": "Topico operacional existente para alerta; entrega e destinatarios devem ser comprovados antes do uso."
+    }
+  },
+  "Rules": {
+    "TargetAccountAndRegion": {
+      "Assertions": [
+        { "Assert": { "Fn::Equals": [{ "Ref": "AWS::AccountId" }, "620444453976"] }, "AssertDescription": "Conta incorreta." },
+        { "Assert": { "Fn::Equals": [{ "Ref": "AWS::Region" }, "us-east-2"] }, "AssertDescription": "Regiao incorreta." },
+        { "Assert": { "Fn::Not": [{ "Fn::Equals": [{ "Ref": "AlarmTopicArn" }, "arn:aws:sns:us-east-2:620444453976:posta-ses-events"] }] }, "AssertDescription": "O topico de alerta deve ser diferente do topico de eventos." }
+      ]
+    }
+  },
+  "Resources": {
+    "EventDlqKey": {
+      "Type": "AWS::KMS::Key",
+      "DeletionPolicy": "Retain",
+      "UpdateReplacePolicy": "Retain",
+      "Properties": {
+        "Description": "Chave da fila de falhas SNS do Posta",
+        "EnableKeyRotation": true,
+        "KeyPolicy": {
+          "Version": "2012-10-17",
+          "Statement": [
+            { "Sid": "DelegateAdministrationToAccount", "Effect": "Allow", "Principal": { "AWS": { "Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:root" } }, "Action": "kms:*", "Resource": "*" },
+            { "Sid": "PermitSnsInAccount", "Effect": "Allow", "Principal": { "Service": "sns.amazonaws.com" }, "Action": ["kms:Decrypt", "kms:GenerateDataKey"], "Resource": "*", "Condition": { "StringEquals": { "aws:SourceAccount": { "Ref": "AWS::AccountId" } } } }
+          ]
+        }
+      }
+    },
+    "EventDlq": {
+      "Type": "AWS::SQS::Queue",
+      "DeletionPolicy": "Retain",
+      "UpdateReplacePolicy": "Retain",
+      "Properties": {
+        "KmsMasterKeyId": { "Fn::GetAtt": ["EventDlqKey", "Arn"] },
+        "MessageRetentionPeriod": { "Ref": "RetentionSeconds" }
+      }
+    },
+    "EventDlqPolicy": {
+      "Type": "AWS::SQS::QueuePolicy",
+      "Properties": {
+        "Queues": [{ "Ref": "EventDlq" }],
+        "PolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            { "Sid": "AllowPostaTopic", "Effect": "Allow", "Principal": { "Service": "sns.amazonaws.com" }, "Action": "sqs:SendMessage", "Resource": { "Fn::GetAtt": ["EventDlq", "Arn"] }, "Condition": { "ArnEquals": { "aws:SourceArn": { "Fn::Sub": "arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:posta-ses-events" } } } },
+            { "Sid": "DenyInsecureTransport", "Effect": "Deny", "Principal": "*", "Action": "sqs:*", "Resource": { "Fn::GetAtt": ["EventDlq", "Arn"] }, "Condition": { "Bool": { "aws:SecureTransport": "false" } } }
+          ]
+        }
+      }
+    },
+    "EventDlqVisibleAlarm": {
+      "Type": "AWS::CloudWatch::Alarm",
+      "Properties": {
+        "AlarmDescription": "Eventos SNS nao entregues aguardam analise; nao reenviar automaticamente.",
+        "Namespace": "AWS/SQS",
+        "MetricName": "ApproximateNumberOfMessagesVisible",
+        "Dimensions": [{ "Name": "QueueName", "Value": { "Fn::GetAtt": ["EventDlq", "QueueName"] } }],
+        "Statistic": "Maximum",
+        "Period": 60,
+        "EvaluationPeriods": 1,
+        "Threshold": 1,
+        "ComparisonOperator": "GreaterThanOrEqualToThreshold",
+        "TreatMissingData": "missing",
+        "AlarmActions": [{ "Ref": "AlarmTopicArn" }],
+        "InsufficientDataActions": [{ "Ref": "AlarmTopicArn" }]
+      }
+    },
+    "EventDlqInFlightAlarm": {
+      "Type": "AWS::CloudWatch::Alarm",
+      "Properties": {
+        "AlarmDescription": "Eventos SNS ocultos na fila aguardam acompanhamento; nao reenviar automaticamente.",
+        "Namespace": "AWS/SQS",
+        "MetricName": "ApproximateNumberOfMessagesNotVisible",
+        "Dimensions": [{ "Name": "QueueName", "Value": { "Fn::GetAtt": ["EventDlq", "QueueName"] } }],
+        "Statistic": "Maximum",
+        "Period": 60,
+        "EvaluationPeriods": 1,
+        "Threshold": 1,
+        "ComparisonOperator": "GreaterThanOrEqualToThreshold",
+        "TreatMissingData": "missing",
+        "AlarmActions": [{ "Ref": "AlarmTopicArn" }],
+        "InsufficientDataActions": [{ "Ref": "AlarmTopicArn" }]
+      }
+    },
+    "EventDlqAgeAlarm": {
+      "Type": "AWS::CloudWatch::Alarm",
+      "Properties": {
+        "AlarmDescription": "Idade aproximada da mensagem mais antiga atinge metade da retencao; avaliar imediatamente.",
+        "Metrics": [
+          {
+            "Id": "age",
+            "MetricStat": {
+              "Metric": {
+                "Namespace": "AWS/SQS",
+                "MetricName": "ApproximateAgeOfOldestMessage",
+                "Dimensions": [{ "Name": "QueueName", "Value": { "Fn::GetAtt": ["EventDlq", "QueueName"] } }]
+              },
+              "Period": 60,
+              "Stat": "Maximum"
+            },
+            "ReturnData": false
+          },
+          { "Id": "ratio", "Expression": { "Fn::Sub": "age / ${RetentionSeconds}" }, "ReturnData": true }
+        ],
+        "EvaluationPeriods": 1,
+        "Threshold": 0.5,
+        "ComparisonOperator": "GreaterThanOrEqualToThreshold",
+        "TreatMissingData": "missing",
+        "AlarmActions": [{ "Ref": "AlarmTopicArn" }],
+        "InsufficientDataActions": [{ "Ref": "AlarmTopicArn" }]
+      }
+    }
+  },
+  "Outputs": {
+    "QueueArn": { "Value": { "Fn::GetAtt": ["EventDlq", "Arn"] } },
+    "KeyArn": { "Value": { "Fn::GetAtt": ["EventDlqKey", "Arn"] } }
+  }
+}

@@ -1,0 +1,22 @@
+{
+    "CommandId": "b7cc4729-9ba8-4e36-b8b9-03f39f42b739",
+    "InstanceId": "i-088289af2e249c75e",
+    "Comment": "Resume tested Posta image with both send gates disabled; inspect data ownership",
+    "DocumentName": "AWS-RunShellScript",
+    "DocumentVersion": "$DEFAULT",
+    "PluginName": "aws:runShellScript",
+    "ResponseCode": 0,
+    "ExecutionStartDateTime": "2026-10-20T01:06:23.892Z",
+    "ExecutionElapsedTime": "PT31.002S",
+    "ExecutionEndDateTime": "2026-10-20T01:06:54.892Z",
+    "Status": "Success",
+    "StatusDetails": "Success",
+    "StandardOutputContent": "{\"image\": \"sha256:799cbada9a3262cec34232c58825fe4953570846380f77bc460518c61930db3b\", \"health\": \"healthy\", \"sendEnabled\": false, \"testSendEnabled\": false, \"mounts\": [{\"Source\": \"/opt/posta/data\", \"Destination\": \"/app/data\", \"RW\": true}]}\n{\"path\": \"/opt/posta/data\", \"uid\": 1000, \"gid\": 1000, \"mode\": \"0o700\", \"realPath\": \"/opt/posta/data\"}\n{\"path\": \"/opt/posta/data/posta.sqlite\", \"uid\": 1000, \"gid\": 1000, \"mode\": \"0o600\", \"realPath\": \"/opt/posta/data/posta.sqlite\"}\n{\"path\": \"/opt/posta/operations/posta-queue-contacts-20261019-4aa26901\", \"uid\": 0, \"gid\": 0, \"mode\": \"0o700\", \"realPath\": \"/opt/posta/operations/posta-queue-contacts-20261019-4aa26901\"}\n",
+    "StandardOutputUrl": "",
+    "StandardErrorContent": " Container aws-app-1 Recreate \n Container aws-app-1 Recreated \n Container aws-app-1 Starting \n Container aws-app-1 Started \n Container aws-app-1 Waiting \n Container aws-app-1 Healthy \n",
+    "StandardErrorUrl": "",
+    "CloudWatchOutputConfig": {
+        "CloudWatchLogGroupName": "",
+        "CloudWatchOutputEnabled": false
+    }
+}

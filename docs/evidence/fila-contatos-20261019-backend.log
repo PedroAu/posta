@@ -1,0 +1,88 @@
+
+> posta-email-platform@0.1.0 test
+> node --test tests/*.test.mjs
+
+✔ backup captures committed WAL writes and restores a consistent private database (272.129167ms)
+✔ editing a contact changes only name/tag and preserves queued message snapshots (141.518583ms)
+✔ editing a cancelled contact never reinstates consent, subscription or pending jobs (67.159125ms)
+✔ contact edits reject stale forms, invalid inputs and attempts to alter protected fields (73.165125ms)
+✔ single and batch tag edits require authentication and tenant ownership (100.781542ms)
+✔ batch updates tags atomically while preserving consent, suppressions and jobs (51.479458ms)
+✔ batch rejects any stale or missing tag without partially changing the other contacts (51.159667ms)
+✔ batch rejects duplicates, oversized batches and unexpected protected fields (62.116209ms)
+{"event":"contact_import","requestId":"f7949a57-07b7-4871-bfaf-aefd07d2bdd0","status":200,"rows":1,"imported":0,"duplicates":1,"invalid":0}
+✔ reimporting duplicates still preserves explicit name/tag edits and suppression (70.647208ms)
+✔ CSV accepts common Portuguese and exported headers with semicolon and BOM (12.599417ms)
+✔ CSV reports missing/ambiguous headers and empty files before importing (0.707708ms)
+✔ CSV distinguishes separators inside quotes and reports physical line numbers (0.261875ms)
+✔ API requires authentication and blocks foreign-origin mutations (56.35075ms)
+✔ settings reject an email as postal address and preserve the previous settings (66.406542ms)
+✔ campaign review blocks a legacy email-only postal address (0.896875ms)
+✔ registration hashes passwords and sessions are HttpOnly; login/logout work (124.236583ms)
+✔ organizations cannot read, update, duplicate or delete another tenant campaign (17.036042ms)
+✔ contacts validate email and require consent; duplicate emails are normalized (52.952458ms)
+{"event":"contact_import","requestId":"714845db-cd89-42da-828d-33d94d31f49f","status":200,"rows":1,"imported":1,"duplicates":0,"invalid":0}
+{"event":"contact_import","requestId":"ea73d8b6-585e-4c12-a743-201898bca84a","status":400,"reason":"columns"}
+✔ CSV supports E-mail and Nome completo and preserves data on missing columns (49.111625ms)
+{"event":"contact_import","requestId":"591299cb-1ac3-4476-ac5e-afe0e788a533","status":200,"rows":3,"imported":1,"duplicates":1,"invalid":1}
+{"event":"contact_import","requestId":"4a6c102c-4a3a-4bc9-8da0-d59eda76b7ed","status":400,"reason":"validation"}
+✔ CSV imports quoted fields, rejects bad lines, skips duplicates and requires consent (42.600666ms)
+{"event":"contact_import","requestId":"7f14f50d-22d9-4032-ac67-461fcf0c0af9","status":200,"rows":1,"imported":1,"duplicates":0,"invalid":0}
+✔ deletion preserves suppression across import (47.086792ms)
+✔ simulation uses persistent queue and never invokes SMTP (47.919958ms)
+✔ campaign queue excludes unsubscribed, unconsented and different tags (6.971333ms)
+✔ canceling a contact after enqueue suppresses queued mail (59.985166ms)
+✔ preview is independent from campaign state; cross-tenant inbox reads are blocked (55.056542ms)
+✔ real sends fail closed without a configured provider (42.056083ms)
+✔ SMTP adapter records acceptance and signed-recipient cancellation prevents future delivery (46.014334ms)
+✔ ambiguous SMTP errors are never automatically retried (49.923083ms)
+✔ schedule persists and due campaigns run through the local queue (52.811125ms)
+✔ automation simulation traces steps without mail (5.770333ms)
+✔ renderer escapes HTML, sanitizes URLs, personalizes names and adds unsubscribe footer (0.133792ms)
+✔ contacts and campaigns persist after the database is closed and reopened (4.477292ms)
+✔ all suppressed recipients never mark a campaign as sent (41.671666ms)
+✔ real technical test only sends once to the owner while campaigns remain disabled (107.58375ms)
+✔ technical test requires explicit enablement, non-suppressed owner and confirmed SNS (175.52775ms)
+✔ provider refuses changing the destination of an internal test (2.113ms)
+{"event":"contact_import","requestId":"32cc06ca-1af9-41b2-a08f-47d322eb6028","status":200,"rows":15000,"imported":15000,"duplicates":0,"invalid":0}
+{"event":"contact_import","requestId":"75a0e4e7-0b00-4936-a0ac-185b9bfe4300","status":400,"reason":"import_failed"}
+{"event":"contact_import","requestId":"1b44d9d2-b36f-4c57-a0fb-261cf3cc99c5","status":200,"rows":5000,"imported":0,"duplicates":5000,"invalid":0}
+✔ 15,000 contacts share SES quota across categories without duplicates or suppressed recipients (1353.575666ms)
+ℹ {"contacts":15000,"categories":3,"eligibleQueued":14997,"importMs":431,"queueMs":224,"externalSends":0,"scope":"Synthetic HTTP API, in-memory SQLite and fake AWS; no worker execution"}
+✔ SES diagnostics and send gates block sandbox, demo accounts and unrelated owners (76.270834ms)
+✔ SES queue sends through v2, records acceptance and supports one-click cancellation (40.857917ms)
+✔ SES remaining quota includes jobs already queued; ambiguous errors are not retried (40.877417ms)
+✔ SES permission errors clear readiness and never disclose AWS internals (35.699291ms)
+✔ SES requires a confirmed feedback pipeline before it allows a real campaign (37.433083ms)
+✔ SNS feedback is authenticated, deduplicated and scoped by SES message plus recipient (78.838959ms)
+✔ production disables public registration, demo and HTTP-origin mutations (4.592125ms)
+✔ pause and repeated resume preserve pending jobs and never re-enqueue accepted jobs (146.174625ms)
+✔ pause during transmission allows only the claimed message to finish (53.255333ms)
+✔ cancellation while transmitting preserves acceptance and cancels only pending jobs (53.762583ms)
+✔ queue controls require authentication and tenant ownership (100.413292ms)
+✔ paused rows do not starve another campaign behind the worker batch limit (73.07075ms)
+✔ restart preserves pause, blocks real queues and never retries ambiguous work (59.258541ms)
+✔ unavailable provider pauses instead of failing pending jobs (67.680541ms)
+✔ cancelling a schedule prevents a due local simulation (59.2665ms)
+✔ pause during SES diagnostics prevents stale jobs from being transmitted (43.548916ms)
+✔ cancel during SES diagnostics prevents stale jobs from being transmitted (44.706792ms)
+✔ unsubscribe during SES diagnostics prevents stale jobs from being transmitted (55.655333ms)
+✔ cancel while resume checks SES cannot resurrect the cancelled campaign (52.849833ms)
+✔ ambiguous acceptance is never retried by pause/resume (43.574917ms)
+✔ concurrent send confirmations create a single set of jobs (56.840959ms)
+✔ editing a draft during SES validation invalidates the original send confirmation (54.518ms)
+✔ an explicit pause stays paused after reopening the persistent database (50.519166ms)
+✔ SNS validates real RSA signatures for v1, v2 and subscription confirmations (10.541708ms)
+✔ SNS rejects tampered payloads, topics, algorithms and future timestamps (5.492541ms)
+✔ SNS never fetches untrusted, redirected or oversized certificates (5.491875ms)
+✔ public unsubscribe origin rejects local, IP and credential-bearing URLs (5.271875ms)
+✔ unregistered SES identity preserves account diagnostics and blocks sending (1.119375ms)
+✔ SES feedback ignores unsupported types and asks SNS to retry an early event (2.805791ms)
+ℹ tests 66
+ℹ suites 0
+ℹ pass 66
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 3188.735167

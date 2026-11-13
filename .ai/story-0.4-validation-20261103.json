@@ -1,0 +1,49 @@
+{
+  "task": "validateNextStory",
+  "taskVersion": "1.0.0",
+  "mode": "strict-local-sequential",
+  "date": "2026-11-03",
+  "target": "docs/stories/0.4.story.md",
+  "governanceDecision": "docs/architecture/decisions/ADR-001-aiox-story-lifecycle-validation.md",
+  "verdict": "GO",
+  "validation_result": true,
+  "implementationReadinessScore": 8.7,
+  "confidence": "medium-high",
+  "inputHashes": {
+    "docs/stories/0.4.story.md (Draft)": "ddf7f093bd766b7e95ea76dffcec3ab41677431b1efde2e383bb2b3526973e12",
+    "docs/stories/0.3.story.md": "8dbb55098e58bc56519cc9185788c079f360eecfcc4911737d2e27547cc650b1",
+    "docs/qa/gates/0.3-ensaio-sintetico-de-spool-e-replay-idempotente.yml": "04af5fb7fccd532588506a9ba22cfbaa92c0c5137f70ef9829ae92fe33037ee7",
+    "docs/stories/0.2-pos-0.3-avaliacao-po-20261103.md": "68cb2b88ccd68e0105e30e65a6aebc91dd4379000808cce1908568644fc3da38",
+    "docs/architecture/decisions/ADR-009-ingresso-duravel-local.md": "a458ba2e7115c34f096a4b97ace8c7c28e1efda548940f3bc14afca6935a5cb3",
+    "docs/architecture/maintenance-spool-data-contract.md": "b54eebb84a0d9c9c78b47341f913efd739291fcda2231e0c5ded0010243e2a50",
+    ".aiox-core/development/tasks/validate-next-story.md": "277faba94cba30ac3773159d641fc2b8a345efd70dcfef6bae15f8a6280128ea",
+    ".aiox-core/product/templates/story-tmpl.yaml": "0b64b49e5332cbce7d36da1ff40495628cb6ce650855b752dc82372706d41e13",
+    ".aiox-core/core-config.yaml": "e6936566189ecd2b666d176f81a3b3deb2c5f48480f575b099e23f8c7d35324e",
+    ".aiox-core/constitution.md": "1a866487cbe49bf480e79d466a685981be1fda57ef91beda7d77963f23de5df1"
+  },
+  "storyOutputHash": "58583f29138b65d6d4437073fd8a65c424a8eacd5f124c835b2422e9d792ca64",
+  "checks": {
+    "preconditions": "PASS: config, Draft, Change Log, validation task and inputs available; 0.3 Done with QA CONCERNS",
+    "templateCompleteness": "PASS: mandatory sections and lifecycle fields present; Dev and QA record fields reserved for future work",
+    "executorAssignment": "PASS: code/test harness @dev -> @architect, tools nonempty",
+    "fileStructure": "PASS: planned helper and test under tests, existing 0.3 references resolve",
+    "ui": "N/A: synthetic CLI/test harness only",
+    "acceptanceCriteria": "PASS: eight measurable ACs cover source, identity, exact tokens, HMAC framing, ambiguity, integrity, atomic publication, rotation, failure/restart, privacy and limits; tasks map to ACs",
+    "testing": "PASS: isolated fixtures, independent vector, negative scenarios, reopens and four constitutional commands specified; existing scripts present, not reexecuted during document validation",
+    "security": "PASS within synthetic boundary: ephemeral keys and fake tokens, no logs, operational data or receiver; atomic rename/sync uncertainty explicit",
+    "taskSequence": "PASS: fixtures and contract, HMAC, generation, rotation/failure, evidence; 0.3 Done precedes 0.4 and real 0.2 remains Draft",
+    "codeRabbit": "PASS: disabled in config; canonical skip notice present and manual review required",
+    "antiHallucination": "PASS: HMAC/domain/identity and generation derive from cited data contract and ADR-009; u32 frame derives from 0.3 synthetic evidence. Production policies are explicitly unresolved",
+    "devReadiness": "PASS: planned paths, expected outcomes, test failure boundaries and exclusions specified"
+  },
+  "errors": [],
+  "warnings": [
+    {"code":"SYNTHETIC_ONLY", "message":"GO applies only to synthetic tests. It does not approve or implement 0.2, receiver, real key protection, retention, RPO/RTO, fencing or restart of sending."},
+    {"code":"FIXTURE_BOUNDARY", "message":"The 0.3 QA CONCERNS remain: no claim of protection against hostile code in the same namespace or complete TOCTOU elimination."},
+    {"code":"SYNC_PLATFORM", "message":"Directory sync and atomic publication depend on platform/filesystem support; post-rename failure must remain uncertain and be explicitly tested or documented."},
+    {"code":"FRAMEWORK_DRIFT", "message":"Legacy validation runners are absent and template lists Approved while executable lifecycle uses Ready; sequential validation and canonical Ready follow ADR-001."}
+  ],
+  "statusDecision": {"before":"Draft","after":"Ready","changed":true,"changeLogVersion":"0.1.1"},
+  "handoff": {"permitted":"Implement Story 0.4 solely in disposable synthetic fixtures", "notPermitted":["receiver or operational index", "production keys or data", "provider calls", "deploy", "external send", "change of send gates"]},
+  "verificationLimits": ["No test, production database, external service or provider was run during this documentary validation", "No implementation or operational readiness is implied", "Validation is manual sequential per ADR-001; no claim of identical output from absent legacy runner"]
+}

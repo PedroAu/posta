@@ -1,0 +1,32 @@
+{
+  "task": "validateNextStory",
+  "mode": "strict-local-sequential",
+  "story": "docs/stories/0.5.story.md",
+  "date": "2026-11-04",
+  "verdict": "NO-GO",
+  "score": 6.5,
+  "confidence": "medium",
+  "inputHashes": {
+    "docs/stories/0.5.story.md": "bb7446f19b3f3036deb35b6899233ea83ec8dc487e0df99ae23e142d22ea0d9b",
+    "docs/architecture/decisions/ADR-011-spool-core-contract.md": "cf6fc36583c0a2df2af5d17faaa01cbc3a9575274794b690305e4f7ca2b0a97f",
+    "docs/qa/story-0.5-adr011-review-20261104.md": "68a9266d4b4e76d389799ee8cec9d56e2fca38123ea0e6d10f7f2655eff3e018",
+    "docs/stories/0.3.story.md": "8dbb55098e58bc56519cc9185788c079f360eecfcc4911737d2e27547cc650b1"
+  },
+  "checks": {
+    "template_and_assignment": "PASS: secoes essenciais presentes; executor @dev e quality gate @architect distintos; ferramentas listadas",
+    "dependency": "PASS: 0.3 Done com QA CONCERNS, evidencia exclusivamente sintetica",
+    "acceptance_and_tests": "PARTIAL: ACs mapeados, mas nao incorporam explicitamente invariantes e testes novos da ADR-011 reconciliada",
+    "security_and_architecture": "BLOCK: ADR-011 revisada continua proposta, e parecer independente disponivel examina hash anterior; nao confirma revisao dos bytes atuais",
+    "anti_hallucination": "BLOCK: Dev Notes eram desatualizadas sobre ausencia de contrato; referencia mecanica a ADR revisada adicionada, sem declarar aprovacao",
+    "coderabbit": "PASS: desabilitado no core-config; aviso canonico presente e fallback manual",
+    "ui": "N/A: biblioteca privada sem receptor HTTP",
+    "constitutional_gates": "Comandos definidos na story; nao executados nesta validacao documental"
+  },
+  "errors": [
+    {"code": "ADR011_REVIEW_CURRENT_BYTES", "action": "Revisar independentemente ADR-011 cf6fc365, sobretudo nonce/restore/clone, identidade efeito/reinscricao e atomicidade real do adaptador; registrar parecer por hash."},
+    {"code": "STORY_CONTRACT_REFINEMENT", "action": "Refinar ACs, tasks, arquivos e Testing com os contratos e testes aprovados da ADR-011, incluindo conflitos de identidade, seguranca de chaves e replay; nao depender de paragrafo antigo divergente."}
+  ],
+  "warnings": ["Runners legados ausentes: execucao sequencial conforme ADR-001", "Retencao, provisionamento de chaves, fencing e RPO/RTO permanecem decisoes operacionais antes de ativacao", "Resultado 0.3 nao comprova isolamento de producao ou receptor"],
+  "statusDecision": {"before": "Draft", "after": "Draft", "changeLogVersion": "0.1.2"},
+  "limits": ["Sem execucao de codigo ou testes", "Sem acesso a banco operacional, segredos, provedor, envio ou deploy"]
+}

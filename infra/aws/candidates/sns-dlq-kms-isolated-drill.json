@@ -1,0 +1,280 @@
+{
+  "AWSTemplateFormatVersion": "2010-09-09",
+  "Description": "CANDIDATE ONLY: isolated SNS/SQS KMS drill, public URL and shared concurrency; key deletion waits at least 7 days.",
+  "Rules": {
+    "Target": {
+      "Assertions": [
+        {
+          "Assert": {
+            "Fn::Equals": [
+              {
+                "Ref": "AWS::AccountId"
+              },
+              "620444453976"
+            ]
+          },
+          "AssertDescription": "Conta incorreta."
+        },
+        {
+          "Assert": {
+            "Fn::Equals": [
+              {
+                "Ref": "AWS::Region"
+              },
+              "us-east-2"
+            ]
+          },
+          "AssertDescription": "Regiao incorreta."
+        }
+      ]
+    }
+  },
+  "Resources": {
+    "DrillTopic": {
+      "Type": "AWS::SNS::Topic",
+      "DeletionPolicy": "Delete",
+      "Properties": {
+        "DisplayName": "Posta isolated synthetic DLQ drill"
+      }
+    },
+    "DrillQueue": {
+      "Type": "AWS::SQS::Queue",
+      "DeletionPolicy": "Delete",
+      "Properties": {
+        "MessageRetentionPeriod": 3600,
+        "KmsMasterKeyId": {
+          "Fn::GetAtt": [
+            "DrillKey",
+            "Arn"
+          ]
+        }
+      }
+    },
+    "DrillQueuePolicy": {
+      "Type": "AWS::SQS::QueuePolicy",
+      "Properties": {
+        "Queues": [
+          {
+            "Ref": "DrillQueue"
+          }
+        ],
+        "PolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "sns.amazonaws.com"
+              },
+              "Action": "sqs:SendMessage",
+              "Resource": {
+                "Fn::GetAtt": [
+                  "DrillQueue",
+                  "Arn"
+                ]
+              },
+              "Condition": {
+                "ArnEquals": {
+                  "aws:SourceArn": {
+                    "Ref": "DrillTopic"
+                  }
+                }
+              }
+            },
+            {
+              "Effect": "Deny",
+              "Principal": "*",
+              "Action": "sqs:*",
+              "Resource": {
+                "Fn::GetAtt": [
+                  "DrillQueue",
+                  "Arn"
+                ]
+              },
+              "Condition": {
+                "Bool": {
+                  "aws:SecureTransport": "false"
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    "DrillRole": {
+      "Type": "AWS::IAM::Role",
+      "Properties": {
+        "AssumeRolePolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "lambda.amazonaws.com"
+              },
+              "Action": "sts:AssumeRole"
+            }
+          ]
+        },
+        "Policies": [
+          {
+            "PolicyName": "confirm-only-drill-topic",
+            "PolicyDocument": {
+              "Version": "2012-10-17",
+              "Statement": [
+                {
+                  "Effect": "Allow",
+                  "Action": "sns:ConfirmSubscription",
+                  "Resource": {
+                    "Ref": "DrillTopic"
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    "DrillFunction": {
+      "Type": "AWS::Lambda::Function",
+      "Properties": {
+        "Runtime": "python3.12",
+        "Handler": "index.handler",
+        "Role": {
+          "Fn::GetAtt": [
+            "DrillRole",
+            "Arn"
+          ]
+        },
+        "Code": {
+          "ZipFile": "\"\"\"Ephemeral synthetic SNS HTTPS failure target. No production data or logs.\"\"\"\nimport json\nimport os\n\n\ndef handler(event, _context):\n    # Public endpoint: do not log request bodies, tokens or headers. This code\n    # accepts only the test topic; SNS confirmation also permits unauthenticated\n    # calls, so IAM alone is not a reliable containment boundary for that API.\n    try:\n        if event.get('isBase64Encoded') or event.get('requestContext', {}).get('http', {}).get('method') != 'POST':\n            return {'statusCode': 400, 'body': ''}\n        body = event.get('body')\n        if not isinstance(body, str) or len(body.encode('utf8')) > 16384:\n            return {'statusCode': 400, 'body': ''}\n        message = json.loads(body)\n        topic = os.environ['DRILL_TOPIC_ARN']\n        headers = {str(key).lower(): value for key, value in event.get('headers', {}).items()}\n        if not isinstance(message, dict) or message.get('TopicArn') != topic or headers.get('x-amz-sns-topic-arn') != topic:\n            return {'statusCode': 400, 'body': ''}\n        if message.get('Type') == 'SubscriptionConfirmation' and headers.get('x-amz-sns-message-type') == 'SubscriptionConfirmation':\n            token = message.get('Token')\n            if not isinstance(token, str) or not 1 <= len(token) <= 2048:\n                return {'statusCode': 400, 'body': ''}\n            import boto3\n            boto3.client('sns').confirm_subscription(TopicArn=topic, Token=token)\n            return {'statusCode': 200, 'body': ''}\n        if message.get('Type') == 'Notification' and headers.get('x-amz-sns-message-type') == 'Notification':\n            return {'statusCode': 503, 'body': ''}\n    except Exception:\n        return {'statusCode': 503, 'body': ''}\n    return {'statusCode': 400, 'body': ''}\n"
+        },
+        "Timeout": 10,
+        "MemorySize": 128,
+        "Environment": {
+          "Variables": {
+            "DRILL_TOPIC_ARN": {
+              "Ref": "DrillTopic"
+            }
+          }
+        }
+      }
+    },
+    "DrillUrl": {
+      "Type": "AWS::Lambda::Url",
+      "Properties": {
+        "TargetFunctionArn": {
+          "Fn::GetAtt": [
+            "DrillFunction",
+            "Arn"
+          ]
+        },
+        "AuthType": "NONE",
+        "InvokeMode": "BUFFERED"
+      }
+    },
+    "AllowUrl": {
+      "Type": "AWS::Lambda::Permission",
+      "Properties": {
+        "FunctionName": {
+          "Ref": "DrillFunction"
+        },
+        "Action": "lambda:InvokeFunctionUrl",
+        "Principal": "*",
+        "FunctionUrlAuthType": "NONE"
+      }
+    },
+    "AllowUrlInvocation": {
+      "Type": "AWS::Lambda::Permission",
+      "Properties": {
+        "FunctionName": {
+          "Ref": "DrillFunction"
+        },
+        "Action": "lambda:InvokeFunction",
+        "Principal": "*",
+        "InvokedViaFunctionUrl": true
+      }
+    },
+    "DrillKey": {
+      "Type": "AWS::KMS::Key",
+      "DeletionPolicy": "Delete",
+      "UpdateReplacePolicy": "Delete",
+      "Properties": {
+        "Description": "Posta isolated synthetic SNS DLQ drill",
+        "PendingWindowInDays": 7,
+        "EnableKeyRotation": false,
+        "KeyPolicy": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Sid": "AccountAdministration",
+              "Effect": "Allow",
+              "Principal": {
+                "AWS": {
+                  "Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:root"
+                }
+              },
+              "Action": "kms:*",
+              "Resource": "*"
+            },
+            {
+              "Sid": "SnsForAccount",
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "sns.amazonaws.com"
+              },
+              "Action": [
+                "kms:Decrypt",
+                "kms:GenerateDataKey"
+              ],
+              "Resource": "*",
+              "Condition": {
+                "StringEquals": {
+                  "aws:SourceAccount": {
+                    "Ref": "AWS::AccountId"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      }
+    }
+  },
+  "Outputs": {
+    "TopicArn": {
+      "Value": {
+        "Ref": "DrillTopic"
+      }
+    },
+    "QueueArn": {
+      "Value": {
+        "Fn::GetAtt": [
+          "DrillQueue",
+          "Arn"
+        ]
+      }
+    },
+    "QueueUrl": {
+      "Value": {
+        "Ref": "DrillQueue"
+      }
+    },
+    "Endpoint": {
+      "Value": {
+        "Fn::GetAtt": [
+          "DrillUrl",
+          "FunctionUrl"
+        ]
+      }
+    },
+    "KeyArn": {
+      "Value": {
+        "Fn::GetAtt": [
+          "DrillKey",
+          "Arn"
+        ]
+      }
+    }
+  }
+}

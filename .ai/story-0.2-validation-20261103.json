@@ -1,0 +1,53 @@
+{
+  "task": "validateNextStory",
+  "taskVersion": "1.0.0",
+  "mode": "strict-local-sequential",
+  "target": "docs/stories/0.2.story.md",
+  "date": "2026-11-03",
+  "governanceDecision": "docs/architecture/decisions/ADR-001-aiox-story-lifecycle-validation.md",
+  "validation_result": false,
+  "verdict": "NO-GO",
+  "implementationReadinessScore": 5.8,
+  "confidence": "high for identified gaps; no implementation reviewed",
+  "inputHashes": {
+    "docs/stories/0.2.story.md": "e2713e6f38e8591e62aa23cafd6c6392eaf2dad280d235d63d69ebcd007ddf3e",
+    "docs/stories/0.1.story.md": "c8e0d59de9dafd1bc0bfefabc4c0bcc6c5833b7af6866efbf1172edf5910212b",
+    "docs/stories/1.1.story.md": "2b07181ccca429b615ddec540a5c952318f5464fbdf376233619cb7a3d356386",
+    "docs/architecture/decisions/ADR-008-eventos-em-manutencao.md": "8480d3406cb87d49bd708af184df9d2772a1dce0299b9f9f4656417c473595c1",
+    "docs/product/posta-core-parity-prd.md": "b95a12c950b8e9fe3e1113fc6e71b5bcdc70a8270769314db6d9ea4ceefac9c9",
+    "docs/architecture/posta-core-parity-architecture.md": "d6ccaad25a1efbcc3c4fdd7e53a494ef626162e95cd7dfc51f80c0c6a972a2b6",
+    ".aiox-core/core-config.yaml": "e6936566189ecd2b666d176f81a3b3deb2c5f48480f575b099e23f8c7d35324e",
+    ".aiox-core/development/tasks/validate-next-story.md": "277faba94cba30ac3773159d641fc2b8a345efd70dcfef6bae15f8a6280128ea",
+    ".aiox-core/product/templates/story-tmpl.yaml": "0b64b49e5332cbce7d36da1ff40495628cb6ce650855b752dc82372706d41e13"
+  },
+  "storyOutputHash": "a67a80c84396210008e28238322b4aa65bf41507042f59060d97b7f8982425c0",
+  "checks": {
+    "preconditions": {"status": "PASS", "configAndTargetPresent": true, "currentStatus": "Draft", "changeLogPresent": true},
+    "template": {"status": "PASS", "requiredSections": "present", "developmentPlaceholders": "reserved for implementation and not treated as missing draft requirements"},
+    "executorAssignment": {"status": "PASS", "executor": "@dev", "qualityGate": "@architect", "distinct": true, "tools": "node:test and four constitutional commands"},
+    "fileStructure": {"status": "CONCERNS", "existingPaths": "server/app.mjs, server/ses-events.mjs, server/db.mjs and server/maintenance.mjs exist", "newPaths": "intentionally unspecified pending design"},
+    "ui": {"status": "N/A", "reason": "No new panel is in scope; public HTTP responses and CLI require contracts."},
+    "acceptanceCoverage": {"status": "CONCERNS", "acceptanceCriteria": 10, "tasks": 6, "trace": "Tasks map all ACs but key implementation contracts are deferred, preventing objective evaluation of some ACs."},
+    "testing": {"status": "CONCERNS", "positive": "Synthetic isolation, durability faults, cutover, RFC encodings and four gates specified", "gap": "Retained data, capacity, replay and fencing acceptance thresholds depend on unsettled contracts and policies."},
+    "security": {"status": "CONCERNS", "positive": "No sensitive logging, private index/spool and authenticated SNS are required", "gap": "Trust boundary, token-index generation/rotation, key handling, access isolation and payload retention lack reviewed design."},
+    "sequenceAndDependencies": {"status": "FAIL", "story0_1": "Done with QA CONCERNS", "story1_1": "InProgress; maintenance/forward recovery contracts not finally validated", "reason": "The story explicitly depends on stabilized and validated 1.1 containment and recovery contracts."},
+    "coderabbit": {"status": "PASS", "enabled": false, "canonicalDisabledNotice": true, "manualReviewFallback": true},
+    "antiHallucination": {"status": "CONCERNS", "reason": "ADR-008 is a proposed design, not an implemented or approved infrastructure contract; do not assume production SNS retry/DLQ, retention, capacity or an alternate receiver."},
+    "implementationReadiness": {"status": "FAIL", "reason": "An implementer would need to decide persistence, ACK durability, replay/fencing and credential boundaries that are expressly left open."}
+  },
+  "errors": [
+    {"id": "DEP-0.2-001", "severity": "critical", "finding": "Story 1.1 remains InProgress; its maintenance/forward contracts and release criteria have not reached an independent final gate.", "action": "Stabilize and independently validate the interfaces and ownership of maintenance generation, drain, leases, startup and recovery; resolve the ordering so 1.1 and 0.2 do not depend cyclically on each other's completed implementation."},
+    {"id": "DESIGN-0.2-002", "severity": "critical", "finding": "The independent receptor, private index and durable spool have no reviewed data/security design, paths, process boundary, deployment-independent test topology or compatibility contract.", "action": "Have data engineer and architect specify index construction/refresh and token lookup, identities, schema, persistence semantics, storage permissions and key lifecycle, reader/writer authority, failure and recovery; identify existing versus planned files and executable local tests."},
+    {"id": "CONS-0.2-003", "severity": "critical", "finding": "Cutover fencing, ACK-before/after crash behavior, spool replay and deduplication are outcomes, but the ownership, atomic state transitions, durability/commit protocol, cursor/quarantine and multi-process recovery are unspecified.", "action": "Specify a fail-closed protocol with exact linearization and crash points, durable evidence, duplicate/ordering handling, in-flight handoff and tests that prove no accepted event falls between ingress and normal processing."},
+    {"id": "POL-0.2-004", "severity": "critical", "finding": "Retention, capacity, data protection/key material, backup recovery boundary and handling of unavailable ingress are explicitly undecided, yet AC10 requires tests against an approved policy.", "action": "Record owner-approved policy and measurable local capacity/durability targets or explicitly divide this story into a design story and a later implementation story; do not invent RPO/RTO, support channels, cloud resources or spending."}
+  ],
+  "warnings": [
+    {"code": "FRAMEWORK_LEGACY_RUNNERS_MISSING", "message": "validation-engine.js and run-validation.js are absent; sequential validation with traceable inputs and outputs follows ADR-001."},
+    {"code": "TEMPLATE_STATUS_DRIFT", "message": "ADR-001 makes Ready canonical after GO even if the template uses Approved."},
+    {"code": "STORY_SIZE", "message": "The story spans receiver, durable storage, index, replay, fencing, operations and privacy; after contract decisions, split into independently testable slices if the dependencies remain explicit."},
+    {"code": "PROVIDER_STATE_NOT_CHECKED", "message": "No claim is made about current SNS policy, DLQ, network routing, deployment or actual request delivery."}
+  ],
+  "statusDecision": {"before": "Draft", "after": "Draft", "changed": false, "changeLogVersion": "0.1.1", "reason": "NO-GO until dependencies and essential data/security/cutover contracts are resolved."},
+  "executionLimits": ["Local document and code inspection only", "No test execution was needed or claimed for this document-readiness assessment", "No code, environment, operational database, provider, deployment or external send modified"],
+  "handoff": {"next": "@architect and @data-engineer for reviewable design, then @sm refinement and @po revalidation", "permitted": "Design and synthetic preparation within existing authorizations; 0.2 implementation requires a validated story."}
+}

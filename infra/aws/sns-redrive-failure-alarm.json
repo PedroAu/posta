@@ -1,0 +1,34 @@
+{
+  "AWSTemplateFormatVersion": "2010-09-09",
+  "Description": "Alerta para falhas ao encaminhar notificacoes SNS do Posta a DLQ.",
+  "Rules": {
+    "Target": {
+      "Assertions": [
+        { "Assert": { "Fn::Equals": [{ "Ref": "AWS::AccountId" }, "620444453976"] }, "AssertDescription": "Conta incorreta." },
+        { "Assert": { "Fn::Equals": [{ "Ref": "AWS::Region" }, "us-east-2"] }, "AssertDescription": "Regiao incorreta." }
+      ]
+    }
+  },
+  "Resources": {
+    "RedriveFailureAlarm": {
+      "Type": "AWS::CloudWatch::Alarm",
+      "Properties": {
+        "AlarmName": "posta-sns-redrive-failure",
+        "AlarmDescription": "SNS nao conseguiu encaminhar notificacao do Posta a DLQ; investigar sem reenviar automaticamente.",
+        "Namespace": "AWS/SNS",
+        "MetricName": "NumberOfNotificationsFailedToRedriveToDlq",
+        "Dimensions": [{ "Name": "TopicName", "Value": "posta-ses-events" }],
+        "Statistic": "Sum",
+        "Period": 60,
+        "EvaluationPeriods": 1,
+        "DatapointsToAlarm": 1,
+        "Threshold": 1,
+        "ComparisonOperator": "GreaterThanOrEqualToThreshold",
+        "TreatMissingData": "notBreaching",
+        "ActionsEnabled": true,
+        "AlarmActions": ["arn:aws:sns:us-east-2:620444453976:posta-operational-alerts"]
+      }
+    }
+  },
+  "Outputs": { "AlarmName": { "Value": { "Ref": "RedriveFailureAlarm" } } }
+}

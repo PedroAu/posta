@@ -1,0 +1,10 @@
+{
+  "submitted_at": "2026-10-13T15:12:35.758053+00:00",
+  "account": "620444453976",
+  "region": "us-east-2",
+  "authorized": true,
+  "payload": "infra/aws/ses-production-request.json",
+  "return_code": 0,
+  "send_enabled": false,
+  "submitted": true
+}

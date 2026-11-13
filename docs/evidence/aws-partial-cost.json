@@ -1,0 +1,39 @@
+{
+  "checked_on": "2026-10-12",
+  "region": "us-east-2",
+  "currency": "USD",
+  "assumed_hours": 730,
+  "ec2_source": "https://b0.p.awsstatic.com/pricing/2.0/meteredUnitMaps/ec2/USD/current/ec2-ondemand-without-sec-sel/US%20East%20(Ohio)/Linux/index.json",
+  "ec2_record": {
+    "rateCode": "YM2XN39USBQN9AZ5.JRTCKXETXF.6YS6EN2CT7",
+    "price": "0.0168000000",
+    "Location": "US East (Ohio)",
+    "Instance Family": "General purpose",
+    "vCPU": "2",
+    "Instance Type": "t4g.small",
+    "Memory": "2 GiB",
+    "Storage": "EBS only",
+    "Network Performance": "Up to 5 Gigabit",
+    "plc:OperatingSystem": "Linux",
+    "plc:InstanceFamily": "General Purpose",
+    "Operating System": "Linux",
+    "Pre Installed S/W": "NA",
+    "License Model": "No License required"
+  },
+  "ec2_monthly": 12.264,
+  "public_ipv4_source": "https://aws.amazon.com/vpc/pricing/",
+  "public_ipv4_hourly": 0.005,
+  "public_ipv4_monthly": 3.65,
+  "partial_subtotal": 15.914,
+  "complete_estimate": false,
+  "excluded": [
+    "EBS gp3 20 GiB",
+    "S3 backups and requests",
+    "SNS delivery and requests",
+    "SES emails and message data; confirm account pricing plan",
+    "Data transfer",
+    "Taxes and currency conversion"
+  ],
+  "approved_budget": null,
+  "resources_created": false
+}

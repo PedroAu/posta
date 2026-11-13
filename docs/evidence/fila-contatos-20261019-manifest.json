@@ -1,0 +1,110 @@
+{
+  "date": "2026-10-19",
+  "scope": "Local queue controls and contact name/tag editing; synthetic-only QA",
+  "backendTests": {
+    "passed": 66,
+    "failed": 0
+  },
+  "e2eTests": {
+    "passed": 9,
+    "failed": 0,
+    "browser": "Chromium"
+  },
+  "build": "PASS",
+  "schemaChange": false,
+  "published": false,
+  "liveAWSQueries": false,
+  "externalEmailSends": 0,
+  "files": [
+    {
+      "path": "server/app.mjs",
+      "sha256": "cc7f1d62886f2fb7092763e244f716863d7e9e1136816f855057cbf6c64f871e",
+      "bytes": 45214
+    },
+    {
+      "path": "src/App.tsx",
+      "sha256": "093dab903108b3b8f3957cc23b8e17ed3dc318a154b907bead8e2d120b0122ac",
+      "bytes": 78361
+    },
+    {
+      "path": "src/QueueControls.tsx",
+      "sha256": "441fd86578aa71eceb7598ca2b313ad8eb46d63499b703fafb0bd0eca2b317d2",
+      "bytes": 4974
+    },
+    {
+      "path": "src/ContactEditor.tsx",
+      "sha256": "b0693cbd9a4afb7c165fa87dfb6c1515354dcb232cdab4feb0f6d5a2edc36382",
+      "bytes": 2863
+    },
+    {
+      "path": "src/components.tsx",
+      "sha256": "6e33d20697861b9629239ab8f8d6e102d8048c8f0261896c53047cfa95a4327a",
+      "bytes": 6085
+    },
+    {
+      "path": "src/types.ts",
+      "sha256": "c5e2318461688cfa1e3255f8ebb22930eade5b5fe67b237804c45686ecf83e18",
+      "bytes": 2756
+    },
+    {
+      "path": "src/styles.css",
+      "sha256": "481c6e7785570be20866d1ac33a72a8b6d614d1842f113aaa69abb85171f564c",
+      "bytes": 54573
+    },
+    {
+      "path": "tests/helpers/queue-fixture.mjs",
+      "sha256": "3d83db3ec630af0a84124cdf7cdd2ba5f0b2c06d9ef750846885e25550ffb541",
+      "bytes": 3634
+    },
+    {
+      "path": "tests/queue-control.test.mjs",
+      "sha256": "e16657ffe817e221097bb878d6d34df9ef0b92cd889d9314425484fad323f1fa",
+      "bytes": 14483
+    },
+    {
+      "path": "tests/contact-edit.test.mjs",
+      "sha256": "418d0c629ea1f4ebc86faec35b7af993f63538e9b3cf1da501e920db4318bff7",
+      "bytes": 8524
+    },
+    {
+      "path": "tests/e2e/platform.spec.ts",
+      "sha256": "d99210664c6d6527e7915a1da3254e794c2693680e0873e2b3bad1f64b8fb6ce",
+      "bytes": 9667
+    },
+    {
+      "path": "tests/e2e/queue-and-contacts.spec.ts",
+      "sha256": "625ba48140a5d1bd1be41fb1465d17ea1ffaeb6599eb3c4d92452c09a1ceaed1",
+      "bytes": 6971
+    },
+    {
+      "path": "docs/evidence/fila-contatos-20261019-backend.log",
+      "sha256": "19d59e9e73c2ad6583595900a5c2798525d70a1230d254315509916170856330",
+      "bytes": 7528
+    },
+    {
+      "path": "docs/evidence/fila-contatos-20261019-build.log",
+      "sha256": "20e98e3fc6923d60ba16743238f2b76cd509a26bc4b37a64cde12989a52fcf51",
+      "bytes": 4295
+    },
+    {
+      "path": "docs/evidence/fila-contatos-20261019-e2e.log",
+      "sha256": "4276b88593e50843c87272a5b30676c312413cd80bc6c4ab37ebec7956d3eef7",
+      "bytes": 1358
+    },
+    {
+      "path": "docs/evidence/fila-contatos-20261019-desktop.png",
+      "sha256": "7a4eb97b401533727cfb21d0a976e7a800045530d60644678a3b4cb00019f8dd",
+      "bytes": 199898
+    },
+    {
+      "path": "docs/evidence/fila-contatos-20261019-edicao-mobile.png",
+      "sha256": "a42a13282e8333cd7c1af7517cc5a3141f2c2871c4481c5c7635dbae67849705",
+      "bytes": 65271
+    },
+    {
+      "path": "docs/evidence/fila-contatos-20261019-tags-mobile.png",
+      "sha256": "f11fb290d1afed532804a6a8756bc68fbe201a22581baf698c44393e83b1883e",
+      "bytes": 70855
+    }
+  ]
+}

@@ -1,0 +1,130 @@
+{
+  "consoleErrors": [],
+  "results": [
+    {
+      "page": "dashboard",
+      "viewport": "1440x900",
+      "overflow": false,
+      "violations": []
+    },
+    {
+      "page": "campaigns",
+      "viewport": "1440x900",
+      "overflow": false,
+      "violations": []
+    },
+    {
+      "page": "contacts",
+      "viewport": "1440x900",
+      "overflow": false,
+      "violations": []
+    },
+    {
+      "page": "segments",
+      "viewport": "1440x900",
+      "overflow": false,
+      "violations": []
+    },
+    {
+      "page": "templates",
+      "viewport": "1440x900",
+      "overflow": false,
+      "violations": []
+    },
+    {
+      "page": "automations",
+      "viewport": "1440x900",
+      "overflow": false,
+      "violations": []
+    },
+    {
+      "page": "reports",
+      "viewport": "1440x900",
+      "overflow": false,
+      "violations": []
+    },
+    {
+      "page": "settings",
+      "viewport": "1440x900",
+      "overflow": false,
+      "violations": []
+    },
+    {
+      "page": "editor",
+      "viewport": "1440x900",
+      "overflow": false,
+      "violations": []
+    },
+    {
+      "page": "review",
+      "viewport": "1440x900",
+      "overflow": false,
+      "violations": []
+    },
+    {
+      "page": "dashboard",
+      "viewport": "390x844",
+      "overflow": false,
+      "violations": []
+    },
+    {
+      "page": "campaigns",
+      "viewport": "390x844",
+      "overflow": false,
+      "violations": []
+    },
+    {
+      "page": "contacts",
+      "viewport": "390x844",
+      "overflow": false,
+      "violations": []
+    },
+    {
+      "page": "segments",
+      "viewport": "390x844",
+      "overflow": false,
+      "violations": []
+    },
+    {
+      "page": "templates",
+      "viewport": "390x844",
+      "overflow": false,
+      "violations": []
+    },
+    {
+      "page": "automations",
+      "viewport": "390x844",
+      "overflow": false,
+      "violations": []
+    },
+    {
+      "page": "reports",
+      "viewport": "390x844",
+      "overflow": false,
+      "violations": []
+    },
+    {
+      "page": "settings",
+      "viewport": "390x844",
+      "overflow": false,
+      "violations": []
+    },
+    {
+      "page": "editor",
+      "viewport": "390x844",
+      "overflow": false,
+      "violations": []
+    },
+    {
+      "page": "review",
+      "viewport": "390x844",
+      "overflow": false,
+      "violations": []
+    },
+    {
+      "page": "auth",
+      "viewport": "1440x900",
+      "violations": []
+    }
+  ]
+}

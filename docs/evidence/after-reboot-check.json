@@ -1,0 +1,22 @@
+{
+    "CommandId": "c198a44f-fea4-40eb-a3a5-eaf05dcc9895",
+    "InstanceId": "i-088289af2e249c75e",
+    "Comment": "",
+    "DocumentName": "AWS-RunShellScript",
+    "DocumentVersion": "$DEFAULT",
+    "PluginName": "aws:runShellScript",
+    "ResponseCode": 0,
+    "ExecutionStartDateTime": "2026-10-13T13:52:59.498Z",
+    "ExecutionElapsedTime": "PT0.371S",
+    "ExecutionEndDateTime": "2026-10-13T13:52:59.498Z",
+    "Status": "Success",
+    "StatusDetails": "Success",
+    "StandardOutputContent": "active\nNAME          IMAGE            COMMAND                  SERVICE   CREATED          STATUS                    PORTS\naws-app-1     aws-app          \"docker-entrypoint.s…\"   app       58 seconds ago   Up 57 seconds (healthy)   4311/tcp\naws-caddy-1   caddy:2-alpine   \"caddy run --config …\"   caddy     57 seconds ago   Up 26 seconds             0.0.0.0:80->80/tcp, [::]:80->80/tcp, 0.0.0.0:443->443/tcp, [::]:443->443/tcp, 443/udp, 2019/tcp\nHealth after reboot 200\n",
+    "StandardOutputUrl": "",
+    "StandardErrorContent": "",
+    "StandardErrorUrl": "",
+    "CloudWatchOutputConfig": {
+        "CloudWatchLogGroupName": "",
+        "CloudWatchOutputEnabled": false
+    }
+}

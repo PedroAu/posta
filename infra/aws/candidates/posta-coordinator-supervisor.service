@@ -1,0 +1,23 @@
+# Closed candidate: deliberately never sends READY and never admits work.
+# Provision fixed root-owned script, ledger source and state separately.
+[Unit]
+Description=Posta closed coordinator supervisor candidate
+
+[Service]
+Type=notify
+NotifyAccess=main
+TimeoutStartSec=30s
+TimeoutStopSec=10s
+ExecStart=/usr/bin/python3 -I -B /opt/posta-supervisor/lib/posta-supervisor-bootstrap.py
+Delegate=yes
+KillMode=control-group
+Restart=no
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ReadWritePaths=-/var/lib/posta-supervisor
+
+# No Install section: this file does not enable or start production services.

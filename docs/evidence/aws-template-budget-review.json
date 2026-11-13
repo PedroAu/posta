@@ -1,0 +1,25 @@
+{
+  "checked_at": "2026-10-13",
+  "templates": {
+    "posta-host": {
+      "bytes": 21619,
+      "resources": 8,
+      "sha256": "d83fc6a2afad8dc2a5db601f990f88d432a832d9738bab59e956b94dbbcfddbf",
+      "cfn_lint_findings": 0
+    },
+    "posta-events": {
+      "bytes": 8592,
+      "resources": 6,
+      "sha256": "2b88c4b218bebae497bc8d8b333e5e4c024d6a3f84edfff5d56aacbba1b3cd87",
+      "cfn_lint_findings": 0
+    }
+  },
+  "local_baseline_checks": "Passed: S3 encryption/public block/TLS/version retention, scoped ingress, encrypted gp3/IMDSv2/standard CPU, SNS encryption/publisher conditions and event types; bash -n bootstrap.",
+  "guard_run": true,
+  "guard_reason": "Completed with cfn-guard 3.2.1 after direct installation approval.",
+  "remote_change_set_run": true,
+  "deployment_access": "Deployment executed by local administrative operator; runtime EC2 uses scoped role, no static keys.",
+  "resources_provisioned": true,
+  "emails_sent": 0,
+  "guard_evidence": "aws-guard-validation.json"
+}

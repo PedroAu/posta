@@ -1,0 +1,16 @@
+{
+  "status": "success",
+  "stdout": "",
+  "return_value": {
+    "status": "Success",
+    "stdout": "{\"unsubscribe_page_http\":200,\"confirmation_required\":true,\"personalized\":true,\"technical_footer\":true,\"cancellation_executed\":false,\"sendEnabled\":\"false\"}\n(node:7) ExperimentalWarning: SQLite is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)\nPosta API: http://0.0.0.0:4311\n{\"event\":\"contact_import\",\"requestId\":\"affdf4b3-8ded-4f1b-976c-70a7a6293d89\",\"status\":200,\"rows\":1,\"imported\":0,\"duplicates\":0,\"invalid\":1}\n",
+    "stderr": "(node:231) ExperimentalWarning: SQLite is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)\n"
+  },
+  "api_calls": [
+    {
+      "service": "ssm",
+      "operation": "GetCommandInvocation",
+      "status": "success"
+    }
+  ]
+}

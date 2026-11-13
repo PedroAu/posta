@@ -1,0 +1,32 @@
+{
+  "release": "posta-first-campaign-20261021-ccea700c",
+  "createdAt": "2026-10-21",
+  "target": {
+    "account": "620444453976",
+    "region": "us-east-2",
+    "instanceId": "i-088289af2e249c75e",
+    "bucket": "posta-host-storagebucket-utonebke37ib",
+    "url": "https://posta.rhcursos.com.br"
+  },
+  "campaign": {
+    "id": "rhcursos-esocial-publico-2026-11-ema01-v2",
+    "name": "eSocial Órgãos Públicos 2026-11 · EMA-01 · v2",
+    "draftSha256": "ccea700c8e2686d00a2692230fef1e4e662ea042ccd1702d435c0d6083a65bf1",
+    "requestedAudience": 364,
+    "statusAfterDeploy": "draft"
+  },
+  "controls": {
+    "SEND_ENABLED": false,
+    "TEST_SEND_ENABLED": false,
+    "allowExternalMessages": false
+  },
+  "sha256": {
+    "source.tgz": "01a8bdf7de52941ef4ece46a8516846aee206d5767fc4c0d24bed62098b43409",
+    "campaign.json": "ccea700c8e2686d00a2692230fef1e4e662ea042ccd1702d435c0d6083a65bf1",
+    "apply-first-campaign.mjs": "f83389bee13553978e883bf1684d8c7fe635c2d921767a7352959136323e0753",
+    "verify-cleanup.mjs": "310e9b4ad3d7095141d8312d7b84729adabc7537a1a411efe491342bf6fa1621",
+    "smoke.mjs": "1208c421d348cde855f5a1729736c762e12d75470b96d519bc5b33d3f26dcf19",
+    "preflight.sh": "3f37697afbc1b609ddeec4e4fc2eac730357683c781ae0418d74fd5e4fb09bb1",
+    "deploy.sh": "30f0b0f00d6652bd79296aaeb5c84f10ea581874d130363ace178176e1ce5017"
+  }
+}

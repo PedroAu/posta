@@ -1,0 +1,129 @@
+{
+  "release": "posta-queue-contacts-20261019-4aa26901",
+  "preparedAt": "2026-10-19T21:26:28.109334-03:00",
+  "account": "620444453976",
+  "region": "us-east-2",
+  "instanceId": "i-088289af2e249c75e",
+  "bucket": "posta-host-storagebucket-utonebke37ib",
+  "sourceSHA256": "7c8d40f006b8d1ae1248e1d86dfa487adc700b4fc6b2b78ac3634695ff292fcd",
+  "payloadSHA256": "caa64f261b94f99da8e1d99e7b5d1a87b819a37c2d4f757533e8ac0db437ec5b",
+  "pendingTargetCount": 305,
+  "totalManifestContacts": 1683,
+  "sourceFiles": [
+    {
+      "path": "Dockerfile",
+      "sha256": "8ca668b1cf2f2ca333580af596cf8ba1d7e244fb69248def80b73d5db9f6ea7d"
+    },
+    {
+      "path": "package.json",
+      "sha256": "57166d7458fa54b8b01a10c6f69ea138f54cd503cc2d2c99a302d48d18e4a975"
+    },
+    {
+      "path": "package-lock.json",
+      "sha256": "46b0347f597845a2f6df3905c3eb741a265f0de82c60c1b2ec6470a894001a12"
+    },
+    {
+      "path": "index.html",
+      "sha256": "9178faea4863e60a6dd9b74115b13b1ca333a74d451b1a426a8d3f4c9e18cc98"
+    },
+    {
+      "path": "tsconfig.json",
+      "sha256": "c7a8217ed6f9e82fe77a2baefb806c03062db2dec1722742dafb76ac3631b47e"
+    },
+    {
+      "path": "vite.config.ts",
+      "sha256": "ac93f004f3deb396c7267ab043640df0a829dc7338b6d0ac0281e24c083f58fa"
+    },
+    {
+      "path": "scripts/backup-sqlite.py",
+      "sha256": "f50f573779c753d8cd4fd37d3bf932e6b7820f43253101d2ec159d0ba911f4a5"
+    },
+    {
+      "path": "scripts/check-ses.mjs",
+      "sha256": "89ee1ebd9ea57e3b92dcfa139f2b30d8afc3c43c2caea87493d1ed4dcf1786c0"
+    },
+    {
+      "path": "scripts/confirm-sns.mjs",
+      "sha256": "c8a80ad7b5844a07b4bcb8daaa4246496d5b1acc5ef41f9c3ff6d4998681bed2"
+    },
+    {
+      "path": "scripts/apply-history-tags.mjs",
+      "sha256": "5604d607bda739e26bbd2bb07b84cea9fd5f2ea7437fdb1b6ea8932ee29d826c"
+    },
+    {
+      "path": "src/App.tsx",
+      "sha256": "093dab903108b3b8f3957cc23b8e17ed3dc318a154b907bead8e2d120b0122ac"
+    },
+    {
+      "path": "src/main.tsx",
+      "sha256": "7e47c20ca81698019501ac3a5e804d6d633c271dfd7dc7fcba41005a3490756f"
+    },
+    {
+      "path": "src/ContactEditor.tsx",
+      "sha256": "b0693cbd9a4afb7c165fa87dfb6c1515354dcb232cdab4feb0f6d5a2edc36382"
+    },
+    {
+      "path": "src/styles.css",
+      "sha256": "481c6e7785570be20866d1ac33a72a8b6d614d1842f113aaa69abb85171f564c"
+    },
+    {
+      "path": "src/api.ts",
+      "sha256": "8d19214843748cca60e48ea6c6aa652809441bdb3bd58504d81cc60c4653a694"
+    },
+    {
+      "path": "src/Automations.tsx",
+      "sha256": "d059b8c84d5c3a07393705f0d79f6484c51b03a266660fedd09e57171b42f303"
+    },
+    {
+      "path": "src/types.ts",
+      "sha256": "c5e2318461688cfa1e3255f8ebb22930eade5b5fe67b237804c45686ecf83e18"
+    },
+    {
+      "path": "src/ProviderSettings.tsx",
+      "sha256": "4a12083d10c5164a933403590a7317497e3eb50ff0c8b761670f6aea0e5d28f0"
+    },
+    {
+      "path": "src/QueueControls.tsx",
+      "sha256": "441fd86578aa71eceb7598ca2b313ad8eb46d63499b703fafb0bd0eca2b317d2"
+    },
+    {
+      "path": "src/Composer.tsx",
+      "sha256": "0fc92e04d12e7096bbd2062358e89f33b0208aa3a23998a84dc431281a44d9a3"
+    },
+    {
+      "path": "src/components.tsx",
+      "sha256": "6e33d20697861b9629239ab8f8d6e102d8048c8f0261896c53047cfa95a4327a"
+    },
+    {
+      "path": "server/db.mjs",
+      "sha256": "bd4183d4a16e1f8ba6adcb82d7a00e2e7e7769314eed0dbfd485cfbfe342319b"
+    },
+    {
+      "path": "server/contact-import.mjs",
+      "sha256": "c1b20185800076f42cbe098c96d6ea49422a2b3ceb499b6e19f86b644d5d7520"
+    },
+    {
+      "path": "server/provider.mjs",
+      "sha256": "b603bfeae0e68fa97eac4f780e0915d5bc2ef37f43e23ad10cd998360d5eaf52"
+    },
+    {
+      "path": "server/ses-events.mjs",
+      "sha256": "0901062b2a7c1a3f09b1104d417d5deb9819c4f8903b8bacbded13f559710d2d"
+    },
+    {
+      "path": "server/domain.mjs",
+      "sha256": "105187c0f6b0266395d4de40d6751c42ef01609ec771b8ea0ef582843e0162d8"
+    },
+    {
+      "path": "server/index.mjs",
+      "sha256": "dcd8110966c062ca4b3981e02f748938ef1d758f2554693d7bde0ca7ca01979a"
+    },
+    {
+      "path": "server/app.mjs",
+      "sha256": "cc7f1d62886f2fb7092763e244f716863d7e9e1136816f855057cbf6c64f871e"
+    }
+  ],
+  "sendEnabled": false,
+  "testSendEnabled": false,
+  "published": false
+}

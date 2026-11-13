@@ -1,0 +1,38 @@
+{
+  "artifact": "data/releases/posta-source-pilot-20261013.tgz",
+  "sha256": "469aea673ee670441e666fde4b26898bb3d0ae67da7f86e27cd66643cbde8876",
+  "bytes": 91443,
+  "contents": [
+    "package.json",
+    "package-lock.json",
+    "Dockerfile",
+    ".dockerignore",
+    "index.html",
+    "vite.config.ts",
+    "README.md",
+    "server",
+    "src",
+    "infra/aws/compose.yaml",
+    "infra/aws/Caddyfile",
+    "infra/aws/production.env.example",
+    "scripts/backup-sqlite.py",
+    "scripts/check-ses.mjs",
+    "scripts/confirm-sns.mjs",
+    "tsconfig.json"
+  ],
+  "deployed": true,
+  "date": "2026-10-13",
+  "changes": [
+    "Correct send readiness status label",
+    "Clarify postal address field",
+    "Reject email-only postal addresses in settings and campaign review"
+  ],
+  "validation": {
+    "backend_tests": 35,
+    "passed": 35,
+    "build": "passed"
+  },
+  "owner_database_excluded": true,
+  "instance": "i-088289af2e249c75e",
+  "deployed_image": "sha256:b4ff206e2b1cb131cfdc6a5cc2ea2ff6653aa42de83cdd6cf1dc5c0e2840cd58"
+}

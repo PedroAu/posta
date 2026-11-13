@@ -1,0 +1,304 @@
+{
+  "AWSTemplateFormatVersion": "2010-09-09",
+  "Description": "Posta encrypted SES feedback; HTTPS subscription confirmed separately after origin deployment.",
+  "Metadata": {
+    "AWSToolsMetrics": {
+      "AWSAgentToolkit": "aws-cloudformation@2"
+    },
+    "com.aws.cloudformation.Context": {
+      "ref": [
+        {
+          "at": "docs/orcamento-aws.md",
+          "has": "Cost and approval scope"
+        }
+      ],
+      "must": [
+        "Do not deploy before cost and new-resource approval.",
+        "Ohio region, existing RH Cursos account.",
+        "New key and topic are not yet operational."
+      ]
+    }
+  },
+  "Parameters": {
+    "ConfigurationSetName": {
+      "Type": "String",
+      "Default": "posta-marketing",
+      "AllowedValues": [
+        "posta-marketing"
+      ],
+      "Description": "Name matched by the existing runtime policy."
+    },
+    "TopicName": {
+      "Type": "String",
+      "Default": "posta-ses-events",
+      "AllowedPattern": "[A-Za-z0-9_-]+",
+      "MaxLength": 256
+    }
+  },
+  "Rules": {
+    "OhioOnly": {
+      "Assertions": [
+        {
+          "Assert": {
+            "Fn::Equals": [
+              {
+                "Ref": "AWS::Region"
+              },
+              "us-east-2"
+            ]
+          },
+          "AssertDescription": "Deploy feedback in Ohio to match the sender and runtime policy."
+        }
+      ]
+    }
+  },
+  "Resources": {
+    "EventsKey": {
+      "Type": "AWS::KMS::Key",
+      "DeletionPolicy": "Retain",
+      "UpdateReplacePolicy": "Retain",
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Customer key permits SES events on encrypted SNS.",
+          "must": [
+            "Key resource * means this key only.",
+            "Account administration is delegated through IAM.",
+            "SES source limited to this account and configuration set.",
+            "Retained keys continue billing."
+          ]
+        }
+      },
+      "Properties": {
+        "Description": "Posta SES feedback encryption",
+        "EnableKeyRotation": true,
+        "KeyPolicy": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Sid": "EnableAccountIAMAdministration",
+              "Effect": "Allow",
+              "Principal": {
+                "AWS": {
+                  "Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:root"
+                }
+              },
+              "Action": "kms:*",
+              "Resource": "*"
+            },
+            {
+              "Sid": "SESPublisherOnly",
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "ses.amazonaws.com"
+              },
+              "Action": [
+                "kms:GenerateDataKey*",
+                "kms:Decrypt"
+              ],
+              "Resource": "*",
+              "Condition": {
+                "StringEquals": {
+                  "aws:SourceAccount": {
+                    "Ref": "AWS::AccountId"
+                  }
+                },
+                "ArnEquals": {
+                  "aws:SourceArn": {
+                    "Fn::Sub": "arn:${AWS::Partition}:ses:${AWS::Region}:${AWS::AccountId}:configuration-set/${ConfigurationSetName}"
+                  }
+                }
+              }
+            },
+            {
+              "Sid": "SNSOwnTopicOnly",
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "sns.amazonaws.com"
+              },
+              "Action": [
+                "kms:GenerateDataKey*",
+                "kms:Decrypt"
+              ],
+              "Resource": "*",
+              "Condition": {
+                "StringEquals": {
+                  "aws:SourceAccount": {
+                    "Ref": "AWS::AccountId"
+                  },
+                  "kms:EncryptionContext:aws:sns:topicArn": {
+                    "Fn::Sub": "arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:${TopicName}"
+                  }
+                },
+                "ArnEquals": {
+                  "aws:SourceArn": {
+                    "Fn::Sub": "arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:${TopicName}"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    "EventsKeyAlias": {
+      "Type": "AWS::KMS::Alias",
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Readable key reference scoped to stack.",
+          "must": [
+            "Alias is not a secret."
+          ]
+        }
+      },
+      "Properties": {
+        "AliasName": {
+          "Fn::Sub": "alias/${AWS::StackName}-events"
+        },
+        "TargetKeyId": {
+          "Ref": "EventsKey"
+        }
+      }
+    },
+    "EventsTopic": {
+      "Type": "AWS::SNS::Topic",
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Standard encrypted feedback topic; no public subscribe or publish grants.",
+          "must": [
+            "HTTPS subscription is added and confirmed after application is reachable.",
+            "One subscription, no filtering and no raw delivery.",
+            "Validate SES/KMS integration live before sending."
+          ]
+        }
+      },
+      "Properties": {
+        "TopicName": {
+          "Ref": "TopicName"
+        },
+        "KmsMasterKeyId": {
+          "Fn::GetAtt": [
+            "EventsKey",
+            "Arn"
+          ]
+        }
+      }
+    },
+    "EventsTopicPolicy": {
+      "Type": "AWS::SNS::TopicPolicy",
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Permit only chosen SES event source to publish.",
+          "must": [
+            "Use configuration-set SourceArn, not identity ARN.",
+            "No anonymous access."
+          ]
+        }
+      },
+      "Properties": {
+        "Topics": [
+          {
+            "Ref": "EventsTopic"
+          }
+        ],
+        "PolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Sid": "SESPublishFromOwnConfigurationSet",
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "ses.amazonaws.com"
+              },
+              "Action": "sns:Publish",
+              "Resource": {
+                "Ref": "EventsTopic"
+              },
+              "Condition": {
+                "StringEquals": {
+                  "aws:SourceAccount": {
+                    "Ref": "AWS::AccountId"
+                  }
+                },
+                "ArnEquals": {
+                  "aws:SourceArn": {
+                    "Fn::Sub": "arn:${AWS::Partition}:ses:${AWS::Region}:${AWS::AccountId}:configuration-set/${ConfigurationSetName}"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    "MarketingConfigurationSet": {
+      "Type": "AWS::SES::ConfigurationSet",
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Configuration set selected by the existing app and IAM policy.",
+          "must": [
+            "Use prepared production env name.",
+            "Keep SEND_ENABLED false until production approval."
+          ]
+        }
+      },
+      "Properties": {
+        "Name": {
+          "Ref": "ConfigurationSetName"
+        }
+      }
+    },
+    "MarketingEventDestination": {
+      "Type": "AWS::SES::ConfigurationSetEventDestination",
+      "DependsOn": "EventsTopicPolicy",
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Route delivery, bounce and complaint events to the signed HTTPS pipeline.",
+          "must": [
+            "No open or click tracking configured.",
+            "Publishing is not proof of webhook processing."
+          ]
+        }
+      },
+      "Properties": {
+        "ConfigurationSetName": {
+          "Ref": "MarketingConfigurationSet"
+        },
+        "EventDestination": {
+          "Name": "posta-feedback",
+          "Enabled": true,
+          "MatchingEventTypes": [
+            "delivery",
+            "bounce",
+            "complaint"
+          ],
+          "SnsDestination": {
+            "TopicARN": {
+              "Ref": "EventsTopic"
+            }
+          }
+        }
+      }
+    }
+  },
+  "Outputs": {
+    "TopicArn": {
+      "Description": "SES_SNS_TOPIC_ARN; subscription remains pending.",
+      "Value": {
+        "Ref": "EventsTopic"
+      }
+    },
+    "ConfigurationSet": {
+      "Value": {
+        "Ref": "MarketingConfigurationSet"
+      }
+    },
+    "KeyArn": {
+      "Value": {
+        "Fn::GetAtt": [
+          "EventsKey",
+          "Arn"
+        ]
+      }
+    }
+  }
+}

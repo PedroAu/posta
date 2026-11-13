@@ -1,0 +1,26 @@
+{
+  "contract": "docs/engenharia-reversa.md: ferramenta operacional em portugues, campanhas por etapas, identidade propria, estados explicitos e persistencia por organizacao.",
+  "targetViewports": ["1440x900", "390x844"],
+  "accessibility": {
+    "status": "pass",
+    "evidence": "21 telas e estados verificados com Axe WCAG A/AA sem violacoes detectadas. Playwright confirma skip link por teclado. Dialogos recebem foco, permitem Escape e mantem foco durante edicao. Contrastes revisados e capturas inspecionadas."
+  },
+  "responsive": {
+    "status": "pass",
+    "evidence": "Capturas e inspecao em 1440x900 e 390x844. Sem overflow horizontal da pagina. Tabelas extensas usam rolagem interna. Menu mobile fica oculto quando fechado. Arte do banner ajustada para nao cobrir texto."
+  },
+  "contentStates": {
+    "loading": {"status":"pass","evidence":"Playwright atrasou a API de sessao e confirmou a mensagem Preparando seu workspace; captura loading.png."},
+    "empty": {"status":"pass","evidence":"Conta nova inicia sem contatos e exibe acao para cadastrar; captura empty-workspace.png."},
+    "error": {"status":"pass","evidence":"Falha de salvamento simulada preservou nome e assunto; nova tentativa passou; captura error-preserved.png."},
+    "partial": {"status":"pass","evidence":"Revisao marca provedor ausente e disponibiliza testes locais, com envio real indisponivel; captura review-1440.png."},
+    "success": {"status":"pass","evidence":"Previa salva exibiu feedback e foi confirmada na caixa local; captura success-preview.png."},
+    "permission": {"status":"pass","evidence":"Login mostrado apos logout; testes API confirmam 401 anonimo e 404 para acesso entre tenants; captura auth-desktop.png."}
+  },
+  "renderedEvidence": [
+    {"viewport":"1440x900","artifact":"dashboard-1440.png","observation":"Painel, navegacao, contagens e dados demonstrativos identificados."},
+    {"viewport":"390x844","artifact":"dashboard-390.png","observation":"Painel mobile em duas colunas de metricas, menu recolhido e conteudo sem sobreposicao."},
+    {"viewport":"1440x900","artifact":"editor-1440.png","observation":"Editor em tres colunas com lista de blocos, canvas e propriedades."},
+    {"viewport":"390x844","artifact":"editor-390.png","observation":"Editor empilhado com controles legiveis e preview contido."}
+  ]
+}

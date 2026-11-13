@@ -1,0 +1,22 @@
+{
+    "CommandId": "6ce13e34-0ae5-4bc5-8920-20621797e23d",
+    "InstanceId": "i-088289af2e249c75e",
+    "Comment": "",
+    "DocumentName": "AWS-RunShellScript",
+    "DocumentVersion": "$DEFAULT",
+    "PluginName": "aws:runShellScript",
+    "ResponseCode": 0,
+    "ExecutionStartDateTime": "2026-10-13T13:44:16.835Z",
+    "ExecutionElapsedTime": "PT1M9.613S",
+    "ExecutionEndDateTime": "2026-10-13T13:45:25.835Z",
+    "Status": "Success",
+    "StatusDetails": "Success",
+    "StandardOutputContent": "/tmp/docker-buildx: OK\ngithub.com/docker/buildx v0.38.0 0dbe87f36ed472fe36b6796c3f70b4210a731fc5\nactive\nNAME          IMAGE            COMMAND                  SERVICE   CREATED          STATUS                    PORTS\naws-app-1     aws-app          \"docker-entrypoint.s…\"   app       32 seconds ago   Up 30 seconds (healthy)   4311/tcp\naws-caddy-1   caddy:2-alpine   \"caddy run --config …\"   caddy     32 seconds ago   Up Less than a second     0.0.0.0:80->80/tcp, [::]:80->80/tcp, 0.0.0.0:443->443/tcp, [::]:443->443/tcp, 443/udp, 2019/tcp\nApp health 200\n",
+    "StandardOutputUrl": "",
+    "StandardErrorContent": "  % Total    % Received % Xferd  Average Speed  Time    Time    Time   Current\n                                 Dload  Upload  Total   Spent   Left   Speed\n\r  0      0   0      0   0      0      0      0                              0\r  0      0   0      0   0      0      0      0                              0\r  0      0   0      0   0      0      0      0                              0\n\r  0      0   0      0   0      0      0      0                              0\r100 60.81M 100 60.81M   0      0 174.8M      0                              0\r100 60.81M 100 60.81M   0      0 174.8M      0                              0\r100 60.81M 100 60.81M   0      0 174.8M      0                              0\n",
+    "StandardErrorUrl": "",
+    "CloudWatchOutputConfig": {
+        "CloudWatchLogGroupName": "",
+        "CloudWatchOutputEnabled": false
+    }
+}

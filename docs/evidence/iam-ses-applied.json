@@ -1,0 +1,30 @@
+{
+  "date": "2026-10-12",
+  "account": "620444453976",
+  "user": "rhcursos-deployer-login",
+  "policy": "PostaSESOhio",
+  "policy_file": "infra/iam/posta-ses-runtime-us-east-2.json",
+  "policy_sha256": "22751571583277fbd035b970c6b5a0518d9253b8b51c9ef747ac0ca4350c4c14",
+  "authorization": "User explicitly approved attaching this exact policy in this conversation.",
+  "verified_console_result": "Policy PostaSESOhio created. User Permissions policies (4) includes PostaSESOhio as Customer inline.",
+  "evidence": "docs/evidence/iam-ses-applied.jpg",
+  "cli_version": "2.36.28",
+  "cli_sts_result": "Success: arn:aws:iam::620444453976:user/rhcursos-deployer-login in account 620444453976.",
+  "runtime_authenticated": true,
+  "send_enabled": false,
+  "external_emails_sent": false,
+  "cli_renewal_attempt": {
+    "date": "2026-10-12",
+    "authorized": true,
+    "result": "Browser returned root. AWS CLI asked to overwrite the IAM profile; no overwrite was accepted.",
+    "profile_login_session": "arn:aws:iam::620444453976:user/rhcursos-deployer-login",
+    "root_credentials_installed": false,
+    "next_step": "Completed; SES diagnostics returned without error.",
+    "final_result": "IAM user session renewed after user completed IAM sign-in. No profile identity change."
+  },
+  "runtime_check_evidence": "docs/evidence/ses-runtime-current.json",
+  "validated_api_reads": [
+    "ses:GetAccount",
+    "ses:GetEmailIdentity"
+  ]
+}

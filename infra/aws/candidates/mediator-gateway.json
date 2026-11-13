@@ -1,0 +1,47 @@
+{
+  "AWSTemplateFormatVersion": "2010-09-09",
+  "Description": "Candidato de gateway mTLS para mediador Posta; nao provisiona autoridade nem libera producao.",
+  "Parameters": {
+    "MediatorFunctionArn": { "Type": "String", "AllowedPattern": "arn:aws:lambda:us-east-2:620444453976:function:posta-mediator-[A-Za-z0-9_-]{1,48}:[A-Za-z0-9_-]+" },
+    "DomainName": { "Type": "String", "MinLength": 4, "MaxLength": 253, "AllowedPattern": "[A-Za-z0-9.-]+" },
+    "ServerCertificateArn": { "Type": "String", "AllowedPattern": "arn:aws:acm:us-east-2:620444453976:certificate/[a-f0-9-]+" },
+    "TruststoreUri": { "Type": "String", "AllowedPattern": "s3://[a-z0-9.-]+/.+" },
+    "TruststoreVersion": { "Type": "String", "MinLength": 1, "MaxLength": 1024 }
+  },
+  "Rules": {
+    "AccountAndRegion": { "Assertions": [
+      { "Assert": { "Fn::Equals": [{ "Ref": "AWS::AccountId" }, "620444453976"] }, "AssertDescription": "Conta incorreta" },
+      { "Assert": { "Fn::Equals": [{ "Ref": "AWS::Region" }, "us-east-2"] }, "AssertDescription": "Regiao incorreta" }
+    ] }
+  },
+  "Resources": {
+    "Api": {
+      "Type": "AWS::ApiGatewayV2::Api",
+      "Properties": { "Name": "posta-authority-mediator", "ProtocolType": "HTTP", "DisableExecuteApiEndpoint": true }
+    },
+    "Integration": {
+      "Type": "AWS::ApiGatewayV2::Integration",
+      "Properties": { "ApiId": { "Ref": "Api" }, "IntegrationType": "AWS_PROXY", "IntegrationUri": { "Ref": "MediatorFunctionArn" }, "PayloadFormatVersion": "2.0", "TimeoutInMillis": 29000 }
+    },
+    "Route": {
+      "Type": "AWS::ApiGatewayV2::Route",
+      "Properties": { "ApiId": { "Ref": "Api" }, "RouteKey": "POST /v1/authority/{operation}", "Target": { "Fn::Join": ["/", ["integrations", { "Ref": "Integration" }]] } }
+    },
+    "Stage": {
+      "Type": "AWS::ApiGatewayV2::Stage",
+      "Properties": { "ApiId": { "Ref": "Api" }, "StageName": "$default", "AutoDeploy": true, "DefaultRouteSettings": { "ThrottlingBurstLimit": 10, "ThrottlingRateLimit": 5 } }
+    },
+    "Domain": {
+      "Type": "AWS::ApiGatewayV2::DomainName",
+      "Properties": { "DomainName": { "Ref": "DomainName" }, "DomainNameConfigurations": [{ "CertificateArn": { "Ref": "ServerCertificateArn" }, "EndpointType": "REGIONAL", "SecurityPolicy": "TLS_1_2" }], "MutualTlsAuthentication": { "TruststoreUri": { "Ref": "TruststoreUri" }, "TruststoreVersion": { "Ref": "TruststoreVersion" } } }
+    },
+    "Mapping": {
+      "Type": "AWS::ApiGatewayV2::ApiMapping",
+      "Properties": { "ApiId": { "Ref": "Api" }, "DomainName": { "Ref": "Domain" }, "Stage": { "Ref": "Stage" } }
+    },
+    "InvocationPermission": {
+      "Type": "AWS::Lambda::Permission",
+      "Properties": { "Action": "lambda:InvokeFunction", "FunctionName": { "Ref": "MediatorFunctionArn" }, "Principal": "apigateway.amazonaws.com", "SourceAccount": { "Ref": "AWS::AccountId" }, "SourceArn": { "Fn::Sub": "arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${Api}/$default/POST/v1/authority/*" } }
+    }
+  }
+}

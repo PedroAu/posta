@@ -1,0 +1,20 @@
+node_modules/
+dist/
+data/
+.env
+.env.*
+!.env.example
+test-results/
+playwright-report/
+infra/aws/production.env
+__pycache__/
+*.py[cod]
+*.tsbuildinfo
+
+# AIOX local framework dependency and generated runtime state
+.aiox-core/
+.codex/skills/
+.aiox/environment-report.json
+.aiox/project-status.yaml
+.local-backups/
+.local-cache/

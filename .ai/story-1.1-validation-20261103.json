@@ -1,0 +1,48 @@
+{
+  "task": "validateNextStory",
+  "mode": "strict-local-sequential",
+  "target": "docs/stories/1.1.story.md",
+  "inputStorySha256": "546228b5e9687b03f062e98f4623e6838ec613f1286c1761b2d7ab95f153d206",
+  "validation_result": false,
+  "verdict": "NO-GO",
+  "implementationReadinessScore": 6.5,
+  "confidence": "high",
+  "preconditions": {"currentStatusDraft": true, "changeLogPresent": true, "dependencyStory0_1": "Done", "dependencyQaGate": "CONCERNS", "dependencyHashesMatchTechnicalGate": true},
+  "inputHashes": {
+    "docs/stories/0.1.story.md": "c8e0d59de9dafd1bc0bfefabc4c0bcc6c5833b7af6866efbf1172edf5910212b",
+    "docs/qa/gates/0.1-migracoes-versionadas-e-preflight-operacional-por-cli.yml": "3c3dbe1c28f98fc546b9b8135c96d1376d3bb52be9c8f48f29020a6d5d8f7741",
+    "docs/qa/story-0.1-dev-regate8-20261103.md": "fde6d3e18cb1678db258c7a7bf393d19dd004c23ac37c8fb9fe1757c7c10c567",
+    "server/migrations/runner.mjs": "4dd30b094c31a6455c9fc211bfe657f34b36e47bacc39790eb09899fa28a03fa",
+    "server/migrations/0001-current-schema.mjs": "0708ce94c1f7465d92bf16ee3642dd9e779a6df0b2fad492d4f03e4df7874c41",
+    "docs/product/posta-core-parity-prd.md": "c645a8ff403c59426c177e9992662a648e2855889575f077bc377e2b5a869f1f",
+    "docs/architecture/posta-core-parity-architecture.md": "0e8dfc4f22ee27e327d4ffb937a1cda63cb45aeaabfdcd0a4838b0b11f7fd9f3",
+    "docs/architecture/decisions/ADR-001-aiox-story-lifecycle-validation.md": "4ad13fcb588d14539bde08ed0fca62c34fdaddc4f7457040d7a23d84dfcfc90d",
+    ".aiox-core/core-config.yaml": "e6936566189ecd2b666d176f81a3b3deb2c5f48480f575b099e23f8c7d35324e",
+    ".aiox-core/development/tasks/validate-next-story.md": "277faba94cba30ac3773159d641fc2b8a345efd70dcfef6bae15f8a6280128ea",
+    ".aiox-core/product/templates/story-tmpl.yaml": "0b64b49e5332cbce7d36da1ff40495628cb6ce650855b752dc82372706d41e13"
+  },
+  "checks": {
+    "template": "PASS: mandatory sections, agent record placeholders for future lifecycle and canonical disabled CodeRabbit notice present",
+    "assignment": "PASS: @dev executor, @architect gate, distinct with quality tools",
+    "sourceTree": "PASS: referenced backend, frontend and test paths exist; review route and current simulation-only schedule verified in server/app.mjs",
+    "ui": "N/A for full UI; 1.5 owns visual flow, 1.1 permits only minimal contract adaptation",
+    "acceptanceCriteria": "FAIL: architecture INV-01 requires purpose and execution window in approval; draft does not specify or test either, and mentions expiry without creation, boundary or clock semantics",
+    "testing": "PARTIAL: four constitutional commands and isolation, concurrency, stale approval and migration fixtures specified; expiry and window tests absent",
+    "security": "PARTIAL: session, tenant, stale approval and suppressions are covered; validity and use of execution window must be fail-closed and verifiable",
+    "sequence": "PASS: migration foundation Done; contract before UI and legacy preservation explicitly specified",
+    "coderabbit": "SKIPPED: disabled in core-config; canonical notice and manual review documented",
+    "antiHallucination": "FAIL: incomplete mapping of INV-01 purpose and execution window and NFR-002 expiration; no fixed duration may be invented",
+    "devReadiness": "FAIL: authorization validity policy cannot be implemented consistently from draft as written"
+  },
+  "criticalIssues": [
+    {"id": "STORY-1.1-VALIDITY", "finding": "INV-01 requires approval to bind purpose and execution window. The draft neither specifies their capture/identity/invalidation nor a deterministic check for expiry while requiring expired approvals to be rejected.", "action": "Refine the story with a bounded, testable purpose and execution-window contract, source of values, handling of missing/expired or changed values, clock/timezone and concurrency boundaries, and tests. Resolve any product policy without inventing arbitrary expiry durations; reconcile with Story 1.2 scheduling."}
+  ],
+  "warnings": [
+    {"id": "DEPENDENCY-CONCERNS", "finding": "0.1 QA CONCERNS requires quiescence against SQLite path replacement and copied-database restore validation before operational migration; no production readiness is inferred."},
+    {"id": "FRAMEWORK-DRIFT", "finding": "ADR-001 documents absent legacy validation runners and Ready versus Approved template drift; validation executed sequentially against the installed task."},
+    {"id": "CONSTITUTIONAL-GATES", "finding": "Commands exist and are specified. This validation did not rerun test/build; the QA gate records passes on the 0.1 reviewed revision, not on future implementation."}
+  ],
+  "poChecklist": {"projectType": "brownfield", "integration": "PASS for draft context", "rollback": "PASS for specified fixture plan; operational restoration remains unverified", "externalDependencies": "N/A for local implementation", "ui": "deferred to Story 1.5", "greenfield": "N/A", "readiness": "NO-GO"},
+  "statusDecision": {"before": "Draft", "after": "Draft", "changeLogVersion": "0.3.2"},
+  "scope": "Validation only; no code, operational database, environment, send gate, provider, deploy, network or message action."
+}

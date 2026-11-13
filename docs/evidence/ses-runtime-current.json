@@ -1,0 +1,82 @@
+{
+  "mode": "ses",
+  "sender": "pedro@rhcursos.com.br",
+  "region": "us-east-2",
+  "identity": "rhcursos.com.br",
+  "ready": false,
+  "canCheck": true,
+  "diagnostics": {
+    "checkedAt": "2026-10-12T20:58:36.620Z",
+    "error": "",
+    "checks": [
+      {
+        "label": "Envios habilitados pelo administrador",
+        "ok": false
+      },
+      {
+        "label": "Remetente definido no servidor",
+        "ok": true
+      },
+      {
+        "label": "Endereço público HTTPS",
+        "ok": false
+      },
+      {
+        "label": "Conta proprietária definida",
+        "ok": true
+      },
+      {
+        "label": "SES com envio ativo",
+        "ok": true
+      },
+      {
+        "label": "Acesso de produção aprovado",
+        "ok": false
+      },
+      {
+        "label": "Remetente verificado",
+        "ok": true
+      },
+      {
+        "label": "DKIM autenticado",
+        "ok": true
+      },
+      {
+        "label": "Cota de envio disponível",
+        "ok": true
+      },
+      {
+        "label": "Eventos SES/SNS conectados ao endpoint",
+        "ok": false
+      }
+    ],
+    "account": {
+      "sandbox": true,
+      "sendingEnabled": true,
+      "max24HourSend": 200,
+      "maxSendRate": 1,
+      "remaining": 200
+    },
+    "identity": {
+      "verified": true,
+      "dkimStatus": "SUCCESS",
+      "dns": [
+        {
+          "type": "CNAME",
+          "name": "dawm7ovjokco4qg3w35glgzomgvb5qsc._domainkey.rhcursos.com.br",
+          "value": "dawm7ovjokco4qg3w35glgzomgvb5qsc.dkim.amazonses.com"
+        },
+        {
+          "type": "CNAME",
+          "name": "o2pt6qkqqztqc6hu5ohce5lrslywfbs3._domainkey.rhcursos.com.br",
+          "value": "o2pt6qkqqztqc6hu5ohce5lrslywfbs3.dkim.amazonses.com"
+        },
+        {
+          "type": "CNAME",
+          "name": "humehrshsicwygnzwymp5qo32a4aztu3._domainkey.rhcursos.com.br",
+          "value": "humehrshsicwygnzwymp5qo32a4aztu3.dkim.amazonses.com"
+        }
+      ]
+    }
+  }
+}

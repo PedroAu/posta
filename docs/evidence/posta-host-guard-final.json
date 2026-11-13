@@ -1,0 +1,131 @@
+{
+  "results": [
+    {
+      "name": "/Users/pedroaugusto/Documents/Pedro/Emails/infra/aws/posta-host.json",
+      "metadata": {},
+      "status": "PASS",
+      "not_compliant": [],
+      "not_applicable": [],
+      "compliant": [
+        "EC2_INSTANCE_PROFILE_ATTACHED"
+      ]
+    },
+    {
+      "name": "/Users/pedroaugusto/Documents/Pedro/Emails/infra/aws/posta-host.json",
+      "metadata": {},
+      "status": "PASS",
+      "not_compliant": [],
+      "not_applicable": [],
+      "compliant": [
+        "EC2_SECURITY_GROUP_INGRESS_OPEN_TO_WORLD_RULE"
+      ]
+    },
+    {
+      "name": "/Users/pedroaugusto/Documents/Pedro/Emails/infra/aws/posta-host.json",
+      "metadata": {},
+      "status": "SKIP",
+      "not_compliant": [],
+      "not_applicable": [
+        "INCOMING_SSH_DISABLED"
+      ],
+      "compliant": []
+    },
+    {
+      "name": "/Users/pedroaugusto/Documents/Pedro/Emails/infra/aws/posta-host.json",
+      "metadata": {},
+      "status": "PASS",
+      "not_compliant": [],
+      "not_applicable": [],
+      "compliant": [
+        "S3_BUCKET_PUBLIC_READ_PROHIBITED"
+      ]
+    },
+    {
+      "name": "/Users/pedroaugusto/Documents/Pedro/Emails/infra/aws/posta-host.json",
+      "metadata": {},
+      "status": "PASS",
+      "not_compliant": [],
+      "not_applicable": [],
+      "compliant": [
+        "S3_BUCKET_PUBLIC_WRITE_PROHIBITED"
+      ]
+    },
+    {
+      "name": "/Users/pedroaugusto/Documents/Pedro/Emails/infra/aws/posta-host.json",
+      "metadata": {},
+      "status": "PASS",
+      "not_compliant": [],
+      "not_applicable": [],
+      "compliant": [
+        "S3_BUCKET_SERVER_SIDE_ENCRYPTION_ENABLED"
+      ]
+    },
+    {
+      "name": "/Users/pedroaugusto/Documents/Pedro/Emails/infra/aws/posta-host.json",
+      "metadata": {},
+      "status": "PASS",
+      "not_compliant": [],
+      "not_applicable": [],
+      "compliant": [
+        "S3_BUCKET_SSL_REQUESTS_ONLY"
+      ]
+    },
+    {
+      "name": "/Users/pedroaugusto/Documents/Pedro/Emails/infra/aws/posta-host.json",
+      "metadata": {},
+      "status": "PASS",
+      "not_compliant": [],
+      "not_applicable": [],
+      "compliant": [
+        "S3_BUCKET_VERSIONING_ENABLED"
+      ]
+    },
+    {
+      "name": "/Users/pedroaugusto/Documents/Pedro/Emails/infra/aws/posta-host.json",
+      "metadata": {},
+      "status": "PASS",
+      "not_compliant": [],
+      "not_applicable": [],
+      "compliant": [
+        "SECURITY_GROUP_EGRESS_ALL_PROTOCOLS_RULE"
+      ]
+    },
+    {
+      "name": "/Users/pedroaugusto/Documents/Pedro/Emails/infra/aws/posta-host.json",
+      "metadata": {},
+      "status": "PASS",
+      "not_compliant": [],
+      "not_applicable": [],
+      "compliant": [
+        "SECURITY_GROUP_INGRESS_ALL_PROTOCOLS_RULE"
+      ]
+    },
+    {
+      "name": "/Users/pedroaugusto/Documents/Pedro/Emails/infra/aws/posta-host.json",
+      "metadata": {},
+      "status": "SKIP",
+      "not_compliant": [],
+      "not_applicable": [
+        "SNS_ENCRYPTED_KMS"
+      ],
+      "compliant": []
+    },
+    {
+      "name": "/Users/pedroaugusto/Documents/Pedro/Emails/infra/aws/posta-host.json",
+      "metadata": {},
+      "status": "PASS",
+      "not_compliant": [],
+      "not_applicable": [
+        "POSTA_ROTATE_AND_RETAIN_EVENT_KEYS",
+        "POSTA_SES_PUBLISHER_SCOPE"
+      ],
+      "compliant": [
+        "POSTA_INSTANCE_BOUNDARIES",
+        "POSTA_KEEP_BACKUPS_PRIVATE_AND_RETAIN_BUCKET",
+        "POSTA_WEB_ONLY_INGRESS"
+      ]
+    }
+  ],
+  "stderr": "",
+  "exit_code": 0
+}

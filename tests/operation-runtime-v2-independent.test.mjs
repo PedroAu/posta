@@ -1,0 +1,44 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { queueFixture, grantFixtureConsent } from './helpers/queue-fixture.mjs';
+import { applyUp, loadMigrations } from '../server/migrations/runner.mjs';
+import { createOperationRuntimeV2 } from '../server/operation-runtime-v2.mjs';
+
+test('two workers serialize and a first uncertain outcome blocks the second', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'posta-independent-runtime-'));
+  const path = join(dir, 'fixture.sqlite');
+  const f = await queueFixture({ dbPath: path, count: 2 });
+  t.after(async () => { await f.close(); rmSync(dir, { recursive: true, force: true }); });
+  applyUp({ db: f.store.db, databasePath: path, migrations: await loadMigrations(), backupDirectory: join(dir, 'backup'), env: { SEND_ENABLED: 'false', TEST_SEND_ENABLED: 'false' } });
+  grantFixtureConsent(f, 'Fixture');
+  const url = `/api/campaigns/${f.campaign.id}/revisions`;
+  const revision = await f.request(url, 'POST', { purpose: 'Fixture', windowStart: '2020-01-01T00:00:00Z', windowEnd: '2099-01-01T00:00:00Z' });
+  assert.equal(revision.status, 201);
+  assert.equal((await f.request(`${url}/${revision.data.id}/approve`, 'POST', {})).status, 200);
+  assert.equal((await f.control('send')).status, 200);
+  const a = { capability: Object.freeze({}), held: false };
+  let tail = Promise.resolve();
+  const withSendFence = (fn) => {
+    const turn = tail.then(async () => { a.held = true; try { return await fn(a.capability); } finally { a.held = false; } });
+    tail = turn.catch(() => {});
+    return turn;
+  };
+  let signal, unblock;
+  const started = new Promise((resolve) => { signal = resolve; });
+  const waiting = new Promise((resolve) => { unblock = resolve; });
+  let sends = 0;
+  const runtime = await createOperationRuntimeV2({ store: f.store, identity: { installationId: 'fixture', hostId: 'host', bootId: 'boot' }, appUrl: 'https://posta.example.com', verifySendFence: (c) => ({ valid: c === a.capability, held: a.held, generation: 'g1' }), withSendFence, send: async () => { sends++; signal(); await waiting; throw new Error('unknown'); } });
+  const jobs = f.jobs();
+  const first = runtime.runWorker({ tenant: f.tenant, jobId: jobs[0].id });
+  await started;
+  const second = runtime.runWorker({ tenant: f.tenant, jobId: jobs[1].id });
+  unblock();
+  assert.deepEqual(await first, { status: 'uncertain' });
+  await assert.rejects(second, /reconciliação/);
+  assert.equal(sends, 1);
+  assert.equal(f.store.db.prepare("SELECT count(*) AS n FROM maintenance_send_attempts WHERE state='uncertain'").get().n, 1);
+  assert.equal(f.store.db.prepare("SELECT count(*) AS n FROM maintenance_operations WHERE kind='worker' AND state='closed'").get().n, 2);
+});

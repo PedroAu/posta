@@ -1,0 +1,22 @@
+[Unit]
+Description=Posta coordinator in disposable VM
+[Service]
+Type=exec
+User=posta-coordinator
+Group=posta-channel
+ExecStart=/usr/bin/python3 -I -B /opt/posta/current/scripts/posta-intake-peer.py coordinator /opt/posta/current/bin/node /opt/posta/current/tests/helpers/intake-peer-service.mjs
+Environment=NODE_ENV=test
+RuntimeDirectory=posta-intake-channel
+RuntimeDirectoryMode=0750
+StateDirectory=posta-coordinator
+StateDirectoryMode=0700
+UMask=0077
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+Restart=no

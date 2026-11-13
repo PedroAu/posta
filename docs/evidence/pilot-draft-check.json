@@ -1,0 +1,7 @@
+{
+  "checked_at": "2026-10-13T15:07:46.049375+00:00",
+  "commandId": "fbd301e4-d889-43a2-bb40-e81311def185",
+  "status": "Success",
+  "output": "{\"contacts\":0,\"jobs\":0,\"campaigns\":[{\"name\":\"Piloto RH Cursos — teste técnico\",\"status\":\"draft\",\"segment\":\"Piloto interno\",\"blocks\":3}],\"sendEnabled\":\"false\",\"health\":200}\n",
+  "error": "(node:364) ExperimentalWarning: SQLite is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)\n"
+}

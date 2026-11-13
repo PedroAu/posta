@@ -1,0 +1,67 @@
+schema: 1
+story: '0.0'
+story_title: 'Gates constitucionais locais de qualidade'
+gate: PASS
+status_reason: 'Os oito critérios foram rastreados e validados localmente; lint, typecheck, 68 testes, build e duas provas negativas passaram sem alterar runtime, dados ou gates de envio.'
+reviewer: 'Quinn (Test Architect)'
+reviewed_revision: 'working-tree-sha256:7e761fb4e54f481dad2d6655adebd94bb8e2023c9a0990dc2fdaec8a465c62c1'
+updated: '2026-10-25T20:49:43-03:00'
+
+top_issues: []
+waiver:
+  active: false
+
+quality_score: 100
+expires: '2026-11-08T20:49:43-03:00'
+
+evidence:
+  tests_reviewed: 70
+  risks_identified: 4
+  trace:
+    ac_covered: [1, 2, 3, 4, 5, 6, 7, 8]
+    ac_gaps: []
+  commands:
+    lint: 'PASS; 39 arquivos; exit 0'
+    typecheck: 'PASS; noEmit; exit 0'
+    unit_integration: 'PASS; 68/68; externalSends=0; exit 0'
+    build: 'PASS; tsc -b e Vite 7.3.7; exit 0'
+    lint_negative: 'PASS do harness; noDebugger; exit 1; fixture removida'
+    typecheck_negative: 'PASS do harness; TS2322; exit 2; fixture removida'
+  integrity:
+    runtime_tree_sha256: '7c971310880e6145dae7234db415c87eaf8a275e28d50346b414f49b6c552f4f'
+    infra_tree_sha256: '93fb27922e27b2a8d608590ab474b7ca4b7c961a1eb09c1dd27e7e8371f69456'
+    operational_database_sha256: 'b4a5305fd0f2f170785a572e0293c3a845a18b2ba96d50224646c6cfec9059d9'
+    env_sha256: '2bc17a37199c3db2ffd694e8708232fe73f0bcf744be906d5bae60b12bb69d3f'
+    env_example_sha256: 'f986ff072b26164fec8f692f89788708e7e324587564b1cfc5c0e758e63f1333'
+
+nfr_validation:
+  security:
+    status: PASS
+    notes: 'Nenhum código de runtime ou dependência de produção mudou; gates de envio permaneceram fechados. Achados de auditoria preexistentes não derivam das duas devDependencies adicionadas.'
+  performance:
+    status: PASS
+    notes: 'A mudança afeta somente ferramentas locais; lint e typecheck concluíram sem impacto no runtime da aplicação.'
+  reliability:
+    status: PASS
+    notes: 'Os quatro gates são independentes e as duas provas negativas confirmam comportamento fail-closed; fixtures foram removidas.'
+  maintainability:
+    status: PASS
+    notes: 'Escopo, exclusões, versões e 17 exceções brownfield estão nomeados e documentados; redução futura permanece dívida explícita.'
+
+recommendations:
+  immediate: []
+  future:
+    - action: 'Persistir em story própria o JSON datado de npm audit e o hash do lockfile para rastrear os achados preexistentes.'
+      refs: ['package-lock.json', '.ai/story-0.0-quality-gates-evidence-2026-10-25.md']
+    - action: 'Criar gate específico para as fontes Python se elas entrarem no fluxo frequente de manutenção.'
+      refs: ['docs/desenvolvimento.md', 'docs/qa/story-0.0-architect-gate-20261025.md']
+    - action: 'Reduzir as 17 exceções brownfield do Biome em lotes acompanhados de testes e revisão de runtime.'
+      refs: ['biome.json', 'docs/desenvolvimento.md']
+    - action: 'Avaliar --error-on-warnings somente após tratar a linha de base atual.'
+      refs: ['biome.json', 'docs/qa/story-0.0-architect-gate-20261025.md']
+
+review_limits:
+  - 'Revisão estritamente local, sem commit inicial; reviewed_revision é digest determinístico dos oito artefatos revisados antes da escrita de QA.'
+  - 'CodeRabbit está desabilitado; foi aplicada revisão manual conforme core-config.yaml.'
+  - 'Os caminhos qa-master-checklist.md e development/templates/qa-gate-tmpl.yaml referidos pelo task não existem nesta instalação; o task formal e o template disponível em product/templates foram inspecionados.'
+  - 'Este PASS não comprova CI remoto, deploy, provedor, operação real ou envio.'

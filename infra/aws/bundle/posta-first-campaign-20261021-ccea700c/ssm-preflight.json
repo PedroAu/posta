@@ -1,0 +1,11 @@
+{
+  "DocumentName": "AWS-RunShellScript",
+  "InstanceIds": ["i-088289af2e249c75e"],
+  "Comment": "Read-only preflight for first RH Cursos campaign; sends remain disabled",
+  "TimeoutSeconds": 1200,
+  "Parameters": {
+    "commands": [
+      "#!/bin/bash\nset -euo pipefail\numask 077\naws s3 cp s3://posta-host-storagebucket-utonebke37ib/releases/posta-first-campaign-20261021-ccea700c/preflight.sh /tmp/posta-first-campaign-preflight.sh --region us-east-2 --only-show-errors\nprintf '%s  %s\\n' 3f37697afbc1b609ddeec4e4fc2eac730357683c781ae0418d74fd5e4fb09bb1 /tmp/posta-first-campaign-preflight.sh | sha256sum -c -\nbash /tmp/posta-first-campaign-preflight.sh"
+    ]
+  }
+}

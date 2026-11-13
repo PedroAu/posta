@@ -1,0 +1,10 @@
+
+[artifacts]
+  WARN: 'CONTRACT.md' is missing (contract); this may be valid under progressive adoption
+  WARN: 'TESTS.md' is missing (tests); this may be valid under progressive adoption
+  WARN: 'REGRESSION.md' is missing (regression); this may be valid under progressive adoption
+  ✓ All local Markdown links resolve
+  ✓ No cross-document TEST-ID references found
+  ✓ No possible orphan documents found under docs/
+
+✓ Deterministic audit passed. Review warnings manually, then continue to semantic audit.

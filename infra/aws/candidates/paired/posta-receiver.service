@@ -1,0 +1,35 @@
+# Candidate only: test environment, not authorized for installation or traffic.
+# Replace the entire old unit when the complete cutover is reviewed; a drop-in
+# cannot remove the old After=/Requisite= dependency.
+[Unit]
+Description=Posta paired intake receiver candidate
+Requires=posta-receiver.socket
+BindsTo=posta-coordinator.service
+PartOf=posta-coordinator.service
+After=posta-receiver.socket
+
+[Service]
+Type=notify
+NotifyAccess=main
+TimeoutStartSec=30
+TimeoutStopSec=10
+SendSIGKILL=yes
+FinalKillSignal=SIGKILL
+User=posta-receiver
+Group=posta-channel
+Sockets=posta-receiver.socket
+ExecStart=/usr/bin/python3 -I -B /opt/posta/current/scripts/posta-intake-peer.py receiver /opt/posta/current/bin/node /opt/posta/current/server/intake/receiver-service.mjs
+Environment=NODE_ENV=test
+UMask=0077
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+InaccessiblePaths=-/opt/posta/data -/var/lib/posta-coordinator
+ProtectControlGroups=yes
+KillMode=control-group
+Restart=no

@@ -1,0 +1,31 @@
+version: 1
+project:
+  name: posta-email-platform
+  type: brownfield
+  workspace: /Users/pedroaugusto/Documents/Pedro/Emails
+
+environment:
+  bootstrapped: true
+  bootstrap_date: 2026-10-25
+  scope: local-only
+
+workflow:
+  current: posta-core-parity
+  phase: marco-0-governanca-tecnica
+  story: docs/stories/0.1.story.md
+
+permissions:
+  mode: ask
+  remote_git: false
+  github: false
+  pm_remote: false
+  coderabbit: false
+  mcp: false
+  deploy: false
+  external_send: false
+
+settings:
+  quality_gates_enabled: true
+  story_driven_development: true
+  preserve_operational_database: true
+

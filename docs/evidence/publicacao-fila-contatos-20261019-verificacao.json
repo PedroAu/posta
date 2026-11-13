@@ -1,0 +1,22 @@
+{
+    "CommandId": "1585c670-db77-4cc0-b07f-1575d50f9d0a",
+    "InstanceId": "i-088289af2e249c75e",
+    "Comment": "Read-only verification of approved Posta deployment and historical tags",
+    "DocumentName": "AWS-RunShellScript",
+    "DocumentVersion": "$DEFAULT",
+    "PluginName": "aws:runShellScript",
+    "ResponseCode": 0,
+    "ExecutionStartDateTime": "2026-10-20T01:08:02.656Z",
+    "ExecutionElapsedTime": "PT0.92S",
+    "ExecutionEndDateTime": "2026-10-20T01:08:02.656Z",
+    "Status": "Success",
+    "StatusDetails": "Success",
+    "StandardOutputContent": "{\"backupKey\": \"backups/posta-20261020T010736Z.sqlite\", \"backupIntegrity\": \"ok\", \"backupMatchesCurrentTags\": true, \"backupS3ContentVerified\": true, \"verifiedAt\": \"2026-10-20T01:08:03.550143+00:00\", \"release\": \"posta-queue-contacts-20261019-4aa26901\", \"image\": \"sha256:799cbada9a3262cec34232c58825fe4953570846380f77bc460518c61930db3b\", \"containerHealthy\": true, \"sourceHashesVerified\": 28, \"sendEnabled\": false, \"testSendEnabled\": false, \"staticCredentialsPresent\": false, \"tagsChanged\": 305, \"alreadyClassified\": 1378, \"manifestContacts\": 1683, \"ownerWorkspaceContacts\": 2445, \"immutableContactFieldsSuppressionsJobsEntitiesPreserved\": true, \"integrity\": \"ok\", \"tagUpdateCompletedAt\": \"2026-10-20T01:07:04.695Z\", \"backupTimer\": \"active\"}\n",
+    "StandardOutputUrl": "",
+    "StandardErrorContent": "",
+    "StandardErrorUrl": "",
+    "CloudWatchOutputConfig": {
+        "CloudWatchLogGroupName": "",
+        "CloudWatchOutputEnabled": false
+    }
+}

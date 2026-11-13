@@ -1,0 +1,36 @@
+{
+  "date": "2026-10-13",
+  "source": "Direct user answers to request_user_input_async",
+  "deployment_approved": true,
+  "operational_reference_usd_per_month": "35",
+  "before_taxes_and_fx": true,
+  "hard_billing_cap": false,
+  "region": "us-east-2",
+  "domain": "posta.rhcursos.com.br",
+  "sender": "pedro@rhcursos.com.br",
+  "guard_install_approved": true,
+  "campaign_sends_approved": false,
+  "resource_scope": [
+    "EC2 t4g.small",
+    "20 GiB encrypted gp3",
+    "public IPv4",
+    "private S3",
+    "runtime IAM role and profile",
+    "Cloudflare-only origin security group",
+    "KMS event key/alias",
+    "SES configuration set/event destination",
+    "SNS encrypted topic/policy and HTTPS feedback subscription"
+  ],
+  "user_answers": [
+    "Autorizar implantação com referência de US$ 35/mês",
+    "Autorizar instalação do cfn-guard"
+  ],
+  "deployment_started": true,
+  "blocker": "Production SES approved. Physical address and specific external test authorization required before sending.",
+  "dns_publication_approved": true,
+  "dns_publication_user_answer": "Autorizar publicação com login da Posta",
+  "dns_published": true,
+  "ses_production_request_approved": true,
+  "ses_production_request_user_answer": "Autorizar o pedido de produção SES",
+  "physical_address_to_be_edited_by_owner": true
+}

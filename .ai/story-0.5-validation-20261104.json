@@ -1,0 +1,34 @@
+{
+  "task": "validateNextStory",
+  "target": "docs/stories/0.5.story.md",
+  "date": "2026-11-04",
+  "mode": "sequential-local",
+  "verdict": "NO-GO",
+  "implementationReadinessScore": 6,
+  "confidence": "medium",
+  "inputHashesAfterDecision": {
+    "docs/stories/0.5.story.md": "bb7446f19b3f3036deb35b6899233ea83ec8dc487e0df99ae23e142d22ea0d9b",
+    "docs/architecture/decisions/ADR-010-implementacao-incremental-ingresso.md": "f2758b3d3d0cfefc28d090ddd24d3f3381df404b2e5175dd35827e1c08daf2f5",
+    "docs/architecture/maintenance-spool-data-contract.md": "b54eebb84a0d9c9c78b47341f913efd739291fcda2231e0c5ded0010243e2a50",
+    ".aiox-core/development/tasks/validate-next-story.md": "277faba94cba30ac3773159d641fc2b8a345efd70dcfef6bae15f8a6280128ea",
+    ".aiox-core/core-config.yaml": "e6936566189ecd2b666d176f81a3b3deb2c5f48480f575b099e23f8c7d35324e"
+  },
+  "checks": {
+    "templateAndAssignment": "PASS: secoes presentes; @dev e @architect distintos",
+    "coverageAndTesting": "PASS: tarefas mapeadas aos ACs e testes em fixtures",
+    "sourceTraceability": "PASS: ADR-010 e contrato de dados identificados; ADR ainda proposta",
+    "fileStructure": "FAIL: caminhos operacionais, interfaces e propriedade de componentes ainda nao foram definidos",
+    "security": "FAIL: protecao recuperavel de payload e recipient_ref, provider de chaves e invariantes de rotacao ainda nao possuem contrato implementavel revisado",
+    "replay": "FAIL: politica de identidade historica/reinscricao e adaptador transacional de supressao ainda nao definem prova de atomicidade para referencia recuperada",
+    "coderabbit": "SKIPPED: disabled; notice canonica presente; revisao manual",
+    "ui": "N/A: biblioteca privada sem receptor ou UI",
+    "dependency": "PASS para preparar a fatia local: 0.3 Done com CONCERNS; nao promove 0.2"
+  },
+  "requiredActions": [
+    "Arquitetura e engenharia de dados devem definir contratos concretos de paths, capacidade, chave e protecao recuperavel com testes adversariais, sem decidir retencao juridica por inferencia.",
+    "Definir interface do adaptador principal, fronteira de transacao e politica fail-closed quando identidade historica ou reinscricao nao podem ser verificadas.",
+    "Revalidar os contratos e a story com hashes antes de promover para Ready."
+  ],
+  "warnings": ["ADR-001 permite validacao sequencial com runners legados ausentes quando evidenciada; nenhuma equivalencia de implementacao do runner e presumida.", "Este parecer nao comprova receptor, ACK, fencing, envio ou operacao."],
+  "statusDecision": {"before": "Draft", "after": "Draft", "changed": false, "changeLogVersion": "0.1.1"}
+}

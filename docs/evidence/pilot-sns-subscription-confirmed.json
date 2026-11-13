@@ -1,0 +1,12 @@
+{
+  "checked_at": "2026-10-13T14:29:46.397456+00:00",
+  "attributes": {
+    "TopicArn": "arn:aws:sns:us-east-2:620444453976:posta-ses-events",
+    "Endpoint": "https://posta.rhcursos.com.br/webhooks/ses",
+    "Protocol": "https",
+    "PendingConfirmation": "false",
+    "RawMessageDelivery": "false",
+    "FilterPolicy": null,
+    "ConfirmationWasAuthenticated": "true"
+  }
+}
