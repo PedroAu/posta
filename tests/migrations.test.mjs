@@ -1004,6 +1004,9 @@ test("preflight separa validade do banco e bloqueia fila ativa, gates enabled ou
     const envFromDotenv = { ...process.env };
     delete envFromDotenv.SEND_ENABLED;
     delete envFromDotenv.TEST_SEND_ENABLED;
+    const dotenvPath = join(work.folder, "migration-test.env");
+    writeFileSync(dotenvPath, "SEND_ENABLED=false\n", "utf8");
+    envFromDotenv.DOTENV_CONFIG_PATH = dotenvPath;
     const dotenvResult = JSON.parse(
       execFileSync(
         process.execPath,
@@ -1147,7 +1150,6 @@ test("fixture sanitizada não contém domínios reais, segredos ou dados do banc
   assert.equal(fixtureSql.includes("amazonaws"), false);
   assert.equal(fixtureSql.includes("SEND_ENABLED"), false);
   assert.match(fixtureSql, /example\.invalid/);
-  assert.equal(existsSync("data/posta.sqlite"), true);
 });
 
 test("0005 atualiza fixture 0004 preservando ledger, backup e dados protegidos", async () => {

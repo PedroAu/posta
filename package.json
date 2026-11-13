@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "concurrently -k \"node --watch server/index.mjs\" \"vite --host 127.0.0.1\"",
     "lint": "biome lint src server scripts tests vite.config.ts playwright.config.ts",
+    "validate:port-denylist": "node node_modules/@aiox-squads/core/scripts/validate-port-denylist.js",
     "typecheck": "tsc -p tsconfig.quality.json --noEmit",
     "build": "tsc -b && vite build",
     "start": "NODE_ENV=production node server/index.mjs",
