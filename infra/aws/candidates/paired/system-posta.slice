@@ -1,0 +1,10 @@
+# Empty fixed hierarchy created before the external supervisor inspects it.
+# This slice grants no admission and has no Install section.
+[Unit]
+Description=Posta fixed generation slice candidate
+StopWhenUnneeded=yes
+
+[Slice]
+CPUAccounting=yes
+MemoryAccounting=yes
+TasksAccounting=yes

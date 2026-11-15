@@ -8,7 +8,7 @@ import { requireSynchronousGuard } from './guard-result.mjs';
 import { listCandidatePendingInReceiptOrder, verifyCandidateReceiptOrderSchema } from './spool-sequence-candidate.mjs';
 
 export function createAsyncRecoveryRunner(options) {
-  if (process.env.NODE_ENV === 'production') throw new Error('async recovery unavailable');
+  if (process.env.NODE_ENV === 'production' || process.env.AWS_LAMBDA_FUNCTION_NAME) throw new Error('async recovery unavailable');
   const { spoolDb, mainDb, spoolStore, installationId, tenantId, policyVersion, policy, clock,
     withIdentityLock, withAsyncIdentityLock, mainTransactionRunner, spoolTransactionRunner,
     verifySns, batchSize, withGlobalLock, internalReplayBarrier, orderedSpool = false, candidateProvenance = false } = options || {};
@@ -35,7 +35,7 @@ export function createAsyncRecoveryRunner(options) {
   let closed = false;
   let active = null;
   async function drain() {
-    if (process.env.NODE_ENV === 'production' || closed || busy || poisoned || spoolDb.isTransaction !== false || mainDb.isTransaction !== false) throw new Error('async recovery unavailable');
+    if (process.env.NODE_ENV === 'production' || process.env.AWS_LAMBDA_FUNCTION_NAME || closed || busy || poisoned || spoolDb.isTransaction !== false || mainDb.isTransaction !== false) throw new Error('async recovery unavailable');
     busy = true;
     let finish;
     active = new Promise(resolve => { finish = resolve; });
@@ -44,7 +44,7 @@ export function createAsyncRecoveryRunner(options) {
       const result = await withGlobalLock(capability => {
         if (!accepting || ++calls !== 1 || typeof capability?.assertHeld !== 'function') throw new Error('async recovery unavailable');
         const held = () => {
-          if (process.env.NODE_ENV === 'production' || !accepting || closed) throw new Error('async recovery unavailable');
+          if (process.env.NODE_ENV === 'production' || process.env.AWS_LAMBDA_FUNCTION_NAME || !accepting || closed) throw new Error('async recovery unavailable');
           requireSynchronousGuard(capability.assertHeld(), 'async recovery unavailable');
         };
         assertGlobalHeld = held;
@@ -104,14 +104,20 @@ export function createAsyncRecoveryRunner(options) {
         else throw new Error('async recovery unavailable');
       }
       held();
-      expected = Object.freeze({ examined, applied, quarantined, ...(deferred ? { deferred, deferredReason } : {}), clean: false, httpAcknowledgementPermitted: false });
+      if (!deferred && !quarantined) assertNoBlockers();
+      // Observe the remaining scoped spool under the same held guard as the
+      // replay. This is a local snapshot, not a fence against later ingress.
+      // Blocked passes never claim that recovery is complete.
+      const remaining = deferred || quarantined ? undefined : Boolean(spoolDb.prepare("SELECT 1 FROM intake_spool_intents WHERE installation=? AND tenant=? AND state='pending' LIMIT 1").get(installationId, tenantId));
+      held();
+      expected = Object.freeze({ examined, applied, quarantined, ...(deferred ? { deferred, deferredReason } : {}), ...(remaining === undefined ? {} : { remaining }), clean: false, httpAcknowledgementPermitted: false });
       completed = true;
       return expected;
         })();
         work.catch(() => {});
         return work;
       });
-      if (calls !== 1 || !completed || result !== expected || closed) throw new Error('async recovery unavailable');
+      if (calls !== 1 || !completed || result !== expected || closed || process.env.NODE_ENV === 'production' || process.env.AWS_LAMBDA_FUNCTION_NAME) throw new Error('async recovery unavailable');
       return expected;
     } catch {
       poisoned = true;

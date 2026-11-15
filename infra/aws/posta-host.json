@@ -15,7 +15,8 @@
       "must": [
         "Do not execute before access and recurring cost approval.",
         "Bootstrap the owner before publishing DNS.",
-        "SES production and feedback pipeline remain separate gates."
+        "SES production and feedback pipeline remain separate gates.",
+        "The EC2 instance profile must deny SES sending and must not assume a sending role."
       ]
     }
   },
@@ -37,12 +38,6 @@
       "Default": "rhcursos.com.br",
       "AllowedPattern": "[a-z0-9.-]+",
       "MaxLength": 253
-    },
-    "SenderEmail": {
-      "Type": "String",
-      "Default": "pedro@rhcursos.com.br",
-      "AllowedPattern": "[A-Za-z0-9._+-]+@[A-Za-z0-9.-]+",
-      "MaxLength": 254
     }
   },
   "Resources": {
@@ -145,11 +140,11 @@
       "Type": "AWS::IAM::Role",
       "Metadata": {
         "com.aws.cloudformation.Context": {
-          "why": "Temporary EC2 credentials for the chosen sender and private backups.",
+          "why": "Temporary host-management credentials for SSM, private backups and read-only provider observation; never a sender.",
           "must": [
             "No static keys.",
-            "Only approved sender and region.",
-            "No IAM administration permissions."
+            "No IAM administration or role-assumption permissions.",
+            "Deny every SES send action on the host-wide identity."
           ]
         }
       },
@@ -173,7 +168,7 @@
         ],
         "Policies": [
           {
-            "PolicyName": "PostaSES",
+            "PolicyName": "PostaSESObservation",
             "PolicyDocument": {
               "Version": "2012-10-17",
               "Statement": [
@@ -237,27 +232,10 @@
                   }
                 },
                 {
-                  "Sid": "SendOnlyApprovedSender",
-                  "Effect": "Allow",
-                  "Action": "ses:SendEmail",
-                  "Resource": [
-                    {
-                      "Fn::Sub": "arn:${AWS::Partition}:ses:${AWS::Region}:${AWS::AccountId}:identity/${IdentityDomain}"
-                    },
-                    {
-                      "Fn::Sub": "arn:${AWS::Partition}:ses:${AWS::Region}:${AWS::AccountId}:configuration-set/posta-marketing"
-                    }
-                  ],
-                  "Condition": {
-                    "StringEquals": {
-                      "aws:RequestedRegion": {
-                        "Ref": "AWS::Region"
-                      },
-                      "ses:FromAddress": {
-                        "Ref": "SenderEmail"
-                      }
-                    }
-                  }
+                  "Sid": "DenyHostWideSesSend",
+                  "Effect": "Deny",
+                  "Action": "ses:Send*",
+                  "Resource": "*"
                 }
               ]
             }
@@ -303,9 +281,10 @@
       },
       "Metadata": {
         "com.aws.cloudformation.Context": {
-          "why": "Attach temporary credentials to the single worker.",
+          "why": "Attach host-management credentials to EC2; application processes must not treat IMDS as sending authority.",
           "must": [
-            "Use only this stack role."
+            "Use only this stack role.",
+            "Never grant SES send or role assumption through this profile."
           ]
         }
       }

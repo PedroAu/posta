@@ -19,12 +19,13 @@ cat > /etc/systemd/system/posta-coordinator.service <<'EOF'
 [Service]
 Type=notify
 NotifyAccess=main
+WatchdogSec=3s
 TimeoutStartSec=30
 User=posta-coordinator
 Group=posta-channel
 RuntimeDirectory=posta-intake-channel
 RuntimeDirectoryMode=0750
-Environment=NODE_ENV=test
+Environment=NODE_ENV=test FIXTURE_WATCHDOG=1
 WorkingDirectory=/app
 ExecStart=/usr/bin/python3 -I -B /app/scripts/posta-intake-peer.py coordinator-paired /usr/local/bin/node /app/tests/helpers/remote-worker-coordinator-child.mjs /run/posta-fixture/main.sqlite
 Restart=no
@@ -47,6 +48,7 @@ After=posta-receiver.socket
 [Service]
 Type=notify
 NotifyAccess=main
+WatchdogSec=3s
 TimeoutStartSec=30
 User=posta-receiver
 Group=posta-channel
@@ -63,8 +65,9 @@ BindsTo=posta-coordinator.service
 Type=simple
 User=posta-worker
 Group=posta-channel
-Environment=NODE_ENV=test
+Environment=NODE_ENV=test FIXTURE_WATCHDOG=1
 WorkingDirectory=/app
+ExecStartPre=/bin/sleep 2
 ExecStart=/usr/bin/python3 -I -B /app/scripts/posta-intake-peer.py worker /usr/local/bin/node /app/tests/helpers/remote-worker-app-child.mjs /run/posta-fixture/main.sqlite
 Restart=no
 EOF
@@ -81,6 +84,10 @@ systemctl is-active --quiet posta-coordinator.service
 systemctl is-active --quiet posta-receiver.service
 systemctl is-active --quiet posta-worker.service
 test -f /run/posta-fixture/app-ready
+sleep 4
+systemctl is-active --quiet posta-coordinator.service
+systemctl is-active --quiet posta-receiver.service
+systemctl is-active --quiet posta-worker.service
 if test "$scenario" = pending; then
   python3 - <<'PY'
 import socket

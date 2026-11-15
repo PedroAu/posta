@@ -154,6 +154,21 @@ test('shutdown after session confirmation but before continuation cannot report 
   assert.equal((await closing).uncertain, true);
 });
 
+test('shutdown after acknowledgement confirmation prevents reporting a successful read', async () => {
+  let reader, closing;
+  const mediator = {
+    async dlqClaimSession() { return ok; },
+    async dlqBegin() { return ok; },
+    async dlqComplete() { return ok; },
+    async dlqAcknowledge() { queueMicrotask(() => queueMicrotask(() => { closing = reader.closeAndWait(); })); return ok; },
+  };
+  const poller = { async pollOnce() { return { status: 'persisted', clean: false, deletePermitted: false }; }, async closeAndWait() { return cleanClose; } };
+  reader = createExperimentalMediatedDlqPoller({ mediator, poller });
+  await reader.start();
+  await assert.rejects(reader.pollOnce(), /reconciliation/);
+  assert.equal((await closing).uncertain, true);
+});
+
 test('mediated reads and synthetic sends share a reservation and cannot overlap', async () => {
   let release, started, sends = 0;
   const entered = new Promise(resolve => { started = resolve; });

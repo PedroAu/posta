@@ -94,7 +94,16 @@ test('timeout aborts a dispatched mutation and never turns a late success into a
 test('session observation is atomic and cannot grant admission', async () => {
   const f = fixture();
   const send = f.client.send;
-  f.client.send = async (command, options) => command instanceof TransactGetItemsCommand ? { $metadata: { httpStatusCode: 200 }, Responses: [{}, {}, {}] } : send(command, options);
+  const root = { pk: { S: 'DLQROOT#site-a' }, sk: { S: 'BINDING' }, installation_id: { S: 'site-a' }, protocol: { N: '1' }, root_version: { N: '1' }, binding_digest: { S: config.bindingDigest }, phase: { S: 'ACTIVE' } };
+  f.client.send = async (command, options) => command instanceof TransactGetItemsCommand ? { $metadata: { httpStatusCode: 200 }, Responses: [{}, {}, {}, { Item: root }] } : send(command, options);
   const authority = createExperimentalDlqMediatorAuthority({ ...config, client: f.client });
   assert.deepEqual(await authority.observeSession(), { transport: 'RESPONSE_RECEIVED', owner: 'ABSENT', head: 'ABSENT', reservation: 'ABSENT', clean: false, admission: false, ack: false });
+});
+
+test('revoked administrative root poisons session observation', async () => {
+  const f = fixture(), send = f.client.send;
+  f.client.send = async (command, options) => command instanceof TransactGetItemsCommand ? { $metadata: { httpStatusCode: 200 }, Responses: [{}, {}, {}, {}] } : send(command, options);
+  const authority = createExperimentalDlqMediatorAuthority({ ...config, client: f.client });
+  assert.deepEqual(await authority.observeSession(), { transport: 'UNKNOWN', clean: false, admission: false, ack: false });
+  await assert.rejects(authority.claimSession(), /unavailable/);
 });

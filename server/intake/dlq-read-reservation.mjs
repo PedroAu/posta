@@ -38,8 +38,8 @@ export function createExperimentalReservedDlqPoller({ client, table, installatio
 // and old writers are fenced. Quarantine/defer/error leaves it reserved.
 export function createExperimentalReservedDlqRecovery({ client, table, installationId, recovery, timeoutMs }) {
   if (typeof recovery?.drain !== 'function') throw new Error('DLQ reservation unavailable');
-  const section = createReservationSection({ client, table, installationId, timeoutMs, kind: 'recovery', operation: () => recovery.drain(), valid: result => result && Number.isSafeInteger(result.examined) && result.examined >= 0 && Number.isSafeInteger(result.applied) && result.applied >= 0 && result.applied <= result.examined && result.quarantined === 0 && !Object.hasOwn(result, 'deferred') && result.clean === false && result.httpAcknowledgementPermitted === false, output: result => ({ examined: result.examined, applied: result.applied, quarantined: 0, clean: false, httpAcknowledgementPermitted: false }) });
-  return Object.freeze({ drain: section.run, close: section.close });
+  const section = createReservationSection({ client, table, installationId, timeoutMs, kind: 'recovery', operation: () => recovery.drain(), valid: result => result && Number.isSafeInteger(result.examined) && result.examined >= 0 && Number.isSafeInteger(result.applied) && result.applied === result.examined && result.quarantined === 0 && !Object.hasOwn(result, 'deferred') && (!Object.hasOwn(result, 'remaining') || (typeof result.remaining === 'boolean' && !(result.examined === 0 && result.remaining))) && result.clean === false && result.httpAcknowledgementPermitted === false, output: result => ({ examined: result.examined, applied: result.applied, quarantined: 0, ...(Object.hasOwn(result, 'remaining') ? { remaining: result.remaining } : {}), clean: false, httpAcknowledgementPermitted: false }) });
+  return Object.freeze({ drain: section.run, close: section.close, closeAndWait: section.closeAndWait });
 }
 
 // This only serializes cooperating laboratory send flows with DLQ reads and
@@ -71,17 +71,21 @@ function createReservationSection({ client, table, installationId, timeoutMs, ki
   const key = { pk: { S: `DLQ#${installationId}` }, sk: { S: 'READ_RESERVATION' } };
   const headKey = { pk: key.pk, sk: { S: 'LATEST_OPERATION' } };
   let busy = false, poisoned = false, closed = false, activeRun = null;
+  const pendingRequests = new Set();
   const check = () => { if (closed || poisoned || process.env.NODE_ENV === 'production') throw new Error('DLQ reservation unavailable'); };
   async function request(command) {
     const controller = new AbortController();
     let timer;
     try {
+      const requestWork = Promise.resolve().then(async () => {
+        if (await client.config.maxAttempts() !== 1 || await client.config.retryStrategy() !== singleAttemptRetryStrategy || controller.signal.aborted) throw new Error('DLQ reservation unavailable');
+        check();
+        return client.send(command, { abortSignal: controller.signal });
+      });
+      pendingRequests.add(requestWork);
+      requestWork.then(() => pendingRequests.delete(requestWork), () => pendingRequests.delete(requestWork));
       const result = await Promise.race([
-        Promise.resolve().then(async () => {
-          if (await client.config.maxAttempts() !== 1 || await client.config.retryStrategy() !== singleAttemptRetryStrategy || controller.signal.aborted) throw new Error('DLQ reservation unavailable');
-          check();
-          return client.send(command, { abortSignal: controller.signal });
-        }),
+        requestWork,
         new Promise((_, reject) => { timer = setTimeout(() => { controller.abort(); reject(new Error('timeout')); }, timeoutMs); }),
       ]);
       check();
@@ -107,9 +111,13 @@ function createReservationSection({ client, table, installationId, timeoutMs, ki
         if (!valid(result)) throw new Error('DLQ reservation unavailable');
         const projected = Object.freeze(output(result));
         await request(new TransactWriteItemsCommand(buildDlqReservationComplete(transition)));
+        check();
         // Only the process which received completion confirmation may attempt
         // this second transition. A crash before it leaves COMPLETED blocked.
         await request(new TransactWriteItemsCommand(buildDlqReservationAcknowledge(transition)));
+        // A close can occur after request validation but before this outer
+        // continuation; the confirmed remote transition is not local success.
+        check();
         return projected;
       } catch {
         poisoned = true;
@@ -161,9 +169,13 @@ function createReservationSection({ client, table, installationId, timeoutMs, ki
     },
     close() { closed = true; },
     async closeAndWait() {
+      const interrupted = busy || pendingRequests.size > 0;
       closed = true;
       if (activeRun) await activeRun;
-      return Object.freeze({ closed: true, uncertain: poisoned, clean: false, deletePermitted: false });
+      // Timeout/abort is not cancellation. Retain ownership while the SDK or
+      // its async configuration is still settling, including late responses.
+      while (pendingRequests.size) await Promise.allSettled([...pendingRequests]);
+      return Object.freeze({ closed: true, uncertain: poisoned || interrupted, clean: false, deletePermitted: false });
     },
   });
 }

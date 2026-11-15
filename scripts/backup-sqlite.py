@@ -6,6 +6,7 @@ The directory must be trusted; this does not establish fencing or restore age.
 import os
 import pathlib
 import sqlite3
+import stat
 import sys
 import tempfile
 
@@ -15,7 +16,16 @@ def main():
         raise SystemExit("Usage: backup-sqlite.py <source> <new-destination>")
     source, destination = map(pathlib.Path, sys.argv[1:])
     destination = destination.absolute()
-    source_db = sqlite3.connect(source.resolve().as_uri() + "?mode=ro", uri=True)
+    source_path = source.resolve(strict=True)
+    source_identity = source_path.stat()
+    if not stat.S_ISREG(source_identity.st_mode):
+        raise RuntimeError("SQLite backup source unavailable")
+    def check_source():
+        current = source_path.stat()
+        if (not stat.S_ISREG(current.st_mode) or source.resolve(strict=True) != source_path or
+                (current.st_dev, current.st_ino) != (source_identity.st_dev, source_identity.st_ino)):
+            raise RuntimeError("SQLite backup source changed")
+    source_db = sqlite3.connect(source_path.as_uri() + "?mode=ro", uri=True)
     stage_path = None
     stage_fd = None
     try:
@@ -28,6 +38,9 @@ def main():
                 raise RuntimeError("SQLite backup integrity check failed")
         finally:
             backup_db.close()
+        # Detect observed replacement of the named source while copying.
+        # This is not a fence against writers or a proof of source freshness.
+        check_source()
         os.fsync(stage_fd)
         # link is atomic and fails if the destination already exists, including
         # a symlink. Both names refer to the fully checked file after this point.

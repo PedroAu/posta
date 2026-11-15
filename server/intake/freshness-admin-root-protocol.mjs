@@ -138,6 +138,49 @@ export function buildFreshnessRootAdvance(previous, next) {
   ] };
 }
 
+// Atomically observes the previous root, both immutable identity ledgers and
+// the candidate version. PREVIOUS_VISIBLE does not prove that a dispatched
+// advance cannot still commit; callers must use the competing barrier before
+// resolving an ambiguous mutation.
+export function buildFreshnessRootAdvanceObservation(previous, next) {
+  buildFreshnessRootAdvance(previous, next);
+  const a = entries(previous), b = entries(next);
+  return { TransactItems: [a.keys.root, a.keys.generation, a.keys.epoch, a.keys.version, b.keys.generation, b.keys.epoch, b.keys.version]
+    .map(key => ({ Get: { TableName: a.table, Key: key } })) };
+}
+
+export function parseFreshnessRootAdvanceObservation(previous, next, response) {
+  buildFreshnessRootAdvanceObservation(previous, next);
+  if (response?.$metadata?.httpStatusCode !== 200 || !Array.isArray(response.Responses) ||
+      response.Responses.length !== 7 || Array.from({ length: 7 }, (_, index) => index)
+        .some(index => !Object.hasOwn(response.Responses, index)) ||
+      response.Responses.some(row => !row || typeof row !== 'object' || Array.isArray(row) ||
+        Object.keys(row).some(key => key !== 'Item'))) throw unavailable();
+  const rows = response.Responses.map(row => row.Item), a = entries(previous), b = entries(next);
+  function exact(actual, expected) {
+    if (!actual || typeof actual !== 'object' || Array.isArray(actual) ||
+        Object.keys(actual).sort().join(',') !== Object.keys(expected).sort().join(',')) return false;
+    return Object.entries(expected).every(([key, wanted]) => {
+      const value = actual[key], type = Object.keys(wanted)[0];
+      return value && typeof value === 'object' && !Array.isArray(value) &&
+        Object.keys(value).length === 1 && value[type] === wanted[type];
+    });
+  }
+  const item = (entry, key) => ({ ...key, ...entry.identity });
+  const oldIntact = exact(rows[1], item(a, a.keys.generation)) &&
+    exact(rows[2], item(a, a.keys.epoch)) && exact(rows[3], item(a, a.keys.version));
+  const nextIntact = exact(rows[4], item(b, b.keys.generation)) &&
+    exact(rows[5], item(b, b.keys.epoch)) && exact(rows[6], item(b, b.keys.version));
+  const nextAbsent = rows.slice(4).every(row => row === undefined);
+  const phase = entry => ['CLOSED', 'ACTIVE', 'RETIRED'].find(state =>
+    exact(rows[0], { ...item(entry, entry.keys.root), phase: s(state) }));
+  let status = 'DIVERGED', visiblePhase;
+  if (oldIntact && nextIntact && (visiblePhase = phase(b))) status = 'NEXT_VISIBLE';
+  else if (oldIntact && nextAbsent && (visiblePhase = phase(a))) status = 'PREVIOUS_VISIBLE';
+  return Object.freeze({ status, ...(status !== 'DIVERGED' ? { phase: visiblePhase } : {}),
+    clean: false, admission: false, ack: false });
+}
+
 // Compete with a timed-out advance for the same version and consume its
 // identity if the barrier wins. A delayed operation can still win first.
 export function buildFreshnessRootRecoveryBarrier(previous, pending, barrier) {

@@ -14,15 +14,26 @@ const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-
 const builders = Object.freeze({ begin: buildDlqReservationBegin, complete: buildDlqReservationComplete, acknowledge: buildDlqReservationAcknowledge });
 const unknown = () => Object.freeze({ transport: 'UNKNOWN', clean: false, admission: false, ack: false });
 
-export function createExperimentalDlqMediatorAuthority({ client, anchor, installationId, sessionId, rootVersion, bindingDigest, timeoutMs, assertDispatchAllowed = () => {} }) {
-  if (process.env.NODE_ENV === 'production' || process.env.AWS_LAMBDA_FUNCTION_NAME || !client || typeof client.send !== 'function' || typeof client.config?.maxAttempts !== 'function' || typeof client.config?.retryStrategy !== 'function' || typeof installationId !== 'string' || !idPattern.test(installationId) || typeof sessionId !== 'string' || !uuidPattern.test(sessionId) || typeof rootVersion !== 'string' || !/^(0|[1-9][0-9]{0,19})$/.test(rootVersion) || BigInt(rootVersion) > (1n << 64n) - 1n || typeof bindingDigest !== 'string' || !/^[a-f0-9]{64}$/.test(bindingDigest) || !Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 30000) throw new Error('DLQ mediator unavailable');
+const experimentalRuntime = () => process.env.NODE_ENV !== 'production' && !process.env.AWS_LAMBDA_FUNCTION_NAME;
+const operationalRuntime = () => process.env.NODE_ENV === 'production' && Boolean(process.env.AWS_LAMBDA_FUNCTION_NAME);
+
+export function createExperimentalDlqMediatorAuthority(options) {
+  return createDlqMediatorAuthority(options, experimentalRuntime);
+}
+
+export function createOperationalDlqMediatorAuthority(options) {
+  return createDlqMediatorAuthority(options, operationalRuntime);
+}
+
+function createDlqMediatorAuthority({ client, anchor, installationId, sessionId, rootVersion, bindingDigest, timeoutMs, assertDispatchAllowed = () => {} }, runtimeAllowed) {
+  if (!runtimeAllowed() || !client || typeof client.send !== 'function' || typeof client.config?.maxAttempts !== 'function' || typeof client.config?.retryStrategy !== 'function' || typeof installationId !== 'string' || !idPattern.test(installationId) || typeof sessionId !== 'string' || !uuidPattern.test(sessionId) || typeof rootVersion !== 'string' || !/^(0|[1-9][0-9]{0,19})$/.test(rootVersion) || BigInt(rootVersion) > (1n << 64n) - 1n || typeof bindingDigest !== 'string' || !/^[a-f0-9]{64}$/.test(bindingDigest) || !Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 30000) throw new Error('DLQ mediator unavailable');
   if (typeof assertDispatchAllowed !== 'function') throw new Error('DLQ mediator unavailable');
   const bound = captureFreshnessTableAnchor(anchor);
   let closed = false, busy = false, poisoned = false, active, activeController;
   const pending = new Set();
 
   async function perform(name, raw) {
-    if (closed || busy || poisoned || process.env.NODE_ENV === 'production' || process.env.AWS_LAMBDA_FUNCTION_NAME) throw new Error('DLQ mediator unavailable');
+    if (closed || busy || poisoned || !runtimeAllowed()) throw new Error('DLQ mediator unavailable');
     const isClaim = name === 'claimSession', isObserve = name === 'observeSession';
     const input = capturePlainData(raw, isClaim || isObserve ? [] : ['reservationId', 'kind']);
     if (Object.keys(input).length !== (isClaim || isObserve ? 0 : 2)) throw new Error('invalid DLQ mediator request');
@@ -60,11 +71,11 @@ export function createExperimentalDlqMediatorAuthority({ client, anchor, install
     let timer;
     const guarded = { async send(command, options) {
       requireSynchronousGuard(assertDispatchAllowed(), 'DLQ mediator unavailable');
-      if (closed || poisoned || controller.signal.aborted || await client.config.maxAttempts() !== 1 || await client.config.retryStrategy() !== singleAttemptRetryStrategy) throw new Error('DLQ mediator unavailable');
+      if (!runtimeAllowed() || closed || poisoned || controller.signal.aborted || await client.config.maxAttempts() !== 1 || await client.config.retryStrategy() !== singleAttemptRetryStrategy) throw new Error('DLQ mediator unavailable');
       if (closed || poisoned || controller.signal.aborted) throw new Error('DLQ mediator unavailable');
       const signal = options?.abortSignal ? AbortSignal.any([controller.signal, options.abortSignal]) : controller.signal;
       const actual = Promise.resolve().then(() => {
-        if (closed || poisoned || signal.aborted) throw new Error('DLQ mediator unavailable');
+        if (!runtimeAllowed() || closed || poisoned || signal.aborted) throw new Error('DLQ mediator unavailable');
         requireSynchronousGuard(assertDispatchAllowed(), 'DLQ mediator unavailable');
         return client.send(command, { abortSignal: signal });
       });
@@ -76,16 +87,16 @@ export function createExperimentalDlqMediatorAuthority({ client, anchor, install
       const outcome = await Promise.race([
         (async () => {
           const before = await inspectFreshnessTable({ client: guarded, anchor: bound, timeoutMs });
-          if (closed || poisoned || controller.signal.aborted || !before.matches) throw new Error('identity unavailable');
+          if (!runtimeAllowed() || closed || poisoned || controller.signal.aborted || !before.matches) throw new Error('identity unavailable');
           const result = await guarded.send(isObserve ? transaction : new TransactWriteItemsCommand(transaction), { abortSignal: controller.signal });
-          if (closed || poisoned || controller.signal.aborted || result?.$metadata?.httpStatusCode !== 200) throw new Error('DLQ mediator unavailable');
+          if (!runtimeAllowed() || closed || poisoned || controller.signal.aborted || result?.$metadata?.httpStatusCode !== 200) throw new Error('DLQ mediator unavailable');
           const after = await inspectFreshnessTable({ client: guarded, anchor: bound, timeoutMs });
-          if (closed || poisoned || controller.signal.aborted || !after.matches) throw new Error('identity unavailable');
-          return isObserve ? Object.freeze({ transport: 'RESPONSE_RECEIVED', ...parseDlqSessionSnapshot({ response: result, installationId, sessionId }) }) : Object.freeze({ transport: 'RESPONSE_RECEIVED', clean: false, admission: false, ack: false });
+          if (!runtimeAllowed() || closed || poisoned || controller.signal.aborted || !after.matches) throw new Error('identity unavailable');
+          return isObserve ? Object.freeze({ transport: 'RESPONSE_RECEIVED', ...parseDlqSessionSnapshot({ response: result, installationId, sessionId, rootVersion, bindingDigest }) }) : Object.freeze({ transport: 'RESPONSE_RECEIVED', clean: false, admission: false, ack: false });
         })(),
         new Promise((_, reject) => { timer = setTimeout(() => { poisoned = true; controller.abort(); reject(new Error('timeout')); }, timeoutMs); }),
       ]);
-      if (closed || poisoned) throw new Error('DLQ mediator unavailable');
+      if (!runtimeAllowed() || closed || poisoned) throw new Error('DLQ mediator unavailable');
       return outcome;
     } catch { poisoned = true; controller.abort(); return unknown(); }
     finally { clearTimeout(timer); busy = false; activeController = undefined; active = undefined; finish(); }

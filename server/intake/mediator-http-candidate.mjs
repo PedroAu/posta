@@ -20,10 +20,20 @@ export function mediatorRequestSigningBytes(apiId, path, body) {
 }
 
 export function createExperimentalMediatorHandler({ authority, dlqAuthority, certificateSha256, apiId }) {
-  if (process.env.NODE_ENV === 'production' || !authority || typeof certificateSha256 !== 'string' || !/^[a-f0-9]{64}$/.test(certificateSha256) || typeof apiId !== 'string' || !/^[a-z0-9]{5,20}$/.test(apiId)) throw new Error('mediator unavailable');
+  if (process.env.NODE_ENV === 'production' || process.env.AWS_LAMBDA_FUNCTION_NAME) throw new Error('mediator unavailable');
+  return createMediatorHandler({ authority, dlqAuthority, certificateSha256, apiId }, () => process.env.NODE_ENV !== 'production' && !process.env.AWS_LAMBDA_FUNCTION_NAME);
+}
+
+export function createOperationalMediatorHandler({ authority, dlqAuthority, certificateSha256, apiId }) {
+  if (process.env.NODE_ENV !== 'production' || !process.env.AWS_LAMBDA_FUNCTION_NAME) throw new Error('mediator unavailable');
+  return createMediatorHandler({ authority, dlqAuthority, certificateSha256, apiId }, () => process.env.NODE_ENV === 'production' && Boolean(process.env.AWS_LAMBDA_FUNCTION_NAME));
+}
+
+function createMediatorHandler({ authority, dlqAuthority, certificateSha256, apiId }, runtimeAllowed) {
+  if (!runtimeAllowed() || !authority || typeof certificateSha256 !== 'string' || !/^[a-f0-9]{64}$/.test(certificateSha256) || typeof apiId !== 'string' || !/^[a-z0-9]{5,20}$/.test(apiId)) throw new Error('mediator unavailable');
   const expected = Buffer.from(certificateSha256, 'hex');
   return async event => {
-    if (process.env.NODE_ENV === 'production') return response(503, { error: 'unavailable' });
+    if (!runtimeAllowed()) return response(503, { error: 'unavailable' });
     try {
       const context = event?.requestContext;
       if (event?.version !== '2.0' || context?.apiId !== apiId || context?.http?.method !== 'POST' || event?.isBase64Encoded !== false) return response(403, { error: 'unavailable' });
@@ -54,7 +64,7 @@ export function createExperimentalMediatorHandler({ authority, dlqAuthority, cer
         if (!result || result.clean !== false || result.admission !== false || result.ack !== false || !['UNKNOWN', 'RESPONSE_RECEIVED'].includes(result.transport)) throw new Error('authority unavailable');
         if (route === 'dlqObserveSession' && result.transport === 'RESPONSE_RECEIVED') {
           if (!['ABSENT', 'MATCHING', 'OTHER'].includes(result.owner) || !['ABSENT', 'READY', 'PREPARED', 'COMPLETED'].includes(result.head) || !['ABSENT', 'OCCUPIED'].includes(result.reservation) || (result.reservationId !== undefined && (typeof result.reservationId !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(result.reservationId) || !['read', 'recovery', 'send'].includes(result.kind))) || (result.reservationId === undefined && result.kind !== undefined)) throw new Error('authority unavailable');
-          if (!isConsistentDlqSnapshotSummary(result.head, result.reservation, result.reservationId !== undefined)) throw new Error('authority unavailable');
+          if (!isConsistentDlqSnapshotSummary(result.head, result.reservation, result.reservationId !== undefined, result.owner)) throw new Error('authority unavailable');
           return response(200, { transport: result.transport, owner: result.owner, head: result.head, reservation: result.reservation, ...(result.reservationId ? { reservationId: result.reservationId, kind: result.kind } : {}), clean: false, admission: false, ack: false });
         }
         return response(result.transport === 'UNKNOWN' ? 503 : 200, { transport: result.transport, clean: false, admission: false, ack: false });

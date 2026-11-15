@@ -1,6 +1,6 @@
 import { singleAttemptRetryStrategy } from '../server/intake/single-attempt-retry.mjs';
 import assert from "node:assert/strict";
-import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { chmodSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -29,6 +29,9 @@ import { createAsyncRecoveryRunner } from "../server/intake/async-recovery-runne
 import { createFreshnessDynamoClientCore } from "../server/intake/freshness-dynamo-client-core.mjs";
 import { dynamoFixture } from "./helpers/dynamo-fixture.mjs";
 import { createMediatorClient } from '../server/intake/mediator-client.mjs';
+import { createBoundDlqMediatorClient, dlqMediatorEndpointSigningBytes } from '../server/intake/bound-dlq-mediator-client.mjs';
+import { createBoundMainMediatorClient, mainMediatorEndpointSigningBytes } from '../server/intake/bound-main-mediator-client.mjs';
+import { createExperimentalOwnedCoordinator } from '../server/intake/experimental-owned-coordinator.mjs';
 import { createExperimentalMediatorComposition, mediatorBindingBytes } from '../server/intake/mediator-composition-candidate.mjs';
 import { createExperimentalDlqMediatorComposition, dlqMediatorBindingBytes } from '../server/intake/dlq-mediator-composition.mjs';
 import { createExperimentalMediatedDlqPoller } from '../server/intake/mediated-dlq-poller.mjs';
@@ -43,7 +46,9 @@ const sns = () => ({ Type: "Notification", Message: '{"fixture":"sensitive"}', M
 
 test('unsubscribe and signed SNS use the journalled mediator over mTLS', async () => {
   const dir = mkdtempSync(join(realpathSync(tmpdir()), 'posta-coordinator-mtls-'));
-  let server, intakeServer, f, mediator, dlqMediator, dlqClient, client, dynamo, runner;
+  const originalEnv = process.env.NODE_ENV;
+  process.env.NODE_ENV = 'test';
+  let server, intakeServer, f, ownedFixture, owned, mediator, dlqMediator, dlqClient, client, dynamo, runner, mainConnection, flipModeOnDlqClaim = false;
   try {
     for (const name of ['server', 'client']) execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', join(dir, `${name}.key`), '-out', join(dir, `${name}.crt`), '-days', '1', '-subj', `/CN=${name === 'server' ? 'localhost' : 'sns.amazonaws.com'}`, '-addext', name === 'server' ? 'subjectAltName=DNS:localhost' : 'extendedKeyUsage=clientAuth'], { stdio: 'ignore' });
     const clientCert = readFileSync(join(dir, 'client.crt'), 'utf8');
@@ -54,6 +59,7 @@ test('unsubscribe and signed SNS use the journalled mediator over mTLS', async (
       const pem = new X509Certificate(req.socket.getPeerCertificate().raw).toString();
       const target = req.url.startsWith('/v1/authority/dlq') ? dlqMediator : mediator;
       const result = await target.handler({ version: '2.0', isBase64Encoded: false, rawPath: req.url, headers: req.headers, requestContext: { apiId: 'abcde', http: { method: req.method }, authentication: { clientCert: { clientCertPem: pem } } }, body: Buffer.concat(chunks).toString('utf8') });
+      if (flipModeOnDlqClaim && req.url === '/v1/authority/dlqClaimSession') process.env.NODE_ENV = 'production';
       res.writeHead(result.statusCode, result.headers); res.end(result.body);
     });
     server.listen(0, '127.0.0.1'); await once(server, 'listening');
@@ -68,6 +74,15 @@ test('unsubscribe and signed SNS use the journalled mediator over mTLS', async (
       const expectedAnchorDigest = createHash('sha256').update(anchorBytes).digest('hex');
       const binding = { installationId: 'i', storeId: 's', generationId: 'g', epochId: 'e', apiId: 'abcde', certificateSha256: new X509Certificate(clientCert).fingerprint256.replaceAll(':', '').toLowerCase(), anchorDigest: expectedAnchorDigest, rootVersion: '1' };
       const signedBinding = mediatorBindingBytes(binding);
+      const bindingDigest = createHash('sha256').update(signedBinding).digest('hex');
+      const publicKeyPem = keys.publicKey.export({ type: 'spki', format: 'pem' });
+      const envelope = { payload, signature: sign(null, anchorBytes, keys.privateKey).toString('base64url') };
+      const bindingSignature = sign(null, signedBinding, keys.privateKey).toString('base64url');
+      const mainOrigin = `https://localhost:${server.address().port}`, caDigest = createHash('sha256').update(serverCert).digest('hex');
+      mainConnection = { bundleBytes: Buffer.from(JSON.stringify({ envelope, binding, bindingSignature, expectedAnchorDigest, expectedBindingDigest: bindingDigest, expectedRootVersion: '1', publicKeyPem })),
+        trustedPins: { publicKeyPem, rootVersion: '1', anchorDigest: expectedAnchorDigest, bindingDigest, installationId: 'i', storeId: 's', generationId: 'g', epochId: 'e' },
+        origin: mainOrigin, expectedOrigin: mainOrigin, privateKey, certificatePem: clientCert, serverCaPem: serverCert, expectedServerCaSha256: caDigest,
+        endpointSignature: sign(null, mainMediatorEndpointSigningBytes({ bindingDigest, origin: mainOrigin, serverCaSha256: caDigest }), keys.privateKey).toString('base64url'), timeoutMs: 1000 };
       dynamo.setBinding({ rootVersion: '1', bindingDigest: createHash('sha256').update(signedBinding).digest('hex') });
       mediator = createExperimentalMediatorComposition({ client: dynamo, identity, envelope: { payload, signature: sign(null, anchorBytes, keys.privateKey).toString('base64url') }, publicKey: keys.publicKey, expectedRootVersion: '1', expectedAnchorDigest, binding, bindingSignature: sign(null, signedBinding, keys.privateKey).toString('base64url'), expectedBindingDigest: createHash('sha256').update(signedBinding).digest('hex'), timeoutMs: 1000 });
       client = createMediatorClient({ origin: `https://localhost:${server.address().port}`, apiId: 'abcde', privateKey, certificatePem: clientCert, serverCaPem: serverCert, timeoutMs: 1000 });
@@ -77,6 +92,9 @@ test('unsubscribe and signed SNS use the journalled mediator over mTLS', async (
     // This runs the signed observeHead route over the TLS connection and
     // checks the DynamoDB fixture before entering the section.
     assert.equal(await gate.withSendFence(() => "entered", "t"), "entered");
+    const signedMain = createBoundMainMediatorClient(mainConnection);
+    assert.equal((await signedMain.discoverPrepared()).transport, 'RESPONSE_RECEIVED');
+    assert.equal((await signedMain.closeAndWait()).uncertain, false);
     intakeServer = createExperimentalIntakeServer({ coordinator: f.coordinator, headersTimeoutMs: 1000, bodyTimeoutMs: 1000 });
     intakeServer.listen(0, '127.0.0.1'); await once(intakeServer, 'listening');
     const unsubscribe = await fetch(`http://127.0.0.1:${intakeServer.address().port}/u/fixture-secret-token/one-click`, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: 'List-Unsubscribe=One-Click' });
@@ -99,7 +117,48 @@ test('unsubscribe and signed SNS use the journalled mediator over mTLS', async (
       return { $metadata: { httpStatusCode: 200 }, Table: { TableName: table.tableName, TableId: table.tableId, TableArn: `arn:aws:dynamodb:${table.region}:${table.account}:table/${table.tableName}`, TableStatus: 'ACTIVE', DeletionProtectionEnabled: true, KeySchema: [{ AttributeName: 'pk', KeyType: 'HASH' }, { AttributeName: 'sk', KeyType: 'RANGE' }], AttributeDefinitions: [{ AttributeName: 'pk', AttributeType: 'S' }, { AttributeName: 'sk', AttributeType: 'S' }] } };
     } };
     dlqMediator = createExperimentalDlqMediatorComposition({ client: dlqDynamo, envelope: { payload, signature: sign(null, anchorBytes, keys.privateKey).toString('base64url') }, publicKey: keys.publicKey, expectedRootVersion: '1', expectedAnchorDigest, binding, bindingSignature: sign(null, bindingBytes, keys.privateKey).toString('base64url'), expectedBindingDigest: createHash('sha256').update(bindingBytes).digest('hex'), timeoutMs: 1000 });
-    dlqClient = createMediatorClient({ origin: `https://localhost:${server.address().port}`, apiId: 'abcde', privateKey, certificatePem: clientCert, serverCaPem: serverCert, timeoutMs: 1000 });
+    const origin = `https://localhost:${server.address().port}`;
+    const publicKeyPem = keys.publicKey.export({ type: 'spki', format: 'pem' });
+    const bindingDigest = createHash('sha256').update(bindingBytes).digest('hex');
+    const bundleBytes = Buffer.from(JSON.stringify({ envelope: { payload, signature: sign(null, anchorBytes, keys.privateKey).toString('base64url') }, binding,
+      bindingSignature: sign(null, bindingBytes, keys.privateKey).toString('base64url'), expectedAnchorDigest, expectedBindingDigest: bindingDigest,
+      expectedRootVersion: '1', publicKeyPem }));
+    const trustedPins = { publicKeyPem, rootVersion: '1', anchorDigest: expectedAnchorDigest, bindingDigest, installationId: 'i', generationId: 'g', epochId: 'e', sessionId: binding.sessionId };
+    const caSha256 = createHash('sha256').update(serverCert).digest('hex');
+    const endpointSignature = sign(null, dlqMediatorEndpointSigningBytes({ bindingDigest, origin, serverCaSha256: caSha256 }), keys.privateKey).toString('base64url');
+    const connection = { origin, expectedOrigin: origin, privateKey, certificatePem: clientCert, serverCaPem: serverCert,
+      expectedServerCaSha256: caSha256, endpointSignature, timeoutMs: 1000, bundleBytes, trustedPins };
+    assert.throws(() => createBoundDlqMediatorClient({ ...connection, expectedOrigin: 'https://other.invalid' }), /unavailable/);
+    assert.throws(() => createBoundDlqMediatorClient({ ...connection, origin: 'https://other.invalid', expectedOrigin: 'https://other.invalid' }), /unavailable/);
+    assert.throws(() => createBoundDlqMediatorClient({ ...connection, expectedServerCaSha256: '0'.repeat(64) }), /unavailable/);
+    assert.throws(() => createBoundDlqMediatorClient({ ...connection, serverCaPem: clientCert, expectedServerCaSha256: createHash('sha256').update(clientCert).digest('hex') }), /unavailable/);
+    assert.throws(() => createBoundDlqMediatorClient({ ...connection, endpointSignature: 'A'.repeat(86) }), /unavailable/);
+    assert.throws(() => createBoundDlqMediatorClient({ ...connection, certificatePem: serverCert }), /unavailable/);
+    assert.throws(() => createBoundDlqMediatorClient({ ...connection, trustedPins: { ...trustedPins, generationId: 'old' } }), /unavailable/);
+    assert.throws(() => createBoundDlqMediatorClient({ ...connection, privateKey: createPrivateKey(readFileSync(join(dir, 'server.key'))) }), /unavailable/);
+    process.env.NODE_ENV = 'production';
+    assert.throws(() => createBoundDlqMediatorClient(connection), /unavailable/);
+    process.env.NODE_ENV = 'test';
+    const previousLambda = process.env.AWS_LAMBDA_FUNCTION_NAME;
+    process.env.AWS_LAMBDA_FUNCTION_NAME = 'synthetic';
+    try { assert.throws(() => createBoundDlqMediatorClient(connection), /unavailable/); }
+    finally { if (previousLambda === undefined) delete process.env.AWS_LAMBDA_FUNCTION_NAME; else process.env.AWS_LAMBDA_FUNCTION_NAME = previousLambda; }
+    const transitionClient = createBoundDlqMediatorClient(connection);
+    process.env.NODE_ENV = 'production';
+    await assert.rejects(transitionClient.dlqObserveSession(), /unavailable/);
+    process.env.NODE_ENV = 'test';
+    assert.equal(transitionClient.status().closed, true);
+    await transitionClient.closeAndWait();
+    const hiddenResultClient = createBoundDlqMediatorClient(connection);
+    flipModeOnDlqClaim = true;
+    const hidden = await hiddenResultClient.dlqClaimSession();
+    flipModeOnDlqClaim = false;
+    assert.equal(hidden.transport, 'UNKNOWN');
+    assert.equal(hiddenResultClient.status().uncertain, true);
+    assert.equal((await hiddenResultClient.closeAndWait()).uncertain, true);
+    process.env.NODE_ENV = 'test';
+    writes.length = 0;
+    dlqClient = createBoundDlqMediatorClient(connection);
     const source = createExperimentalSqsDlqPoller({ receive: async () => ({ Messages: [{ Body: JSON.stringify(event) }] }), closeReceiveAndWait: async () => ({ closed: true, uncertain: false, clean: false, deletePermitted: false }), ingress });
     const poller = createExperimentalMediatedDlqPoller({ mediator: dlqClient, poller: source });
     const outcomes = [];
@@ -122,12 +181,50 @@ test('unsubscribe and signed SNS use the journalled mediator over mTLS', async (
     const spool = new DatabaseSync(f.spoolPath, { readOnly: true });
     try { assert.equal(spool.prepare('SELECT COUNT(*) AS n FROM intake_spool_intents').get().n, 2); }
     finally { spool.close(); }
+    // The owner itself creates and drains the signed-bound mTLS client; the
+    // caller does not inject an already-created mediator into this path.
+    ownedFixture = fixture({ ordered: true });
+    await ownedFixture.coordinator.close();
+    const mainPath = join(ownedFixture.spoolPath, '..', 'owned-mtls-main.sqlite');
+    new DatabaseSync(mainPath).close(); chmodSync(mainPath, 0o600);
+    let pollObserved;
+    const polled = new Promise(resolve => { pollObserved = resolve; });
+    const ownerConfig = { mainPath, dlqConnection: connection, spoolOptions: ownedFixture.spoolOptions, withGlobalLock: ownedFixture.withGlobalLock,
+      resolveToken: () => { throw new Error('no ingress'); }, verifySns: async () => {}, policy: { allowCurrent: true, allowHistorical: false }, batchSize: 2,
+      topicArn: event.TopicArn, region: 'us-east-2', receive: async () => { pollObserved(); return { Messages: [] }; },
+      closeReceiveAndWait: async () => ({ closed: true, uncertain: false, clean: false, deletePermitted: false }),
+      onFailure() {}, idleDelayMs: 10000, maxRecoveryPasses: 2,
+      mainExecutorOptions: { authority: { async reserve() {}, async confirm() {}, async observe() {} }, assertFence: () => true,
+        installationId: 'i', storeId: 'main', generationId: 'g', epochId: 'e', policyVersion: 'p', integrityKey: Buffer.alloc(32, 9),
+        genesis: { position: '0', version: '0', commitment: 'a'.repeat(64), snapshot: 'b'.repeat(64) }, maxRows: 1000, maxBytes: 100000, maxJournalEntries: 100, resourceKind: 'main', requireScopedGuard: true } };
+    await assert.rejects(createExperimentalOwnedCoordinator({ ...ownerConfig, mainExecutorOptions: { ...ownerConfig.mainExecutorOptions, generationId: 'other' } }), /unavailable/);
+    await assert.rejects(createExperimentalOwnedCoordinator({ ...ownerConfig, spoolOptions: { ...ownerConfig.spoolOptions, epochId: 'other' } }), /unavailable/);
+    await assert.rejects(createExperimentalOwnedCoordinator({ ...ownerConfig, mediator: {} }), /unavailable/);
+    const { authority: _authority, ...mainOptions } = ownerConfig.mainExecutorOptions;
+    await assert.rejects(createExperimentalOwnedCoordinator({ ...ownerConfig, mainConnection }), /unavailable/);
+    await assert.rejects(createExperimentalOwnedCoordinator({ ...ownerConfig, mainConnection, mainExecutorOptions: { ...mainOptions, storeId: 'wrong' } }), /unavailable/);
+    const signedMainOptions = { ...mainOptions, storeId: 's' };
+    const boundOwner = await createExperimentalOwnedCoordinator({ ...ownerConfig, mainConnection, mainExecutorOptions: signedMainOptions });
+    assert.equal((await boundOwner.stop()).uncertain, false);
+    owned = await createExperimentalOwnedCoordinator(ownerConfig);
+    await owned.start(); await polled;
+    // Stop as soon as receive begins: its mediated section may already be
+    // in flight, so this is intentionally an uncertain shutdown.
+    assert.equal((await owned.stop()).uncertain, true);
+    // The stop did not establish complete local drain; retain the owned DB.
+    assert.equal(owned.status().ownedDatabaseClosed, false);
   } finally {
+    if (owned) await owned.stop();
+    if (ownedFixture) await ownedFixture.close();
     if (intakeServer?.listening) await new Promise(resolve => intakeServer.close(resolve));
     if (runner) await runner.stop();
     if (f) await f.close();
-    client?.close(); mediator?.close(); dlqClient?.close(); dlqMediator?.close();
+    if (client) await client.closeAndWait();
+    mediator?.close();
+    if (dlqClient) await dlqClient.closeAndWait();
+    dlqMediator?.close();
     if (server?.listening) await new Promise(resolve => server.close(resolve));
+    if (originalEnv === undefined) delete process.env.NODE_ENV; else process.env.NODE_ENV = originalEnv;
     rmSync(dir, { recursive: true, force: true });
   }
 });
@@ -167,6 +264,21 @@ test("missing token ends before persistence and the next valid unsubscribe can c
       await assert.rejects(f.coordinator.submitUnsubscribe("valid"));
     } finally { await f.close(); }
   }
+});
+
+test("confirmed token-miss classification is scoped and single-use for peer delivery", async () => {
+  const f = fixture({ resolveToken: () => { throw new TokenNotInIndex(); } });
+  try {
+    let error;
+    try { await f.coordinator.submitUnsubscribe('missing'); } catch (caught) { error = caught; }
+    assert.ok(error instanceof TokenNotInIndex);
+    assert.equal(f.coordinator.consumePeerTokenMiss(error), false);
+    assert.equal(f.coordinator.consumeConfirmedTokenMiss(new TokenNotInIndex(), true), false);
+    assert.equal(f.coordinator.consumeConfirmedTokenMiss(error, true), true);
+    assert.equal(f.coordinator.consumeConfirmedTokenMiss(error, true), false);
+    assert.equal(f.coordinator.consumePeerTokenMiss(error), true);
+    assert.equal(f.coordinator.consumePeerTokenMiss(error), false);
+  } finally { await f.close(); }
 });
 
 test("guard loss after a token miss still marks the spool uncertain", async () => {
@@ -670,7 +782,7 @@ test("experimental HTTP awaits the journalled async coordinator but never return
   }
 });
 
-for (const scenario of ['normal', 'quarantine', 'broken-lock', 'close', 'production-transition', 'live', 'main-unknown', 'early-sns', 'verifier-offline', 'ordered-live', 'ordered-recovered', 'ordered-deferred', 'ordered-deferred-lost']) test(`HTTP ingress and journalled replay ${scenario}`, async () => {
+for (const scenario of ['normal', 'quarantine', 'broken-lock', 'close', 'production-transition', 'lambda-transition', 'production-after-lock', 'lambda-after-lock', 'live', 'main-unknown', 'early-sns', 'verifier-offline', 'ordered-live', 'ordered-recovered', 'ordered-deferred', 'ordered-deferred-lost']) test(`HTTP ingress and journalled replay ${scenario}`, async () => {
   const malformedFirst = scenario === 'quarantine';
   const deferredOrdered = scenario.startsWith('ordered-deferred');
   const reference = { version: 2, installationId: "i", tenantId: "t", jobId: "j", contactId: "c", email: "person@example.invalid", subscriptionEpochId: "epoch", purposeId: "purpose", consentSnapshot: [{ epochId: "epoch", purposeId: "purpose", active: true }] };
@@ -752,7 +864,7 @@ for (const scenario of ['normal', 'quarantine', 'broken-lock', 'close', 'product
         const lifecycle = createExperimentalRecoveredIntakeRunner({ reader, coordinator: f.coordinator, onFailure() {}, idleDelayMs: 10000, maxRecoveryPasses: 3 });
         try {
           await lifecycle.start(); await received;
-          assert.equal(operations.filter(([name, kind]) => name === 'dlqBegin' && kind === 'recovery').length, 3);
+          assert.equal(operations.filter(([name, kind]) => name === 'dlqBegin' && kind === 'recovery').length, 2);
           assert.equal(operations.at(-1)[0], 'receive');
         } finally { await lifecycle.stop(); }
         assert.equal(runner.status().closed, true);
@@ -819,13 +931,13 @@ for (const scenario of ['normal', 'quarantine', 'broken-lock', 'close', 'product
           if(oldTest===undefined) delete process.env.TEST_SEND_ENABLED; else process.env.TEST_SEND_ENABLED=oldTest;
         }
         result=await runner.drain();
-        assert.deepEqual(result,{examined:1,applied:1,quarantined:0,clean:false,httpAcknowledgementPermitted:false});
+        assert.deepEqual(result,{examined:1,applied:1,quarantined:0,remaining:true,clean:false,httpAcknowledgementPermitted:false});
         assert.deepEqual(spoolDb.prepare('SELECT i.kind,i.state FROM intake_candidate_receipt_order o JOIN intake_spool_intents i ON i.id=o.intent_id ORDER BY o.sequence').all().map(row=>[row.kind,row.state]),[['sns','applied'],['unsubscribe','pending']]);
         await assert.rejects(gate.withSendFence(() => { sends++; }, "t"));
         assert.equal(sends, 0);
 
         result=await runner.drain();
-        assert.deepEqual(result,{examined:1,applied:1,quarantined:0,clean:false,httpAcknowledgementPermitted:false});
+        assert.deepEqual(result,{examined:1,applied:1,quarantined:0,remaining:false,clean:false,httpAcknowledgementPermitted:false});
         assert.deepEqual(spoolDb.prepare('SELECT i.kind,i.state FROM intake_candidate_receipt_order o JOIN intake_spool_intents i ON i.id=o.intent_id ORDER BY o.sequence').all().map(row=>[row.kind,row.state]),[['sns','applied'],['unsubscribe','applied']]);
         assert.equal(await gate.withSendFence(() => "reconciled", "t"), "reconciled");
 
@@ -835,11 +947,11 @@ for (const scenario of ['normal', 'quarantine', 'broken-lock', 'close', 'product
         return;
       }
       if (scenario === 'ordered-live') {
-        assert.deepEqual(result,{examined:1,applied:1,quarantined:0,clean:false,httpAcknowledgementPermitted:false});
+        assert.deepEqual(result,{examined:1,applied:1,quarantined:0,remaining:true,clean:false,httpAcknowledgementPermitted:false});
         assert.deepEqual(spoolDb.prepare('SELECT i.kind,i.state FROM intake_candidate_receipt_order o JOIN intake_spool_intents i ON i.id=o.intent_id ORDER BY o.sequence').all().map(row=>[row.kind,row.state]),[['unsubscribe','applied'],['sns','pending']]);
         result=await runner.drain();
-        assert.deepEqual(result,{examined:1,applied:1,quarantined:0,clean:false,httpAcknowledgementPermitted:false});
-      } else assert.deepEqual(result, { examined: 2, applied: 2, quarantined: 0, clean: false, httpAcknowledgementPermitted: false });
+        assert.deepEqual(result,{examined:1,applied:1,quarantined:0,remaining:false,clean:false,httpAcknowledgementPermitted:false});
+      } else assert.deepEqual(result, { examined: 2, applied: 2, quarantined: 0, remaining: false, clean: false, httpAcknowledgementPermitted: false });
       assert.equal(mainDb.prepare("SELECT COUNT(*) n FROM intake_replay_applied").get().n, 2);
       assert.equal(mainDb.prepare("SELECT status FROM contacts").get().status, 'unsubscribed');
       assert.equal(spoolDb.prepare("SELECT COUNT(*) n FROM intake_spool_intents WHERE state='applied'").get().n, 2);
@@ -858,22 +970,45 @@ for (const scenario of ['normal', 'quarantine', 'broken-lock', 'close', 'product
     const snsReplay = createSnsReplay({ ...replayOptions, verifySns: async () => {} });
     const rows = spoolDb.prepare("SELECT id,kind FROM intake_spool_intents ORDER BY kind").all();
     assert.equal(rows.length, malformedFirst ? 3 : 2);
-    if (scenario === 'production-transition') {
-      const previous = process.env.NODE_ENV;
+    if (['production-after-lock', 'lambda-after-lock'].includes(scenario)) {
+      const envName = scenario === 'lambda-after-lock' ? 'AWS_LAMBDA_FUNCTION_NAME' : 'NODE_ENV';
+      const disallowed = scenario === 'lambda-after-lock' ? 'synthetic-lambda' : 'production';
+      const previous = process.env[envName];
+      let callbackCompleted = false;
+      const runner = createAsyncRecoveryRunner({ ...replayOptions, policy: { allowCurrent: true, allowHistorical: false }, verifySns: async () => {}, batchSize: 2,
+        withGlobalLock: async fn => { const result = await f.withGlobalLock(fn); callbackCompleted = true; process.env[envName] = disallowed; return result; } });
+      try {
+        await assert.rejects(runner.drain(), /reconciliation/);
+        assert.equal(callbackCompleted, true);
+        assert.equal(runner.status().poisoned, true);
+        // Both commits happened before context changed: never infer rollback.
+        assert.equal(mainDb.prepare('SELECT COUNT(*) n FROM intake_replay_applied').get().n, 2);
+      } finally {
+        if (previous === undefined) delete process.env[envName]; else process.env[envName] = previous;
+        await runner.close();
+      }
+      return;
+    }
+    if (['production-transition', 'lambda-transition'].includes(scenario)) {
+      const envName = scenario === 'lambda-transition' ? 'AWS_LAMBDA_FUNCTION_NAME' : 'NODE_ENV';
+      const disallowed = scenario === 'lambda-transition' ? 'synthetic-lambda' : 'production';
+      const previous = process.env[envName];
       let entered = 0;
       const runner = createAsyncRecoveryRunner({ ...replayOptions, policy: { allowCurrent: true, allowHistorical: false }, verifySns: async () => {}, batchSize: 2,
         withGlobalLock: async fn => { entered++; return f.withGlobalLock(fn); } });
       try {
-        process.env.NODE_ENV = 'production';
+        process.env[envName] = disallowed;
+        const inaccessible = new Proxy({}, { get() { throw new Error('options unexpectedly read'); } });
+        assert.throws(() => createAsyncRecoveryRunner(inaccessible), /async recovery unavailable/);
         await assert.rejects(runner.drain(), /unavailable/);
         assert.equal(entered, 0);
-        if (previous === undefined) delete process.env.NODE_ENV; else process.env.NODE_ENV = previous;
+        if (previous === undefined) delete process.env[envName]; else process.env[envName] = previous;
         const changesDuringLock = createAsyncRecoveryRunner({ ...replayOptions, policy: { allowCurrent: true, allowHistorical: false }, verifySns: async () => {}, batchSize: 2,
-          withGlobalLock: async fn => f.withGlobalLock(async capability => { process.env.NODE_ENV = 'production'; return fn(capability); }) });
+          withGlobalLock: async fn => f.withGlobalLock(async capability => { process.env[envName] = disallowed; return fn(capability); }) });
         await assert.rejects(changesDuringLock.drain(), /reconciliation/);
         assert.equal(changesDuringLock.status().poisoned, true);
         await changesDuringLock.close();
-        if (previous === undefined) delete process.env.NODE_ENV; else process.env.NODE_ENV = previous;
+        if (previous === undefined) delete process.env[envName]; else process.env[envName] = previous;
         let signalEntered, signalRelease;
         const enteredIdentity = new Promise(resolve => { signalEntered = resolve; });
         const releaseIdentity = new Promise(resolve => { signalRelease = resolve; });
@@ -881,7 +1016,7 @@ for (const scenario of ['normal', 'quarantine', 'broken-lock', 'close', 'product
           withAsyncIdentityLock: async (id, fn) => { signalEntered(); await releaseIdentity; return withAsyncIdentityLock(id, fn); } });
         const pending = changesDuringWait.drain();
         await enteredIdentity;
-        process.env.NODE_ENV = 'production';
+        process.env[envName] = disallowed;
         signalRelease();
         await assert.rejects(pending, /reconciliation/);
         assert.equal(changesDuringWait.status().poisoned, true);
@@ -889,7 +1024,7 @@ for (const scenario of ['normal', 'quarantine', 'broken-lock', 'close', 'product
         assert.equal(mainDb.prepare('SELECT COUNT(*) n FROM intake_replay_applied').get().n, 0);
         assert.equal(spoolDb.prepare("SELECT COUNT(*) n FROM intake_spool_intents WHERE state='pending'").get().n, 2);
       } finally {
-        if (previous === undefined) delete process.env.NODE_ENV; else process.env.NODE_ENV = previous;
+        if (previous === undefined) delete process.env[envName]; else process.env[envName] = previous;
         await runner.close();
       }
       return;
@@ -961,9 +1096,9 @@ for (const scenario of ['normal', 'quarantine', 'broken-lock', 'close', 'product
     return;
     }
     const runner = createAsyncRecoveryRunner({ ...replayOptions, policy: { allowCurrent: true, allowHistorical: false }, verifySns: async () => {}, batchSize: 1 });
-    assert.deepEqual(await runner.drain(), { examined: 1, applied: 1, quarantined: 0, clean: false, httpAcknowledgementPermitted: false });
-    assert.deepEqual(await runner.drain(), { examined: 1, applied: 1, quarantined: 0, clean: false, httpAcknowledgementPermitted: false });
-    assert.deepEqual(await runner.drain(), { examined: 0, applied: 0, quarantined: 0, clean: false, httpAcknowledgementPermitted: false });
+    assert.deepEqual(await runner.drain(), { examined: 1, applied: 1, quarantined: 0, remaining: true, clean: false, httpAcknowledgementPermitted: false });
+    assert.deepEqual(await runner.drain(), { examined: 1, applied: 1, quarantined: 0, remaining: false, clean: false, httpAcknowledgementPermitted: false });
+    assert.deepEqual(await runner.drain(), { examined: 0, applied: 0, quarantined: 0, remaining: false, clean: false, httpAcknowledgementPermitted: false });
     await runner.close();
     await assert.rejects(runner.drain());
     for (const row of rows) {

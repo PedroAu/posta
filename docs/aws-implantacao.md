@@ -18,6 +18,8 @@ A [política SES para desenvolvimento local](../infra/iam/posta-ses-runtime-us-e
 
 Em produção, uma **role EC2** fornece credenciais temporárias. A role proposta acrescenta SSM Managed Instance Core e leitura/gravação limitada aos prefixos de releases e backups do próprio bucket. Nenhuma chave estática AWS ou sessão root será instalada no servidor.
 
+**Atualização do artefato local em 13/11/2026:** o template candidato deixou de copiar a permissão `ses:SendEmail` da política histórica de desenvolvimento para o perfil EC2. A role do host agora preserva consultas de observação e acrescenta negação explícita a `ses:Send*`, sem `sts:AssumeRole` em suas políticas de identidade; o parâmetro de remetente foi removido desse template. `cfn-lint` retornou zero achados e a regra `POSTA_HOST_ROLE_DENIES_SES_SEND` passou no `cfn-guard`. Isso altera somente a fonte local: não comprova que a stack implantada tenha recebido a mudança, não cria uma identidade de envio confinada e não autoriza update da stack ou envio.
+
 ## Sequência da implantação inicial — referência histórica
 
 O [orçamento completo](orcamento-aws.md), calculado com tarifas públicas e o plano SES Essentials consultado na conta, estima **US$ 22,53/mês para 15 mil envios** ou **US$ 30,58/mês para 60 mil**, sob as premissas registradas. Recomendação operacional inicial: US$ 35/mês antes de impostos e câmbio, sem bloqueio automático da fatura. Aprovação recebida em 13/10/2026; recursos criados e cobrança iniciada. A sequência abaixo documenta o procedimento: etapas 1–10 e login proprietário concluídos. Posteriormente, um teste restrito foi autorizado e entregue. Endereço físico e descadastro efetivo permaneciam pendentes no último registro específico; conferir o estado consolidado antes de operar.

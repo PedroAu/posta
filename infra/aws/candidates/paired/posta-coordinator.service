@@ -1,0 +1,37 @@
+# Synthetic topology candidate only. The current supervisor never sends READY
+# and rejects every member of this slice, so this unit cannot start as an
+# operational coordinator. The fixture child has no database, AWS or provider.
+[Unit]
+Description=Posta paired coordinator topology candidate
+BindsTo=posta-coordinator-supervisor.service
+After=posta-coordinator-supervisor.service
+
+[Service]
+Type=notify
+NotifyAccess=main
+TimeoutStartSec=30
+TimeoutStopSec=10
+SendSIGKILL=yes
+FinalKillSignal=SIGKILL
+Slice=system-posta.slice
+User=posta-coordinator
+Group=posta-channel
+RuntimeDirectory=posta-intake-channel
+RuntimeDirectoryMode=0750
+ExecStart=/usr/bin/python3 -I -B /opt/posta-runtime/roles/posta-intake-peer.py coordinator-paired /usr/bin/python3 -I -B /opt/posta-runtime/roles/paired-peer-role-fixture.py coordinator
+Environment=NODE_ENV=test POSTA_TEST_SLICE=1
+UMask=0077
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+ReadWritePaths=-/opt/posta/data -/var/lib/posta-coordinator
+ProtectControlGroups=yes
+KillMode=control-group
+Restart=no
+
+# No Install section: this is not a production entrypoint.

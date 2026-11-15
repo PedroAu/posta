@@ -1,0 +1,360 @@
+{
+  "AWSTemplateFormatVersion": "2010-09-09",
+  "Description": "Fronteira mTLS do mediador Posta — usa atualizacao bifasica no mesmo stack para vincular o ApiId antes de ativar a autoridade.",
+  "Metadata": {
+    "AWSToolsMetrics": { "AWSAgentToolkit": "aws-cloudformation@2" },
+    "com.aws.cloudformation.Context": {
+      "arch": "closed artifact -> API id -> signed operational artifact -> versioned alias",
+      "must": [
+        "Phase Closed must expose only the fail-closed artifact",
+        "Phase Operational requires immutable signed artifacts bound to this ApiId",
+        "alias is the only API integration target; never expose $LATEST",
+        "role has no SES, SQS or role-assumption permission"
+      ],
+      "ref": [
+        { "at": "docs/architecture/decisions/ADR-018-autoridade-externa-frescor.md", "has": "authority root and witness contract", "scope": "repo" },
+        { "at": "docs/implantacao-posta-producao.md", "has": "cutover gates and evidence boundaries", "scope": "repo" }
+      ]
+    }
+  },
+  "Parameters": {
+    "Phase": { "Type": "String", "AllowedValues": ["Closed", "Operational"] },
+    "ArtifactBucket": { "Type": "String", "AllowedPattern": "[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]" },
+    "ArtifactKey": { "Type": "String", "MinLength": 1, "MaxLength": 1024 },
+    "ArtifactObjectVersion": { "Type": "String", "MinLength": 1, "MaxLength": 1024 },
+    "CodeSha256": { "Type": "String", "AllowedPattern": "[A-Za-z0-9+/]{43}=" },
+    "DomainName": { "Type": "String", "MinLength": 4, "MaxLength": 253, "AllowedPattern": "[A-Za-z0-9.-]+" },
+    "ServerCertificateArn": { "Type": "String", "AllowedPattern": "arn:aws:acm:us-east-2:620444453976:certificate/[a-f0-9-]+" },
+    "TruststoreUri": { "Type": "String", "AllowedPattern": "s3://[a-z0-9.-]+/.+" },
+    "TruststoreVersion": { "Type": "String", "MinLength": 1, "MaxLength": 1024 },
+    "AuthorityTableArn": { "Type": "String", "Default": "arn:aws:dynamodb:us-east-2:620444453976:table/closed-placeholder", "AllowedPattern": "^arn:aws:dynamodb:us-east-2:620444453976:table/[A-Za-z0-9_.-]{3,255}$" },
+    "InstallationId": { "Type": "String", "Default": "", "AllowedPattern": "^$|^[A-Za-z0-9._-]{1,128}$" },
+    "MainWitnessEndpoint": { "Type": "String", "Default": "", "AllowedPattern": "^$|^https://[A-Za-z0-9.-]+/v1/witness/exchange$" },
+    "MainWitnessId": { "Type": "String", "Default": "", "AllowedPattern": "^$|^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$" },
+    "MainWitnessSecretArn": { "Type": "String", "Default": "", "AllowedPattern": "^$|^arn:aws:secretsmanager:us-east-2:620444453976:secret:[A-Za-z0-9/_+=.@-]+$" },
+    "DlqWitnessEndpoint": { "Type": "String", "Default": "", "AllowedPattern": "^$|^https://[A-Za-z0-9.-]+/v1/witness/exchange$" },
+    "DlqWitnessId": { "Type": "String", "Default": "", "AllowedPattern": "^$|^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$" },
+    "DlqWitnessSecretArn": { "Type": "String", "Default": "", "AllowedPattern": "^$|^arn:aws:secretsmanager:us-east-2:620444453976:secret:[A-Za-z0-9/_+=.@-]+$" }
+  },
+  "Rules": {
+    "AccountAndRegion": {
+      "Assertions": [
+        { "Assert": { "Fn::Equals": [{ "Ref": "AWS::AccountId" }, "620444453976"] }, "AssertDescription": "Conta incorreta" },
+        { "Assert": { "Fn::Equals": [{ "Ref": "AWS::Region" }, "us-east-2"] }, "AssertDescription": "Regiao incorreta" }
+      ]
+    },
+    "OperationalInputs": {
+      "RuleCondition": { "Fn::Equals": [{ "Ref": "Phase" }, "Operational"] },
+      "Assertions": [
+        { "Assert": { "Fn::Not": [{ "Fn::Equals": [{ "Ref": "AuthorityTableArn" }, "arn:aws:dynamodb:us-east-2:620444453976:table/closed-placeholder"] }] }, "AssertDescription": "Operational exige a tabela de autoridade" },
+        { "Assert": { "Fn::Not": [{ "Fn::Equals": [{ "Ref": "InstallationId" }, ""] }] }, "AssertDescription": "Operational exige a instalacao" },
+        { "Assert": { "Fn::Not": [{ "Fn::Equals": [{ "Ref": "MainWitnessEndpoint" }, ""] }] }, "AssertDescription": "Operational exige endpoint principal" },
+        { "Assert": { "Fn::Not": [{ "Fn::Equals": [{ "Ref": "DlqWitnessEndpoint" }, ""] }] }, "AssertDescription": "Operational exige endpoint DLQ" },
+        { "Assert": { "Fn::Not": [{ "Fn::Equals": [{ "Ref": "MainWitnessId" }, ""] }] }, "AssertDescription": "Operational exige identidade principal" },
+        { "Assert": { "Fn::Not": [{ "Fn::Equals": [{ "Ref": "DlqWitnessId" }, ""] }] }, "AssertDescription": "Operational exige identidade DLQ" },
+        { "Assert": { "Fn::Not": [{ "Fn::Equals": [{ "Ref": "MainWitnessSecretArn" }, ""] }] }, "AssertDescription": "Operational exige segredo principal" },
+        { "Assert": { "Fn::Not": [{ "Fn::Equals": [{ "Ref": "DlqWitnessSecretArn" }, ""] }] }, "AssertDescription": "Operational exige segredo DLQ" },
+        { "Assert": { "Fn::Not": [{ "Fn::Equals": [{ "Ref": "MainWitnessEndpoint" }, { "Ref": "DlqWitnessEndpoint" }] }] }, "AssertDescription": "Os endpoints dos dois testemunhos devem ser distintos" },
+        { "Assert": { "Fn::Not": [{ "Fn::Equals": [{ "Ref": "MainWitnessId" }, { "Ref": "DlqWitnessId" }] }] }, "AssertDescription": "As identidades dos dois testemunhos devem ser distintas" },
+        { "Assert": { "Fn::Not": [{ "Fn::Equals": [{ "Ref": "MainWitnessSecretArn" }, { "Ref": "DlqWitnessSecretArn" }] }] }, "AssertDescription": "Os service tokens dos dois testemunhos devem ser distintos" }
+      ]
+    }
+  },
+  "Conditions": {
+    "IsOperational": { "Fn::Equals": [{ "Ref": "Phase" }, "Operational"] }
+  },
+  "Resources": {
+    "MediatorLogGroup": {
+      "Type": "AWS::Logs::LogGroup",
+      "DeletionPolicy": "Retain",
+      "UpdateReplacePolicy": "Retain",
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "retains mediator diagnostics without request bodies or witness secrets",
+          "must": ["never log request body, certificate, service token or signed bundle"],
+          "mutable": "change-with-constraints",
+          "mutability": { "LogGroupName": "must-never-change" }
+        }
+      },
+      "Properties": {
+        "LogGroupName": { "Fn::Sub": "/aws/lambda/${AWS::StackName}-mediator" },
+        "RetentionInDays": 30
+      }
+    },
+    "MediatorRole": {
+      "Type": "AWS::IAM::Role",
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "gives the versioned mediator only log access while closed and exact authority-table transactions while operational",
+          "must": [
+            "no SES, SQS, STS AssumeRole, secret read or wildcard action",
+            "all table writes remain conditional transactions scoped to main or DLQ partitions"
+          ],
+          "mutable": "change-with-constraints"
+        }
+      },
+      "Properties": {
+        "AssumeRolePolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [{ "Effect": "Allow", "Principal": { "Service": "lambda.amazonaws.com" }, "Action": "sts:AssumeRole" }]
+        },
+        "Policies": [
+          {
+            "PolicyName": "posta-mediator-logs",
+            "PolicyDocument": {
+              "Version": "2012-10-17",
+              "Statement": [{
+                "Effect": "Allow",
+                "Action": ["logs:CreateLogStream", "logs:PutLogEvents"],
+                "Resource": { "Fn::Sub": "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/${AWS::StackName}-mediator:log-stream:*" }
+              }]
+            }
+          },
+          { "Fn::If": ["IsOperational", {
+            "PolicyName": "posta-mediator-authority",
+            "PolicyDocument": {
+              "Version": "2012-10-17",
+              "Statement": [
+                { "Sid": "DescribePhysicalAuthorityTable", "Effect": "Allow", "Action": "dynamodb:DescribeTable", "Resource": { "Ref": "AuthorityTableArn" } },
+                {
+                  "Sid": "MainAuthorityTransactions",
+                  "Effect": "Allow",
+                  "Action": ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:ConditionCheckItem"],
+                  "Resource": { "Ref": "AuthorityTableArn" },
+                  "Condition": {
+                    "Null": { "dynamodb:LeadingKeys": "false" },
+                    "ForAllValues:StringEquals": { "dynamodb:LeadingKeys": [
+                      { "Fn::Sub": "INSTALL#${InstallationId}#STORE#main" },
+                      { "Fn::Sub": "FRESHROOT#${InstallationId}#STORE#main" }
+                    ] },
+                    "ForAnyValue:StringEquals": { "dynamodb:EnclosingOperation": ["TransactWriteItems", "TransactGetItems"] }
+                  }
+                },
+                {
+                  "Sid": "DlqAuthorityTransactions",
+                  "Effect": "Allow",
+                  "Action": ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:ConditionCheckItem"],
+                  "Resource": { "Ref": "AuthorityTableArn" },
+                  "Condition": {
+                    "Null": { "dynamodb:LeadingKeys": "false" },
+                    "ForAllValues:StringEquals": { "dynamodb:LeadingKeys": [
+                      { "Fn::Sub": "DLQ#${InstallationId}" },
+                      { "Fn::Sub": "DLQROOT#${InstallationId}" }
+                    ] },
+                    "ForAnyValue:StringEquals": { "dynamodb:EnclosingOperation": ["TransactWriteItems", "TransactGetItems"] }
+                  }
+                }
+              ]
+            }
+          }, { "Ref": "AWS::NoValue" }] }
+        ]
+      }
+    },
+    "MediatorFunction": {
+      "Type": "AWS::Lambda::Function",
+      "DependsOn": ["MediatorLogGroup"],
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "runs either immutable closed code or dual-witness operational authority behind one unexposed latest version",
+          "must": [
+            "reserved concurrency stays 1",
+            "API invokes only a published version through ActiveAlias",
+            "operational env values come from two distinct Secrets Manager dynamic references",
+            "function never receives SES or SQS permission"
+          ],
+          "mutable": "change-with-constraints",
+          "mutability": { "Code": "review-required", "Role": "must-never-change" }
+        }
+      },
+      "Properties": {
+        "FunctionName": { "Fn::Sub": "${AWS::StackName}-mediator" },
+        "Architectures": ["arm64"],
+        "Runtime": "nodejs22.x",
+        "Handler": "index.handler",
+        "Role": { "Fn::GetAtt": ["MediatorRole", "Arn"] },
+        "Timeout": 29,
+        "MemorySize": 256,
+        "ReservedConcurrentExecutions": 1,
+        "Environment": {
+          "Variables": {
+            "NODE_ENV": "production",
+            "POSTA_MAIN_WITNESS_ENDPOINT": { "Fn::If": ["IsOperational", { "Ref": "MainWitnessEndpoint" }, { "Ref": "AWS::NoValue" }] },
+            "POSTA_MAIN_WITNESS_ID": { "Fn::If": ["IsOperational", { "Ref": "MainWitnessId" }, { "Ref": "AWS::NoValue" }] },
+            "POSTA_MAIN_WITNESS_CLIENT_ID": { "Fn::If": ["IsOperational", { "Fn::Sub": "{{resolve:secretsmanager:${MainWitnessSecretArn}:SecretString:clientId}}" }, { "Ref": "AWS::NoValue" }] },
+            "POSTA_MAIN_WITNESS_CLIENT_SECRET": { "Fn::If": ["IsOperational", { "Fn::Sub": "{{resolve:secretsmanager:${MainWitnessSecretArn}:SecretString:clientSecret}}" }, { "Ref": "AWS::NoValue" }] },
+            "POSTA_DLQ_WITNESS_ENDPOINT": { "Fn::If": ["IsOperational", { "Ref": "DlqWitnessEndpoint" }, { "Ref": "AWS::NoValue" }] },
+            "POSTA_DLQ_WITNESS_ID": { "Fn::If": ["IsOperational", { "Ref": "DlqWitnessId" }, { "Ref": "AWS::NoValue" }] },
+            "POSTA_DLQ_WITNESS_CLIENT_ID": { "Fn::If": ["IsOperational", { "Fn::Sub": "{{resolve:secretsmanager:${DlqWitnessSecretArn}:SecretString:clientId}}" }, { "Ref": "AWS::NoValue" }] },
+            "POSTA_DLQ_WITNESS_CLIENT_SECRET": { "Fn::If": ["IsOperational", { "Fn::Sub": "{{resolve:secretsmanager:${DlqWitnessSecretArn}:SecretString:clientSecret}}" }, { "Ref": "AWS::NoValue" }] }
+          }
+        },
+        "Code": {
+          "S3Bucket": { "Ref": "ArtifactBucket" },
+          "S3Key": { "Ref": "ArtifactKey" },
+          "S3ObjectVersion": { "Ref": "ArtifactObjectVersion" }
+        }
+      }
+    },
+    "MediatorVersion": {
+      "Type": "AWS::Lambda::Version",
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "pins exact code hash and environment before alias switch",
+          "must": ["CodeSha256 must match uploaded immutable artifact"],
+          "mutable": "review-required"
+        }
+      },
+      "Properties": {
+        "FunctionName": { "Ref": "MediatorFunction" },
+        "CodeSha256": { "Ref": "CodeSha256" },
+        "Description": { "Fn::Sub": "Posta mediator ${Phase}; admission, ack, delete and send remain outside this boundary" }
+      }
+    },
+    "ActiveAlias": {
+      "Type": "AWS::Lambda::Alias",
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "single atomic integration target; update moves traffic only after version publication",
+          "must": ["never target $LATEST", "no weighted routing during authority cutover"],
+          "mutable": "change-with-constraints"
+        }
+      },
+      "Properties": {
+        "Name": "active",
+        "FunctionName": { "Ref": "MediatorFunction" },
+        "FunctionVersion": { "Fn::GetAtt": ["MediatorVersion", "Version"] }
+      }
+    },
+    "ApiAccessLogGroup": {
+      "Type": "AWS::Logs::LogGroup",
+      "DeletionPolicy": "Retain",
+      "UpdateReplacePolicy": "Retain",
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "records route, status and latency without request or certificate body",
+          "must": ["access log format must not include headers, body or client certificate"],
+          "mutable": "change-with-constraints"
+        }
+      },
+      "Properties": {
+        "LogGroupName": { "Fn::Sub": "/aws/apigateway/${AWS::StackName}-mediator" },
+        "RetentionInDays": 30
+      }
+    },
+    "MediatorApi": {
+      "Type": "AWS::ApiGatewayV2::Api",
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "provides the generated ApiId embedded in signed bindings and disables the provider hostname",
+          "must": ["DisableExecuteApiEndpoint stays true", "only POST authority route exists"],
+          "mutable": "change-with-constraints"
+        }
+      },
+      "Properties": {
+        "Name": { "Fn::Sub": "${AWS::StackName}-authority" },
+        "ProtocolType": "HTTP",
+        "DisableExecuteApiEndpoint": true
+      }
+    },
+    "MediatorIntegration": {
+      "Type": "AWS::ApiGatewayV2::Integration",
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "invokes the immutable alias with payload v2 so requestContext carries the bound ApiId and mTLS certificate",
+          "must": ["IntegrationUri targets ActiveAlias, never function or $LATEST"],
+          "mutable": "change-with-constraints"
+        }
+      },
+      "Properties": {
+        "ApiId": { "Ref": "MediatorApi" },
+        "IntegrationType": "AWS_PROXY",
+        "IntegrationUri": { "Ref": "ActiveAlias" },
+        "PayloadFormatVersion": "2.0",
+        "TimeoutInMillis": 29000
+      }
+    },
+    "MediatorRoute": {
+      "Type": "AWS::ApiGatewayV2::Route",
+      "Properties": {
+        "ApiId": { "Ref": "MediatorApi" },
+        "RouteKey": "POST /v1/authority/{operation}",
+        "Target": { "Fn::Join": ["/", ["integrations", { "Ref": "MediatorIntegration" }]] }
+      }
+    },
+    "MediatorStage": {
+      "Type": "AWS::ApiGatewayV2::Stage",
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "autodeploys the sole route with bounded request rate and metadata-only access logs",
+          "must": ["throttling remains bounded", "access logs contain no request content"],
+          "mutable": "change-with-constraints"
+        }
+      },
+      "Properties": {
+        "ApiId": { "Ref": "MediatorApi" },
+        "StageName": "$default",
+        "AutoDeploy": true,
+        "DefaultRouteSettings": { "ThrottlingBurstLimit": 10, "ThrottlingRateLimit": 5 },
+        "AccessLogSettings": {
+          "DestinationArn": { "Fn::GetAtt": ["ApiAccessLogGroup", "Arn"] },
+          "Format": "{\"requestId\":\"$context.requestId\",\"routeKey\":\"$context.routeKey\",\"status\":\"$context.status\",\"responseLatency\":\"$context.responseLatency\",\"integrationError\":\"$context.integrationErrorMessage\"}"
+        }
+      }
+    },
+    "MediatorDomain": {
+      "Type": "AWS::ApiGatewayV2::DomainName",
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "is the only public hostname and requires the versioned client CA truststore",
+          "must": ["mTLS truststore version is explicit", "TLS policy stays 1.2 or stronger"],
+          "mutable": "change-with-constraints",
+          "mutability": { "DomainName": "must-never-change" }
+        }
+      },
+      "Properties": {
+        "DomainName": { "Ref": "DomainName" },
+        "DomainNameConfigurations": [{
+          "CertificateArn": { "Ref": "ServerCertificateArn" },
+          "EndpointType": "REGIONAL",
+          "SecurityPolicy": "TLS_1_2"
+        }],
+        "MutualTlsAuthentication": {
+          "TruststoreUri": { "Ref": "TruststoreUri" },
+          "TruststoreVersion": { "Ref": "TruststoreVersion" }
+        }
+      }
+    },
+    "MediatorMapping": {
+      "Type": "AWS::ApiGatewayV2::ApiMapping",
+      "Properties": {
+        "ApiId": { "Ref": "MediatorApi" },
+        "DomainName": { "Ref": "MediatorDomain" },
+        "Stage": { "Ref": "MediatorStage" }
+      }
+    },
+    "InvocationPermission": {
+      "Type": "AWS::Lambda::Permission",
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "allows only this account, API, stage, method and authority path to invoke the active alias",
+          "must": ["SourceAccount and exact execute-api SourceArn stay present", "FunctionName stays ActiveAlias"],
+          "mutable": "change-with-constraints"
+        }
+      },
+      "Properties": {
+        "Action": "lambda:InvokeFunction",
+        "FunctionName": { "Ref": "ActiveAlias" },
+        "Principal": "apigateway.amazonaws.com",
+        "SourceAccount": { "Ref": "AWS::AccountId" },
+        "SourceArn": { "Fn::Sub": "arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${MediatorApi}/$default/POST/v1/authority/*" }
+      }
+    }
+  },
+  "Outputs": {
+    "ApiId": { "Description": "API ID que deve ser incorporado aos bindings assinados antes da fase Operational.", "Value": { "Ref": "MediatorApi" } },
+    "ActiveAliasArn": { "Description": "Alias versionado e unico alvo da integracao.", "Value": { "Ref": "ActiveAlias" } },
+    "RegionalDomainName": { "Description": "Destino regional para o registro DNS do hostname mTLS.", "Value": { "Fn::GetAtt": ["MediatorDomain", "RegionalDomainName"] } },
+    "RegionalHostedZoneId": { "Description": "Hosted zone regional do dominio API Gateway.", "Value": { "Fn::GetAtt": ["MediatorDomain", "RegionalHostedZoneId"] } },
+    "DeploymentPhase": { "Description": "Fase efetiva declarada no stack.", "Value": { "Ref": "Phase" } }
+  }
+}

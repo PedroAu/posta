@@ -1,0 +1,30 @@
+{
+  "$schema": "../../../node_modules/wrangler/config-schema.json",
+  "name": "posta-administrative-witness-operational-template",
+  "main": "src/operational-index.mjs",
+  "compatibility_date": "2026-11-14",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": false,
+  "preview_urls": false,
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "POSTA_ADMINISTRATIVE_WITNESS",
+        "class_name": "PostaOperationalAdministrativeWitness"
+      }
+    ]
+  },
+  "exports": {
+    "PostaOperationalAdministrativeWitness": {
+      "type": "durable-object",
+      "storage": "sqlite"
+    }
+  },
+  "vars": {
+    "NODE_ENV": "production",
+    "POSTA_WITNESS_MODE": "operational"
+  },
+  "observability": {
+    "enabled": false
+  }
+}

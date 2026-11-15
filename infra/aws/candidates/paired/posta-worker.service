@@ -1,0 +1,32 @@
+# Synthetic topology candidate only. It has no application database, SES
+# credential or provider adapter and cannot be enabled from this file.
+[Unit]
+Description=Posta paired worker topology candidate
+BindsTo=posta-coordinator.service posta-coordinator-supervisor.service
+After=posta-coordinator-supervisor.service
+
+[Service]
+Type=simple
+TimeoutStopSec=10
+SendSIGKILL=yes
+FinalKillSignal=SIGKILL
+Slice=system-posta.slice
+User=posta-worker
+Group=posta-channel
+ExecStart=/usr/bin/python3 -I -B /opt/posta-runtime/roles/posta-intake-peer.py worker /usr/bin/python3 -I -B /opt/posta-runtime/roles/paired-peer-role-fixture.py worker
+Environment=NODE_ENV=test POSTA_TEST_SLICE=1
+UMask=0077
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+InaccessiblePaths=-/opt/posta/data -/var/lib/posta-coordinator
+ProtectControlGroups=yes
+KillMode=control-group
+Restart=no
+
+# No Install section: this is not a production entrypoint.

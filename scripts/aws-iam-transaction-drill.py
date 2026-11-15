@@ -7,6 +7,7 @@ control-plane response or cleanup failure needs manual investigation.
 """
 import importlib.util
 import json
+import re
 import sys
 import time
 import uuid
@@ -22,8 +23,8 @@ ADMIN = 'FRESHROOT#fixture#STORE#fixture'
 FOREIGN = 'FRESHROOT#other#STORE#fixture'
 
 
-def key(partition):
-    return {'pk': {'S': partition}, 'sk': {'S': 'ROW'}}
+def key(partition, sort='ROW'):
+    return {'pk': {'S': partition}, 'sk': {'S': sort}}
 
 
 def fixture_identity(cfn, root_db, stack_id, outputs):
@@ -76,6 +77,7 @@ def exercise(db, table, client_error):
             db.transact_write_items(TransactItems=[
                 {'Update': {'TableName': table, 'Key': key(DATA), 'UpdateExpression': 'SET v = :next', 'ExpressionAttributeValues': {':next': {'N': '1'}}}},
                 {'ConditionCheck': {'TableName': table, 'Key': key(ADMIN), 'ConditionExpression': 'v = :expected', 'ExpressionAttributeValues': {':expected': {'N': '0'}}}},
+                {'Put': {'TableName': table, 'Item': {**key(DATA, 'PUT_ROW'), 'v': {'N': '2'}}, 'ConditionExpression': 'attribute_not_exists(pk)'}},
             ])
             break
         except client_error as error:
@@ -84,14 +86,26 @@ def exercise(db, table, client_error):
             if error.response.get('Error', {}).get('Code') not in ('AccessDenied', 'AccessDeniedException') or time.monotonic() - begin >= 60:
                 raise
             time.sleep(3)
-    response = db.transact_get_items(TransactItems=[{'Get': {'TableName': table, 'Key': key(DATA)}}, {'Get': {'TableName': table, 'Key': key(ADMIN)}}])
+    description = db.describe_table(TableName=table).get('Table', {})
+    if description.get('TableName') != table or description.get('TableArn') != f'arn:aws:dynamodb:{REGION}:{ACCOUNT}:table/{table}':
+        raise RuntimeError('assumed role table identity mismatch')
+    response = db.transact_get_items(TransactItems=[{'Get': {'TableName': table, 'Key': key(DATA)}}, {'Get': {'TableName': table, 'Key': key(ADMIN)}}, {'Get': {'TableName': table, 'Key': key(DATA, 'PUT_ROW')}}])
     rows = response.get('Responses', [])
-    if len(rows) != 2 or rows[0].get('Item', {}).get('v') != {'N': '1'} or rows[1].get('Item', {}).get('v') != {'N': '0'}:
+    if len(rows) != 3 or rows[0].get('Item', {}).get('v') != {'N': '1'} or rows[1].get('Item', {}).get('v') != {'N': '0'} or rows[2].get('Item', {}).get('v') != {'N': '2'}:
         raise RuntimeError('transactional read mismatch')
     denied(lambda: db.get_item(TableName=table, Key=key(DATA)), client_error)
+    denied(lambda: db.get_item(TableName=table, Key=key(ADMIN)), client_error)
+    denied(lambda: db.put_item(TableName=table, Item={**key(DATA, 'DIRECT_PUT'), 'v': {'N': '9'}}), client_error)
+    denied(lambda: db.update_item(TableName=table, Key=key(DATA), UpdateExpression='SET v = :x', ExpressionAttributeValues={':x': {'N': '9'}}), client_error)
     denied(lambda: db.update_item(TableName=table, Key=key(ADMIN), UpdateExpression='SET v = :x', ExpressionAttributeValues={':x': {'N': '9'}}), client_error)
     denied(lambda: db.transact_write_items(TransactItems=[{'Update': {'TableName': table, 'Key': key(ADMIN), 'UpdateExpression': 'SET v = :x', 'ExpressionAttributeValues': {':x': {'N': '9'}}}}]), client_error)
     denied(lambda: db.transact_write_items(TransactItems=[{'ConditionCheck': {'TableName': table, 'Key': key(FOREIGN), 'ConditionExpression': 'attribute_exists(pk)'}}]), client_error)
+    # Both conditions are true on the seeded table. Only an explicit IAM
+    # denial counts; a failed condition or uncertain response is not proof.
+    denied(lambda: db.transact_write_items(TransactItems=[
+        {'Put': {'TableName': table, 'Item': {**key(DATA, 'MIXED_ROW'), 'v': {'N': '7'}}, 'ConditionExpression': 'attribute_not_exists(pk)'}},
+        {'ConditionCheck': {'TableName': table, 'Key': key(FOREIGN), 'ConditionExpression': 'attribute_exists(pk)'}},
+    ]), client_error)
     try:
         db.transact_write_items(TransactItems=[{'ConditionCheck': {'TableName': table, 'Key': key(ADMIN), 'ConditionExpression': 'v = :wrong', 'ExpressionAttributeValues': {':wrong': {'N': '99'}}}}])
     except client_error as error:
@@ -100,13 +114,23 @@ def exercise(db, table, client_error):
             raise
     else:
         raise RuntimeError('false condition unexpectedly succeeded')
-    return {'cross_partition_transaction': True, 'transactional_read': True, 'direct_read_denied': True,
-            'root_write_denied': True, 'root_transactional_write_denied': True, 'foreign_root_denied': True, 'false_condition_rejected': True}
+    observed = db.transact_get_items(TransactItems=[{'Get': {'TableName': table, 'Key': item}} for item in
+        (key(DATA), key(ADMIN), key(DATA, 'PUT_ROW'), key(DATA, 'MIXED_ROW'), key(DATA, 'DIRECT_PUT'))]).get('Responses', [])
+    if (len(observed) != 5 or observed[0].get('Item', {}).get('v') != {'N': '1'} or
+            observed[1].get('Item', {}).get('v') != {'N': '0'} or observed[2].get('Item', {}).get('v') != {'N': '2'} or
+            observed[3] != {} or observed[4] != {}):
+        raise RuntimeError('state changed after refused operations')
+    return {'cross_partition_transaction': True, 'transactional_put': True, 'describe_table': True,
+            'transactional_read': True, 'direct_reads_denied': True, 'direct_data_writes_denied': True,
+            'root_write_denied': True, 'root_transactional_write_denied': True, 'foreign_root_denied': True,
+            'mixed_partition_denied': True, 'negative_state_verified': True, 'false_condition_rejected': True}
 
 
 def main():
-    if sys.argv[1:] != ['--execute-synthetic-and-clean']:
-        raise SystemExit('requires --execute-synthetic-and-clean')
+    args = sys.argv[1:]
+    if len(args) != 5 or args[0] != '--execute-synthetic-and-clean' or args[1] != '--assumer-profile' or args[3] != '--assumer-arn' or not re.fullmatch(r'[A-Za-z0-9_.@-]{1,128}', args[2]):
+        raise SystemExit('requires --execute-synthetic-and-clean --assumer-profile <profile> --assumer-arn <IAM-principal-ARN>')
+    assumer_profile, assumer_arn = args[2], TEMPLATE.ASSUMER.validate_principal(args[4])
     import boto3
     from botocore.config import Config
     from botocore.exceptions import ClientError
@@ -118,11 +142,14 @@ def main():
     if identity.get('Account') != ACCOUNT or identity.get('Arn') != f'arn:aws:iam::{ACCOUNT}:root':
         raise SystemExit('expected account root session unavailable')
     cfn, root_db, iam = (session.client(name, config=config) for name in ('cloudformation', 'dynamodb', 'iam'))
+    assumer_session = boto3.Session(profile_name=assumer_profile, region_name=REGION)
+    assumer_sts = assumer_session.client('sts', config=config)
+    TEMPLATE.ASSUMER.verify_identity(assumer_arn, assumer_sts.get_caller_identity(), iam)
     source = json.loads((ROOT / 'infra/aws/candidates/mediator-execution-role.json').read_text())
-    body = json.dumps(TEMPLATE.build_template(source), separators=(',', ':'))
+    body = json.dumps(TEMPLATE.build_template(source, assumer_arn), separators=(',', ':'))
     stack = 'posta-iam-drill-' + uuid.uuid4().hex[:20]
     attempted, stack_id, table_id, role_id = False, None, None, None
-    result = {'stack': stack, 'created': False, 'exercise': None, 'cleanup': 'UNKNOWN'}
+    result = {'stack': stack, 'assumer_arn': assumer_arn, 'created': False, 'exercise': None, 'cleanup': 'UNKNOWN'}
     try:
         attempted = True
         created = cfn.create_stack(StackName=stack, TemplateBody=body, Capabilities=['CAPABILITY_IAM'], OnFailure='DELETE')
@@ -137,7 +164,7 @@ def main():
         table_id = table
         for partition in (DATA, ADMIN, FOREIGN):
             root_db.put_item(TableName=table, Item={**key(partition), 'v': {'N': '0'}})
-        credentials = sts.assume_role(RoleArn=role, RoleSessionName='posta-synthetic-iam-drill', DurationSeconds=900)['Credentials']
+        credentials = assumer_sts.assume_role(RoleArn=role, RoleSessionName='posta-synthetic-iam-drill', DurationSeconds=900)['Credentials']
         db = boto3.client('dynamodb', region_name=REGION, aws_access_key_id=credentials['AccessKeyId'], aws_secret_access_key=credentials['SecretAccessKey'], aws_session_token=credentials['SessionToken'], config=config)
         result['exercise'] = exercise(db, table, ClientError)
     except Exception as error:

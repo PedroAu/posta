@@ -26,6 +26,7 @@ import { InvalidIntakeRequest, validateManualConfirmation, validateOneClick } fr
 import { requireSynchronousGuard } from "./intake/guard-result.mjs";
 import { parseStrictJson } from "./intake/strict-json.mjs";
 import { SNS_HTTP_ENVELOPE_BYTES } from "./intake/sns-size-limits.mjs";
+import { findSessionUser, publicSessionUser } from "./session-identity.mjs";
 import {
   campaignSchema,
   contactSchema,
@@ -203,20 +204,8 @@ export function createAppCore(options = {}, internal = {}) {
       .map((s) => s.trim())
       .find((s) => s.startsWith("posta_session="))
       ?.split("=")[1];
-  const current = (req) =>
-    db
-      .prepare(
-        "SELECT users.*,tenants.demo,tenants.name AS workspace,tenants.settings FROM sessions JOIN users ON users.id=sessions.user JOIN tenants ON tenants.id=users.tenant WHERE sessions.token=? AND sessions.expires>?",
-      )
-      .get(tokenFrom(req) || "", Date.now());
-  const publicUser = (user) => ({
-    id: user.id,
-    name: user.name,
-    email: user.email,
-    tenant: user.tenant,
-    demo: !!user.demo,
-    workspace: user.workspace,
-  });
+  const current = (req) => findSessionUser(db, tokenFrom(req), Date.now());
+  const publicUser = publicSessionUser;
   function createSession(res, id) {
     const token = randomBytes(32).toString("hex");
     db.prepare("INSERT INTO sessions VALUES(?,?,?)").run(

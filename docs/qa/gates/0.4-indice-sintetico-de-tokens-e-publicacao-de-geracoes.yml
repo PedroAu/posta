@@ -1,0 +1,47 @@
+schema: 1
+story: '0.4'
+story_title: 'Indice sintetico de tokens e publicacao de geracoes'
+gate: CONCERNS
+status_reason: 'Os oito criterios da fatia sintetica estao cobertos e os gates atuais passaram; o harness nao elimina TOCTOU nem comprova falhas fisicas de I/O ou isolamento contra codigo hostil.'
+reviewer: 'Quinn (Test Architect)'
+reviewed_revision: 'working-tree-sha256:c690ec4c3b3ae283787238c5878d231543ec6b606883c73da54a76f408a4165d'
+updated: '2026-11-14T02:32:10-03:00'
+top_issues:
+  - id: 'REL-001'
+    severity: medium
+    finding: 'A capacidade, os inodes e os pontos de falha da fixture nao provam exclusao contra substituicao concorrente nem persistencia diante de erro fisico de fsync.'
+    suggested_action: 'Manter o helper restrito a testes e nao reutiliza-lo como indice, receptor ou fronteira de seguranca da Story 0.2.'
+    suggested_owner: dev
+waiver: { active: false }
+quality_score: 90
+evidence:
+  tests_reviewed: 13
+  trace:
+    ac_covered: [1, 2, 3, 4, 5, 6, 7, 8]
+    ac_gaps: []
+  directed_tests: '13/13 PASS no Node 22.23.5; nenhum skip'
+  gates: 'suite Node 1203/1209 com seis skips externos; Python 242/242; lint, typecheck, build, Wrangler dry-run e git diff --check: PASS'
+  provenance: 'Digest SHA-256 da lista ordenada de story, helper, teste e quatro evidencias locais antes do registro QA.'
+nfr_validation:
+  security:
+    status: CONCERNS
+    notes: 'A fronteira de confianca e sintetica e nao resiste a codigo hostil no mesmo namespace.'
+  performance:
+    status: PASS
+    notes: 'Os testes dirigidos concluiram; nao existe meta operacional de throughput nesta fatia.'
+  reliability:
+    status: CONCERNS
+    notes: 'Reinicio, corrupcao e fronteiras logicas foram testados; falha fisica e corrida de filesystem permanecem fora da prova.'
+  maintainability:
+    status: PASS
+    notes: 'API por capacidade, estados explicitos e testes nomeados preservam o escopo de fixture.'
+recommendations:
+  immediate: []
+  future:
+    - action: 'Projetar o indice operacional e a durabilidade da Story 0.2 com isolamento, armazenamento e recuperacao revisados independentemente.'
+      refs: ['docs/stories/0.2.story.md']
+review_limits:
+  - 'CodeRabbit desabilitado; revisao manual.'
+  - 'Sem commit-base isolado; digest identifica os insumos locais revisados.'
+  - 'Nenhum dado operacional, rede externa, receptor, ACK, deploy ou envio foi usado.'
+  - 'O parecer nao promove nem aprova a Story 0.2.'

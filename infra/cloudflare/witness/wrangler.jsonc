@@ -1,0 +1,30 @@
+{
+  "$schema": "../../../node_modules/wrangler/config-schema.json",
+  "name": "posta-administrative-witness-isolated-drill",
+  "main": "src/index.mjs",
+  "compatibility_date": "2026-11-14",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": false,
+  "preview_urls": false,
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "POSTA_ADMINISTRATIVE_WITNESS",
+        "class_name": "PostaAdministrativeWitness"
+      }
+    ]
+  },
+  "exports": {
+    "PostaAdministrativeWitness": {
+      "type": "durable-object",
+      "storage": "sqlite"
+    }
+  },
+  "vars": {
+    "NODE_ENV": "test",
+    "POSTA_WITNESS_MODE": "isolated-drill"
+  },
+  "observability": {
+    "enabled": false
+  }
+}

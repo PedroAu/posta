@@ -105,6 +105,15 @@ test("S3 readback requires identical bytes and removes private temporary files",
     const run = () => execFileSync('bash', ['scripts/verify-s3-backup.sh',local,'s3://fixture/backups/backup.sqlite','us-east-2'], { env, stdio:'pipe' });
     assert.doesNotThrow(run);
     assert.deepEqual(readdirSync(folder).filter(name => name.startsWith('posta-backup-verify.')), []);
+    // A byte-identical replacement during the provider readback must not
+    // validate a different local file and permit retention cleanup.
+    const replacement = join(folder, 'replacement.sqlite');
+    writeFileSync(replacement, 'backup-fixture');
+    writeFileSync(aws, '#!/bin/bash\nset -eu\nmv "$POSTA_FIXTURE_REPLACEMENT" "$POSTA_FIXTURE_LOCAL"\ncp "$POSTA_FIXTURE_REMOTE" "$4"\n');
+    env.POSTA_FIXTURE_REPLACEMENT = replacement; env.POSTA_FIXTURE_LOCAL = local;
+    assert.throws(run);
+    assert.deepEqual(readdirSync(folder).filter(name => name.startsWith('posta-backup-verify.')), []);
+    writeFileSync(aws, '#!/bin/bash\nset -eu\ncp "$POSTA_FIXTURE_REMOTE" "$4"\n');
     writeFileSync(remote, 'corrupt-backup');
     assert.throws(run);
     assert.deepEqual(readdirSync(folder).filter(name => name.startsWith('posta-backup-verify.')), []);

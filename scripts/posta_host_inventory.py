@@ -17,7 +17,19 @@ import sys
 import time
 from pathlib import Path
 
-UNITS = ("posta.service", "posta-backup.service", "posta-backup.timer", "docker.service")
+UNITS = (
+    "posta.service",
+    "posta-backup.service",
+    "posta-backup.timer",
+    "docker.service",
+    "posta-coordinator-supervisor.service",
+    "posta-coordinator.service",
+    "posta-receiver.service",
+    "posta-worker.service",
+    "posta-receiver.socket",
+    "system-posta.slice",
+)
+PROCESS_UNITS = frozenset(unit for unit in UNITS if unit.endswith(".service"))
 PROPERTIES = ("LoadState", "ActiveState", "SubState", "UnitFileState", "MainPID", "ControlGroup")
 MAX_PROCESSES = 4096
 MAX_FDS_PER_PROCESS = 4096
@@ -100,8 +112,9 @@ def query(argv, *, timeout=5, output_limit=131072):
 def units_inventory(run=query):
     items = {}
     for unit in UNITS:
-        # Timer units do not expose the service-specific MainPID/ControlGroup.
-        properties = PROPERTIES[:4] if unit.endswith('.timer') else PROPERTIES
+        # Timers, sockets and slices do not expose the service-specific
+        # MainPID/ControlGroup contract used to identify a process owner.
+        properties = PROPERTIES if unit in PROCESS_UNITS else PROPERTIES[:4]
         command = ["/usr/bin/systemctl", "show", unit, "--no-pager"]
         command.extend(f"--property={item}" for item in properties)
         raw = run(command)
@@ -113,17 +126,33 @@ def units_inventory(run=query):
             key, sep, value = line.partition("=")
             if sep and key in properties and key not in values:
                 values[key] = value
-        if (any(key not in values for key in properties) or
-                any(not re.fullmatch(r"[a-z-]{1,64}", values[key]) for key in
-                    ("LoadState", "ActiveState", "SubState", "UnitFileState"))):
+        if any(key not in values for key in properties):
+            items[unit] = unknown("incomplete_response")
+            continue
+        if values["LoadState"] == "not-found":
+            if (values["ActiveState"] != "inactive" or values["SubState"] != "dead" or
+                    values["UnitFileState"] not in ("", "not-found") or
+                    (unit in PROCESS_UNITS and
+                     (values.get("MainPID") != "0" or values.get("ControlGroup") != ""))):
+                items[unit] = unknown("inconsistent_not_found_response")
+                continue
+            items[unit] = {"value": {"load": "not-found", "installed": False,
+                            "active": "inactive", "sub": "dead", "unit_file": None,
+                            "main_pid": 0 if unit in PROCESS_UNITS else None,
+                            "cgroup_reported": False if unit in PROCESS_UNITS else None},
+                           "reason": None}
+            continue
+        if any(not re.fullmatch(r"[a-z-]{1,64}", values[key]) for key in
+               ("LoadState", "ActiveState", "SubState", "UnitFileState")):
             items[unit] = unknown("incomplete_response")
             continue
         # Do not print a cgroup path: only expose whether one was reported.
-        items[unit] = {"value": {"load": values["LoadState"], "active": values["ActiveState"],
+        items[unit] = {"value": {"load": values["LoadState"], "installed": True,
+                        "active": values["ActiveState"],
                         "sub": values["SubState"], "unit_file": values["UnitFileState"],
                         "main_pid": int(values["MainPID"]) if values.get("MainPID", "").isdigit() else None,
                         "cgroup_reported": bool(values["ControlGroup"]) if "ControlGroup" in values else None}, "reason": None}
-        if not unit.endswith('.timer') and items[unit]["value"]["main_pid"] is None:
+        if unit in PROCESS_UNITS and items[unit]["value"]["main_pid"] is None:
             items[unit]["reason"] = "incomplete_response"
     return items
 

@@ -15,6 +15,11 @@ test('DLQ mediator role grants only required transactions in one installation pa
   assert.deepEqual(transaction.Condition['ForAllValues:StringEquals']['dynamodb:LeadingKeys'], [{ 'Fn::Sub': 'DLQ#${InstallationId}' }]);
   assert.deepEqual(transaction.Condition['ForAnyValue:StringEquals']['dynamodb:EnclosingOperation'], ['TransactWriteItems', 'TransactGetItems']);
   const root = statements.find(item => item.Sid === 'CheckAdministrativeRootOnly');
+  const rootRead = statements.find(item => item.Sid === 'ReadAdministrativeRootOnly');
+  assert.equal(rootRead.Action, 'dynamodb:GetItem');
+  assert.deepEqual(rootRead.Condition['ForAnyValue:StringEquals']['dynamodb:EnclosingOperation'], ['TransactGetItems']);
+  // biome-ignore lint/suspicious/noTemplateCurlyInString: CloudFormation resolves the placeholder.
+  assert.deepEqual(rootRead.Condition['ForAllValues:StringEquals']['dynamodb:LeadingKeys'], [{ 'Fn::Sub': 'DLQROOT#${InstallationId}' }]);
   assert.equal(root.Action, 'dynamodb:ConditionCheckItem');
   assert.equal(root.Condition.Null['dynamodb:LeadingKeys'], 'false');
   // biome-ignore lint/suspicious/noTemplateCurlyInString: CloudFormation resolves the placeholder.

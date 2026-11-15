@@ -1,0 +1,26 @@
+{
+  "version": 3,
+  "artifacts": {
+    "/opt/posta-runtime/roles/paired-peer-role-fixture.py": "8aa37a31691d4df8feb042e713b15bba8d80ffa4b2bd6567c31aead6121a8e93",
+    "/opt/posta-runtime/roles/posta-intake-peer.py": "2f5bc84be5445ad071ce79b9138edd839b9e249b95997fc1380e3c70d509925f"
+  },
+  "fragments": {
+    "posta-coordinator.service": "93c4a49b1c1683a5c2a130550764997bc1388e0b3b69a31fba47b5e6f9dc3c21",
+    "posta-receiver.service": "b3fd8b2d3ec576140224fbad6cb410e78d37be100da78e897cae3e69af02b1fa",
+    "posta-worker.service": "cd75c20882e444909163ef0d4cf68519b8b3fa9a437e8cf2605bcb389cd3a0a8"
+  },
+  "units": {
+    "posta-coordinator.service": {
+      "ExecStart": [{"path": "/usr/bin/python3", "argv": ["/usr/bin/python3", "-I", "-B", "/opt/posta-runtime/roles/posta-intake-peer.py", "coordinator-paired", "/usr/bin/python3", "-I", "-B", "/opt/posta-runtime/roles/paired-peer-role-fixture.py", "coordinator"], "ignoreFailure": false}],
+      "ExecCondition": [], "ExecStartPre": [], "ExecStartPost": [], "ExecReload": [], "ExecStop": [], "ExecStopPost": []
+    },
+    "posta-receiver.service": {
+      "ExecStart": [{"path": "/usr/bin/python3", "argv": ["/usr/bin/python3", "-I", "-B", "/opt/posta-runtime/roles/posta-intake-peer.py", "receiver", "/usr/bin/python3", "-I", "-B", "/opt/posta-runtime/roles/paired-peer-role-fixture.py", "receiver"], "ignoreFailure": false}],
+      "ExecCondition": [], "ExecStartPre": [], "ExecStartPost": [], "ExecReload": [], "ExecStop": [], "ExecStopPost": []
+    },
+    "posta-worker.service": {
+      "ExecStart": [{"path": "/usr/bin/python3", "argv": ["/usr/bin/python3", "-I", "-B", "/opt/posta-runtime/roles/posta-intake-peer.py", "worker", "/usr/bin/python3", "-I", "-B", "/opt/posta-runtime/roles/paired-peer-role-fixture.py", "worker"], "ignoreFailure": false}],
+      "ExecCondition": [], "ExecStartPre": [], "ExecStartPost": [], "ExecReload": [], "ExecStop": [], "ExecStopPost": []
+    }
+  }
+}

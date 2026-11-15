@@ -4,13 +4,15 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { bootstrapV2Core } from "../server/bootstrap-v2-core.mjs";
+import { bootstrapV2Core as bootstrapV2Production, bootstrapV2CoreForTest as bootstrapV2Core } from "../server/bootstrap-v2-core.mjs";
 import { applyUp, loadMigrations } from "../server/migrations/runner.mjs";
 import { queueFixture, grantFixtureConsent } from "./helpers/queue-fixture.mjs";
 import { privateIntakeFixture } from "./helpers/private-intake-fixture.mjs";
 import { createSyntheticProvider } from "./helpers/synthetic-provider.mjs";
+import { createDeliveryCore } from "../server/delivery-core.mjs";
 
 const identity = Object.freeze({ installationId: "installation-fixture", hostId: "host-fixture", bootId: "boot-fixture" });
+process.env.NODE_ENV = "test";
 const env = Object.freeze({ NODE_ENV: "test", APP_URL: "https://posta.example.invalid", DEMO_ENABLED: "false", REGISTRATION_ENABLED: "false", EMAIL_PROVIDER: "smtp", SEND_ENABLED: "true", TEST_SEND_ENABLED: "true", VERIFIED_SENDER_EMAIL: "owner@example.com", SMTP_HOST: "smtp.example.invalid", SMTP_USER: "fixture", SMTP_PASSWORD: "fixture" });
 
 async function fixture(t, { includeOwner = false } = {}) {
@@ -47,6 +49,67 @@ function composition(path, state) {
     assertSendingAllowed() {},
   };
 }
+
+test("bootstrap não teste rejeita callback de envio arbitrário antes de abrir banco", async () => {
+  const state = { held: true, generation: "host-1", sendHeld: false, opens: 0, sends: 0 };
+  const config = composition("unused", state);
+  config.env = { ...env, NODE_ENV: "production" };
+  await assert.rejects(bootstrapV2Production(config), /Bootstrap V2 indisponível/);
+  assert.equal(state.opens, 0);
+  assert.equal(state.sends, 0);
+});
+
+test("env de configuração não libera callback no bootstrap principal", async () => {
+  const state = { held: true, generation: "host-1", sendHeld: false, opens: 0, sends: 0 };
+  const config = composition("unused", state);
+  assert.equal(config.env.NODE_ENV, "test");
+  await assert.rejects(bootstrapV2Production(config), /Bootstrap V2 indisponível/);
+  assert.equal(state.opens, 0);
+  assert.equal(state.sends, 0);
+});
+
+test("bootstrap principal exige fence vinculado a spool, peer e banco mesmo com env de teste", async () => {
+  const state = { held: true, generation: "host-1", sendHeld: false, opens: 0, sends: 0 };
+  const config = composition("unused", state);
+  const diagnostics = { mode: "ses", owner: "owner@example.invalid", status() { return {}; }, async refresh() {}, remaining() { return 0; } };
+  config.send = createDeliveryCore({}, diagnostics, {}).sendV2;
+  await assert.rejects(bootstrapV2Production(config), /Bootstrap V2 indisponível/);
+  config.intakeScope = { installationId: identity.installationId, tenantId: "t", storeId: "s", generationId: "g", epochId: "e", policyVersion: "p" };
+  config.intakeFence = { assertConnected() {}, withSendFence() {} };
+  await assert.rejects(bootstrapV2Production(config), /fence unavailable/);
+  assert.equal(state.opens, 0);
+  assert.equal(state.sends, 0);
+});
+
+test("entrada experimental recusa Lambda e processos fora do modo de teste", async () => {
+  const state = { held: true, generation: "host-1", sendHeld: false, opens: 0, sends: 0 };
+  const previousMode = process.env.NODE_ENV, previousLambda = process.env.AWS_LAMBDA_FUNCTION_NAME;
+  try {
+    process.env.NODE_ENV = "development";
+    await assert.rejects(bootstrapV2Core(composition("unused", state)), /Bootstrap V2 indisponível/);
+    process.env.NODE_ENV = "test";
+    process.env.AWS_LAMBDA_FUNCTION_NAME = "synthetic";
+    await assert.rejects(bootstrapV2Core(composition("unused", state)), /Bootstrap V2 indisponível/);
+    assert.equal(state.opens, 0);
+  } finally {
+    if (previousMode === undefined) delete process.env.NODE_ENV; else process.env.NODE_ENV = previousMode;
+    if (previousLambda === undefined) delete process.env.AWS_LAMBDA_FUNCTION_NAME; else process.env.AWS_LAMBDA_FUNCTION_NAME = previousLambda;
+  }
+});
+
+test("entrada experimental bloqueia trabalho se o modo do processo mudar", async t => {
+  const f = await fixture(t);
+  const state = { held: true, generation: "host-1", sendHeld: false, opens: 0, sends: 0 };
+  const instance = await bootstrapV2Core(composition(f.path, state));
+  try {
+    process.env.NODE_ENV = "development";
+    await assert.rejects(instance.tick(), /Bootstrap V2 indisponível/);
+    assert.equal(state.sends, 0);
+  } finally {
+    process.env.NODE_ENV = "test";
+    instance.close();
+  }
+});
 
 test("bootstrap V2 compõe catálogo validado, HTTP e fila sem caminho legado", async (t) => {
   const f = await fixture(t);

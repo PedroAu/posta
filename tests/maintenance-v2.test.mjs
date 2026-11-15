@@ -13,6 +13,7 @@ import { createV2SendFlow } from "../server/send-v2-flow.mjs";
 import { createExperimentalReservedDlqSend } from "../server/intake/dlq-read-reservation.mjs";
 import { singleAttemptRetryStrategy } from "../server/intake/single-attempt-retry.mjs";
 import { createDeliveryCore } from "../server/delivery-core.mjs";
+import { capturedAttemptId } from "../server/attempt-delivery-binding.mjs";
 import { createOperationRuntimeV2 } from "../server/operation-runtime-v2.mjs";
 import { applyUp, loadMigrations } from "../server/migrations/runner.mjs";
 import { activateMaintenance } from "../server/maintenance.mjs";
@@ -123,11 +124,15 @@ async function runtimeFor(f, send, withSendFence = syntheticFence(f).withSendFen
 test("runtime V2 conecta worker a claim, envio e encerramento da operação", async (t) => {
   const f = await fixture(t);
   const sent = [];
-  const runtime = await runtimeFor(f, async (job) => { sent.push(job.id); return "provider-synthetic"; });
+  const runtime = await runtimeFor(f, async (job) => { sent.push(job); return "provider-synthetic"; });
   const job = f.jobs()[0];
   assert.deepEqual(await runtime.runWorker({ tenant: f.tenant, jobId: job.id }), { status: "accepted" });
-  assert.deepEqual(sent, [job.id]);
-  assert.equal(f.store.db.prepare("SELECT state FROM maintenance_send_attempts WHERE job_id=?").get(job.id).state, "accepted");
+  const attempt = f.store.db.prepare("SELECT attempt_id,state FROM maintenance_send_attempts WHERE job_id=?").get(job.id);
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].id, job.id);
+  assert.equal(capturedAttemptId(sent[0]), attempt.attempt_id);
+  assert.equal(Object.isFrozen(sent[0]), true);
+  assert.equal(attempt.state, "accepted");
   assert.equal(f.store.db.prepare("SELECT state FROM maintenance_operations WHERE kind='worker' ORDER BY rowid DESC LIMIT 1").get().state, "closed");
 });
 
@@ -142,12 +147,25 @@ test("runtime V2 preserva estado incerto e bloqueia novo claim", async (t) => {
   assert.equal(sends, 1);
 });
 
+test("worker V2 não chama SES se intermediário copiar e perder o vínculo da tentativa", async (t) => {
+  const f = await fixture(t);
+  let calls = 0;
+  const diagnostics = { mode: "ses", owner: "owner@example.com", status: () => ({ ready: true }), refresh: async () => {}, remaining: () => 10 };
+  const adapter = createDeliveryCore({ APP_URL: appUrl, VERIFIED_SENDER_EMAIL: "owner@example.com" }, diagnostics, { sesClient: { async send() { calls++; return { MessageId: "fixture" }; } } });
+  const runtime = await runtimeFor(f, job => adapter.sendV2({ ...job }));
+  const jobs = f.jobs();
+  assert.deepEqual(await runtime.runWorker({ tenant: f.tenant, jobId: jobs[0].id }), { status: "uncertain" });
+  assert.equal(calls, 0);
+  assert.equal(f.store.db.prepare("SELECT state FROM maintenance_send_attempts WHERE job_id=?").get(jobs[0].id).state, "uncertain");
+  await assert.rejects(runtime.runWorker({ tenant: f.tenant, jobId: jobs[1].id }), /reconciliação/);
+});
+
 test("resposta SMTP com outro destinatário preserva tentativa incerta", async (t) => {
   const f = await fixture(t);
   let calls = 0;
   const diagnostics = { mode: "smtp", owner: "owner@example.com", status: () => ({ ready: true }), refresh: async () => {}, remaining: () => 10 };
   const adapter = createDeliveryCore({ APP_URL: appUrl }, diagnostics, { transport: { async sendMail() { calls++; return { accepted: ["other@example.invalid"], rejected: [] }; } } });
-  const runtime = await runtimeFor(f, adapter.send);
+  const runtime = await runtimeFor(f, adapter.sendV2);
   const jobs = f.jobs();
   assert.deepEqual(await runtime.runWorker({ tenant: f.tenant, jobId: jobs[0].id }), { status: "uncertain" });
   const row = f.store.db.prepare("SELECT state,provider_id FROM maintenance_send_attempts WHERE job_id=?").get(jobs[0].id);
@@ -534,14 +552,22 @@ test("resposta SES malformada após chamada deixa tentativa incerta e impede nov
   const request = httpScope(f.cookie);
   const token = f.v2.acquire("http", request);
   const work = f.v2.beginHttpWork(token, request);
-  let calls = 0;
+  let calls = 0, sentTags, observedAttempt;
   const diagnostics = { mode: "ses", owner: "owner@example.com", status: () => ({ ready: true, testReady: true }), refresh: async () => {}, remaining: () => 10 };
-  const provider = createDeliveryCore({ APP_URL: appUrl, VERIFIED_SENDER_EMAIL: "owner@example.com" }, diagnostics, { sesClient: { async send() { calls++; return { MessageId: "invalid\nid" }; } } });
-  const flow = createV2SendFlow({ maintenance: f.v2, ...syntheticFence(f), send: provider.send });
+  const provider = createDeliveryCore({ APP_URL: appUrl, VERIFIED_SENDER_EMAIL: "owner@example.com" }, diagnostics, { sesClient: { async send(command) {
+    calls++; sentTags = command.input.EmailTags;
+    observedAttempt = f.store.db.prepare("SELECT attempt_id,job_id,state FROM maintenance_send_attempts WHERE channel='ses-test'").get();
+    return { MessageId: "invalid\nid" };
+  } } });
+  const flow = createV2SendFlow({ maintenance: f.v2, ...syntheticFence(f), send: provider.sendV2 });
   const input = { campaignId: f.campaign.id, confirmName: f.campaign.name };
   assert.deepEqual(await flow.sesTest(token, request, work, input), { status: "uncertain" });
-  const row = f.store.db.prepare("SELECT a.state,a.provider_id,j.status FROM maintenance_send_attempts a JOIN jobs j ON j.id=a.job_id WHERE a.channel='ses-test'").get();
-  assert.deepEqual({ ...row }, { state: "uncertain", provider_id: null, status: "failed" });
+  const row = f.store.db.prepare("SELECT a.attempt_id,a.job_id,a.state,a.provider_id,j.status FROM maintenance_send_attempts a JOIN jobs j ON j.id=a.job_id WHERE a.channel='ses-test'").get();
+  assert.equal(observedAttempt.state, "prepared");
+  assert.equal(observedAttempt.attempt_id, row.attempt_id);
+  assert.equal(observedAttempt.job_id, row.job_id);
+  assert.deepEqual(sentTags, [{ Name: "posta_job", Value: row.job_id }, { Name: "posta_attempt", Value: row.attempt_id }]);
+  assert.deepEqual({ state: row.state, provider_id: row.provider_id, status: row.status }, { state: "uncertain", provider_id: null, status: "failed" });
   await assert.rejects(flow.sesTest(token, request, work, input), /reconciliação/);
   assert.equal(calls, 1);
   f.v2.endHttpWork(token, work);

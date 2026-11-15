@@ -2,6 +2,7 @@
 // app.mjs, does not attest host identity or fence a process, and never resumes
 // maintenance or authorizes a provider call. Integrators must prove those gates.
 import { randomBytes, randomUUID } from "node:crypto";
+import { captureAttemptDelivery } from "./attempt-delivery-binding.mjs";
 import { inspectDatabase, loadMigrations } from "./migrations/runner.mjs";
 import { maintenanceActive } from "./maintenance.mjs";
 import { requireApprovedJob } from "./campaign-approvals.mjs";
@@ -301,7 +302,10 @@ export async function createMaintenanceV2({ store, identity, appUrl, testPolicy,
       if (!db.prepare("SELECT 1 FROM maintenance_send_attempts WHERE attempt_id=? AND state='prepared'").get(state.attemptId)) throw new Error("Tentativa indisponível.");
       // Capture exactly the job just revalidated. A caller must not reconstruct
       // the message from a stale job read made before the attempt was claimed.
-      return Object.freeze({ ...job });
+      // This id was persisted when the attempt was claimed, before the
+      // provider can be called. It identifies the attempt; it is not proof of
+      // provider acceptance or a replacement for the send fence.
+      return captureAttemptDelivery(job, state.attemptId);
     }, () => assertSendSection(section, attempt));
     state.started = true;
     state.delivery = delivery;

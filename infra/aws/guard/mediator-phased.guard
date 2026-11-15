@@ -1,0 +1,50 @@
+let functions = Resources.*[ Type == 'AWS::Lambda::Function' ]
+let apis = Resources.*[ Type == 'AWS::ApiGatewayV2::Api' ]
+let domains = Resources.*[ Type == 'AWS::ApiGatewayV2::DomainName' ]
+let permissions = Resources.*[ Type == 'AWS::Lambda::Permission' ]
+let logs = Resources.*[ Type == 'AWS::Logs::LogGroup' ]
+let versions = Resources.*[ Type == 'AWS::Lambda::Version' ]
+let aliases = Resources.*[ Type == 'AWS::Lambda::Alias' ]
+
+rule POSTA_PHASED_MEDIATOR_FUNCTION when %functions !empty {
+  %functions.Properties.Runtime == 'nodejs22.x'
+  %functions.Properties.Handler == 'index.handler'
+  %functions.Properties.Architectures == ['arm64']
+  %functions.Properties.Timeout == 29
+  %functions.Properties.ReservedConcurrentExecutions == 1
+  %functions.Properties.Environment.Variables.NODE_ENV == 'production'
+}
+
+rule POSTA_PHASED_MEDIATOR_API when %apis !empty {
+  %apis.Properties.ProtocolType == 'HTTP'
+  %apis.Properties.DisableExecuteApiEndpoint == true
+}
+
+rule POSTA_PHASED_MEDIATOR_MTLS when %domains !empty {
+  %domains.Properties.DomainNameConfigurations[*].EndpointType == 'REGIONAL'
+  %domains.Properties.DomainNameConfigurations[*].SecurityPolicy == 'TLS_1_2'
+  %domains.Properties.MutualTlsAuthentication.TruststoreUri exists
+  %domains.Properties.MutualTlsAuthentication.TruststoreVersion exists
+}
+
+rule POSTA_PHASED_MEDIATOR_PERMISSION when %permissions !empty {
+  %permissions.Properties.Action == 'lambda:InvokeFunction'
+  %permissions.Properties.Principal == 'apigateway.amazonaws.com'
+  %permissions.Properties.SourceAccount exists
+  %permissions.Properties.SourceArn exists
+}
+
+rule POSTA_PHASED_MEDIATOR_LOGS when %logs !empty {
+  %logs.Properties.RetentionInDays == 30
+  %logs.DeletionPolicy == 'Retain'
+  %logs.UpdateReplacePolicy == 'Retain'
+}
+
+rule POSTA_PHASED_MEDIATOR_VERSION when %versions !empty {
+  %versions.Properties.CodeSha256 exists
+}
+
+rule POSTA_PHASED_MEDIATOR_ALIAS when %aliases !empty {
+  %aliases.Properties.Name == 'active'
+  %aliases.Properties.FunctionVersion exists
+}

@@ -19,7 +19,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class PeerChannel(unittest.TestCase):
-    def run_remote_worker(self, uncertain=False, pending_intake=False, integrated_intake=False, owned=False, supervised=False, disconnect_intake=False, disconnect_inflight=False, block_worker_admission=False):
+    def run_remote_worker(self, uncertain=False, pending_intake=False, integrated_intake=False, owned=False, supervised=False, disconnect_intake=False, disconnect_inflight=False, block_worker_admission=False, watchdog=False):
         with tempfile.TemporaryDirectory(prefix="posta-remote-worker-") as directory:
             app_socket, coordinator_socket = socket.socketpair()
             receiver_socket, intake_socket = socket.socketpair() if pending_intake or integrated_intake else (None, None)
@@ -32,6 +32,8 @@ class PeerChannel(unittest.TestCase):
                 base_env["FIXTURE_SUPERVISED"] = "1"
             if block_worker_admission:
                 base_env["FIXTURE_BLOCK_WORKER_ADMISSION"] = "1"
+            if watchdog:
+                base_env["FIXTURE_WATCHDOG"] = "1"
             if disconnect_intake:
                 base_env["FIXTURE_DISCONNECT_INTAKE"] = "1"
             if disconnect_inflight:
@@ -67,6 +69,24 @@ class PeerChannel(unittest.TestCase):
                     coord_out, coord_err = coordinator.communicate(timeout=20)
                     self.assertEqual(coordinator.returncode, 0, coord_err.decode())
                     self.assertEqual(coord_out, b'coordinator-blocked\n')
+                    return
+                if watchdog:
+                    receiver_socket.settimeout(10)
+                    self.write_frame(receiver_socket, {"v": 1, "id": 1, "op": "ready", "data": {}})
+                    self.assertEqual(self.read_frame(receiver_socket), {"v": 1, "id": 1, "status": "ready"})
+                    app.send_signal(signal.SIGUSR2)
+                    self.assertTrue(select.select([app.stdout], [], [], 10)[0])
+                    self.assertEqual(app.stdout.readline(), b'worker-healthy\n')
+                    self.assertTrue(select.select([coordinator.stdout], [], [], 10)[0])
+                    self.assertEqual(coordinator.stdout.readline(), b'coordinator-watchdog\n')
+                    coord_out, coord_err = coordinator.communicate(timeout=20)
+                    self.assertEqual(coordinator.returncode, 0, coord_err.decode())
+                    remaining = coord_out.decode().splitlines()
+                    self.assertEqual(remaining[-1], 'coordinator-blocked')
+                    self.assertTrue(all(line == 'coordinator-watchdog' for line in remaining[:-1]))
+                    app_out, app_err = app.communicate(timeout=20)
+                    self.assertEqual(app.returncode, 0, app_err.decode())
+                    self.assertEqual(app_out, b'remote-worker-closed\n')
                     return
                 if disconnect_inflight:
                     app.send_signal(signal.SIGUSR1)
@@ -147,6 +167,9 @@ class PeerChannel(unittest.TestCase):
     def test_supervised_coordinator_drains_inflight_send_after_intake_disconnect(self):
         self.run_remote_worker(uncertain=True, integrated_intake=True, owned=True, supervised=True, disconnect_inflight=True)
 
+    def test_supervised_watchdog_stops_when_one_peer_proof_expires(self):
+        self.run_remote_worker(integrated_intake=True, owned=True, supervised=True, watchdog=True)
+
     def test_worker_channel_invokes_real_v2_flow_once_for_duplicate_job(self):
         parent, child_socket = socket.socketpair()
         parent.settimeout(20)
@@ -182,6 +205,54 @@ class PeerChannel(unittest.TestCase):
         self.assertEqual(self.read_frame(sock)['op'], 'dispatch')
         self.write_frame(sock, {"v": 1, "id": 1, "status": "accepted"})
         self.finished(child, '{"status":"accepted","deliveryConfirmed":false}')
+
+    def test_worker_health_is_exact_and_never_dispatches_work(self):
+        sock, child = self.launch('''
+          process.env.NODE_ENV="test";
+          const runtime={async runWorker(){console.log("unexpected");throw new Error("unexpected");}};
+          const session=serveExperimentalWorkerSendPeer(fd,runtime,2000);
+          const guards=bindExperimentalWorkerPeerGuards(session);
+          try{guards.assertFresh(Date.now(),1000);console.log("unexpected-fresh");}catch{console.log("stale");}
+          await new Promise(r=>setTimeout(r,150));
+          guards.assertFresh(Date.now(),1000);console.log("fresh");
+          try{guards.assertFresh(Date.now()+2000,1000);console.log("unexpected-current");}catch{console.log("expired");}
+          await session.drained;console.log("drained");
+        ''')
+        self.assertEqual(child.stdout.readline(), b'stale\n')
+        self.write_frame(sock, {"v": 1, "id": 1, "op": "health"})
+        self.assertEqual(self.read_frame(sock), {"v": 1, "id": 1, "status": "healthy"})
+        self.assertEqual(child.stdout.readline(), b'fresh\n')
+        self.assertEqual(child.stdout.readline(), b'expired\n')
+        sock.close()
+        self.finished(child, "drained")
+
+    def test_worker_client_health_reports_no_work_permission(self):
+        sock, child = self.launch('''
+          process.env.NODE_ENV="test";
+          const client=createExperimentalWorkerSendClient(fd,2000);
+          console.log(JSON.stringify(await client.health()));client.close();
+        ''')
+        self.assertEqual(self.read_frame(sock), {"v": 1, "id": 1, "op": "health"})
+        self.write_frame(sock, {"v": 1, "id": 1, "status": "healthy"})
+        self.finished(child, '{"status":"healthy","workPermitted":false}')
+
+    def test_worker_heartbeat_renews_until_abort_without_dispatching(self):
+        sock, child = self.launch('''
+          process.env.NODE_ENV="test";
+          const client=createExperimentalWorkerSendClient(fd,2000);
+          const controller=new AbortController();
+          setTimeout(()=>controller.abort(),150);
+          const result=await runExperimentalWorkerHeartbeat(client,{signal:controller.signal,intervalMs:50,onHealthy(){console.log("healthy");}});
+          console.log(JSON.stringify(result));
+        ''')
+        first = self.read_frame(sock)
+        self.assertEqual(first, {"v": 1, "id": 1, "op": "health"})
+        self.write_frame(sock, {"v": 1, "id": 1, "status": "healthy"})
+        self.assertEqual(child.stdout.readline(), b'healthy\n')
+        second = self.read_frame(sock)
+        self.assertEqual(second, {"v": 1, "id": 2, "op": "health"})
+        self.write_frame(sock, {"v": 1, "id": 2, "status": "healthy"})
+        self.finished(child, '{"stopped":true,"workPermitted":false}')
 
     def test_worker_channel_dispatches_only_job_identity(self):
         sock, child = self.launch('''
@@ -478,8 +549,11 @@ class PeerChannel(unittest.TestCase):
                                      stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         try:
             self.write_frame(parent, {"v": 1, "id": 1, "op": "unsubscribe", "data": "fixture-secret-token"})
-            self.assertEqual(self.read_frame(parent), {"v": 1, "id": 1, "status": "unavailable"})
-            self.assertEqual(parent.recv(1), b'')
+            # Automatic containment can close the peer before its unavailable
+            # reply is flushed; either outcome forbids an acknowledgement.
+            if parent.recv(1, socket.MSG_PEEK):
+                self.assertEqual(self.read_frame(parent), {"v": 1, "id": 1, "status": "unavailable"})
+                self.assertEqual(parent.recv(1), b'')
             stdout, stderr = child.communicate(timeout=15)
             self.assertEqual(stdout, b'fixture-intent-committed\n')
             self.assertNotEqual(child.returncode, 0, stderr.decode())
@@ -502,6 +576,29 @@ class PeerChannel(unittest.TestCase):
             for request_id, expected in ((1, "persisted"), (2, "duplicate")):
                 self.write_frame(parent, {"v": 1, "id": request_id, "op": "unsubscribe", "data": "fixture-secret-token"})
                 self.assertEqual(self.read_frame(parent), {"v": 1, "id": request_id, "status": expected})
+            parent.close()
+            _, stderr = child.communicate(timeout=15)
+            self.assertNotEqual(child.returncode, 0, stderr.decode())
+        finally:
+            parent.close()
+            if child.poll() is None:
+                child.kill()
+            child.communicate(timeout=5)
+
+    def test_supervised_peer_keeps_channel_after_confirmed_missing_token(self):
+        parent, child_socket = socket.socketpair()
+        parent.settimeout(15)
+        env = {"PATH": os.environ.get("PATH", ""), "NODE_ENV": "test", "FIXTURE_ALLOW_INGRESS": "1",
+               "FIXTURE_PEER_FD": str(child_socket.fileno())}
+        with child_socket:
+            child = subprocess.Popen([shutil.which("node"), str(ROOT / "tests/helpers/supervised-coordinator-child.mjs")],
+                                     cwd=ROOT, env=env, pass_fds=(child_socket.fileno(),),
+                                     stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+        try:
+            self.write_frame(parent, {"v": 1, "id": 1, "op": "unsubscribe", "data": "fixture-missing-token"})
+            self.assertEqual(self.read_frame(parent), {"v": 1, "id": 1, "status": "rejected"})
+            self.write_frame(parent, {"v": 1, "id": 2, "op": "unsubscribe", "data": "fixture-secret-token"})
+            self.assertEqual(self.read_frame(parent), {"v": 1, "id": 2, "status": "persisted"})
             parent.close()
             _, stderr = child.communicate(timeout=15)
             self.assertNotEqual(child.returncode, 0, stderr.decode())
@@ -601,7 +698,7 @@ class PeerChannel(unittest.TestCase):
         left.settimeout(5)
         module = (ROOT / "server/intake/peer-channel.mjs").as_uri()
         with right:
-            js = f'import {{createIntakePeerClient,serveIntakePeer,createExperimentalWorkerSendClient,serveExperimentalWorkerSendPeer}} from {json.dumps(module)}; const fd={right.fileno()};\n' + code
+            js = f'import {{createIntakePeerClient,serveIntakePeer,bindIntakePeerGuards,createExperimentalWorkerSendClient,runExperimentalWorkerHeartbeat,serveExperimentalWorkerSendPeer,bindExperimentalWorkerPeerGuards}} from {json.dumps(module)}; const fd={right.fileno()};\n' + code
             child = subprocess.Popen([shutil.which("node"), "--input-type=module", "-e", js], cwd=ROOT,
                                      pass_fds=(right.fileno(),), stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         def cleanup():
@@ -643,6 +740,20 @@ class PeerChannel(unittest.TestCase):
         self.assertEqual(self.read_frame(sock), {"v": 1, "id": 1, "op": "unsubscribe", "data": "fixture"})
         sock.close()
         self.finished(child, "unknown\nunknown")
+
+    def test_rejected_token_is_generic_to_client_and_channel_remains_usable(self):
+        sock, child = self.launch('''
+          const client=createIntakePeerClient(fd,2000);
+          try { await client.submitUnsubscribe("first"); process.exitCode=1; }
+          catch(e) { console.log(e.message); }
+          console.log((await client.submitUnsubscribe("second")).status);
+          client.close();
+        ''')
+        self.assertEqual(self.read_frame(sock)["id"], 1)
+        self.write_frame(sock, {"v": 1, "id": 1, "status": "rejected"})
+        self.assertEqual(self.read_frame(sock)["id"], 2)
+        self.write_frame(sock, {"v": 1, "id": 2, "status": "persisted"})
+        self.finished(child, "intake channel unavailable\npersisted")
 
     def test_invalid_reply_identity_cannot_complete_another_request(self):
         sock, child = self.launch('''
@@ -702,6 +813,28 @@ class PeerChannel(unittest.TestCase):
         sock.close()
         self.finished(child, "dispatch\nclosed")
 
+    def test_receiver_readiness_becomes_a_bounded_freshness_proof(self):
+        sock, child = self.launch('''
+          const coordinator={
+            async submitUnsubscribe(){throw new Error("unexpected");},
+            async submitSns(){throw new Error("unexpected");}
+          };
+          const session=serveIntakePeer(fd,coordinator,2000);
+          const guards=bindIntakePeerGuards(session,new WeakSet([coordinator]));
+          try{guards.assertFresh(Date.now(),1000);console.log("unexpected-fresh");}catch{console.log("stale");}
+          await new Promise(r=>setTimeout(r,150));
+          guards.assertFresh(Date.now(),1000);console.log("fresh");
+          try{guards.assertFresh(Date.now()+2000,1000);console.log("unexpected-current");}catch{console.log("expired");}
+          await session.drained;console.log("drained");
+        ''')
+        self.assertEqual(child.stdout.readline(), b'stale\n')
+        self.write_frame(sock, {"v": 1, "id": 1, "op": "ready", "data": {}})
+        self.assertEqual(self.read_frame(sock), {"v": 1, "id": 1, "status": "ready"})
+        self.assertEqual(child.stdout.readline(), b'fresh\n')
+        self.assertEqual(child.stdout.readline(), b'expired\n')
+        sock.close()
+        self.finished(child, "drained")
+
     def test_receiver_process_exits_when_coordinator_disconnects(self):
         # Exercise the real service entry point with inherited Unix sockets.
         # Platform and systemd activation metadata are simulated on macOS;
@@ -722,6 +855,7 @@ class PeerChannel(unittest.TestCase):
               process.env.LISTEN_PID=String(process.pid); process.env.LISTEN_FDS="1";
               process.env.LISTEN_FDNAMES="public-intake"; process.env.POSTA_INTAKE_CHANNEL_FD="4";
               process.env.POSTA_NOTIFY_FD="5";
+              process.env.WATCHDOG_USEC="1000000"; process.env.WATCHDOG_PID=String(process.pid);
               await import({json.dumps(module)}); console.log("ready");
             '''
             pid = os.fork()
@@ -751,6 +885,9 @@ class PeerChannel(unittest.TestCase):
                 self.write_frame(supervisor, {"v": 1, "id": 1, "status": "ready"})
                 notification.settimeout(5)
                 self.assertTrue(notification.recv(1024).startswith(b"READY=1\n"))
+                self.assertEqual(self.read_frame(supervisor), {"v": 1, "id": 2, "op": "ready", "data": {}})
+                self.write_frame(supervisor, {"v": 1, "id": 2, "status": "ready"})
+                self.assertEqual(notification.recv(1024), b"WATCHDOG=1")
                 with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as http:
                     http.settimeout(3)
                     http.connect(str(Path(directory) / "public.sock"))
@@ -781,6 +918,54 @@ class PeerChannel(unittest.TestCase):
         ''')
         sock.sendall(struct.pack("!I", 20) + b'{')
         self.assertEqual(sock.recv(1), b'')
+        self.finished(child, "closed")
+
+    def test_peer_scheduler_cannot_forge_persistence_without_calling_coordinator(self):
+        sock, child = self.launch('''
+          const submit=async()=>{process.exitCode=1;};
+          const fake=async()=>({status:"persisted",clean:false,httpAcknowledgementPermitted:false});
+          const session=serveIntakePeer(fd,{submitUnsubscribe:submit,submitSns:submit},2000,()=>{},()=>{},fake);
+          await session.drained; console.log("closed");
+        ''')
+        self.write_frame(sock, {"v": 1, "id": 1, "op": "unsubscribe", "data": "fixture"})
+        self.assertEqual(self.read_frame(sock)["status"], "unavailable")
+        self.finished(child, "closed")
+
+    def test_peer_scheduler_repeated_callback_drains_work_without_acknowledging(self):
+        sock, child = self.launch('''
+          const submit=async()=>{console.log("started"); await new Promise(r=>setTimeout(r,100));
+            console.log("settled");return {status:"persisted",clean:false,httpAcknowledgementPermitted:false};};
+          const repeated=async(action)=>{action(); action();};
+          const session=serveIntakePeer(fd,{submitUnsubscribe:submit,submitSns:submit},2000,()=>{},()=>{},repeated);
+          await session.drained; console.log("closed");
+        ''')
+        self.write_frame(sock, {"v": 1, "id": 1, "op": "unsubscribe", "data": "fixture"})
+        self.assertEqual(self.read_frame(sock)["status"], "unavailable")
+        self.finished(child, "started\nsettled\nclosed")
+
+    def test_peer_scheduler_late_callback_cannot_start_coordinator(self):
+        sock, child = self.launch('''
+          const submit=async()=>{process.exitCode=1;};
+          const late=async(action)=>{setTimeout(()=>{try {action();} catch {console.log("rejected");}},100);
+            return {status:"persisted",clean:false,httpAcknowledgementPermitted:false};};
+          const session=serveIntakePeer(fd,{submitUnsubscribe:submit,submitSns:submit},2000,()=>{},()=>{},late);
+          await session.drained; await new Promise(r=>setTimeout(r,150)); console.log("closed");
+        ''')
+        self.write_frame(sock, {"v": 1, "id": 1, "op": "unsubscribe", "data": "fixture"})
+        self.assertEqual(self.read_frame(sock)["status"], "unavailable")
+        self.finished(child, "rejected\nclosed")
+
+    def test_peer_rechecks_admission_when_scheduled_action_starts(self):
+        sock, child = self.launch('''
+          let admitted=true;
+          const submit=async()=>{process.exitCode=1;};
+          const guard=()=>{if(!admitted) throw Error("revoked");};
+          const delayed=async(action)=>{admitted=false; await new Promise(r=>setTimeout(r,20)); return action();};
+          const session=serveIntakePeer(fd,{submitUnsubscribe:submit,submitSns:submit},2000,guard,()=>{},delayed);
+          await session.drained; console.log("closed");
+        ''')
+        self.write_frame(sock, {"v": 1, "id": 1, "op": "unsubscribe", "data": "fixture"})
+        self.assertEqual(self.read_frame(sock)["status"], "unavailable")
         self.finished(child, "closed")
 
     def test_version_and_operation_are_checked_before_dispatch(self):

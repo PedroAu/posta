@@ -21,7 +21,10 @@ test('mTLS client signs the exact request and blocks new writes after uncertaint
   let markReceived;
   const slowRequestReceived = new Promise(resolve => { markReceived = resolve; });
   const handler = createExperimentalMediatorHandler({ apiId: 'abcde', certificateSha256: new X509Certificate(clientCert).fingerprint256.replaceAll(':', '').toLowerCase(), dlqAuthority: {
-    async observeSession() { return { transport: 'RESPONSE_RECEIVED', owner: 'MATCHING', head: mode === 'bad-authority' ? 'PREPARED' : 'READY', reservation: 'ABSENT', clean: false, admission: false, ack: false }; },
+    async observeSession() {
+      if (mode === 'orphan-authority') return { transport: 'RESPONSE_RECEIVED', owner: 'ABSENT', head: 'PREPARED', reservation: 'OCCUPIED', reservationId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', kind: 'read', clean: false, admission: false, ack: false };
+      return { transport: 'RESPONSE_RECEIVED', owner: 'MATCHING', head: mode === 'bad-authority' ? 'PREPARED' : 'READY', reservation: 'ABSENT', clean: false, admission: false, ack: false };
+    },
     async claimSession() { return { transport: 'RESPONSE_RECEIVED', clean: false, admission: false, ack: false }; },
     async begin(input) { assert.equal(input.kind, 'read'); return { transport: 'RESPONSE_RECEIVED', clean: false, admission: false, ack: false }; },
   }, authority: {
@@ -36,6 +39,7 @@ test('mTLS client signs the exact request and blocks new writes after uncertaint
     if (mode === 'delay') { markReceived(); return; }
     if (mode === 'malformed') { res.setHeader('content-type', 'application/json'); res.end('{"transport":"RESPONSE_RECEIVED","transport":"RESPONSE_RECEIVED"}'); return; }
     if (mode === 'contradictory') { res.setHeader('content-type', 'application/json'); res.end(JSON.stringify({ transport: 'RESPONSE_RECEIVED', owner: 'MATCHING', head: 'PREPARED', reservation: 'ABSENT', clean: false, admission: false, ack: false })); return; }
+    if (mode === 'orphan-response') { res.setHeader('content-type', 'application/json'); res.end(JSON.stringify({ transport: 'RESPONSE_RECEIVED', owner: 'ABSENT', head: 'PREPARED', reservation: 'OCCUPIED', reservationId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', kind: 'read', clean: false, admission: false, ack: false })); return; }
     const cert = new X509Certificate(req.socket.getPeerCertificate().raw).toString();
     const result = await handler({ version: '2.0', isBase64Encoded: false, rawPath: req.url, headers: req.headers, requestContext: { apiId: 'abcde', http: { method: req.method }, authentication: { clientCert: { clientCertPem: cert } } }, body: Buffer.concat(chunks).toString('utf8') });
     res.writeHead(result.statusCode, result.headers); res.end(result.body);
@@ -80,7 +84,22 @@ test('mTLS client signs the exact request and blocks new writes after uncertaint
   assert.equal(requests, 8);
   assert.equal(slow.status().uncertain, true);
   slow.close();
-  for (const badMode of ['bad-authority', 'contradictory']) {
+  // Closing during a request must wait for the local request's close event;
+  // it cannot establish whether the remote side already applied the write.
+  let closeReceived;
+  const receivedBeforeClose = new Promise(resolve => { closeReceived = resolve; });
+  markReceived = closeReceived;
+  const closing = createMediatorClient({ ...options, timeoutMs: 2000 });
+  const pending = closing.reserve(op);
+  await receivedBeforeClose;
+  assert.equal(closing.status().busy, true);
+  const drained = await closing.closeAndWait();
+  assert.deepEqual(drained, { closed: true, uncertain: true, clean: false, admission: false, ack: false });
+  assert.equal((await pending).transport, 'UNKNOWN');
+  assert.equal(closing.status().busy, false);
+  await assert.rejects(closing.reserve(op), /unavailable/);
+  assert.deepEqual(await closing.closeAndWait(), drained);
+  for (const badMode of ['bad-authority', 'contradictory', 'orphan-authority', 'orphan-response']) {
     mode = badMode;
     const inconsistent = createMediatorClient(options);
     assert.equal((await inconsistent.dlqObserveSession()).transport, 'UNKNOWN');

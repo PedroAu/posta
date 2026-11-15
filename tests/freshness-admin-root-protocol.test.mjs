@@ -10,7 +10,7 @@ import { test } from 'node:test';
 import { CreateTableCommand, DeleteTableCommand, DescribeTableCommand, DynamoDBClient, PutItemCommand, TransactGetItemsCommand, TransactWriteItemsCommand } from '@aws-sdk/client-dynamodb';
 import { authorityAnchorSigningBytes } from '../server/intake/signed-authority-anchor.mjs';
 import { mediatorBindingBytes } from '../server/intake/mediator-composition-candidate.mjs';
-import { verifyFreshnessAdminBinding, buildFreshnessRootInitialProvision, buildFreshnessRootInitialBarrier, buildFreshnessRootInitialBarrierObservation, parseFreshnessRootInitialBarrierObservation, buildFreshnessRootRetire, buildFreshnessRootAdvance, buildFreshnessRootRecoveryBarrier, buildFreshnessRootObservation, parseFreshnessRootObservation, buildFreshnessRootRecoveryObservation, parseFreshnessRootRecoveryObservation } from '../server/intake/freshness-admin-root-protocol.mjs';
+import { verifyFreshnessAdminBinding, buildFreshnessRootInitialProvision, buildFreshnessRootInitialBarrier, buildFreshnessRootInitialBarrierObservation, parseFreshnessRootInitialBarrierObservation, buildFreshnessRootRetire, buildFreshnessRootAdvance, buildFreshnessRootAdvanceObservation, parseFreshnessRootAdvanceObservation, buildFreshnessRootRecoveryBarrier, buildFreshnessRootObservation, parseFreshnessRootObservation, buildFreshnessRootRecoveryObservation, parseFreshnessRootRecoveryObservation } from '../server/intake/freshness-admin-root-protocol.mjs';
 import { createExperimentalFreshnessBindingGuard } from '../server/intake/freshness-binding-guard.mjs';
 import { buildFreshnessReservation } from '../server/intake/freshness-dynamo-protocol.mjs';
 import { dynamoFixture } from './helpers/dynamo-fixture.mjs';
@@ -66,6 +66,27 @@ test('initial and retirement snapshots refuse partial or tampered identity recor
   assert.equal(parseFreshnessRootObservation(value, response(malformed)).status, 'DIVERGED');
   assert.throws(() => parseFreshnessRootObservation(value, { $metadata: { httpStatusCode: 200 }, Responses: [] }), /unavailable/);
   assert.throws(() => parseFreshnessRootObservation(value, { $metadata: { httpStatusCode: 200 }, Responses: Array(4) }), /unavailable/);
+});
+
+test('advance snapshot atomically distinguishes the previous and next bindings', () => {
+  const first = binding('1', 'g1', 'e1'), next = binding('2', 'g2', 'e2');
+  const old = buildFreshnessRootInitialProvision(first).TransactItems.map(item => item.Put.Item);
+  const advance = buildFreshnessRootAdvance(first, next).TransactItems;
+  const response = items => ({ $metadata: { httpStatusCode: 200 }, Responses: items.map(Item => Item ? { Item } : {}) });
+  const retired = { ...old[0], phase: { S: 'RETIRED' } };
+  const previous = [retired, ...old.slice(1), undefined, undefined, undefined];
+  assert.equal(buildFreshnessRootAdvanceObservation(first, next).TransactItems.length, 7);
+  assert.deepEqual(parseFreshnessRootAdvanceObservation(first, next, response(previous)),
+    { status: 'PREVIOUS_VISIBLE', phase: 'RETIRED', clean: false, admission: false, ack: false });
+  const visible = [advance[0].Put.Item, ...old.slice(1), advance[4].Put.Item, advance[5].Put.Item, advance[6].Put.Item];
+  assert.deepEqual(parseFreshnessRootAdvanceObservation(first, next, response(visible)),
+    { status: 'NEXT_VISIBLE', phase: 'CLOSED', clean: false, admission: false, ack: false });
+  const partial = [...visible]; partial[5] = undefined;
+  assert.equal(parseFreshnessRootAdvanceObservation(first, next, response(partial)).status, 'DIVERGED');
+  const wrongRoot = [...visible]; wrongRoot[0] = retired;
+  assert.equal(parseFreshnessRootAdvanceObservation(first, next, response(wrongRoot)).status, 'DIVERGED');
+  assert.throws(() => parseFreshnessRootAdvanceObservation(first, next,
+    { $metadata: { httpStatusCode: 200 }, Responses: Array(7) }), /unavailable/);
 });
 
 test('initial recovery snapshot distinguishes both competing outcomes', () => {
@@ -257,11 +278,13 @@ test('observing a visible result never clears client uncertainty', async () => {
     if (command instanceof DescribeTableCommand) return { $metadata: { httpStatusCode: 200 }, Table: { TableName: table.tableName, TableId: table.tableId, TableArn: `arn:aws:dynamodb:${table.region}:${table.account}:table/${table.tableName}`, TableStatus: 'ACTIVE', DeletionProtectionEnabled: true, KeySchema: [{ AttributeName: 'pk', KeyType: 'HASH' }, { AttributeName: 'sk', KeyType: 'RANGE' }], AttributeDefinitions: [{ AttributeName: 'pk', AttributeType: 'S' }, { AttributeName: 'sk', AttributeType: 'S' }] } };
     if (command instanceof TransactWriteItemsCommand) throw new Error('response lost');
     assert.ok(command instanceof TransactGetItemsCommand);
-    const result = command.input.TransactItems.length === 4 ? [advanced[0].Put.Item, advanced[4].Put.Item, advanced[5].Put.Item, advanced[6].Put.Item] : rows;
+    const result = command.input.TransactItems.length === 4 ? [advanced[0].Put.Item, advanced[4].Put.Item, advanced[5].Put.Item, advanced[6].Put.Item] :
+      command.input.TransactItems.length === 7 ? [advanced[0].Put.Item, ...old.slice(1), advanced[4].Put.Item, advanced[5].Put.Item, advanced[6].Put.Item] : rows;
     return { $metadata: { httpStatusCode: 200 }, Responses: result.map(Item => Item ? { Item } : {}) };
   } };
   const admin = createExperimentalFreshnessRootAdministrator({ client, anchor: table, timeoutMs: 500 });
   assert.equal((await admin.advance(first, next)).transport, 'UNKNOWN');
+  assert.deepEqual(await admin.observeAdvance(first, next), { transport: 'RESPONSE_RECEIVED', status: 'NEXT_VISIBLE', phase: 'CLOSED', clean: false, admission: false, ack: false });
   assert.deepEqual(await admin.observeRecovery(first, next, barrier), { transport: 'RESPONSE_RECEIVED', status: 'PENDING_VISIBLE', phase: 'CLOSED', clean: false, admission: false, ack: false });
   assert.deepEqual(await admin.observe(next), { transport: 'RESPONSE_RECEIVED', status: 'BINDING_VISIBLE', phase: 'CLOSED', clean: false, admission: false, ack: false });
   assert.equal(admin.status().uncertain, true);

@@ -42,6 +42,17 @@ class FakeSocket:
 
 
 class PairedLauncher(unittest.TestCase):
+    def test_watchdog_environment_is_explicit_and_bound_to_the_main_pid(self):
+        current = str(os.getpid())
+        with patch.dict(os.environ, {}, clear=True):
+            self.assertEqual(peer.watchdog_environment(), {})
+        with patch.dict(os.environ, {'WATCHDOG_USEC': '3000000', 'WATCHDOG_PID': current}, clear=True):
+            self.assertEqual(peer.watchdog_environment(), {'WATCHDOG_USEC': '3000000', 'WATCHDOG_PID': current})
+        for env in ({'WATCHDOG_USEC': '999999'}, {'WATCHDOG_USEC': '60000001'},
+                    {'WATCHDOG_USEC': '3000000', 'WATCHDOG_PID': str(os.getpid() + 1)}):
+            with self.subTest(env=env), patch.dict(os.environ, env, clear=True):
+                with self.assertRaises(RuntimeError): peer.watchdog_environment()
+
     def test_fixed_slice_identity_is_restricted_to_test_environment(self):
         unit = 'posta-worker.service'
         def response(group):
@@ -73,14 +84,16 @@ class PairedLauncher(unittest.TestCase):
                  patch.object(peer, 'service_identity', return_value=invocation):
                 with self.assertRaises(RuntimeError): peer.check_pinned_peer(pin, 999999999)
 
-    def run_launcher(self, role):
+    def run_launcher(self, role, watchdog=False):
         events, executed = [], []
         accounts = {'posta-coordinator': 101, 'posta-receiver': 102, 'posta-worker': 103}
         def identity(unit, pid, _end): events.append(('identity', unit, pid)); return 'a' * 32
         def pin(_sock, unit, uid, gid, _end): events.append(('auth', unit, uid, gid)); return (300 + uid, uid, unit, 'a' * 32)
         def execute(path, argv, env): executed.append((path, argv, env)); raise ExecObserved()
         own = 101 if role == 'coordinator-paired' else 103
-        with patch.object(peer.sys, 'platform', 'linux'), patch.dict(peer.os.environ, {'NODE_ENV': 'test', 'NOTIFY_SOCKET': '/run/notify'}), \
+        source_env = {'NODE_ENV': 'test', 'NOTIFY_SOCKET': '/run/notify'}
+        if watchdog: source_env['FIXTURE_WATCHDOG'] = '1'
+        with patch.object(peer.sys, 'platform', 'linux'), patch.dict(peer.os.environ, source_env, clear=True), \
              patch.object(peer, 'DIRECTORY', FakePath('root', events)), \
              patch.object(peer.pwd, 'getpwnam', side_effect=lambda name: types.SimpleNamespace(pw_uid=accounts[name])), \
              patch.object(peer.grp, 'getgrnam', return_value=types.SimpleNamespace(gr_gid=201)), \
@@ -112,6 +125,10 @@ class PairedLauncher(unittest.TestCase):
         self.assertIn(('auth', 'posta-coordinator.service', 101, 201), events)
         self.assertIn('POSTA_WORKER_CHANNEL_FD', env)
         self.assertNotIn('POSTA_INTAKE_CHANNEL_FD', env)
+
+    def test_only_the_fixed_fixture_watchdog_flag_crosses_exec(self):
+        _events, env = self.run_launcher('worker', watchdog=True)
+        self.assertEqual(env['FIXTURE_WATCHDOG'], '1')
 
     def test_non_test_environment_rejected_before_identity_lookup(self):
         with patch.object(peer.sys, 'platform', 'linux'), patch.dict(peer.os.environ, {'NODE_ENV': 'production'}), \

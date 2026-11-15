@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { once } from "node:events";
 import { createConnection } from "node:net";
 import { test } from "node:test";
-import { createIntakeServer } from "../server/intake/receiver.mjs";
+import { createExperimentalIntakeServer, createIntakeServer } from "../server/intake/receiver.mjs";
 import { parseStrictJson } from "../server/intake/strict-json.mjs";
 import { validateOneClick } from "../server/intake/protocol.mjs";
 
@@ -52,6 +52,25 @@ test("dedicated receiver never acknowledges before an operational coordinator ex
   } finally {
     server.closeAllConnections();
     await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+  }
+});
+
+test("experimental receiver gives the same public response for a rejected and persisted token", async () => {
+  const coordinator = { async submitUnsubscribe(token) { if (token === 'missing') throw new Error('intake channel unavailable'); return { status: 'persisted', clean: false, httpAcknowledgementPermitted: false }; }, async submitSns() {} };
+  const server = createExperimentalIntakeServer({ headersTimeoutMs: 1000, bodyTimeoutMs: 1000, coordinator });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  try {
+    const base = `http://127.0.0.1:${server.address().port}`;
+    const responses = [];
+    for (const token of ['missing', 'valid']) {
+      const response = await fetch(`${base}/u/${token}/one-click`, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: 'List-Unsubscribe=One-Click' });
+      responses.push({ status: response.status, body: await response.text() });
+    }
+    assert.deepEqual(responses, [{ status: 503, body: 'Service Unavailable' }, { status: 503, body: 'Service Unavailable' }]);
+  } finally {
+    server.closeAllConnections();
+    await new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
   }
 });
 

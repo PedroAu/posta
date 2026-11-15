@@ -20,7 +20,7 @@ export function createMediatorClient({ origin, apiId, privateKey, certificatePem
   if (target.protocol !== 'https:' || target.username || target.password || target.pathname !== '/' || target.search || target.hash || !(privateKey instanceof KeyObject) || typeof serverCaPem !== 'string' || !serverCaPem || Buffer.byteLength(serverCaPem) > 65536 || !Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 30000) throw new Error('mediator client unavailable');
   const signer = createMediatorRequestSigner({ privateKey, certificatePem, apiId });
   const tlsPrivateKey = privateKey.export({ type: 'pkcs8', format: 'pem' });
-  let closed = false, busy = false, uncertain = false, active;
+  let closed = false, busy = false, uncertain = false, active, activeDone;
   async function call(method, value) {
     const readonly = method === 'observe' || method === 'observeHead' || method === 'discoverPrepared' || method === 'dlqObserveSession';
     if (closed || busy || (uncertain && !readonly)) throw new Error('mediator client unavailable');
@@ -35,6 +35,9 @@ export function createMediatorClient({ origin, apiId, privateKey, certificatePem
     const body = JSON.stringify(captured);
     const signature = signer.sign(path, body);
     busy = true;
+    let finish;
+    activeDone = new Promise(resolve => { finish = resolve; });
+    let transportClosed = Promise.resolve();
     try {
       const output = await new Promise((resolve, reject) => {
         let bytes = 0, timer;
@@ -47,6 +50,7 @@ export function createMediatorClient({ origin, apiId, privateKey, certificatePem
           res.on('end', () => resolve(Buffer.concat(chunks)));
         });
         active = req;
+        transportClosed = new Promise(resolve => req.once('close', resolve));
         timer = setTimeout(() => req.destroy(new Error('timeout')), timeoutMs);
         req.on('error', reject);
         req.on('close', () => clearTimeout(timer));
@@ -59,7 +63,7 @@ export function createMediatorClient({ origin, apiId, privateKey, certificatePem
           const hasOperation = value && Object.hasOwn(value, 'reservationId');
           const expected = hasOperation ? 'ack,admission,clean,head,kind,owner,reservation,reservationId,transport' : 'ack,admission,clean,head,owner,reservation,transport';
           if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).sort().join(',') !== expected || value.transport !== 'RESPONSE_RECEIVED' || value.clean !== false || value.admission !== false || value.ack !== false || !['ABSENT', 'MATCHING', 'OTHER'].includes(value.owner) || !['ABSENT', 'READY', 'PREPARED', 'COMPLETED'].includes(value.head) || !['ABSENT', 'OCCUPIED'].includes(value.reservation) || (hasOperation && (typeof value.reservationId !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(value.reservationId) || !['read', 'recovery', 'send'].includes(value.kind)))) throw new Error('mediator response unavailable');
-          if (!isConsistentDlqSnapshotSummary(value.head, value.reservation, hasOperation)) throw new Error('mediator response unavailable');
+          if (!isConsistentDlqSnapshotSummary(value.head, value.reservation, hasOperation, value.owner)) throw new Error('mediator response unavailable');
           return Object.freeze({ transport: value.transport, owner: value.owner, head: value.head, reservation: value.reservation, ...(hasOperation ? { reservationId: value.reservationId, kind: value.kind } : {}), clean: false, admission: false, ack: false });
         }
         if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).sort().join(',') !== 'ack,admission,clean,transport' || value.transport !== 'RESPONSE_RECEIVED' || value.clean !== false || value.admission !== false || value.ack !== false) throw new Error('mediator response unavailable');
@@ -75,11 +79,25 @@ export function createMediatorClient({ origin, apiId, privateKey, certificatePem
     } catch {
       if (!readonly) uncertain = true;
       return unknown();
-    } finally { busy = false; active = undefined; }
+    } finally {
+      // The response can settle before the local request emits close. This
+      // does not attest remote cancellation or ownership of a socket.
+      await transportClosed;
+      busy = false; active = undefined;
+      finish(); activeDone = undefined;
+    }
   }
+  function close() { closed = true; active?.destroy(new Error('closed')); }
   return Object.freeze({
     ...Object.fromEntries(methods.map(method => [method, value => call(method, value)])),
-    close() { closed = true; active?.destroy(new Error('closed')); },
-    status() { return Object.freeze({ closed, uncertain, clean: false, admission: false, ack: false }); },
+    close,
+    async closeAndWait() {
+      close();
+      const pending = activeDone;
+      if (pending) await pending;
+      // A drained local request is not evidence that the remote side stopped.
+      return Object.freeze({ closed: true, uncertain, clean: false, admission: false, ack: false });
+    },
+    status() { return Object.freeze({ closed, busy, uncertain, clean: false, admission: false, ack: false }); },
   });
 }

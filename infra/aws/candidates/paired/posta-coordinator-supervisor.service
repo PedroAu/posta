@@ -1,0 +1,27 @@
+# Candidate lifecycle only. READY means the fixed slice has no unexpected
+# cgroup; it does not authorize ingress, ACK, queue deletion or sending.
+[Unit]
+Description=Posta allowlisted coordinator supervisor candidate
+Requires=system-posta.slice
+After=system-posta.slice
+
+[Service]
+Type=notify
+NotifyAccess=main
+WatchdogSec=3s
+TimeoutAbortSec=2s
+TimeoutStartSec=30s
+TimeoutStopSec=10s
+ExecStart=/usr/bin/python3 -I -B /opt/posta-supervisor/lib/posta-supervisor-allowlisted.py
+Delegate=yes
+KillMode=control-group
+Restart=no
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ReadWritePaths=-/var/lib/posta-supervisor
+
+# No Install section: authority and application admission remain closed.

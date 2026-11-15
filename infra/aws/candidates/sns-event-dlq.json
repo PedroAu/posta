@@ -1,6 +1,6 @@
 {
   "AWSTemplateFormatVersion": "2010-09-09",
-  "Description": "PROPOSTA NAO IMPLANTADA: fila SNS para falhas de entrega de eventos Posta; nao altera assinatura existente.",
+  "Description": "Posta: fila retida para falhas de entrega SNS; nao concede processamento nem envio.",
   "Parameters": {
     "RetentionSeconds": {
       "Type": "Number",

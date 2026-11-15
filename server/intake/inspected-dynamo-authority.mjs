@@ -8,20 +8,33 @@ import { captureFreshnessTableAnchor, inspectFreshnessTable } from './freshness-
 import { verifySignedAuthorityAnchor } from './signed-authority-anchor.mjs';
 import { singleAttemptRetryStrategy } from './single-attempt-retry.mjs';
 import { requireSynchronousGuard } from './guard-result.mjs';
-import { createExperimentalFreshnessBindingGuard } from './freshness-binding-guard.mjs';
+import { createExperimentalFreshnessBindingGuard, createOperationalFreshnessBindingGuard } from './freshness-binding-guard.mjs';
 
 // This seam relies on the caller to supply a protected verifier key and an
 // independently current root version. It is not an operational bootstrap.
 export function createSignedInspectedDynamoAuthority({ client, identity, envelope, publicKey, expectedRootVersion, expectedAnchorDigest, expectedBindingDigest, timeoutMs, assertDispatchAllowed }) {
-  if (process.env.NODE_ENV === 'production') throw new Error('inspected authority unavailable');
+  if (process.env.NODE_ENV === 'production' || process.env.AWS_LAMBDA_FUNCTION_NAME) throw new Error('inspected authority unavailable');
+  return createSignedInspectedDynamoAuthorityCore({ client, identity, envelope, publicKey, expectedRootVersion, expectedAnchorDigest, expectedBindingDigest, timeoutMs, assertDispatchAllowed }, createExperimentalFreshnessBindingGuard);
+}
+
+export function createOperationalSignedInspectedDynamoAuthority({ client, identity, envelope, publicKey, expectedRootVersion, expectedAnchorDigest, expectedBindingDigest, timeoutMs, assertDispatchAllowed }) {
+  if (process.env.NODE_ENV !== 'production' || !process.env.AWS_LAMBDA_FUNCTION_NAME) throw new Error('inspected authority unavailable');
+  return createSignedInspectedDynamoAuthorityCore({ client, identity, envelope, publicKey, expectedRootVersion, expectedAnchorDigest, expectedBindingDigest, timeoutMs, assertDispatchAllowed }, createOperationalFreshnessBindingGuard);
+}
+
+function createSignedInspectedDynamoAuthorityCore({ client, identity, envelope, publicKey, expectedRootVersion, expectedAnchorDigest, expectedBindingDigest, timeoutMs, assertDispatchAllowed }, createBindingGuard) {
   const boundIdentity = capturePlainData(identity, ['table', 'installationId', 'storeId', 'generationId', 'epochId']);
   const verified = verifySignedAuthorityAnchor({ envelope, publicKey, expectedInstallationId: boundIdentity.installationId, expectedStoreId: boundIdentity.storeId, expectedRootVersion, expectedAnchorDigest });
-  const bindingGuard = createExperimentalFreshnessBindingGuard({ identity: boundIdentity, rootVersion: expectedRootVersion, bindingDigest: expectedBindingDigest });
-  return createInspectedDynamoAuthority({ client, identity: boundIdentity, anchor: verified.table, timeoutMs, assertDispatchAllowed, bindingGuard });
+  const bindingGuard = createBindingGuard({ identity: boundIdentity, rootVersion: expectedRootVersion, bindingDigest: expectedBindingDigest });
+  return createInspectedDynamoAuthorityCore({ client, identity: boundIdentity, anchor: verified.table, timeoutMs, assertDispatchAllowed, bindingGuard });
 }
 
 export function createInspectedDynamoAuthority({ client, identity, anchor, timeoutMs, assertDispatchAllowed = () => {}, bindingGuard }) {
-  if (process.env.NODE_ENV === 'production') throw new Error('inspected authority unavailable');
+  if (process.env.NODE_ENV === 'production' || process.env.AWS_LAMBDA_FUNCTION_NAME) throw new Error('inspected authority unavailable');
+  return createInspectedDynamoAuthorityCore({ client, identity, anchor, timeoutMs, assertDispatchAllowed, bindingGuard });
+}
+
+function createInspectedDynamoAuthorityCore({ client, identity, anchor, timeoutMs, assertDispatchAllowed = () => {}, bindingGuard }) {
   const boundIdentity = capturePlainData(identity, ['table', 'installationId', 'storeId', 'generationId', 'epochId']);
   const boundAnchor = captureFreshnessTableAnchor(anchor);
   if (boundIdentity.table !== boundAnchor.tableName) throw new Error('inspected authority unavailable');

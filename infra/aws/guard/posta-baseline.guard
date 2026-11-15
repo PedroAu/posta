@@ -17,6 +17,15 @@ rule POSTA_INSTANCE_BOUNDARIES when %instances !empty {
   %instances.UpdateReplacePolicy == 'Retain'
 }
 
+rule POSTA_HOST_ROLE_DENIES_SES_SEND when %instances !empty {
+  some Resources.InstanceRole.Properties.Policies[*].PolicyDocument.Statement[*] {
+    Sid == 'DenyHostWideSesSend'
+    Effect == 'Deny'
+    Action == 'ses:Send*'
+    Resource == '*'
+  }
+}
+
 rule POSTA_WEB_ONLY_INGRESS when %groups !empty {
   %groups.Properties.SecurityGroupIngress[*].IpProtocol == 'tcp'
   %groups.Properties.SecurityGroupIngress[*].FromPort IN [80, 443]

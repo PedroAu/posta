@@ -1,6 +1,6 @@
 {
   "AWSTemplateFormatVersion": "2010-09-09",
-  "Description": "CANDIDATO LOCAL NAO IMPLANTADO: armazenamento DynamoDB para protocolo experimental de autoridade do Posta.",
+  "Description": "Posta: armazenamento DynamoDB protegido e inicialmente vazio para o protocolo candidato de autoridade.",
   "Rules": {
     "TargetAccountAndRegion": {
       "Assertions": [

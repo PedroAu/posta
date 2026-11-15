@@ -12,6 +12,15 @@ const REGION = "us-east-2";
 const INSTANCE = "i-088289af2e249c75e";
 const TOPIC = `arn:aws:sns:${REGION}:${ACCOUNT}:posta-ses-events`;
 const SUBSCRIPTION = `${TOPIC}:cc3abf70-d466-4d4f-8324-992678b91d8c`;
+const ALERT_TOPIC = `arn:aws:sns:${REGION}:${ACCOUNT}:posta-operational-alerts`;
+const AUTHORITY_STACK = "posta-freshness-authority";
+const AUTHORITY_TABLE = "posta-freshness-authority-AuthorityTable-8QA4U396H3FB";
+const AUTHORITY_TABLE_ID = "a428dcf3-da71-4f5c-ae16-5be335a49c9a";
+const EVENT_QUEUE_STACK = "posta-event-direct-queue";
+const EVENT_QUEUE = `https://sqs.${REGION}.amazonaws.com/${ACCOUNT}/posta-event-direct-queue-EventQueue-OxHrc9DnY1M4`;
+const SUBSCRIPTION_FAILURE_QUEUE = `https://sqs.${REGION}.amazonaws.com/${ACCOUNT}/posta-event-direct-queue-SubscriptionFailureQueue-GivjnUG815kO`;
+const EVENT_AGE_ALARM = "posta-event-direct-queue-EventAgeAlarm-5lmLChr8MPhT";
+const SUBSCRIPTION_FAILURE_ALARM = "posta-event-direct-queue-SubscriptionFailureAlarm-PTYqutidAYgs";
 const operations = Object.freeze({
   identity: ["sts", "get-caller-identity"],
   hostStack: ["cloudformation", "describe-stacks", "--stack-name", "posta-host"],
@@ -22,6 +31,16 @@ const operations = Object.freeze({
   sesIdentity: ["sesv2", "get-email-identity", "--email-identity", "rhcursos.com.br"],
   sesDestinations: ["sesv2", "get-configuration-set-event-destinations", "--configuration-set-name", "posta-marketing"],
   snsSubscription: ["sns", "get-subscription-attributes", "--subscription-arn", SUBSCRIPTION],
+  authorityStack: ["cloudformation", "describe-stacks", "--stack-name", AUTHORITY_STACK],
+  authorityResources: ["cloudformation", "list-stack-resources", "--stack-name", AUTHORITY_STACK],
+  authorityTable: ["dynamodb", "describe-table", "--table-name", AUTHORITY_TABLE],
+  authorityBackups: ["dynamodb", "describe-continuous-backups", "--table-name", AUTHORITY_TABLE],
+  eventQueueStack: ["cloudformation", "describe-stacks", "--stack-name", EVENT_QUEUE_STACK],
+  eventQueueResources: ["cloudformation", "list-stack-resources", "--stack-name", EVENT_QUEUE_STACK],
+  eventQueue: ["sqs", "get-queue-attributes", "--queue-url", EVENT_QUEUE, "--attribute-names", "ApproximateNumberOfMessages", "ApproximateNumberOfMessagesNotVisible", "ApproximateNumberOfMessagesDelayed", "MessageRetentionPeriod", "VisibilityTimeout", "KmsMasterKeyId", "RedrivePolicy"],
+  subscriptionFailureQueue: ["sqs", "get-queue-attributes", "--queue-url", SUBSCRIPTION_FAILURE_QUEUE, "--attribute-names", "ApproximateNumberOfMessages", "ApproximateNumberOfMessagesNotVisible", "ApproximateNumberOfMessagesDelayed", "MessageRetentionPeriod", "VisibilityTimeout", "KmsMasterKeyId", "RedrivePolicy"],
+  eventAlarms: ["cloudwatch", "describe-alarms", "--alarm-names", EVENT_AGE_ALARM, SUBSCRIPTION_FAILURE_ALARM],
+  functions: ["lambda", "list-functions"],
 });
 
 function unavailable(reason) { return { value: null, reason }; }
@@ -29,6 +48,7 @@ function result(value) { return { value, reason: null }; }
 const stringOrNull = (value) => typeof value === "string" && value.length > 0 ? value : null;
 const numberOrNull = (value) => typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null;
 const booleanStringOrNull = (value) => value === "true" || value === "false" ? value : null;
+const integerStringOrNull = (value) => typeof value === "string" && /^(0|[1-9][0-9]*)$/.test(value) ? Number(value) : null;
 function filterPolicyPresent(value) {
   if (typeof value !== "string") return null;
   try {
@@ -52,19 +72,44 @@ function stack(value) {
   if (!Array.isArray(items) || items.length !== 1 || typeof items[0].StackStatus !== "string") return null;
   return items[0];
 }
+function resources(value) {
+  const rows = value?.StackResourceSummaries;
+  if (!Array.isArray(rows) || rows.some((x) => !x || typeof x.LogicalResourceId !== "string" || typeof x.PhysicalResourceId !== "string" || typeof x.ResourceType !== "string" || typeof x.ResourceStatus !== "string")) return null;
+  return rows;
+}
+function queueAttributes(value) {
+  const a = value?.Attributes;
+  if (!a || typeof a !== "object" || Array.isArray(a)) return null;
+  const redrive = a.RedrivePolicy === undefined ? false : filterPolicyPresent(a.RedrivePolicy);
+  return {
+    visible_estimate: integerStringOrNull(a.ApproximateNumberOfMessages),
+    in_flight_estimate: integerStringOrNull(a.ApproximateNumberOfMessagesNotVisible),
+    delayed_estimate: integerStringOrNull(a.ApproximateNumberOfMessagesDelayed),
+    retention_seconds: integerStringOrNull(a.MessageRetentionPeriod),
+    visibility_timeout_seconds: integerStringOrNull(a.VisibilityTimeout),
+    kms_key_in_expected_account: typeof a.KmsMasterKeyId === "string" ? a.KmsMasterKeyId.startsWith(`arn:aws:kms:${REGION}:${ACCOUNT}:key/`) : null,
+    processing_redrive_configured: redrive,
+  };
+}
+function resourceMatches(rows, logicalId, type, physicalPredicate) {
+  const matches = rows.filter((x) => x.LogicalResourceId === logicalId);
+  if (matches.length !== 1) return null;
+  const item = matches[0];
+  return item.ResourceType === type && item.ResourceStatus.endsWith("_COMPLETE") && physicalPredicate(item.PhysicalResourceId);
+}
 
 // query is a private/test seam; the CLI below supplies only the fixed allowlist.
 export async function collectPostaAwsInventory({ query, now = () => new Date() }) {
   if (typeof query !== "function" || typeof now !== "function") throw new Error("Invalid inventory configuration");
   const date = now();
   if (!(date instanceof Date) || !Number.isFinite(date.getTime())) throw new Error("Invalid clock");
-  const fields = ["host_stack", "events_stack", "instance", "ssm", "ses_account", "ses_identity", "ses_destination", "sns_subscription"];
-  const report = { version: 1, checked_at_utc: date.toISOString(), region: REGION, account_verified: false,
+  const fields = ["host_stack", "events_stack", "instance", "ssm", "ses_account", "ses_identity", "ses_destination", "sns_subscription", "authority_stack", "authority_resources", "authority_table", "authority_recovery", "event_queue_stack", "event_queue_resources", "event_queue", "subscription_failure_queue", "event_alarms", "posta_lambdas"];
+  const report = { version: 2, checked_at_utc: date.toISOString(), region: REGION, account_verified: false,
     checks: Object.fromEntries(fields.map((field) => [field, unavailable("identity_not_verified")])),
     authority: unavailable("not_configured_or_verified"),
     runtime: unavailable("no_remote_commands_executed"),
     production_ready: false,
-    limitations: ["No host commands, database, send gates, backups, fencing or authority were verified.", "Successful AWS metadata queries do not authorize deployment or sending."] };
+    limitations: ["No host commands, database, send gates, application backup, fencing or operational mediator were verified.", "SQS message counts and DynamoDB item counts are approximate metadata, not proof of processing or continuity.", "Successful AWS metadata queries do not authorize deployment or sending."] };
   let identity;
   try { identity = await query("identity"); }
   catch (error) { report.identity = unavailable(errorReason(error)); return report; }
@@ -90,7 +135,67 @@ export async function collectPostaAwsInventory({ query, now = () => new Date() }
       return { matching_enabled_sns: matching.length > 0, event_types: [...new Set(matching.flatMap((x) => x.MatchingEventTypes))].sort() };
     }),
     check("sns_subscription", "snsSubscription", (v) => { const a = v?.Attributes; if (!a || typeof a !== "object" || Array.isArray(a)) return null; return { topic_matches: typeof a.TopicArn === "string" ? a.TopicArn === TOPIC : null, protocol: stringOrNull(a.Protocol), endpoint_matches: typeof a.Endpoint === "string" ? a.Endpoint === "https://posta.rhcursos.com.br/webhooks/ses" : null, pending_confirmation: booleanStringOrNull(a.PendingConfirmation), raw_message_delivery: booleanStringOrNull(a.RawMessageDelivery), filter_policy_present: filterPolicyPresent(a.FilterPolicy) }; }),
+    check("authority_stack", "authorityStack", (v) => { const s = stack(v); return s ? { status: s.StackStatus } : null; }),
+    check("authority_resources", "authorityResources", (v) => { const rows = resources(v); return rows ? { authority_table_matches: resourceMatches(rows, "AuthorityTable", "AWS::DynamoDB::Table", (id) => id === AUTHORITY_TABLE), resource_count: rows.length } : null; }),
+    check("authority_table", "authorityTable", (v) => {
+      const t = v?.Table;
+      if (!t || typeof t !== "object" || Array.isArray(t)) return null;
+      const keys = Array.isArray(t.KeySchema) ? t.KeySchema.map((x) => `${x?.AttributeName}:${x?.KeyType}`).sort() : null;
+      return {
+        identity_matches: t.TableName === AUTHORITY_TABLE && t.TableId === AUTHORITY_TABLE_ID && t.TableArn === `arn:aws:dynamodb:${REGION}:${ACCOUNT}:table/${AUTHORITY_TABLE}`,
+        status: stringOrNull(t.TableStatus),
+        key_schema_matches: keys ? JSON.stringify(keys) === JSON.stringify(["pk:HASH", "sk:RANGE"]) : null,
+        billing_mode: stringOrNull(t.BillingModeSummary?.BillingMode),
+        deletion_protection: typeof t.DeletionProtectionEnabled === "boolean" ? t.DeletionProtectionEnabled : null,
+        encryption_enabled: typeof t.SSEDescription?.Status === "string" ? t.SSEDescription.Status === "ENABLED" : null,
+        item_count_estimate: numberOrNull(t.ItemCount),
+      };
+    }),
+    check("authority_recovery", "authorityBackups", (v) => {
+      const c = v?.ContinuousBackupsDescription;
+      const p = c?.PointInTimeRecoveryDescription;
+      return typeof c?.ContinuousBackupsStatus === "string" && typeof p?.PointInTimeRecoveryStatus === "string" ? { continuous_backups_enabled: c.ContinuousBackupsStatus === "ENABLED", point_in_time_recovery_enabled: p.PointInTimeRecoveryStatus === "ENABLED", recovery_period_days: numberOrNull(p.RecoveryPeriodInDays) } : null;
+    }),
+    check("event_queue_stack", "eventQueueStack", (v) => { const s = stack(v); return s ? { status: s.StackStatus } : null; }),
+    check("event_queue_resources", "eventQueueResources", (v) => {
+      const rows = resources(v);
+      if (!rows) return null;
+      return {
+        event_queue_matches: resourceMatches(rows, "EventQueue", "AWS::SQS::Queue", (id) => id === EVENT_QUEUE),
+        subscription_failure_queue_matches: resourceMatches(rows, "SubscriptionFailureQueue", "AWS::SQS::Queue", (id) => id === SUBSCRIPTION_FAILURE_QUEUE),
+        event_subscription_matches: resourceMatches(rows, "EventSubscription", "AWS::SNS::Subscription", (id) => id.startsWith(`${TOPIC}:`)),
+        alarm_resources_present: ["EventAgeAlarm", "SubscriptionFailureAlarm"].every((id) => rows.some((x) => x.LogicalResourceId === id && x.ResourceType === "AWS::CloudWatch::Alarm" && x.ResourceStatus.endsWith("_COMPLETE"))),
+        resource_count: rows.length,
+      };
+    }),
+    check("event_queue", "eventQueue", queueAttributes),
+    check("subscription_failure_queue", "subscriptionFailureQueue", queueAttributes),
+    check("event_alarms", "eventAlarms", (v) => {
+      if (!Array.isArray(v?.MetricAlarms) || !Array.isArray(v?.CompositeAlarms)) return null;
+      const expected = new Map([[EVENT_AGE_ALARM, "ApproximateAgeOfOldestMessage"], [SUBSCRIPTION_FAILURE_ALARM, "ApproximateNumberOfMessagesVisible"]]);
+      if (v.MetricAlarms.some((x) => !x || typeof x.AlarmName !== "string")) return null;
+      const alarmRows = [...expected].map(([name, metric]) => v.MetricAlarms.find((x) => x.AlarmName === name)).filter(Boolean);
+      if (alarmRows.length !== expected.size) return { expected_alarms_present: false, all_actions_enabled: null, all_alarm_actions_match: null, all_insufficient_data_actions_match: null, all_metrics_match: null, states: null };
+      const exactAction = (items) => Array.isArray(items) && items.length === 1 && items[0] === ALERT_TOPIC;
+      return {
+        expected_alarms_present: true,
+        all_actions_enabled: alarmRows.every((x) => x.ActionsEnabled === true),
+        all_alarm_actions_match: alarmRows.every((x) => exactAction(x.AlarmActions)),
+        all_insufficient_data_actions_match: alarmRows.every((x) => exactAction(x.InsufficientDataActions)),
+        all_metrics_match: alarmRows.every((x) => x.Namespace === "AWS/SQS" && x.MetricName === expected.get(x.AlarmName)),
+        states: Object.fromEntries(alarmRows.map((x) => [x.AlarmName === EVENT_AGE_ALARM ? "event_age" : "subscription_failure", stringOrNull(x.StateValue)])),
+      };
+    }),
+    check("posta_lambdas", "functions", (v) => {
+      if (!Array.isArray(v?.Functions) || v.Functions.some((x) => !x || typeof x.FunctionName !== "string")) return null;
+      return { visible_posta_prefixed_count: v.Functions.filter((x) => x.FunctionName.startsWith("posta")).length, listing_complete: v.NextMarker === undefined };
+    }),
   ]);
+  const authorityChecks = [report.checks.authority_stack, report.checks.authority_resources, report.checks.authority_table, report.checks.authority_recovery];
+  if (authorityChecks.every((x) => x.reason === null)) {
+    const visible = report.checks.posta_lambdas;
+    report.authority = unavailable(visible.reason === null && visible.value.listing_complete && visible.value.visible_posta_prefixed_count === 0 ? "storage_observed_mediator_absent" : "storage_observed_mediator_not_verified");
+  }
   return report;
 }
 

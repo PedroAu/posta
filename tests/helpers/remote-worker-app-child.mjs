@@ -5,7 +5,7 @@ import { queueFixture, grantFixtureConsent } from './queue-fixture.mjs';
 import { createSyntheticProvider } from './synthetic-provider.mjs';
 import { applyUp, loadMigrations } from '../../server/migrations/runner.mjs';
 import { createOperationRuntimeV2, createExperimentalRemoteWorkerRuntime } from '../../server/operation-runtime-v2.mjs';
-import { createExperimentalWorkerSendClient } from '../../server/intake/peer-channel.mjs';
+import { createExperimentalWorkerSendClient, runExperimentalWorkerHeartbeat } from '../../server/intake/peer-channel.mjs';
 import { createAppCore } from '../../server/app-core.mjs';
 
 const paired = process.argv[2] === '/run/posta-fixture/main.sqlite';
@@ -15,7 +15,7 @@ if (paired) {
 }
 if (process.env.NODE_ENV !== 'test' || !process.env.FIXTURE_DB || !/^[1-9][0-9]*$/.test(process.env.FIXTURE_PEER_FD ?? '')) throw new Error('fixture unavailable');
 const path = process.env.FIXTURE_DB;
-let f, client;
+let f, client, heartbeatController, heartbeatTask;
 try {
   f = await queueFixture({ dbPath: path, count: 1 });
   applyUp({ db: f.store.db, databasePath: path, migrations: await loadMigrations(), backupDirectory: `${path}-backup`, env: { SEND_ENABLED: 'false', TEST_SEND_ENABLED: 'false' } });
@@ -36,7 +36,34 @@ try {
   const instance = createAppCore({ env }, { store: f.store, operationRuntime, createProvider: config => createSyntheticProvider(config, {}), assertSendingAllowed() {} });
   assert.equal((await f.control('send')).status, 200);
   process.stdout.write('app-ready\n');
-  await new Promise((resolve, reject) => {
+  if (paired) {
+    for (const suffix of ['', '-wal', '-shm']) if (existsSync(path + suffix)) chmodSync(path + suffix, 0o660);
+    writeFileSync('/run/posta-fixture/app-ready', 'synthetic', { mode: 0o660 });
+  }
+  if (process.env.FIXTURE_WATCHDOG === '1' && paired) {
+    heartbeatController = new AbortController();
+    void client.closed.then(() => heartbeatController.abort());
+    heartbeatTask = runExperimentalWorkerHeartbeat(client, { signal: heartbeatController.signal, intervalMs: 50,
+      onHealthy() { process.stdout.write('worker-healthy\n'); } });
+  }
+  if (process.env.FIXTURE_WATCHDOG === '1' && !paired) await new Promise((resolve, reject) => {
+    let started = false;
+    const startHeartbeat = () => {
+      if (started) return;
+      started = true;
+      const controller = new AbortController();
+      void client.closed.then(() => controller.abort());
+      void runExperimentalWorkerHeartbeat(client, { signal: controller.signal, intervalMs: 50,
+        onHealthy() { process.stdout.write('worker-healthy\n'); } }).catch(error => {
+        if (!controller.signal.aborted) reject(error);
+      });
+    };
+    if (paired) queueMicrotask(startHeartbeat);
+    else process.once('SIGUSR2', startHeartbeat);
+    void client.closed.then(() => { process.stdout.write('remote-worker-closed\n'); resolve(); });
+  });
+  else {
+    const work = new Promise((resolve, reject) => {
     process.once('SIGUSR1', () => { void (async () => {
       await instance.tick();
       assert.equal(localSends, 0);
@@ -52,12 +79,13 @@ try {
       process.stdout.write(pendingIntake || admissionBlocked ? 'remote-worker-blocked\n' : uncertain ? 'remote-worker-uncertain\n' : 'remote-worker-complete\n');
       resolve();
     })().catch(reject); });
-    if (paired) {
-      for (const suffix of ['', '-wal', '-shm']) if (existsSync(path + suffix)) chmodSync(path + suffix, 0o660);
-      writeFileSync('/run/posta-fixture/app-ready', 'synthetic', { mode: 0o660 });
-    }
-  });
+    });
+    if (heartbeatTask) await Promise.race([work, heartbeatTask.then(() => { throw new Error('worker heartbeat stopped'); })]);
+    else await work;
+  }
 } finally {
+  heartbeatController?.abort();
+  if (heartbeatTask) await heartbeatTask.catch(() => {});
   client?.close();
   if (f) await f.close();
 }

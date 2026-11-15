@@ -2,7 +2,7 @@
 // coordinator identities; this composition cannot be used as a deployment
 // entrypoint. It establishes no production admission, HTTP ACK or SQS delete.
 import { capturePlainData } from '../plain-data.mjs';
-import { bootstrapV2Core } from '../bootstrap-v2-core.mjs';
+import { bootstrapV2CoreForTest } from '../bootstrap-v2-core.mjs';
 import { createAsyncCommitExecutor } from './async-commit-executor.mjs';
 import { createExperimentalCoordinatorRoot } from './experimental-coordinator-root.mjs';
 
@@ -77,8 +77,9 @@ export async function createExperimentalUnifiedRuntime(configuration) {
     if (failed || stopping) throw new Error('unified runtime unavailable');
     peer = root.attachPeer(config.peerFd, () => { if (!ready || stopping || failed) throw new Error('unified runtime unavailable'); }, () => readiness);
     void peer.closed.then(() => { if (!stopping) fail(); });
-    core = await bootstrapV2Core({ ...coreOptions, openExisting: () => config.mainDb, withSendFence: coordinatorOptions.withGlobalLock,
-      intakeFence: root.getSendFence(), intakeScope: config.intakeScope });
+    const intakeFence = root.getSendFence();
+    core = await bootstrapV2CoreForTest({ ...coreOptions, openExisting: () => config.mainDb, withSendFence: intakeFence.withSendFence,
+      intakeFence, intakeScope: config.intakeScope });
     if (failed || stopping) throw new Error('unified runtime unavailable');
     ready = true;
     releaseReady();

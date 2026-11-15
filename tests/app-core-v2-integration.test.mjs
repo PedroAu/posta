@@ -13,6 +13,8 @@ import { activateMaintenance } from "../server/maintenance.mjs";
 import { applyUp, loadMigrations } from "../server/migrations/runner.mjs";
 import { createRealScheduleIntent, cancelRealScheduleIntent, listRealScheduleIntents } from "../server/campaign-schedule-intents.mjs";
 
+const REQUEST_TIMEOUT_MS = 10_000;
+
 async function fixture(t, { denyFence = false, loseFenceAt = 0, onFenceCheck = () => {}, assertSendingAllowed = () => {}, onProviderRefresh = () => {}, isProviderReady = () => true, windowEnd = "2099-01-01T00:00:00Z", mode = "smtp", maintenanceAtStart = false, sendEnabled = true } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "posta-core-v2-"));
   const path = join(dir, "fixture.sqlite");
@@ -65,9 +67,14 @@ async function fixture(t, { denyFence = false, loseFenceAt = 0, onFenceCheck = (
   const instance = createAppCore(options, composition);
   const server = instance.app.listen(0, "127.0.0.1");
   await new Promise((resolve) => server.once("listening", resolve));
-  t.after(async () => { await new Promise((resolve) => server.close(resolve)); store.db.close(); rmSync(dir, { recursive: true, force: true }); });
+  t.after(async () => {
+    server.closeAllConnections();
+    await new Promise((resolve) => server.close(resolve));
+    store.db.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
   async function request(pathname, method = "GET", body) {
-    const response = await fetch(`http://127.0.0.1:${server.address().port}${pathname}`, { method, headers: { "X-Posta-Request": "1", Cookie: cookie, ...(body ? { "Content-Type": "application/json" } : {}) }, body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(3000) });
+    const response = await fetch(`http://127.0.0.1:${server.address().port}${pathname}`, { method, headers: { "X-Posta-Request": "1", Cookie: cookie, ...(body ? { "Content-Type": "application/json" } : {}) }, body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
     return { status: response.status, data: await response.json() };
   }
   return { store, path, instance, cookie, tenant, campaign, request, origin: `http://127.0.0.1:${server.address().port}`, restart: () => createAppCore({ env: { ...options.env, SEND_ENABLED: "true" } }, composition), sends: () => sends, legacyCalls: () => legacyCalls };

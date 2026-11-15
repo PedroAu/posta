@@ -59,7 +59,7 @@ export function sealEnvelope({ meta, plaintext, key, nonce }) {
 export function openEnvelope({ meta, ciphertext, tag, key, nonce }) {
   try {
     if (!(key instanceof Uint8Array) || key.length !== 32 || !(nonce instanceof Uint8Array) || nonce.length !== 12 || !(tag instanceof Uint8Array) || tag.length !== 16 || !(ciphertext instanceof Uint8Array)) throw new Error("invalid");
-    const cipher = createDecipheriv("aes-256-gcm", key, nonce);
+    const cipher = createDecipheriv("aes-256-gcm", key, nonce, { authTagLength: 16 });
     cipher.setAAD(envelopeAAD(meta));
     cipher.setAuthTag(tag);
     return Buffer.concat([cipher.update(ciphertext), cipher.final()]);

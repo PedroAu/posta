@@ -14,7 +14,7 @@ export function privateIntakeFixture(overrides = {}, existing) {
   const spoolPath = join(dir, "spool.sqlite");
   const external = new DatabaseSync(join(dir, "authority.sqlite"));
   const integrityKey = Buffer.alloc(32, 9);
-  const identity = { installationId: "i", storeId: "s", generationId: "g", epochId: "e", policyVersion: "p" };
+  const identity = { installationId: "i", storeId: "s", generationId: "g", epochId: "e", policyVersion: "p", ...overrides.identity };
   const fenced = true;
   const assertFence = () => { if (!fenced) throw new Error("fence unavailable"); };
   let genesis = existing?.genesis;

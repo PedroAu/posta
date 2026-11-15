@@ -9,23 +9,45 @@ import hashlib
 import json
 import os
 import re
+import select
 import stat
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 
 def run(*arguments, passphrase=None):
     return subprocess.run(
         ["openssl", *arguments], check=True, stdout=subprocess.PIPE,
-        stderr=subprocess.DEVNULL, input=None if passphrase is None else passphrase + b"\n",
+        stderr=subprocess.DEVNULL, input=None if passphrase is None else passphrase + b"\n", timeout=60,
     ).stdout
 
 
 def regular(path, private=False):
     info = path.lstat()
-    if not stat.S_ISREG(info.st_mode) or (private and (info.st_mode & 0o077 or info.st_uid != os.geteuid())):
+    if not stat.S_ISREG(info.st_mode) or (private and (info.st_mode & 0o077 or info.st_uid != os.geteuid() or info.st_nlink != 1)):
         raise ValueError("CA file unavailable or permissions unsafe")
+
+
+def read_passphrase(fd, timeout=10):
+    """Bound the wait even when an inherited pipe stays open without a line."""
+    deadline = time.monotonic() + timeout
+    data = bytearray()
+    try:
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0 or not select.select([fd], [], [], remaining)[0]:
+                raise ValueError("passphrase unavailable")
+            chunk = os.read(fd, 1)
+            if not chunk or chunk == b"\n": break
+            data.extend(chunk)
+            if len(data) > 1025: raise ValueError("invalid passphrase")
+        password = bytes(data).rstrip(b"\r")
+        if len(password) > 1024 or b"\0" in password: raise ValueError("invalid passphrase")
+        return password
+    finally:
+        data[:] = b"\0" * len(data)
 
 
 def issue(ca_cert, ca_key, output, generation, days, pass_fd=None):
@@ -38,10 +60,7 @@ def issue(ca_cert, ca_key, output, generation, days, pass_fd=None):
         raise ValueError("invalid passphrase descriptor")
     password = b""
     if pass_fd is not None:
-        with os.fdopen(os.dup(pass_fd), "rb") as stream:
-            password = stream.readline(1026).rstrip(b"\r\n")
-        if len(password) > 1024 or b"\0" in password:
-            raise ValueError("invalid passphrase")
+        password = read_passphrase(pass_fd)
     cert_public = run("x509", "-in", str(ca_cert), "-pubkey", "-noout")
     key_public = run("pkey", "-in", str(ca_key), "-passin", "stdin", "-pubout", passphrase=password)
     if cert_public != key_public:

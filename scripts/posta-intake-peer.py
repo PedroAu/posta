@@ -20,11 +20,22 @@ DIRECTORY = Path("/run/posta-intake-channel")
 ROLES = {"coordinator": "posta-coordinator", "receiver": "posta-receiver"}
 CRED = struct.Struct("iII")
 TAG = b"posta-intake/v1\0"
+SESSION_TAG = b"posta-session/v1\0"
 
 
 def require(ok):
     if not ok:
         raise RuntimeError("intake peer unavailable")
+
+
+def watchdog_environment():
+    value = os.environ.get("WATCHDOG_USEC")
+    if value is None:
+        return {}
+    require(value.isascii() and value.isdigit() and 1_000_000 <= int(value) <= 60_000_000)
+    pid = os.environ.get("WATCHDOG_PID", str(os.getpid()))
+    require(pid.isascii() and pid.isdigit() and int(pid) == os.getpid())
+    return {"WATCHDOG_USEC": value, "WATCHDOG_PID": str(os.getpid())}
 
 
 def remaining(end):
@@ -63,7 +74,7 @@ def credentialled_bytes(sock, length, expected, end):
     return bytes(pieces)
 
 
-def authenticate(sock, unit, uid, gid, end):
+def authenticate(sock, unit, uid, gid, end, tag=TAG):
     expected = CRED.unpack(sock.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, CRED.size))
     pid = expected[0]
     require(pid > 1 and expected[1:] == (uid, gid))
@@ -75,11 +86,11 @@ def authenticate(sock, unit, uid, gid, end):
         require(not poller.poll(0))
         nonce = secrets.token_bytes(32)
         sock.settimeout(remaining(end))
-        sock.sendall(TAG + nonce)
-        incoming = credentialled_bytes(sock, len(TAG) + 32, expected, end)
-        require(incoming.startswith(TAG))
+        sock.sendall(tag + nonce)
+        incoming = credentialled_bytes(sock, len(tag) + 32, expected, end)
+        require(incoming.startswith(tag))
         sock.settimeout(remaining(end))
-        sock.sendall(incoming[len(TAG):])
+        sock.sendall(incoming[len(tag):])
         require(credentialled_bytes(sock, 32, expected, end) == nonce)
         require(service_identity(unit, pid, end) == invocation and not poller.poll(0))
         sock.setsockopt(socket.SOL_SOCKET, socket.SO_PASSCRED, 0)
@@ -107,13 +118,13 @@ def connect_after_listener(sock, path, coord_uid, gid, end):
             time.sleep(min(0.05, remaining(end)))
 
 
-def pin_authenticated_peer(sock, unit, uid, gid, end):
+def pin_authenticated_peer(sock, unit, uid, gid, end, tag=TAG):
     """Retain a pidfd through both handshakes to detect peer death/restart."""
     pid, actual_uid, actual_gid = CRED.unpack(sock.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, CRED.size))
     require(pid > 1 and (actual_uid, actual_gid) == (uid, gid))
     pidfd = os.pidfd_open(pid)
     try:
-        authenticate(sock, unit, uid, gid, end)
+        authenticate(sock, unit, uid, gid, end, tag)
         invocation = service_identity(unit, pid, end)
         pin = (pidfd, pid, unit, invocation)
         check_pinned_peer(pin, end)
@@ -193,6 +204,10 @@ def launch_paired(role, argv):
         for pin in peer_pins: check_pinned_peer(pin, end)
         env = {"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8", "NODE_ENV": "test",
                "POSTA_WORKER_CHANNEL_FD": str(streams["worker"].fileno())}
+        fixture_watchdog = os.environ.get("FIXTURE_WATCHDOG")
+        require(fixture_watchdog in (None, "1"))
+        if fixture_watchdog == "1":
+            env["FIXTURE_WATCHDOG"] = "1"
         if own == "coordinator":
             env["POSTA_INTAKE_CHANNEL_FD"] = str(streams["receiver"].fileno())
             address = os.environ.get("NOTIFY_SOCKET", "")
@@ -207,7 +222,68 @@ def launch_paired(role, argv):
         os.execve(argv[0], argv, env)
 
 
+def launch_session(role, argv):
+    """Session-only candidate. Never enabled outside a synthetic Linux test.
+
+    One existing launcher per systemd role authenticates the actual process
+    before handing its connected descriptor to Node. No service readiness,
+    durable authority, host fence, or production admission is established.
+    """
+    require(sys.platform == "linux" and os.environ.get("NODE_ENV") == "test"
+            and role in ("coordinator-session", "session-app") and argv and os.path.isabs(argv[0]))
+    names = {"coordinator": "posta-coordinator", "app": "posta-session-app"}
+    own = "coordinator" if role == "coordinator-session" else "app"
+    other = "app" if own == "coordinator" else "coordinator"
+    ids = {name: pwd.getpwnam(value).pw_uid for name, value in names.items()}
+    gid = grp.getgrnam("posta-channel").gr_gid
+    require(ids["coordinator"] != ids["app"] and min(*ids.values(), gid) > 0
+            and os.getresuid() == (ids[own],) * 3 and os.getresgid() == (gid,) * 3
+            and set(os.getgroups()).issubset({gid}))
+    end = time.monotonic() + 20
+    own_invocation = service_identity(names[own] + ".service", os.getpid(), end)
+    path = DIRECTORY / "session.sock"
+    check_path(DIRECTORY, 0o750, ids["coordinator"], gid, stat.S_ISDIR)
+    with contextlib.ExitStack() as stack:
+        initial = stack.enter_context(socket.socket(socket.AF_UNIX, socket.SOCK_STREAM))
+        initial.setsockopt(socket.SOL_SOCKET, socket.SO_PASSCRED, 1)
+        if own == "coordinator":
+            old_mask = os.umask(0o117)
+            try: initial.bind(str(path))
+            finally: os.umask(old_mask)
+            inode = path.lstat()
+            try:
+                initial.listen(1)
+                while True:
+                    initial.settimeout(remaining(end))
+                    stream, _ = initial.accept()
+                    try:
+                        pin = pin_authenticated_peer(stream, names[other] + ".service", ids[other], gid, end, SESSION_TAG)
+                        stack.callback(os.close, pin[0])
+                        stack.enter_context(stream)
+                        break
+                    except (RuntimeError, OSError, ValueError, subprocess.SubprocessError):
+                        stream.close()
+            finally:
+                current = path.lstat()
+                require((current.st_dev, current.st_ino) == (inode.st_dev, inode.st_ino))
+                path.unlink()
+        else:
+            connect_after_listener(initial, path, ids["coordinator"], gid, end)
+            stream = initial
+            pin = pin_authenticated_peer(stream, names[other] + ".service", ids[other], gid, end, SESSION_TAG)
+            stack.callback(os.close, pin[0])
+        require(service_identity(names[own] + ".service", os.getpid(), end) == own_invocation)
+        check_pinned_peer(pin, end)
+        fd = stream.fileno()
+        require(fd > 2)
+        os.set_inheritable(fd, True)
+        os.execve(argv[0], argv, {"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8", "NODE_ENV": "test",
+                                  "POSTA_SESSION_CHANNEL_FD": str(fd)})
+
+
 def launch(role, argv):
+    if role in ("coordinator-session", "session-app"):
+        return launch_session(role, argv)
     if role in ("coordinator-paired", "worker"):
         return launch_paired(role, argv)
     require(sys.platform == "linux" and role in ROLES and argv and os.path.isabs(argv[0]))
@@ -272,6 +348,7 @@ def launch(role, argv):
                 for name in ("LISTEN_PID", "LISTEN_FDS", "LISTEN_FDNAMES"):
                     if name in os.environ:
                         env[name] = os.environ[name]
+                env.update(watchdog_environment())
                 # Connect while still in the launcher, then let the same
                 # MainPID send READY after the Node receiver is serving and
                 # its authenticated coordinator answers the readiness probe.

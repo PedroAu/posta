@@ -9,12 +9,24 @@ import { createOperationRuntimeV2 } from "./operation-runtime-v2.mjs";
 import { createAppCore } from "./app-core.mjs";
 import { bindPrivateIntakeSendFence, requireBoundPrivateIntakeSendFence, assertBoundPrivateIntakeMain } from "./intake/private-async-spool.mjs";
 import { requireSynchronousGuard } from "./intake/guard-result.mjs";
+import { assertV2DeliveryAdapter } from "./v2-delivery-registry.mjs";
 
 // The supervisor must already hold a non-revocable host fence, control the
 // SQLite path/descriptors and supply a unique existing connection. These
 // assumptions have NOT been demonstrated for the deployment environment.
 // The checks below detect observed loss, not races inside a SQLite commit.
 export async function bootstrapV2Core(configuration) {
+  return bootstrapV2(configuration, false);
+}
+
+// Synthetic callers only. Production entry never consults caller-supplied
+// env to decide whether an arbitrary send callback is acceptable.
+export async function bootstrapV2CoreForTest(configuration) {
+  if (process.env.NODE_ENV !== "test" || process.env.AWS_LAMBDA_FUNCTION_NAME) throw new Error("Bootstrap V2 indisponível.");
+  return bootstrapV2(configuration, true);
+}
+
+async function bootstrapV2(configuration, testOnly) {
   const input = capturePlainData(configuration, ["openExisting", "verifyHostFence", "identity", "env", "testPolicy", "verifySendFence", "withSendFence", "intakeSpool", "intakeScope", "intakePeer", "intakeFence", "send", "createProvider", "assertSendingAllowed"]);
   const identity = capturePlainData(input.identity, ["installationId", "hostId", "bootId"]);
   const env = capturePlainData(input.env);
@@ -22,9 +34,18 @@ export async function bootstrapV2Core(configuration) {
   const funcs = [input.openExisting, input.verifyHostFence, input.verifySendFence, input.withSendFence, input.send, input.createProvider, input.assertSendingAllowed];
   if (funcs.some((fn) => typeof fn !== "function" || types.isProxy(fn) || types.isAsyncFunction(fn) && (fn === input.openExisting || fn === input.verifyHostFence))) throw new Error("Bootstrap V2 indisponível.");
   if (typeof env.APP_URL !== "string" || !env.APP_URL) throw new Error("Bootstrap V2 indisponível.");
+  // Test-only compositions can exercise synthetic callbacks. Every other
+  // composition must bind the exact internally issued V2 adapter, before
+  // opening a database or admitting work. This does not attest its client,
+  // credentials, exclusivity or permission to send.
+  if (!testOnly) {
+    try { assertV2DeliveryAdapter(input.send); }
+    catch { throw new Error("Bootstrap V2 indisponível."); }
+  }
 
   // Tests of unrelated V2 behavior may supply their own fence. A deployment
   // composition must bind the actual private spool and its coordinator lock.
+  if (!testOnly && input.intakeFence === undefined) throw new Error("Bootstrap V2 indisponível.");
   let intakeFence;
   if (input.intakeSpool !== undefined || input.intakeScope !== undefined || input.intakePeer !== undefined || input.intakeFence !== undefined) {
     const scope = capturePlainData(input.intakeScope);
@@ -33,10 +54,10 @@ export async function bootstrapV2Core(configuration) {
       if (input.intakeSpool !== undefined || input.intakePeer !== undefined) throw new Error("Bootstrap V2 indisponível.");
       intakeFence = requireBoundPrivateIntakeSendFence(input.intakeFence, scope, input.withSendFence);
     } else {
-      if (input.intakePeer === undefined && (process.env.NODE_ENV === "production" || env.NODE_ENV !== "test")) throw new Error("Bootstrap V2 indisponível.");
+      if (input.intakePeer === undefined && !testOnly) throw new Error("Bootstrap V2 indisponível.");
       intakeFence = bindPrivateIntakeSendFence(input.intakeSpool, scope, input.withSendFence, input.intakePeer);
     }
-  } else if (process.env.NODE_ENV === "production" || env.NODE_ENV !== "test") {
+  } else if (!testOnly) {
     throw new Error("Bootstrap V2 indisponível.");
   }
 
@@ -46,6 +67,7 @@ export async function bootstrapV2Core(configuration) {
   function assertHostFence() {
     if (poisoned) throw new Error("Bootstrap V2 indisponível.");
     try {
+      if (testOnly && (process.env.NODE_ENV !== "test" || process.env.AWS_LAMBDA_FUNCTION_NAME)) throw new Error("invalid test mode");
       const proof = input.verifyHostFence();
       if (!proof || typeof proof.then === "function" || proof.valid !== true || proof.held !== true || typeof proof.generation !== "string" || !proof.generation || (generation !== undefined && proof.generation !== generation)) throw new Error("invalid fence");
       generation = proof.generation;

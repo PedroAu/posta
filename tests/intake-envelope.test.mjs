@@ -28,4 +28,7 @@ test("AES-GCM binds metadata and rejects tampering without leaking plaintext", (
   assert.throws(() => openEnvelope({ meta: { ...meta, tenantId: "other" }, ...sealed, key, nonce }), /authentication failed/);
   const tag = Buffer.from(sealed.tag); tag[0] ^= 1;
   assert.throws(() => openEnvelope({ meta, ...sealed, tag, key, nonce }), /authentication failed/);
+  for (const length of [0, 4, 8, 12, 15]) {
+    assert.throws(() => openEnvelope({ meta, ...sealed, tag: sealed.tag.subarray(0, length), key, nonce }), /authentication failed/);
+  }
 });

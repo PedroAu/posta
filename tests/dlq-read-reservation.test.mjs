@@ -1,9 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { DatabaseSync } from 'node:sqlite';
 import { GetItemCommand, TransactWriteItemsCommand } from '@aws-sdk/client-dynamodb';
 import { singleAttemptRetryStrategy } from '../server/intake/single-attempt-retry.mjs';
 import { createExperimentalReservedDlqPoller, createExperimentalReservedDlqRecovery, createExperimentalReservedDlqSend, createExperimentalDlqReservationInspector } from '../server/intake/dlq-read-reservation.mjs';
 import { createExperimentalSqsDlqPoller } from '../server/intake/sqs-dlq-poller.mjs';
+import { createExperimentalRecoveredIntakeRunner } from '../server/intake/recovered-intake-runner.mjs';
 
 function setup() {
   let record, head = { pk: { S: 'DLQ#fixture' }, sk: { S: 'LATEST_OPERATION' }, installation_id: { S: 'fixture' }, protocol: { N: '4' }, state: { S: 'READY' } }, reads = 0, writes = 0, failAfterPut = false, failAfterComplete = false, failAfterAck = false;
@@ -105,6 +107,44 @@ test('encerramento reservado recusa poller sem espera de operações', async () 
   const guarded = createExperimentalReservedDlqPoller({ ...f.options, poller: f.poller });
   await assert.rejects(guarded.closeAndWait(), /reconciliation/);
   await assert.rejects(guarded.pollOnce(), /unavailable/);
+});
+
+test('reserved shutdown retains an SDK request that ignores timeout abort', async () => {
+  let release, sent;
+  const entered = new Promise(resolve => { sent = resolve; });
+  const client = { config: { maxAttempts: async () => 1, retryStrategy: async () => singleAttemptRetryStrategy },
+    send() { sent(); return new Promise(resolve => { release = resolve; }); } };
+  const poller = createExperimentalReservedDlqPoller({ client, table: 'fixture-table', installationId: 'fixture', timeoutMs: 20,
+    poller: { async pollOnce() { throw new Error('unexpected'); }, async closeAndWait() { return { closed: true, uncertain: false, clean: false, deletePermitted: false }; } } });
+  const pending = poller.pollOnce();
+  await entered;
+  await assert.rejects(pending, /reconciliation/);
+  let done = false;
+  const closing = poller.closeAndWait().then(value => { done = true; return value; });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(done, false);
+  release({ $metadata: { httpStatusCode: 200 } });
+  assert.equal((await closing).uncertain, true);
+});
+
+test('reserved recovery shutdown retains its in-flight SDK work after timeout', async () => {
+  let release, sent, replayed = 0;
+  const entered = new Promise(resolve => { sent = resolve; });
+  const client = { config: { maxAttempts: async () => 1, retryStrategy: async () => singleAttemptRetryStrategy },
+    send() { sent(); return new Promise(resolve => { release = resolve; }); } };
+  const recovery = createExperimentalReservedDlqRecovery({ client, table: 'fixture-table', installationId: 'fixture', timeoutMs: 20,
+    recovery: { async drain() { replayed++; } } });
+  const pending = recovery.drain();
+  await entered;
+  await assert.rejects(pending, /reconciliation/);
+  let done = false;
+  const closing = recovery.closeAndWait().then(value => { done = true; return value; });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(done, false);
+  assert.equal(replayed, 0);
+  release({ $metadata: { httpStatusCode: 200 } });
+  assert.equal((await closing).uncertain, true);
+  await assert.rejects(recovery.drain(), /unavailable/);
 });
 
 test('inspector identifies a persistent reservation without authorizing action', async () => {
@@ -279,6 +319,66 @@ test('deferred recovery retains its reservation for reconciliation', async () =>
   assert.ok(f.record());
 });
 
+for (const partial of [
+  { examined: 1, applied: 0 },
+  { examined: 0, applied: 0, remaining: true },
+  { examined: 1, applied: 1, remaining: 'false' },
+]) test('incomplete or inconsistent recovery cannot complete its reservation', async () => {
+  const f = setup();
+  const recovery = createExperimentalReservedDlqRecovery({ ...f.options, recovery: { async drain() {
+    return { ...partial, quarantined: 0, clean: false, httpAcknowledgementPermitted: false };
+  } } });
+  await assert.rejects(recovery.drain(), /reconciliation/);
+  assert.ok(f.record());
+  assert.deepEqual(f.journal(), ['PREPARED']);
+  const reader = createExperimentalReservedDlqPoller({ ...f.options, poller: f.poller });
+  await assert.rejects(reader.pollOnce(), /reconciliation/);
+  assert.equal(f.reads(), 0);
+});
+
+test('reserved recovery propagates the guarded remaining snapshot', async () => {
+  const f = setup();
+  const results = [true, false];
+  const recovery = createExperimentalReservedDlqRecovery({ ...f.options, recovery: { async drain() {
+    return { examined: 1, applied: 1, quarantined: 0, remaining: results.shift(), clean: false, httpAcknowledgementPermitted: false };
+  } } });
+  assert.equal((await recovery.drain()).remaining, true);
+  assert.equal((await recovery.drain()).remaining, false);
+  assert.deepEqual(f.journal(), ['ACKNOWLEDGED', 'ACKNOWLEDGED']);
+  assert.equal(f.record(), undefined);
+});
+
+test('reserved final batch permits the bounded lifecycle to start reading', async () => {
+  const f = setup();
+  const db = new DatabaseSync(':memory:');
+  db.exec("CREATE TABLE synthetic_intents(id INTEGER PRIMARY KEY, state TEXT NOT NULL); INSERT INTO synthetic_intents VALUES(1,'pending')");
+  let signal, polls = 0;
+  const entered = new Promise(resolve => { signal = resolve; });
+  const recovery = createExperimentalReservedDlqRecovery({ ...f.options, recovery: { async drain() {
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      const row = db.prepare("SELECT id FROM synthetic_intents WHERE state='pending' LIMIT 1").get();
+      const applied = row ? db.prepare("UPDATE synthetic_intents SET state='applied' WHERE id=? AND state='pending'").run(row.id).changes : 0;
+      const remaining = Boolean(db.prepare("SELECT 1 FROM synthetic_intents WHERE state='pending' LIMIT 1").get());
+      db.exec('COMMIT');
+      return { examined: row ? 1 : 0, applied, quarantined: 0, remaining, clean: false, httpAcknowledgementPermitted: false };
+    } catch (error) { db.exec('ROLLBACK'); throw error; }
+  } } });
+  const reader = { async start() { return { started: true, clean: false, deletePermitted: false }; },
+    drain: recovery.drain,
+    async pollOnce() { polls++; signal(); return { status: 'empty', clean: false, deletePermitted: false }; },
+    async closeAndWait() { recovery.close(); return { closed: true, uncertain: false, clean: false, deletePermitted: false }; } };
+  const lifecycle = createExperimentalRecoveredIntakeRunner({ reader, coordinator: { async close() {} }, onFailure() {}, idleDelayMs: 10000, maxRecoveryPasses: 1 });
+  try {
+    await lifecycle.start();
+    await entered;
+    assert.equal(polls, 1);
+    assert.equal(f.journal()[0], 'ACKNOWLEDGED');
+    assert.equal(db.prepare('SELECT state FROM synthetic_intents WHERE id=1').get().state, 'applied');
+    assert.equal(lifecycle.status().ack, false);
+  } finally { await lifecycle.stop(); db.close(); }
+});
+
 test('completed recovery releases its own reservation before another reader', async () => {
   const f = setup();
   const recovery = createExperimentalReservedDlqRecovery({ ...f.options, recovery: { async drain() { assert.ok(f.record()); return { examined: 1, applied: 1, quarantined: 0, clean: false, httpAcknowledgementPermitted: false }; } } });
@@ -286,6 +386,26 @@ test('completed recovery releases its own reservation before another reader', as
   assert.equal(f.record(), undefined);
   const reader = createExperimentalReservedDlqPoller({ ...f.options, poller: f.poller });
   assert.equal((await reader.pollOnce()).status, 'persisted');
+});
+
+test('shutdown after reservation acknowledgement cannot return recovery success', async () => {
+  const f = setup();
+  const send = f.options.client.send;
+  let recovery;
+  f.options.client.send = async command => {
+    const result = await send.call(f.options.client, command);
+    if (command instanceof TransactWriteItemsCommand && command.input.TransactItems[0].Update) {
+      return { get $metadata() { queueMicrotask(() => recovery.close()); return result.$metadata; } };
+    }
+    return result;
+  };
+  recovery = createExperimentalReservedDlqRecovery({ ...f.options, recovery: { async drain() {
+    return { examined: 0, applied: 0, quarantined: 0, remaining: false, clean: false, httpAcknowledgementPermitted: false };
+  } } });
+  await assert.rejects(recovery.drain(), /reconciliation/);
+  assert.equal((await recovery.closeAndWait()).uncertain, true);
+  // The remote transition might already have committed despite no success.
+  assert.deepEqual(f.journal(), ['ACKNOWLEDGED']);
 });
 
 test('a pending read prevents both worker and technical test sends', async () => {

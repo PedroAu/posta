@@ -1,7 +1,7 @@
 // Experimental lifecycle only. No part of this runner attests process fencing,
 // queue identity or persistence, and it must never enable production intake.
-export function createExperimentalMediatedIntakeRunner({ reader, coordinator, onFailure, idleDelayMs }) {
-  if (process.env.NODE_ENV === 'production' || process.env.AWS_LAMBDA_FUNCTION_NAME || typeof reader?.start !== 'function' || typeof reader?.pollOnce !== 'function' || typeof reader?.closeAndWait !== 'function' || typeof coordinator?.close !== 'function' || typeof onFailure !== 'function' || !Number.isSafeInteger(idleDelayMs) || idleDelayMs < 10 || idleDelayMs > 60000) throw new Error('mediated intake runner unavailable');
+export function createExperimentalMediatedIntakeRunner({ reader, coordinator, onFailure, idleDelayMs, testPollTimeoutMs }) {
+  if (process.env.NODE_ENV === 'production' || process.env.AWS_LAMBDA_FUNCTION_NAME || typeof reader?.start !== 'function' || typeof reader?.pollOnce !== 'function' || typeof reader?.closeAndWait !== 'function' || typeof coordinator?.close !== 'function' || typeof onFailure !== 'function' || !Number.isSafeInteger(idleDelayMs) || idleDelayMs < 10 || idleDelayMs > 60000 || (testPollTimeoutMs !== undefined && (process.env.NODE_ENV !== 'test' || !Number.isSafeInteger(testPollTimeoutMs) || testPollTimeoutMs < 1 || testPollTimeoutMs > 20000))) throw new Error('mediated intake runner unavailable');
   let state = 'new', uncertain = false, failed = false, run = null, starting = null, stopping = null, wake = null;
   function notifyFailure() {
     try {
@@ -16,10 +16,25 @@ export function createExperimentalMediatedIntakeRunner({ reader, coordinator, on
       wake = () => { clearTimeout(timer); wake = null; resolve(); };
     });
   }
+  function fail() {
+    uncertain = true;
+    if (state === 'running' || state === 'starting') {
+      failed = true;
+      state = 'failed';
+      notifyFailure();
+      queueMicrotask(() => { void stop(); });
+    }
+  }
   async function loop() {
     try {
       while (state === 'running') {
-        const result = await reader.pollOnce();
+        // This candidate's SQS receive is configured with waitTimeSeconds=0.
+        // Observe the whole receive, signature verification and replay; expiry
+        // initiates containment but never abandons the underlying operation.
+        const watchdog = setTimeout(fail, testPollTimeoutMs ?? 20000);
+        let result;
+        try { result = await reader.pollOnce(); }
+        finally { clearTimeout(watchdog); }
         if (state !== 'running') return;
         if (!result || !['empty', 'persisted', 'duplicate'].includes(result.status) || result.clean !== false || result.deletePermitted !== false) throw new Error('reader response unavailable');
         // The candidate does not delete messages, so even a duplicate must
@@ -29,15 +44,7 @@ export function createExperimentalMediatedIntakeRunner({ reader, coordinator, on
     } catch {
       // An in-flight read may have affected visibility or committed an intent.
       // Closing admissions cannot establish that the result was clean.
-      uncertain = true;
-      if (state === 'running') {
-        failed = true;
-        state = 'failed';
-        notifyFailure();
-        // Stop asynchronously: waiting here would deadlock while stop waits
-        // for this loop. The reader closes before the coordinator.
-        queueMicrotask(() => { void stop(); });
-      }
+      fail();
     }
   }
   function stop() {
@@ -63,6 +70,10 @@ export function createExperimentalMediatedIntakeRunner({ reader, coordinator, on
       state = 'starting';
       let finish;
       starting = new Promise(resolve => { finish = resolve; });
+      // Session acquisition and initial replay may hang before the poll loop.
+      // Expiry signals containment but startup must settle before resources
+      // can be released.
+      const watchdog = setTimeout(fail, testPollTimeoutMs ?? 20000);
       try {
         const started = await reader.start();
         if (state !== 'starting' || started?.started !== true || started.clean !== false || started.deletePermitted !== false) throw new Error('reader startup unavailable');
@@ -73,7 +84,7 @@ export function createExperimentalMediatedIntakeRunner({ reader, coordinator, on
         uncertain = true;
         if (state === 'starting') { failed = true; state = 'failed'; notifyFailure(); queueMicrotask(() => { void stop(); }); }
         throw new Error('mediated intake requires reconciliation');
-      } finally { starting = null; finish(); }
+      } finally { clearTimeout(watchdog); starting = null; finish(); }
     },
     stop,
     status() { return Object.freeze({ state, uncertain, failed, clean: false, admission: false, ack: false }); },

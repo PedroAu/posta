@@ -9,6 +9,12 @@ import { collectPostaAwsInventory } from "../scripts/posta-aws-inventory.mjs";
 const account = "620444453976";
 const instance = "i-088289af2e249c75e";
 const topic = `arn:aws:sns:us-east-2:${account}:posta-ses-events`;
+const alertTopic = `arn:aws:sns:us-east-2:${account}:posta-operational-alerts`;
+const authorityTable = "posta-freshness-authority-AuthorityTable-8QA4U396H3FB";
+const eventQueue = `https://sqs.us-east-2.amazonaws.com/${account}/posta-event-direct-queue-EventQueue-OxHrc9DnY1M4`;
+const failureQueue = `https://sqs.us-east-2.amazonaws.com/${account}/posta-event-direct-queue-SubscriptionFailureQueue-GivjnUG815kO`;
+const eventAgeAlarm = "posta-event-direct-queue-EventAgeAlarm-5lmLChr8MPhT";
+const failureAlarm = "posta-event-direct-queue-SubscriptionFailureAlarm-PTYqutidAYgs";
 const data = {
   identity: { Account: account, Arn: "secret-must-not-appear" },
   hostStack: { Stacks: [{ StackStatus: "UPDATE_COMPLETE", Outputs: [{ OutputKey: "InstanceId", OutputValue: instance }] }] },
@@ -19,6 +25,25 @@ const data = {
   sesIdentity: { VerifiedForSendingStatus: true, DkimAttributes: { Status: "SUCCESS", Tokens: ["sensitive"] } },
   sesDestinations: { EventDestinations: [{ Enabled: true, SnsDestination: { TopicArn: topic }, MatchingEventTypes: ["BOUNCE", "DELIVERY"] }] },
   snsSubscription: { Attributes: { TopicArn: topic, Protocol: "https", Endpoint: "https://posta.rhcursos.com.br/webhooks/ses", PendingConfirmation: "false", RawMessageDelivery: "false", FilterPolicy: "{}" } },
+  authorityStack: { Stacks: [{ StackStatus: "CREATE_COMPLETE" }] },
+  authorityResources: { StackResourceSummaries: [{ LogicalResourceId: "AuthorityTable", PhysicalResourceId: authorityTable, ResourceType: "AWS::DynamoDB::Table", ResourceStatus: "CREATE_COMPLETE" }] },
+  authorityTable: { Table: { TableName: authorityTable, TableId: "a428dcf3-da71-4f5c-ae16-5be335a49c9a", TableArn: `arn:aws:dynamodb:us-east-2:${account}:table/${authorityTable}`, TableStatus: "ACTIVE", KeySchema: [{ AttributeName: "pk", KeyType: "HASH" }, { AttributeName: "sk", KeyType: "RANGE" }], BillingModeSummary: { BillingMode: "PAY_PER_REQUEST" }, DeletionProtectionEnabled: true, SSEDescription: { Status: "ENABLED", KMSMasterKeyArn: "sensitive" }, ItemCount: 0 } },
+  authorityBackups: { ContinuousBackupsDescription: { ContinuousBackupsStatus: "ENABLED", PointInTimeRecoveryDescription: { PointInTimeRecoveryStatus: "ENABLED", RecoveryPeriodInDays: 35, LatestRestorableDateTime: "sensitive" } } },
+  eventQueueStack: { Stacks: [{ StackStatus: "UPDATE_COMPLETE" }] },
+  eventQueueResources: { StackResourceSummaries: [
+    { LogicalResourceId: "EventQueue", PhysicalResourceId: eventQueue, ResourceType: "AWS::SQS::Queue", ResourceStatus: "CREATE_COMPLETE" },
+    { LogicalResourceId: "SubscriptionFailureQueue", PhysicalResourceId: failureQueue, ResourceType: "AWS::SQS::Queue", ResourceStatus: "CREATE_COMPLETE" },
+    { LogicalResourceId: "EventSubscription", PhysicalResourceId: `${topic}:fixture`, ResourceType: "AWS::SNS::Subscription", ResourceStatus: "CREATE_COMPLETE" },
+    { LogicalResourceId: "EventAgeAlarm", PhysicalResourceId: eventAgeAlarm, ResourceType: "AWS::CloudWatch::Alarm", ResourceStatus: "UPDATE_COMPLETE" },
+    { LogicalResourceId: "SubscriptionFailureAlarm", PhysicalResourceId: failureAlarm, ResourceType: "AWS::CloudWatch::Alarm", ResourceStatus: "UPDATE_COMPLETE" },
+  ] },
+  eventQueue: { Attributes: { ApproximateNumberOfMessages: "0", ApproximateNumberOfMessagesNotVisible: "0", ApproximateNumberOfMessagesDelayed: "0", MessageRetentionPeriod: "1209600", VisibilityTimeout: "30", KmsMasterKeyId: `arn:aws:kms:us-east-2:${account}:key/fixture` } },
+  subscriptionFailureQueue: { Attributes: { ApproximateNumberOfMessages: "0", ApproximateNumberOfMessagesNotVisible: "0", ApproximateNumberOfMessagesDelayed: "0", MessageRetentionPeriod: "1209600", VisibilityTimeout: "30", KmsMasterKeyId: `arn:aws:kms:us-east-2:${account}:key/fixture` } },
+  eventAlarms: { MetricAlarms: [
+    { AlarmName: eventAgeAlarm, ActionsEnabled: true, AlarmActions: [alertTopic], InsufficientDataActions: [alertTopic], Namespace: "AWS/SQS", MetricName: "ApproximateAgeOfOldestMessage", StateValue: "OK", StateReason: "sensitive" },
+    { AlarmName: failureAlarm, ActionsEnabled: true, AlarmActions: [alertTopic], InsufficientDataActions: [alertTopic], Namespace: "AWS/SQS", MetricName: "ApproximateNumberOfMessagesVisible", StateValue: "OK", StateReason: "sensitive" },
+  ], CompositeAlarms: [] },
+  functions: { Functions: [] },
 };
 const clock = () => new Date("2026-11-05T12:00:00.000Z");
 
@@ -26,13 +51,19 @@ test("inventory checks the expected account first, summarizes only safe metadata
   const calls = [];
   const report = await collectPostaAwsInventory({ query: async (name) => { calls.push(name); return data[name]; }, now: clock });
   assert.equal(calls[0], "identity");
-  assert.equal(calls.length, 9);
+  assert.equal(calls.length, 19);
   assert.equal(report.account_verified, true);
   assert.equal(report.checks.host_stack.value.historical_instance_matches, true);
   assert.equal(report.checks.sns_subscription.value.endpoint_matches, true);
   assert.equal(report.checks.ses_destination.value.matching_enabled_sns, true);
   assert.equal(report.runtime.value, null);
-  assert.equal(report.authority.value, null);
+  assert.equal(report.checks.authority_table.value.identity_matches, true);
+  assert.equal(report.checks.authority_recovery.value.point_in_time_recovery_enabled, true);
+  assert.equal(report.checks.event_queue.value.retention_seconds, 1209600);
+  assert.equal(report.checks.event_queue.value.processing_redrive_configured, false);
+  assert.equal(report.checks.event_alarms.value.all_insufficient_data_actions_match, true);
+  assert.equal(report.checks.posta_lambdas.value.visible_posta_prefixed_count, 0);
+  assert.equal(report.authority.reason, "storage_observed_mediator_absent");
   assert.equal(report.production_ready, false);
   assert.doesNotMatch(JSON.stringify(report), /secret-must-not-appear|sensitive/);
 });
@@ -127,7 +158,7 @@ test("the real CLI reports partial output and exits nonzero with a fake AWS exec
     assert.equal(report.production_ready, false);
     assert.doesNotMatch(run.stdout + run.stderr, /secret-must-not-appear/);
     const calls = readFileSync(log, "utf8").trim().split("\n").map(JSON.parse);
-    assert.equal(calls.length, 9);
+    assert.equal(calls.length, 19);
     assert.deepEqual(calls[0].slice(0, 2), ["sts", "get-caller-identity"]);
     assert.ok(calls.every((args) => args.includes("--no-cli-auto-prompt")));
   } finally { rmSync(dir, { recursive: true, force: true }); }

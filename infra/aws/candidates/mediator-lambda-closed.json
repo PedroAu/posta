@@ -1,0 +1,67 @@
+{
+  "AWSTemplateFormatVersion": "2010-09-09",
+  "Description": "Posta: Lambda mediadora permanentemente fechada; nao acessa autoridade nem libera producao.",
+  "Parameters": {
+    "ArtifactBucket": { "Type": "String", "AllowedPattern": "[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]" },
+    "ArtifactKey": { "Type": "String", "MinLength": 1, "MaxLength": 1024 },
+    "ArtifactObjectVersion": { "Type": "String", "MinLength": 1, "MaxLength": 1024 },
+    "CodeSha256": { "Type": "String", "AllowedPattern": "[A-Za-z0-9+/]{43}=" },
+    "FunctionName": { "Type": "String", "AllowedPattern": "posta-mediator-closed-[A-Za-z0-9_-]{1,42}" }
+  },
+  "Rules": {
+    "AccountAndRegion": { "Assertions": [
+      { "Assert": { "Fn::Equals": [{ "Ref": "AWS::AccountId" }, "620444453976"] }, "AssertDescription": "Conta incorreta" },
+      { "Assert": { "Fn::Equals": [{ "Ref": "AWS::Region" }, "us-east-2"] }, "AssertDescription": "Regiao incorreta" }
+    ] }
+  },
+  "Resources": {
+    "LogGroup": {
+      "Type": "AWS::Logs::LogGroup",
+      "DeletionPolicy": "Retain",
+      "UpdateReplacePolicy": "Retain",
+      "Properties": { "LogGroupName": { "Fn::Sub": "/aws/lambda/${FunctionName}" }, "RetentionInDays": 30 }
+    },
+    "ExecutionRole": {
+      "Type": "AWS::IAM::Role",
+      "Properties": {
+        "AssumeRolePolicyDocument": { "Version": "2012-10-17", "Statement": [{ "Effect": "Allow", "Principal": { "Service": "lambda.amazonaws.com" }, "Action": "sts:AssumeRole" }] },
+        "Policies": [{
+          "PolicyName": "posta-closed-mediator-logs-only",
+          "PolicyDocument": { "Version": "2012-10-17", "Statement": [{
+            "Effect": "Allow",
+            "Action": ["logs:CreateLogStream", "logs:PutLogEvents"],
+            "Resource": { "Fn::Sub": "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/${FunctionName}:log-stream:*" }
+          }] }
+        }]
+      }
+    },
+    "Function": {
+      "Type": "AWS::Lambda::Function",
+      "DependsOn": "LogGroup",
+      "Properties": {
+        "FunctionName": { "Ref": "FunctionName" },
+        "Architectures": ["arm64"],
+        "Runtime": "nodejs22.x",
+        "Handler": "index.handler",
+        "Role": { "Fn::GetAtt": ["ExecutionRole", "Arn"] },
+        "Timeout": 5,
+        "MemorySize": 128,
+        "ReservedConcurrentExecutions": 1,
+        "Environment": { "Variables": { "NODE_ENV": "production" } },
+        "Code": { "S3Bucket": { "Ref": "ArtifactBucket" }, "S3Key": { "Ref": "ArtifactKey" }, "S3ObjectVersion": { "Ref": "ArtifactObjectVersion" } }
+      }
+    },
+    "Version": {
+      "Type": "AWS::Lambda::Version",
+      "Properties": { "FunctionName": { "Ref": "Function" }, "CodeSha256": { "Ref": "CodeSha256" }, "Description": "Posta closed mediator; admission, ack and send remain disabled" }
+    },
+    "ClosedAlias": {
+      "Type": "AWS::Lambda::Alias",
+      "Properties": { "Name": "closed", "FunctionName": { "Ref": "Function" }, "FunctionVersion": { "Fn::GetAtt": ["Version", "Version"] } }
+    }
+  },
+  "Outputs": {
+    "ClosedAliasArn": { "Value": { "Ref": "ClosedAlias" } },
+    "CodeSha256": { "Value": { "Ref": "CodeSha256" } }
+  }
+}

@@ -1,0 +1,47 @@
+schema: 1
+story: '0.5'
+story_title: 'Biblioteca privada de spool e replay duravel'
+gate: CONCERNS
+status_reason: 'Os sete criterios da biblioteca privada estao cobertos e os gates atuais passaram; a autoridade, o fencing e a durabilidade fisica continuam dependencias externas e nao sao comprovados pelas fixtures.'
+reviewer: 'Quinn (Test Architect)'
+reviewed_revision: 'working-tree-sha256:12e582fd5da38b687dc07fca23ca0db2a028ac32626f8fad23e92321ee110864'
+updated: '2026-11-14T03:12:16-03:00'
+top_issues:
+  - id: 'REL-001'
+    severity: medium
+    finding: 'Locks, atestados e autoridade usados na fatia revisada sao dependencias injetadas ou sinteticas; os testes nao provam exclusao de escritor hostil, estabilidade do inode nem durabilidade diante de falha fisica.'
+    suggested_action: 'Manter a biblioteca inacessivel a receptor, ACK e operacao ate a composicao da Story 1.1 comprovar identidade, autoridade externa, fencing do host e recuperacao forward.'
+    suggested_owner: dev
+waiver: { active: false }
+quality_score: 90
+evidence:
+  tests_reviewed: 136
+  trace:
+    ac_covered: [1, 2, 3, 4, 5, 6, 7]
+    ac_gaps: []
+  directed_tests: '136/136 PASS no Node 22.23.5; nenhum skip'
+  gates: 'suite Node 1203/1209 com seis skips externos; Python 242/242; lint, typecheck, build, Wrangler dry-run e git diff --check: PASS'
+  provenance: 'Digest SHA-256 da lista ordenada de story, modulos, testes e quatro evidencias locais antes do registro QA.'
+nfr_validation:
+  security:
+    status: CONCERNS
+    notes: 'Cifragem, identidade e falha fechada foram exercitadas; as raizes reais de chave, atestado e autoridade nao integram esta story privada.'
+  performance:
+    status: PASS
+    notes: 'Limites de registros e payload e varredura cooperativa foram exercitados; nao existe SLA operacional nesta fatia.'
+  reliability:
+    status: CONCERNS
+    notes: 'Reinicio, duplicacao, conflito, corrupcao e fronteiras de commit foram testados; falha fisica e fencing real permanecem fora da prova.'
+  maintainability:
+    status: PASS
+    notes: 'Interfaces privadas, estados explicitos, SQL allowlisted e testes dirigidos preservam o escopo e a auditabilidade.'
+recommendations:
+  immediate: []
+  future:
+    - action: 'Comprovar na Story 1.1 a composicao operacional unica, a autoridade externa, a contencao do host e a recuperacao forward antes de qualquer ACK ou envio.'
+      refs: ['docs/stories/1.1.story.md', 'docs/stories/0.2.story.md']
+review_limits:
+  - 'CodeRabbit desabilitado; revisao manual.'
+  - 'Sem commit-base isolado; digest identifica os insumos locais revisados.'
+  - 'Nenhum banco operacional, rede externa, provedor, deploy, ACK ou envio foi usado.'
+  - 'O parecer conclui somente a biblioteca privada e nao aprova ingresso ou operacao em producao.'

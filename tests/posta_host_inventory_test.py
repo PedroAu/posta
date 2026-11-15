@@ -175,18 +175,50 @@ class InventoryTest(unittest.TestCase):
         self.assertIsNone(report["containers"]["value"])
         self.assertNotIn("secrets-in-place-of-container-id", json.dumps(report))
 
-    def test_timer_uses_only_properties_that_apply_to_timer_units(self):
+    def test_non_process_units_use_only_properties_that_apply_to_them(self):
         def timer_response(argv):
-            if argv[2].endswith('.timer'):
+            if argv[2].endswith(('.timer', '.socket', '.slice')):
                 self.assertNotIn('--property=MainPID', argv)
                 self.assertNotIn('--property=ControlGroup', argv)
                 return {"value": "LoadState=loaded\nActiveState=active\nSubState=waiting\nUnitFileState=enabled\n", "reason": None}
             return self.fake(argv)
-        timer = MODULE.units_inventory(timer_response)['posta-backup.timer']
-        self.assertIsNone(timer['reason'])
-        self.assertEqual(timer['value']['sub'], 'waiting')
-        self.assertIsNone(timer['value']['main_pid'])
-        self.assertIsNone(timer['value']['cgroup_reported'])
+        report = MODULE.units_inventory(timer_response)
+        for name in ('posta-backup.timer', 'posta-receiver.socket', 'system-posta.slice'):
+            with self.subTest(name=name):
+                item = report[name]
+                self.assertIsNone(item['reason'])
+                self.assertTrue(item['value']['installed'])
+                self.assertEqual(item['value']['sub'], 'waiting')
+                self.assertIsNone(item['value']['main_pid'])
+                self.assertIsNone(item['value']['cgroup_reported'])
+
+    def test_missing_candidate_unit_is_explicit_not_an_incomplete_success(self):
+        missing = {'posta-coordinator-supervisor.service', 'posta-coordinator.service',
+                   'posta-receiver.service', 'posta-worker.service',
+                   'posta-receiver.socket', 'system-posta.slice'}
+        def response(argv):
+            unit = argv[2]
+            if unit in missing:
+                suffix = '' if unit not in MODULE.PROCESS_UNITS else 'MainPID=0\nControlGroup=\n'
+                return {"value": ("LoadState=not-found\nActiveState=inactive\nSubState=dead\n"
+                                  "UnitFileState=\n" + suffix), "reason": None}
+            return self.fake(argv)
+        report = MODULE.units_inventory(response)
+        for name in missing:
+            with self.subTest(name=name):
+                self.assertIsNone(report[name]['reason'])
+                self.assertFalse(report[name]['value']['installed'])
+                self.assertEqual(report[name]['value']['load'], 'not-found')
+
+    def test_inconsistent_missing_unit_is_unknown(self):
+        def response(argv):
+            if argv[2] == 'posta-worker.service':
+                return {"value": ("LoadState=not-found\nActiveState=active\nSubState=running\n"
+                                  "UnitFileState=\nMainPID=123\nControlGroup=/unexpected\n"),
+                        "reason": None}
+            return self.fake(argv)
+        item = MODULE.units_inventory(response)['posta-worker.service']
+        self.assertEqual(item['reason'], 'inconsistent_not_found_response')
 
     def test_unavailable_proc_and_invalid_path_are_explicit(self):
         self.assertEqual(MODULE.process_inventory(self.root / "missing", {})["reason"], "proc_unavailable")

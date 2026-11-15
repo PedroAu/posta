@@ -4,8 +4,11 @@
 import { createHash } from 'node:crypto';
 import { DescribeTableCommand, TransactGetItemsCommand, TransactWriteItemsCommand } from '@aws-sdk/client-dynamodb';
 
-export function createExperimentalFreshnessBindingGuard({ identity, rootVersion, bindingDigest }) {
-  if (process.env.NODE_ENV === 'production' || process.env.AWS_LAMBDA_FUNCTION_NAME || !identity || !['table', 'installationId', 'storeId', 'generationId', 'epochId'].every(key => typeof identity[key] === 'string' && /^[A-Za-z0-9._-]{1,128}$/.test(identity[key])) || typeof rootVersion !== 'string' || !/^(0|[1-9][0-9]{0,19})$/.test(rootVersion) || BigInt(rootVersion) > (1n << 64n) - 1n || typeof bindingDigest !== 'string' || !/^[a-f0-9]{64}$/.test(bindingDigest)) throw new Error('freshness binding unavailable');
+const experimentalRuntime = () => process.env.NODE_ENV !== 'production' && !process.env.AWS_LAMBDA_FUNCTION_NAME;
+const operationalRuntime = () => process.env.NODE_ENV === 'production' && Boolean(process.env.AWS_LAMBDA_FUNCTION_NAME);
+
+function createFreshnessBindingGuard({ identity, rootVersion, bindingDigest }, runtimeAllowed) {
+  if (!runtimeAllowed() || !identity || !['table', 'installationId', 'storeId', 'generationId', 'epochId'].every(key => typeof identity[key] === 'string' && /^[A-Za-z0-9._-]{1,128}$/.test(identity[key])) || typeof rootVersion !== 'string' || !/^(0|[1-9][0-9]{0,19})$/.test(rootVersion) || BigInt(rootVersion) > (1n << 64n) - 1n || typeof bindingDigest !== 'string' || !/^[a-f0-9]{64}$/.test(bindingDigest)) throw new Error('freshness binding unavailable');
   const i = Object.freeze({ ...identity });
   const partition = `INSTALL#${i.installationId}#STORE#${i.storeId}`;
   const key = { pk: { S: `FRESHROOT#${i.installationId}#STORE#${i.storeId}` }, sk: { S: 'MEDIATOR_BINDING' } };
@@ -14,7 +17,7 @@ export function createExperimentalFreshnessBindingGuard({ identity, rootVersion,
     ConditionExpression: 'protocol = :protocol AND installation_id = :installation AND store_id = :store AND generation_id = :generation AND epoch_id = :epoch AND root_version = :version AND binding_digest = :digest AND #phase = :active',
     ExpressionAttributeNames: { '#phase': 'phase' },
     ExpressionAttributeValues: { ':protocol': { N: '1' }, ':installation': { S: i.installationId }, ':store': { S: i.storeId }, ':generation': { S: i.generationId }, ':epoch': { S: i.epochId }, ':version': { N: rootVersion }, ':digest': { S: bindingDigest }, ':active': { S: 'ACTIVE' } } } };
-  const ensure = () => { if (process.env.NODE_ENV === 'production' || process.env.AWS_LAMBDA_FUNCTION_NAME) throw new Error('freshness binding unavailable'); };
+  const ensure = () => { if (!runtimeAllowed()) throw new Error('freshness binding unavailable'); };
   return Object.freeze({
     wrap(command) {
       ensure();
@@ -48,4 +51,15 @@ export function createExperimentalFreshnessBindingGuard({ identity, rootVersion,
       } });
     },
   });
+}
+
+export function createExperimentalFreshnessBindingGuard(options) {
+  return createFreshnessBindingGuard(options, experimentalRuntime);
+}
+
+// Operational construction is deliberately limited to the production Lambda
+// runtime. The guard still grants no admission: it only binds every DynamoDB
+// request to the independently selected active generation.
+export function createOperationalFreshnessBindingGuard(options) {
+  return createFreshnessBindingGuard(options, operationalRuntime);
 }

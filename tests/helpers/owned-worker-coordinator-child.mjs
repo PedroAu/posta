@@ -42,7 +42,10 @@ try {
     let failed = false;
     try {
       await runExperimentalSupervisedCoordinator(options, { signal: controller.signal, peerFd: Number(process.env.FIXTURE_INTAKE_FD),
-        workerFd: Number(process.env.FIXTURE_PEER_FD), workerOptions, onReady() { process.stdout.write('coordinator-ready\n'); } });
+        workerFd: Number(process.env.FIXTURE_PEER_FD), workerOptions, onReady() { process.stdout.write('coordinator-ready\n'); },
+        ...(process.env.FIXTURE_WATCHDOG === '1' ? {
+          onWatchdog() { process.stdout.write('coordinator-watchdog\n'); }, watchdogIntervalMs: 200, watchdogMaxAgeMs: 1000,
+        } : {}) });
     } catch { failed = true; }
     if (!failed) throw new Error('disconnect unexpectedly produced successful shutdown');
   } else {
@@ -55,7 +58,7 @@ try {
     process.stdout.write('coordinator-ready\n');
     await peer.drained;
   }
-  const blocked = process.env.FIXTURE_UNSUB_PENDING === '1' || process.env.FIXTURE_DISCONNECT_INTAKE === '1' || process.env.FIXTURE_BLOCK_WORKER_ADMISSION === '1';
+  const blocked = process.env.FIXTURE_UNSUB_PENDING === '1' || process.env.FIXTURE_DISCONNECT_INTAKE === '1' || process.env.FIXTURE_BLOCK_WORKER_ADMISSION === '1' || process.env.FIXTURE_WATCHDOG === '1';
   if (sends !== (blocked ? 0 : 1)) throw new Error('unexpected send count');
   process.stdout.write(blocked ? 'coordinator-blocked\n' : 'coordinator-once\n');
 } finally { if (root) await root.stop(); await intake.close(); }

@@ -11,13 +11,14 @@ import { parseStrictJson } from "./strict-json.mjs";
 import { InvalidSnsMessageError } from "../ses-events.mjs";
 import { recordCandidateSuppressionCause } from "./suppression-provenance-candidate.mjs";
 import { ensureReplaySuppression } from "./ensure-suppression.mjs";
+import { consistentSesJobTag } from "../ses-event-job-tag.mjs";
 
 const hash = (bytes) => createHash("sha256").update(bytes).digest();
 const text = (value) => typeof value === "string" && value.length > 0 && Buffer.byteLength(value) <= 1024;
 const same = (a, b) => a instanceof Uint8Array && b instanceof Uint8Array && Buffer.from(a).equals(Buffer.from(b));
 const schema = z.object({
   eventType: z.string().optional(), notificationType: z.string().optional(),
-  mail: z.object({ messageId: z.string().min(1).max(200) }),
+  mail: z.object({ messageId: z.string().min(1).max(200), tags: z.record(z.string(), z.array(z.string())).optional() }),
   delivery: z.object({ recipients: z.array(z.email()).max(100).optional() }).optional(),
   bounce: z.object({ bounceType: z.string(), bouncedRecipients: z.array(z.object({ emailAddress: z.email().optional() })).max(100).optional() }).optional(),
   complaint: z.object({ complainedRecipients: z.array(z.object({ emailAddress: z.email().optional() })).max(100).optional() }).optional(),
@@ -104,6 +105,7 @@ export function createSnsReplay({ spoolDb, mainDb, spoolStore, installationId, t
             // existing markers with missing mappings remain inconsistent.
             if (correlation.status === "missing") return previous || row.state !== "pending" ? "quarantine" : "deferred";
             const { jobs } = correlation;
+            if (!consistentSesJobTag(event.mail.tags, jobs)) return "quarantine";
             const mapping = hash(Buffer.from(`posta/sns-job-mapping/v2\0${JSON.stringify(jobs.map((job) => JSON.stringify([job.email.toLowerCase(), job.tenant, job.id])).sort())}`));
             const severity = { delivered: 1, bounced: 2, complained: 3 };
             const feedback = new Map();

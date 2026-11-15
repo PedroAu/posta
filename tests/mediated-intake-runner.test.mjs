@@ -71,6 +71,39 @@ test('shutdown during acquisition waits before closing the coordinator', async (
   assert.equal(closedCoordinator, true);
 });
 
+test('startup watchdog signals failure and drains an uncooperative acquisition', { timeout: 5000 }, async () => {
+  const previous = process.env.NODE_ENV;
+  process.env.NODE_ENV = 'test';
+  let release, notified, failures = 0, polls = 0, closedCoordinator = false;
+  const signal = new Promise(resolve => { notified = resolve; });
+  const reader = { async start() { return new Promise(resolve => { release = resolve; }); }, async pollOnce() { polls++; }, async closeAndWait() { return closed; } };
+  const runner = createExperimentalMediatedIntakeRunner({ reader, coordinator: { async close() { closedCoordinator = true; } },
+    onFailure() { failures++; notified(); }, idleDelayMs: 10, testPollTimeoutMs: 50 });
+  try {
+    const starting = runner.start(); starting.catch(() => {});
+    await signal;
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(runner.status().state, 'stopping');
+    assert.equal(runner.status().failed, true);
+    assert.equal(runner.status().uncertain, true);
+    assert.equal(closedCoordinator, false);
+    assert.equal(polls, 0);
+    let stopped = false;
+    const stopping = runner.stop().then(result => { stopped = true; return result; });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(stopped, false);
+    release(opened);
+    await assert.rejects(starting, /reconciliation/);
+    assert.equal((await stopping).uncertain, true);
+    assert.equal(closedCoordinator, true);
+    assert.equal(failures, 1);
+    assert.equal(polls, 0);
+  } finally {
+    release?.(opened); await runner.stop();
+    if (previous === undefined) delete process.env.NODE_ENV; else process.env.NODE_ENV = previous;
+  }
+});
+
 for (const failure of ['startup', 'poll']) {
   test(`rejected asynchronous failure notification does not prevent ${failure} shutdown`, async () => {
     const calls = [];

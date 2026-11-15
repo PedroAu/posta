@@ -1,6 +1,6 @@
 // Experimental client: no method grants admission or establishes containment.
 import { TransactGetItemsCommand, TransactWriteItemsCommand } from '@aws-sdk/client-dynamodb';
-import { buildFreshnessRootInitialProvision, buildFreshnessRootInitialBarrier, buildFreshnessRootInitialBarrierObservation, parseFreshnessRootInitialBarrierObservation, buildFreshnessRootRetire, buildFreshnessRootAdvance, buildFreshnessRootRecoveryBarrier, buildFreshnessRootObservation, parseFreshnessRootObservation, buildFreshnessRootRecoveryObservation, parseFreshnessRootRecoveryObservation } from './freshness-admin-root-protocol.mjs';
+import { buildFreshnessRootInitialProvision, buildFreshnessRootInitialBarrier, buildFreshnessRootInitialBarrierObservation, parseFreshnessRootInitialBarrierObservation, buildFreshnessRootRetire, buildFreshnessRootAdvance, buildFreshnessRootAdvanceObservation, parseFreshnessRootAdvanceObservation, buildFreshnessRootRecoveryBarrier, buildFreshnessRootObservation, parseFreshnessRootObservation, buildFreshnessRootRecoveryObservation, parseFreshnessRootRecoveryObservation } from './freshness-admin-root-protocol.mjs';
 import { captureFreshnessTableAnchor, inspectFreshnessTable } from './freshness-table-inspection.mjs';
 import { singleAttemptRetryStrategy } from './single-attempt-retry.mjs';
 
@@ -58,6 +58,11 @@ export function createExperimentalFreshnessRootAdministrator({ client, anchor, t
       const operation = buildFreshnessRootObservation(value);
       if (!sameTable(value)) throw unavailable();
       return execute(new TransactGetItemsCommand(operation), response => parseFreshnessRootObservation(value, response), true);
+    },
+    observeAdvance(previous, next) {
+      const operation = buildFreshnessRootAdvanceObservation(previous, next);
+      if (!sameTable(previous)) throw unavailable();
+      return execute(new TransactGetItemsCommand(operation), response => parseFreshnessRootAdvanceObservation(previous, next, response), true);
     },
     observeInitialBarrier(pendingBinding, barrier) {
       const operation = buildFreshnessRootInitialBarrierObservation(pendingBinding, barrier);

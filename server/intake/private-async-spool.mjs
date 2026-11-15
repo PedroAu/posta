@@ -253,7 +253,10 @@ function createPrivateSpool(options, orderedSpool) {
             }
           }
         }
-        const fence = Object.freeze({ withSendFence, assertActive, assertTenant, assertConnected: () => monitor?.assertConnected(), assertReady: () => monitor?.assertReady() });
+        const fence = Object.freeze({ withSendFence, assertActive, assertTenant,
+          assertConnected: () => monitor?.assertConnected(),
+          assertReady: () => monitor?.assertReady(),
+          assertFresh: (now, maxAgeMs) => monitor?.assertFresh(now, maxAgeMs) });
         boundSendFences.set(fence, { pinned, lock, peerBound: monitor !== undefined, mainDb });
         return fence;
       },
@@ -368,6 +371,8 @@ export function createAsyncIntakeCoordinator({ spool, withGlobalLock, resolveTok
   let closed = false;
   let pending = false;
   let closing;
+  const confirmedTokenMisses = new WeakSet();
+  const peerTokenMisses = new WeakSet();
   function requireOpen() {
     if (closed) throw new Error("intake unavailable");
   }
@@ -450,7 +455,13 @@ export function createAsyncIntakeCoordinator({ spool, withGlobalLock, resolveTok
       if (resolved && typeof resolved.then === "function") throw new Error("intake unavailable");
       return makeIntent(resolved);
     });
-    if (outcome === missingToken) throw new TokenNotInIndex();
+    if (outcome === missingToken) {
+      // Only this post-lock outcome proves the lookup completed without a
+      // write. A dependency can throw the same public error class itself.
+      const error = new TokenNotInIndex();
+      confirmedTokenMisses.add(error);
+      throw error;
+    }
     return outcome;
   }
   async function submitSns(input) {
@@ -469,7 +480,13 @@ export function createAsyncIntakeCoordinator({ spool, withGlobalLock, resolveTok
     }
     return closing;
   }
-  const coordinator = Object.freeze({ submitUnsubscribe, submitSns, status, close });
+  const coordinator = Object.freeze({ submitUnsubscribe, submitSns, status, close,
+    consumeConfirmedTokenMiss(error, forPeer = false) {
+      if (!error || typeof error !== 'object' || !confirmedTokenMisses.delete(error)) return false;
+      if (forPeer === true) peerTokenMisses.add(error);
+      return true;
+    },
+    consumePeerTokenMiss: error => Boolean(error && typeof error === 'object' && peerTokenMisses.delete(error)) });
   guardedSpools.get(spool)?.registerCoordinator(coordinator);
   return coordinator;
 }
@@ -488,7 +505,10 @@ export function requireBoundPrivateIntakeSendFence(fence, scope, lock) {
   const fields = ["installationId", "tenantId", "storeId", "generationId", "epochId", "policyVersion"];
   const pinned = data(scope, fields);
   const entry = boundSendFences.get(fence);
-  if (!entry || !entry.peerBound || !entry.mainDb || entry.lock !== lock || fields.some(name => entry.pinned[name] !== pinned[name])) throw new Error("intake send fence unavailable");
+  // Accept either the original exact lock binding or the exact send wrapper
+  // belonging to this private fence. The latter never exposes the raw lock and
+  // still executes under the spool's guards. Copies cannot pass the WeakMap.
+  if (!entry || !entry.peerBound || !entry.mainDb || (entry.lock !== lock && fence.withSendFence !== lock) || fields.some(name => entry.pinned[name] !== pinned[name])) throw new Error("intake send fence unavailable");
   fence.assertConnected();
   return fence;
 }

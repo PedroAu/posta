@@ -4,9 +4,9 @@
 [Unit]
 Description=Posta paired intake receiver candidate
 Requires=posta-receiver.socket
-BindsTo=posta-coordinator.service
+BindsTo=posta-coordinator.service posta-coordinator-supervisor.service
 PartOf=posta-coordinator.service
-After=posta-receiver.socket
+After=posta-coordinator-supervisor.service posta-receiver.socket
 
 [Service]
 Type=notify
@@ -15,11 +15,14 @@ TimeoutStartSec=30
 TimeoutStopSec=10
 SendSIGKILL=yes
 FinalKillSignal=SIGKILL
+Slice=system-posta.slice
 User=posta-receiver
 Group=posta-channel
 Sockets=posta-receiver.socket
-ExecStart=/usr/bin/python3 -I -B /opt/posta/current/scripts/posta-intake-peer.py receiver /opt/posta/current/bin/node /opt/posta/current/server/intake/receiver-service.mjs
-Environment=NODE_ENV=test
+# The child path exists only in the disposable Linux fixture. This candidate
+# cannot become an operational receiver by being copied to the host.
+ExecStart=/usr/bin/python3 -I -B /opt/posta-runtime/roles/posta-intake-peer.py receiver /usr/bin/python3 -I -B /opt/posta-runtime/roles/paired-peer-role-fixture.py receiver
+Environment=NODE_ENV=test POSTA_TEST_SLICE=1
 UMask=0077
 NoNewPrivileges=yes
 CapabilityBoundingSet=

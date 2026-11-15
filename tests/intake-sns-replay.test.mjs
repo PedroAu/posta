@@ -190,6 +190,80 @@ test("SNS event remains pending until provider ID can be correlated", async () =
   } finally { f.close(); }
 });
 
+test('SNS job tag cannot resolve an unknown provider ID or contradict its mapping', async () => {
+  for (const scenario of ['matching', 'contradictory', 'multiple', 'unknown-provider']) {
+    const f = fixture();
+    let store;
+    try {
+      const { id, envelope } = f.persist('Complaint', { prepare(value) {
+        const event = JSON.parse(value.Message);
+        event.mail.tags = { posta_job: scenario === 'contradictory' ? ['pending'] : scenario === 'multiple' ? ['sent', 'pending'] : ['sent'] };
+        value.Message = JSON.stringify(event);
+      } });
+      if (scenario === 'unknown-provider') f.mainDb.prepare("UPDATE jobs SET provider_id=NULL WHERE id='sent'").run();
+      const outcome = await f.make().replay(id);
+      if (scenario === 'matching') {
+        assert.equal(outcome.status, 'applied');
+        assert.equal((await f.make().replay(id)).status, 'already-applied');
+        store = createStore(f.mainDb.prepare('PRAGMA database_list').all().find(row => row.name === 'main').file);
+        assert.deepEqual(recordSesEvent(store, envelope), { duplicate: true, processed: 1 });
+      } else {
+        assert.equal(outcome.status, scenario === 'unknown-provider' ? 'deferred' : 'quarantine');
+        assert.equal(f.mainDb.prepare('SELECT COUNT(*) n FROM intake_replay_applied').get().n, 0);
+        assert.equal(f.mainDb.prepare('SELECT COUNT(*) n FROM suppressions').get().n, 0);
+        store = createStore(f.mainDb.prepare('PRAGMA database_list').all().find(row => row.name === 'main').file);
+        assert.deepEqual(recordSesEvent(store, envelope), { retry: true });
+      }
+    } finally { store?.db.close(); f.close(); }
+  }
+});
+
+test('Delivery and Bounce handle matching, empty and repeated job tags consistently', async () => {
+  for (const type of ['Delivery', 'Bounce']) {
+    for (const tags of [['sent'], [], [''], ['sent', 'sent']]) {
+      const f = fixture();
+      let store;
+      try {
+        const { id, envelope } = f.persist(type, { prepare(value) {
+          const event = JSON.parse(value.Message);
+          event.mail.tags = { posta_job: tags };
+          value.Message = JSON.stringify(event);
+        } });
+        const matching = tags.length === 1 && tags[0] === 'sent';
+        assert.deepEqual(await f.make().replay(id), { status: matching ? 'applied' : 'quarantine' });
+        const feedback = f.mainDb.prepare('SELECT job,status FROM job_feedback').all();
+        assert.deepEqual(feedback.map(row => ({ ...row })), matching ? [{ job: 'sent', status: type === 'Delivery' ? 'delivered' : 'bounced' }] : []);
+        assert.equal(f.mainDb.prepare('SELECT COUNT(*) n FROM intake_replay_applied').get().n, matching ? 1 : 0);
+        assert.equal(f.mainDb.prepare('SELECT COUNT(*) n FROM suppressions').get().n, matching && type === 'Bounce' ? 1 : 0);
+        store = createStore(f.mainDb.prepare('PRAGMA database_list').all().find(row => row.name === 'main').file);
+        assert.deepEqual(recordSesEvent(store, envelope), matching ? { duplicate: true, processed: 1 } : { retry: true });
+      } finally { store?.db.close(); f.close(); }
+    }
+  }
+});
+
+test('a single job tag cannot claim a provider event mapped to multiple jobs', async () => {
+  for (const type of ['Delivery', 'Bounce']) {
+    const f = fixture();
+    let store;
+    try {
+      f.mainDb.prepare('INSERT INTO jobs VALUES(?,?,?,?,?,?,?)').run('other', 't', 'other-contact', 'other@example.invalid', 'accepted', 'ses', 'provider');
+      const { id, envelope } = f.persist(type, { recipients: ['person@example.invalid', 'other@example.invalid'], prepare(value) {
+        const event = JSON.parse(value.Message);
+        event.mail.tags = { posta_job: ['sent'] };
+        value.Message = JSON.stringify(event);
+      } });
+      assert.deepEqual(await f.make().replay(id), { status: 'quarantine' });
+      assert.equal(f.mainDb.prepare('SELECT COUNT(*) n FROM intake_replay_applied').get().n, 0);
+      assert.equal(f.mainDb.prepare('SELECT COUNT(*) n FROM sns_event_identities').get().n, 0);
+      assert.equal(f.mainDb.prepare('SELECT COUNT(*) n FROM job_feedback').get().n, 0);
+      assert.equal(f.mainDb.prepare('SELECT COUNT(*) n FROM suppressions').get().n, 0);
+      store = createStore(f.mainDb.prepare('PRAGMA database_list').all().find(row => row.name === 'main').file);
+      assert.deepEqual(recordSesEvent(store, envelope), { retry: true });
+    } finally { store?.db.close(); f.close(); }
+  }
+});
+
 test("SNS replay quarantines unclassified bounce types without consuming the event", async () => {
   for (const bounceType of ["Undetermined", "unexpected", ""]) {
     const f = fixture();

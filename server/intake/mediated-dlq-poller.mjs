@@ -31,6 +31,9 @@ export function createExperimentalMediatedDlqPoller({ mediator, poller, sendFlow
       const projected = project(result);
       await transition('dlqComplete', input);
       await transition('dlqAcknowledge', input);
+      // A stop can run after the transition validates its response but before
+      // this continuation resumes; never report success across that boundary.
+      check();
       return Object.freeze(projected);
     } catch {
       uncertain = true;
@@ -79,8 +82,8 @@ export function createExperimentalMediatedDlqPoller({ mediator, poller, sendFlow
     drain() {
       if (!recovery) throw new Error('mediated DLQ unavailable');
       return section('recovery', () => recovery.drain(), result => {
-        if (!result || !Number.isSafeInteger(result.examined) || result.examined < 0 || !Number.isSafeInteger(result.applied) || result.applied !== result.examined || result.quarantined !== 0 || Object.hasOwn(result, 'deferred') || result.clean !== false || result.httpAcknowledgementPermitted !== false) throw new Error('mediated DLQ unavailable');
-        return { examined: result.examined, applied: result.applied, quarantined: 0, clean: false, httpAcknowledgementPermitted: false };
+        if (!result || !Number.isSafeInteger(result.examined) || result.examined < 0 || !Number.isSafeInteger(result.applied) || result.applied !== result.examined || result.quarantined !== 0 || Object.hasOwn(result, 'deferred') || (Object.hasOwn(result, 'remaining') && (typeof result.remaining !== 'boolean' || (result.examined === 0 && result.remaining))) || result.clean !== false || result.httpAcknowledgementPermitted !== false) throw new Error('mediated DLQ unavailable');
+        return { examined: result.examined, applied: result.applied, quarantined: 0, ...(Object.hasOwn(result, 'remaining') ? { remaining: result.remaining } : {}), clean: false, httpAcknowledgementPermitted: false };
       });
     },
     closeAndWait() {

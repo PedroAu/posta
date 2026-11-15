@@ -12,15 +12,34 @@ cloudflare = ["173.245.48.0/20","103.21.244.0/22","103.22.200.0/22","103.31.4.0/
     "108.162.192.0/18","190.93.240.0/20","188.114.96.0/20","197.234.240.0/22","198.41.128.0/17",
     "162.158.0.0/15","104.16.0.0/13","104.24.0.0/14","172.64.0.0/13","131.0.72.0/22"]
 runtime_policy = json.loads((root/'infra/iam/posta-ses-runtime-us-east-2.json').read_text())
-for statement in runtime_policy['Statement']:
+
+def actions(statement):
+    value = statement.get('Action', [])
+    return value if isinstance(value, list) else [value]
+
+# The EC2 instance profile is a host-management identity, not a sender. Keep
+# the historical/development runtime policy as a separate artifact, but never
+# copy its send capability to the host-wide IMDS credential. A dedicated,
+# process-contained sending identity remains a later architectural gate.
+host_observation_policy = {
+    'Version': runtime_policy['Version'],
+    'Statement': [statement for statement in runtime_policy['Statement']
+                  if not any(action.startswith('ses:Send') for action in actions(statement))],
+}
+host_observation_policy['Statement'].append({
+    'Sid': 'DenyHostWideSesSend',
+    'Effect': 'Deny',
+    'Action': 'ses:Send*',
+    'Resource': '*',
+})
+for statement in host_observation_policy['Statement']:
     resource = statement['Resource']
     def abstract(value):
         if value == '*': return value
         return sub(value.replace('arn:aws:', 'arn:${AWS::Partition}:').replace('us-east-2:620444453976:', '${AWS::Region}:${AWS::AccountId}:').replace('identity/rhcursos.com.br','identity/${IdentityDomain}'))
     statement['Resource'] = [abstract(v) for v in resource] if isinstance(resource,list) else abstract(resource)
-    statement['Condition']['StringEquals']['aws:RequestedRegion'] = ref('AWS::Region')
-    if 'ses:FromAddress' in statement['Condition']['StringEquals']:
-        statement['Condition']['StringEquals']['ses:FromAddress'] = ref('SenderEmail')
+    if 'Condition' in statement:
+        statement['Condition']['StringEquals']['aws:RequestedRegion'] = ref('AWS::Region')
 user_data = '''#!/bin/bash
 set -euo pipefail
 umask 077
@@ -102,15 +121,15 @@ resources = {
             {'Effect':'Deny','Principal':'*','Action':'s3:*','Resource':[get('StorageBucket','Arn'),sub('${StorageBucket.Arn}/*')],
              'Condition':{'Bool':{'aws:SecureTransport':False}}}]}}},
     'InstanceRole': {'Type':'AWS::IAM::Role',
-        'Metadata':context('Temporary EC2 credentials for the chosen sender and private backups.', 'No static keys.', 'Only approved sender and region.', 'No IAM administration permissions.'),
+        'Metadata':context('Temporary host-management credentials for SSM, private backups and read-only provider observation; never a sender.', 'No static keys.', 'No IAM administration or role-assumption permissions.', 'Deny every SES send action on the host-wide identity.'),
         'Properties': {'AssumeRolePolicyDocument':{'Version':'2012-10-17','Statement':[{'Effect':'Allow','Principal':{'Service':'ec2.amazonaws.com'},'Action':'sts:AssumeRole'}]},
             'ManagedPolicyArns':[sub('arn:${AWS::Partition}:iam::aws:policy/AmazonSSMManagedInstanceCore')],
-            'Policies':[{'PolicyName':'PostaSES','PolicyDocument':runtime_policy},
+            'Policies':[{'PolicyName':'PostaSESObservation','PolicyDocument':host_observation_policy},
               {'PolicyName':'PostaFiles','PolicyDocument':{'Version':'2012-10-17','Statement':[
                 {'Effect':'Allow','Action':'s3:GetObject','Resource':[sub('${StorageBucket.Arn}/releases/*'),sub('${StorageBucket.Arn}/backups/*')]},
                 {'Effect':'Allow','Action':'s3:PutObject','Resource':sub('${StorageBucket.Arn}/backups/*')}]}}]}},
     'InstanceProfile':{'Type':'AWS::IAM::InstanceProfile','Properties':{'Roles':[ref('InstanceRole')]},
-        'Metadata':context('Attach temporary credentials to the single worker.', 'Use only this stack role.')},
+        'Metadata':context('Attach host-management credentials to EC2; application processes must not treat IMDS as sending authority.', 'Use only this stack role.', 'Never grant SES send or role assumption through this profile.')},
     'OriginSecurityGroup':{'Type':'AWS::EC2::SecurityGroup',
         'Metadata':context('Origin reachable only through Cloudflare; administration uses SSM.', 'No SSH ingress.', 'Refresh Cloudflare ranges before deployment.', 'Do not share the group.'),
         'Properties': {'GroupDescription':'Posta HTTPS origin through Cloudflare only','VpcId':ref('VpcId'),
@@ -134,12 +153,11 @@ template = {'AWSTemplateFormatVersion':'2010-09-09',
     'Description':'Posta persistent host and private backups, with HTTPS origin restricted to Cloudflare and one SQLite worker.',
     'Metadata':{'AWSToolsMetrics':{'AWSAgentToolkit':'aws-cloudformation@2'},
         'com.aws.cloudformation.Context':{'ref':[{'at':'docs/aws-implantacao.md','has':'Staged deployment, costs, access and recovery'}],
-            'must':['Do not execute before access and recurring cost approval.','Bootstrap the owner before publishing DNS.','SES production and feedback pipeline remain separate gates.']}},
+            'must':['Do not execute before access and recurring cost approval.','Bootstrap the owner before publishing DNS.','SES production and feedback pipeline remain separate gates.','The EC2 instance profile must deny SES sending and must not assume a sending role.']}},
     'Parameters':{'VpcId':{'Type':'AWS::EC2::VPC::Id','Description':'Existing VPC, reviewed before provisioning.'},
         'PublicSubnetId':{'Type':'AWS::EC2::Subnet::Id','Description':'Existing public subnet with internet gateway route in the chosen VPC.'},
         'LatestAmi':{'Type':'AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>','Default':'/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-arm64'},
-        'IdentityDomain':{'Type':'String','Default':'rhcursos.com.br','AllowedPattern':'[a-z0-9.-]+','MaxLength':253},
-        'SenderEmail':{'Type':'String','Default':'pedro@rhcursos.com.br','AllowedPattern':'[A-Za-z0-9._+-]+@[A-Za-z0-9.-]+','MaxLength':254}},
+        'IdentityDomain':{'Type':'String','Default':'rhcursos.com.br','AllowedPattern':'[a-z0-9.-]+','MaxLength':253}},
     'Resources':resources,
     'Outputs':{'InstanceId':{'Value':ref('Instance')},'OriginIPv4':{'Value':ref('OriginIp')},
         'PrivateStorageBucket':{'Value':ref('StorageBucket')},'ApplicationRoleArn':{'Value':get('InstanceRole','Arn')}}}

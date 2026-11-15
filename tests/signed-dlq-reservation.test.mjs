@@ -51,17 +51,21 @@ test('SQS response after timeout prevents signed session release through the ful
   const f = fixture();
   const authority = createExperimentalSignedDlqReservation({ ...args, client: f.client });
   const anchor = { account: table.account, region: table.region, name: 'synthetic-queue', createdTimestamp: '1700000000', retentionSeconds: '3600', kmsKeyArn: `arn:aws:kms:${table.region}:${table.account}:key/11111111-2222-3333-4444-555555555555` };
-  let release, submissions = 0;
+  let release, receiveStarted, submissions = 0;
+  const entered = new Promise(resolve => { receiveStarted = resolve; });
   const sqs = { config: { maxAttempts: async () => 1, retryStrategy: async () => singleAttemptRetryStrategy }, async send(command) {
     if (command instanceof GetQueueAttributesCommand) return { $metadata: { httpStatusCode: 200 }, Attributes: { QueueArn: `arn:aws:sqs:${anchor.region}:${anchor.account}:${anchor.name}`, CreatedTimestamp: anchor.createdTimestamp, MessageRetentionPeriod: anchor.retentionSeconds, KmsMasterKeyId: anchor.kmsKeyArn } };
-    return new Promise(resolve => { release = resolve; });
+    return new Promise(resolve => { release = resolve; receiveStarted(); });
   } };
   const receiver = createExperimentalInspectedSqsReceiver({ client: sqs, anchor, timeoutMs: 25 });
   const raw = createExperimentalSqsDlqPoller({ receive: options => receiver.receive(options), closeReceiveAndWait: () => receiver.closeAndWait(), ingress: { async submitBody() { submissions++; } } });
   const poller = authority.poller(raw);
   const pending = poller.pollOnce();
-  while (!release) await new Promise(resolve => setImmediate(resolve));
-  await assert.rejects(pending, /reconciliation/);
+  // Attach the rejection handler before waiting for receive: under load the
+  // timeout can fire before the test resumes after the receive is dispatched.
+  const rejected = assert.rejects(pending, /reconciliation/);
+  await Promise.race([entered, rejected.then(() => { throw new Error('poll failed before the SQS receive started'); })]);
+  await rejected;
   assert.equal(f.hasSession(), true);
   let closed = false;
   const closing = poller.closeAndWait().then(result => { closed = true; return result; });

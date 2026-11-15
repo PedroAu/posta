@@ -21,7 +21,7 @@ if (paired) {
 }
 if (process.env.NODE_ENV !== 'test' || !process.env.FIXTURE_DB || !/^[1-9][0-9]*$/.test(process.env.FIXTURE_PEER_FD ?? '')) throw new Error('fixture unavailable');
 const db = new DatabaseSync(process.env.FIXTURE_DB);
-let intake, root, executor;
+let intake, root, executor, watchdogTimer;
 try {
   const store = await createStoreFromValidatedConnection(db);
   const capability = Object.freeze({}); let held = false, sends = 0;
@@ -58,9 +58,16 @@ try {
   const peer = root ? root.attachWorkerPeer(Number(process.env.FIXTURE_PEER_FD), runtime, store) : serveExperimentalWorkerSendPeer(Number(process.env.FIXTURE_PEER_FD), { async runWorker(job) {
     try { return await runtime.runWorker(job); } catch (error) { process.stderr.write(`fixture worker failure: ${error.message}\n`); throw error; }
   } }, 10000);
-  if (paired) writeSync(Number(process.env.POSTA_NOTIFY_FD), 'READY=1\nSTATUS=synthetic coordinator only');
+  if (paired) {
+    const notifyFd = Number(process.env.POSTA_NOTIFY_FD);
+    writeSync(notifyFd, 'READY=1\nSTATUS=synthetic coordinator only');
+    watchdogTimer = setInterval(() => {
+      try { root.assertPeerFresh(Date.now(), 2000); writeSync(notifyFd, 'WATCHDOG=1'); }
+      catch { /* systemd watchdog fails the fixture closed if either peer is stale. */ }
+    }, 500);
+  }
   process.stdout.write('coordinator-ready\n');
   await peer.drained;
   assert.equal(sends, process.env.FIXTURE_UNSUB_PENDING === '1' ? 0 : 1);
   process.stdout.write(process.env.FIXTURE_UNSUB_PENDING === '1' ? 'coordinator-blocked\n' : 'coordinator-once\n');
-} finally { if (root) await root.stop(); executor?.close(); if (intake) await intake.close(); db.close(); }
+} finally { clearInterval(watchdogTimer); if (root) await root.stop(); executor?.close(); if (intake) await intake.close(); db.close(); }

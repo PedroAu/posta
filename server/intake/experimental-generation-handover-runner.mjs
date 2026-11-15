@@ -18,6 +18,7 @@ export function createExperimentalGenerationHandoverRunner({ verified, recovery,
   const guard = () => {
     if (process.env.NODE_ENV !== 'test' || process.env.AWS_LAMBDA_FUNCTION_NAME) throw unavailable();
     requireSynchronousGuard(assertFence(), 'generation handover runner unavailable');
+    if (process.env.NODE_ENV !== 'test' || process.env.AWS_LAMBDA_FUNCTION_NAME) throw unavailable();
   };
   const inspectCopies = async () => {
     guard();

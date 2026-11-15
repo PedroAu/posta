@@ -1,8 +1,9 @@
 # Candidate only: no install section; do not expose without cutover review.
 [Unit]
 Description=Posta paired intake socket candidate
-BindsTo=posta-coordinator.service
+BindsTo=posta-coordinator.service posta-coordinator-supervisor.service
 PartOf=posta-coordinator.service
+After=posta-coordinator-supervisor.service
 
 [Socket]
 ListenStream=/run/posta-public-intake/http.sock
@@ -12,3 +13,5 @@ SocketMode=0600
 DirectoryMode=0750
 RemoveOnStop=yes
 FlushPending=yes
+
+# No Install section: the closed supervisor cannot start this socket.

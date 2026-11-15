@@ -16,6 +16,12 @@ import { singleAttemptRetryStrategy } from './single-attempt-retry.mjs';
 const MAX_AUTHORITY_TIMEOUT_MS = 25000;
 const INVOCATION_BUFFER_MS = 4000;
 const unavailable = () => ({ statusCode: 503, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' }, body: '{"error":"unavailable"}' });
+// This runtime is a laboratory candidate, not an AWS bootstrap. Refuse
+// network access even when the host has usable ambient AWS credentials.
+const offlineTransport = Object.freeze({
+  async handle() { throw new Error('mediator laboratory transport unavailable'); },
+  destroy() {},
+});
 
 export function createMediatorRuntime(options) {
   return createRuntime(options, false);
@@ -31,7 +37,8 @@ function createRuntime(options, isDlq) {
   if (Object.keys(config).length !== 3 || !Buffer.isBuffer(config.bundleBytes) || config.bundleBytes.length < 1 || config.bundleBytes.length > 16384 || !Number.isSafeInteger(config.timeoutMs) || config.timeoutMs < 1 || config.timeoutMs > MAX_AUTHORITY_TIMEOUT_MS) throw new Error('mediator runtime unavailable');
   const loaded = (isDlq ? loadDlqMediatorBinding : loadMediatorBinding)(Buffer.from(config.bundleBytes), config.trustedPins);
   if (loaded.envelope.payload.table.account !== '620444453976' || loaded.envelope.payload.table.region !== 'us-east-2') throw new Error('mediator runtime unavailable');
-  const client = new DynamoDBClient({ region: 'us-east-2', maxAttempts: 1, retryStrategy: singleAttemptRetryStrategy, ignoreConfiguredEndpointUrls: true });
+  const client = new DynamoDBClient({ region: 'us-east-2', maxAttempts: 1, retryStrategy: singleAttemptRetryStrategy, ignoreConfiguredEndpointUrls: true,
+    credentials: { accessKeyId: 'synthetic', secretAccessKey: 'synthetic' }, requestHandler: offlineTransport });
   try {
     let closed = false, closing, sdkDestroyed = false, drainFailed = false, busy = false, activeContext;
     const assertDispatchAllowed = () => {

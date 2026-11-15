@@ -1,6 +1,7 @@
 import { createHash, verify, X509Certificate } from "node:crypto";
 import { z } from "zod";
 import { parseStrictJson } from "./intake/strict-json.mjs";
+import { consistentSesJobTag } from "./ses-event-job-tag.mjs";
 
 // Only errors that establish an invalid request are non-retryable. Network,
 // certificate, configuration and unexpected failures remain retryable.
@@ -252,6 +253,7 @@ export function recordSesEvent(store, message) {
       if (matches.length !== 1) { db.exec("ROLLBACK"); return { retry: true }; }
       jobs.push(matches[0]);
     }
+    if (!consistentSesJobTag(event.mail.tags, jobs)) { db.exec("ROLLBACK"); return { retry: true }; }
     const severity = { delivered: 1, bounced: 2, complained: 3 };
     for (const job of jobs) {
       const previous = db.prepare("SELECT status FROM job_feedback WHERE job=?").get(job.id);
