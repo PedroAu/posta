@@ -64,4 +64,6 @@ O ganho foi consistente nessas três rodadas por modo, sem intervalo de confian�
 
 ## Falha fechada e pendências
 
-Qualquer divergência de raiz/schema, alteração de conexão durante batch, fence inválido, token/receipt reutilizado, transação encerrada, prova incompleta ou mudança pós-observação interrompe o resultado. Nada é publicado ou reenfileirado por esta API. Continuam pendentes a revisão independente, workload grande de AC9 e admissão/seleção operacional própria da Story 1.1/0.2.
+Qualquer divergência de raiz/schema, alteração de conexão durante batch, fence inválido, token/receipt reutilizado, transação encerrada, prova incompleta ou mudança pós-observação interrompe o resultado. Nada é publicado ou reenfileirado por esta API. Continuam pendentes o workload grande de AC9 e a admissão/seleção operacional própria da Story 1.1/0.2.
+
+**QA independente posterior:** revisão estática e dinâmica deram PASS para integração local. Nove testes em Node 22/Linux passaram, incluindo fallback 0017 pelo executor, revogação durante `observeHead`, expiração, concorrência e equivalência de bytes HTTP/FD7. O QA conferiu 27 hashes e as seis rodadas A/B; a mediana do replay de 1.000 entradas editoriais caiu de 17.259 para 5.508 ms. A revisão não executou 15 mil jobs nem concluiu AC9, autoridade operacional, admissão ou envio.
