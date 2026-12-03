@@ -1,0 +1,20 @@
+{
+  "region": "us-east-2",
+  "expectedAccountId": "620444453976",
+  "stsGetCallerIdentity": {},
+  "ec2DescribeInstances": {
+    "InstanceIds": [
+      "i-088289af2e249c75e"
+    ]
+  },
+  "ssmDescribeInstanceInformation": {
+    "Filters": [
+      {
+        "Key": "InstanceIds",
+        "Values": [
+          "i-088289af2e249c75e"
+        ]
+      }
+    ]
+  }
+}

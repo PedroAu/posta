@@ -1,0 +1,17 @@
+{
+  "DocumentVersion": "1",
+  "InstanceIds": [
+    "i-088289af2e249c75e"
+  ],
+  "Comment": "Posta source P0 metadata only; no SQLite, env, service change or send",
+  "TimeoutSeconds": 60,
+  "MaxConcurrency": "1",
+  "MaxErrors": "0",
+  "CloudWatchOutputConfig": {
+    "CloudWatchOutputEnabled": false
+  },
+  "DocumentName": "PostaSourceP0-3e922a58e8403fa19e55c8e6aa897994e97a00385d09d950970f50c1081ce86e",
+  "DocumentHash": "REQUIRES_VERIFIED_AWS_SHA256_AFTER_PUBLICATION",
+  "DocumentHashType": "Sha256",
+  "Parameters": {}
+}

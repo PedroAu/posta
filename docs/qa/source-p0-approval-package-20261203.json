@@ -1,0 +1,92 @@
+{
+  "protocol": "POSTA_SOURCE_P0_CANDIDATE_V1",
+  "status": "prepared-not-approved-not-executed",
+  "executionReady": false,
+  "authorizedAwsCalls": false,
+  "preparedAgainstCommit": "ca73ff9",
+  "contractSnapshot": "926578e",
+  "target": {
+    "accountId": "620444453976",
+    "region": "us-east-2",
+    "instanceId": "i-088289af2e249c75e",
+    "role": "rhcursos-email-deployer",
+    "sourcePath": "/opt/posta/data/posta.sqlite",
+    "currentAppContainerId": null,
+    "currentProxyContainerId": null
+  },
+  "document": {
+    "name": "PostaSourceP0-3e922a58e8403fa19e55c8e6aa897994e97a00385d09d950970f50c1081ce86e",
+    "sha256": "3e922a58e8403fa19e55c8e6aa897994e97a00385d09d950970f50c1081ce86e",
+    "bytes": 19257,
+    "version": "1",
+    "awsDocumentHash": null,
+    "requestHashPlaceholder": "REQUIRES_VERIFIED_AWS_SHA256_AFTER_PUBLICATION"
+  },
+  "sourceBundleSha256": "90197d70608812655579e4a71e61c25e6ea3a25c76ce0f0ba5e114f75655ea17",
+  "pinnedHostRuntimeSha256": null,
+  "policyCompactNonWhitespaceCharacters": {
+    "publisher": 506,
+    "runner": 772
+  },
+  "existingInlinePolicyCountReported": 7,
+  "existingInlinePolicyAggregateCharacters": null,
+  "inlineRoleAggregateLimitCharacters": 10240,
+  "sourceEvidence": {
+    "file": "docs/qa/ssm-compact-inspection-execution-20261203-stdout.raw.json",
+    "sha256": "774ecba52da710c440aa829a10e01c64666ee5e7fc7411ce34b2d30cc8465b00",
+    "bytes": 7026,
+    "historicalOnly": true
+  },
+  "validation": {
+    "syntheticTests": 6,
+    "status": "PASS",
+    "builderCheck": "PASS",
+    "hostCalls": 0,
+    "awsCalls": 0,
+    "qaIndependent": "pending",
+    "npmTestHistoricalBase": {
+      "pass": 2117,
+      "skip": 94,
+      "fail": 1,
+      "reason": "benchmark_requires_Linux_fixture; fixed_in_later_main_20c4c9b"
+    }
+  },
+  "gates": {
+    "p1ScopeClosed": false,
+    "migrationSourceEligible": false,
+    "sourceContained": false,
+    "authorityCurrent": false,
+    "backupRestoreVerified": false,
+    "admission": false,
+    "ack": false,
+    "send": false
+  },
+  "openGaps": [
+    "independent_QA",
+    "current_AWS_instance_and_SSM_identity",
+    "full_app_and_proxy_ids",
+    "host_runtime_hash",
+    "running_node_version",
+    "writer_and_automation_scope",
+    "P1_byte_time_space_limits",
+    "actual_inline_policy_aggregate_size",
+    "published_AWS_document_hash"
+  ],
+  "files": {
+    "infra/aws/candidates/source-p0/collector.py": "70cca08938702a1a79cf5a7d3d4a4c9f4ad89c308cfcca0ea632b97016a332a5",
+    "infra/aws/candidates/source-p0/document.json": "3e922a58e8403fa19e55c8e6aa897994e97a00385d09d950970f50c1081ce86e",
+    "infra/aws/candidates/source-p0/create.json": "b4eb94bf400a235c937ce4b4de1e93c09fe1a8684daeedd5ac06ba95ee2d235d",
+    "infra/aws/candidates/source-p0/request.template.json": "55cebc06bafaf5210371196146afee47475ee7e079fd7e863b8f2a596195d19a",
+    "infra/aws/candidates/source-p0/publisher-policy.json": "79f029013d97327567d2349e43673b47929472b4e740f50cbb3eacedbaa1a95c",
+    "infra/aws/candidates/source-p0/runner-policy.json": "60606b717e95b4f1b4c5b7a569a66e3c3e38595b065e3dac9b5c04e96fbeb3f5",
+    "infra/aws/candidates/source-p0/put-publisher.json": "3d3c3045e1d49098bcb7905b0ed514db0ac17433d156b0ff3b7930eb45e7307b",
+    "infra/aws/candidates/source-p0/put-runner.json": "680eb065bf0b1e6252858fc4b17f12b65f94fb576b0270cdb93f4a4302ac3071",
+    "infra/aws/candidates/source-p0/discovery-requests.json": "ff81cddd95cb6318d32bf4e83d77c7799e29417cbc935ba886e47a1865e4675f",
+    "scripts/posta_host_inventory.py": "99efe0eef08202b090b32da5367ef7a8d4859a7eec28d41377f395060f2e0b01",
+    "scripts/build-source-p0-package.py": "16d2acb09f0d089d68ac444e6b157e10411c3990a204658c241f8e11363c1244",
+    "tests/source_p0_metadata_test.py": "2b840d7565bfdc9c6130394eced74b1ca55be444b0fba8fbc753694d08b42be1",
+    "docs/qa/source-p0-approval-package-20261203.md": "23874e140dfe56ce350470b8a0e9220b9d85fdcf137a5b43902125498c2f2446",
+    "docs/stories/1.2.story.md": "668e73ebac66ca48eb0a7faf7175b25211765726256f3baf9dfc8adb59191e50"
+  },
+  "originalCandidateBase": "9928e27"
+}

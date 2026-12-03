@@ -1,0 +1,37 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "RunOnlyFixedP0DocumentOnPostaInstance",
+      "Effect": "Allow",
+      "Action": "ssm:SendCommand",
+      "Resource": [
+        "arn:aws:ssm:us-east-2:620444453976:document/PostaSourceP0-3e922a58e8403fa19e55c8e6aa897994e97a00385d09d950970f50c1081ce86e",
+        "arn:aws:ec2:us-east-2:620444453976:instance/i-088289af2e249c75e"
+      ]
+    },
+    {
+      "Sid": "VerifyOnlyFixedP0Document",
+      "Effect": "Allow",
+      "Action": [
+        "ssm:GetDocument",
+        "ssm:DescribeDocument"
+      ],
+      "Resource": "arn:aws:ssm:us-east-2:620444453976:document/PostaSourceP0-3e922a58e8403fa19e55c8e6aa897994e97a00385d09d950970f50c1081ce86e"
+    },
+    {
+      "Sid": "ReadP0InvocationInOhio",
+      "Effect": "Allow",
+      "Action": [
+        "ssm:GetCommandInvocation",
+        "ssm:ListCommandInvocations"
+      ],
+      "Resource": "*",
+      "Condition": {
+        "StringEquals": {
+          "aws:RequestedRegion": "us-east-2"
+        }
+      }
+    }
+  ]
+}
