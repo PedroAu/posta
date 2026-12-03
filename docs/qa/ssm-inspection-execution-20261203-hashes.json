@@ -1,0 +1,13 @@
+{
+  "status": "terminal-inconclusive-output-budget",
+  "sendAttempts": 1,
+  "commandId": "9c14e86b-a8ef-4475-8156-013418f605ad",
+  "inspectionComplete": false,
+  "cleanup": false,
+  "files": {
+    "docs/qa/ssm-inspection-execution-20261203.md": "edd7f0833f08b82a9d88e34ddcabe44701d5682dc548cbe45a611104b9a71b96",
+    "docs/qa/ssm-inspection-execution-20261203.json": "b9510630b47e92545b6cbc3fd87a3ba09465c3d447be8f4e4d69db8f71845c4e",
+    "docs/qa/ssm-inspection-execution-20261203-request.verified.json": "1661c782d474dbdaf7693727b1c9c8359254323f60974dfbd990481755726973",
+    "docs/qa/ssm-inspection-execution-20261203-host.json": "b3e879ab35b84ea51525463344b44ce57e1cfd18ef5d7ebefe44fed4a061f63d"
+  }
+}

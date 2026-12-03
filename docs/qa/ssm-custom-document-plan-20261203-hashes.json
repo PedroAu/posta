@@ -1,0 +1,29 @@
+{
+  "status": "prepared-not-published-not-executed",
+  "documentName": "PostaHostMetadata-716d356c108bab78f2fe582473849da59d9f02b7eb22a79be6c58ddf74452b34",
+  "documentArn": "arn:aws:ssm:us-east-2:620444453976:document/PostaHostMetadata-716d356c108bab78f2fe582473849da59d9f02b7eb22a79be6c58ddf74452b34",
+  "localDocumentFileSha256": "716d356c108bab78f2fe582473849da59d9f02b7eb22a79be6c58ddf74452b34",
+  "awsDocumentHash": null,
+  "version": "1",
+  "executionParameters": {},
+  "legacyBroadPolicyApplied": false,
+  "sourceManifest": "docs/qa/ssm-host-inspection-plan-20261203-hashes.json",
+  "documentBytes": 14407,
+  "files": {
+    "infra/aws/candidates/inspection/ssm-host-metadata-document.json": "716d356c108bab78f2fe582473849da59d9f02b7eb22a79be6c58ddf74452b34",
+    "infra/aws/candidates/inspection/ssm-host-metadata-create.json": "444d00b2fd02629a824220d193043f83bb01fdba647f0f03732e1176a138e073",
+    "infra/aws/candidates/inspection/ssm-host-metadata-custom-request.template.json": "a7612530f5fb916898a27ca76cca64918fa36bdeb8839ecd80c8b3b5f471380e",
+    "infra/aws/candidates/access/posta-host-inspection-custom-ssm-policy.json": "46b2f236f31a2df5947ce39d74efa1bbdabdc4b949fc8d2c98fbbfa85e0f7a31",
+    "infra/aws/candidates/access/posta-host-inspection-document-publisher-policy.json": "a54c561ffada5ff038bf833e1d5c9a78b57f9ae2c3c9600e7beb6f6873789457",
+    "infra/aws/candidates/access/posta-host-inspection-document-cleanup-policy.json": "002b4970ec103a20dd77da385876e7196c0852b9cc7064e91b3616688feca857",
+    "docs/qa/ssm-custom-document-plan-20261203.md": "7822e7c02ddf43b2f6a85252c76b857338d6b59a61693d14d446bd609ec25861"
+  },
+  "validation": {
+    "documentStructure": "PASS",
+    "payloadUnchanged": "PASS",
+    "exactIamScope": "PASS",
+    "placeholderUnresolved": true,
+    "cliInputSkeletons": "PASS",
+    "awsApiCalls": false
+  }
+}

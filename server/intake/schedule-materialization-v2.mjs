@@ -180,7 +180,17 @@ export function readScheduleMaterializationBatchV2(db,input,proof){
    if(bound.tenant!==intent.tenant || bound.epoch_id!==epoch.epoch_id || bound.purpose_id!==checked.saved.window.purpose || job.tenant!==intent.tenant || job.campaign!==intent.campaign || job.contact!==member.contact || job.email!==member.email || job.status!=='staged' || job.mode!==intent.mode || job.subject!==checked.saved.content.subject || job.sender!==JSON.stringify({name:checked.saved.content.senderName,address:checked.saved.content.senderEmail}) || job.reply_to!==checked.saved.content.replyTo || job.html!==renderEmail(checked.saved.content,{name:member.name},checked.saved.settings,`${args.appUrl}/u/${job.token}`))fail('staged_consent_changed');
   }
  }
- let publishReady=false,publishScope=null,publishState=null;
+ let publishReady=false,publishScope=null,publishState=null,publishControl=null;
+ const publishControlProfile=action==='publish'&&supportsStageRevisionIdentitySchemaV2(db);
+ if(planned&&!planned.preparing&&planned.publishControlProfile!==publishControlProfile)fail('publication_profile_changed');
+ if(publishControlProfile){
+  publishControl=read.one('read_queue_control_state_v1',[text(intent.tenant),text(intent.campaign)],true);
+  if(publishControl&&(publishControl.tenant!==intent.tenant||publishControl.campaign!==intent.campaign||publishControl.status!=='draft'||!Number.isSafeInteger(publishControl.version)||publishControl.version<0||publishControl.version>=Number.MAX_SAFE_INTEGER))fail('publication_control_changed');
+  if(planned&&!planned.preparing){
+   const old=planned.publishControl;
+   if((old===null)!==(publishControl===null)||(old&&['tenant','campaign','version','status'].some(key=>old[key]!==publishControl[key])))fail('publication_control_changed');
+  }
+ }
  if(action==='publish'&&runtimeStatus){
   if(read.one('read_publish_scope_v1',[integer(1)],true))fail('publication_scope');
   const globalStage=read.one('read_staging_id_v1',[text(intent.id)]),globalCert=read.one('read_schedule_validation_id_v1',[text(intent.id)]);
@@ -204,16 +214,20 @@ export function readScheduleMaterializationBatchV2(db,input,proof){
   if(!planned?.stageNonce||!compactValidation.active)fail('stage_scope_unavailable');
   stageScope={singleton:1,intent_id:intent.id,materialization_id:identity,tenant:intent.tenant,campaign:intent.campaign,revision:intent.revision,phase:action,global_root:read.roots.globalRoot,dependency_roots:roots,validation_id:compactValidation.active.validation_id,nonce:planned.stageNonce};
  }
- return {read,intent,stage,cert,checked,roots,action,members,identity,compactValidation,counts,campaignCounts,quota,memberEpochs,stageScope,publishReady,publishScope,publishState,initialReady,purposeMapping,identityParent};
+ return {read,intent,stage,cert,checked,roots,action,members,identity,compactValidation,counts,campaignCounts,quota,memberEpochs,stageScope,publishReady,publishScope,publishState,publishControlProfile,publishControl,initialReady,purposeMapping,identityParent};
 }
-function actionIdentity(value){return scheduleStepAuthorityId(value.identity,'v2-'+value.action,JSON.stringify([value.compactValidation?.tip?.validation_id??null,value.compactValidation?.tip?.position??null,value.compactValidation?.active?.validation_id??null,value.cert?.round??0,value.cert?.validated_count??0,value.stage?.staged_count??0,value.cert?.cursor??null,scheduleValidationRootIdentity(value.roots)]));}
+function actionIdentity(value){
+ const fields=[value.compactValidation?.tip?.validation_id??null,value.compactValidation?.tip?.position??null,value.compactValidation?.active?.validation_id??null,value.cert?.round??0,value.cert?.validated_count??0,value.stage?.staged_count??0,value.cert?.cursor??null,scheduleValidationRootIdentity(value.roots)];
+ if(value.publishControlProfile)fields.push(['queue-control-0018',value.publishControl===null?null:['tenant','campaign','version','status'].map(key=>value.publishControl[key])]);
+ return scheduleStepAuthorityId(value.identity,'v2-'+value.action,JSON.stringify(fields));
+}
 export function prepareScheduleMaterializationV2(db,args,proof){
  const values=capturePlainData(args,argFields);if(Object.keys(values).length!==argFields.length)fail('invalid_arguments');
  const decision=Object.freeze({}),state={gateway:proof.gateway,args:Object.freeze(values),authorityId:null,consumed:false,jobs:null,preparing:true};
  decisions.set(decision,state);
  let current;
  try{current=readCurrent(db,values,{...proof,decision});}catch(error){decisions.delete(decision);throw error;}
- state.preparing=false;state.identityParent=current.identityParent;const authorityId=actionIdentity(current);state.authorityId=authorityId;
+ state.preparing=false;state.identityParent=current.identityParent;state.publishControlProfile=current.publishControlProfile;state.publishControl=current.publishControl===null?null:Object.freeze({...current.publishControl});const authorityId=actionIdentity(current);state.authorityId=authorityId;
  state.scopedStep=current.checked.compact&&(['compact-start','compact-page','compact-activate','certify','recertify','revalidate'].includes(current.action)||(current.action==='initial'&&current.initialReady&&current.stageScope&&supportsStageInitialSchemaV2(db))||(current.action==='batch'&&current.stageScope&&supportsStageBatchWriteSchemaV2(db))||(current.action==='publish'&&current.publishReady&&supportsSchedulePublishSchemaV2(db)))?current.action:null;
  return Object.freeze({decision,authorityId,operationKind:current.action==='publish'?'schedule-publish':'schedule-stage',step:current.action,window:Object.freeze({startsAt:new Date(Math.max(Date.parse(current.intent.due_at),Date.parse(current.checked.saved.window.windowStart))).toISOString(),endsAt:current.checked.saved.window.windowEnd})});
 }

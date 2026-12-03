@@ -1,0 +1,31 @@
+{
+  "date": "2026-12-03",
+  "pass": 17,
+  "fail": 0,
+  "skip": 0,
+  "durationMs": 89424.391582,
+  "handoffHashes": {
+    "server/intake/schedule-publish-schema-v2.mjs": "dfe32b78efe501c7bdd4d545869ad2b3b451c3e552e7330fc67bf515e690045d",
+    "server/intake/readset-index-catalogue-v2.mjs": "cb9c5489e460dac083024f3e70f5ed8ab1b852399ca43d3eb764f8bddad61431",
+    "server/intake/schedule-materialization-v2.mjs": "b74633792229805d9938ade2025494db55a856205ca9d9c2933e71c6a0c9396d",
+    "server/intake/schedule-publish-write-v2.mjs": "4665fb6e56e0a463147f8954d91ae3bdabb572829d6b2ea7c7a1a314ec2a6d83",
+    "tests/helpers/publish-0018-fixture.mjs": "61c91f0b26934316e64241e97a385c9e9759751b115243032ddc1420ecb528c3",
+    "tests/schedule-publish-0018.test.mjs": "08d854ab9422daa886efd0e925dfed0329b0bb40fc006c6a92738be3f919e0ac",
+    "tests/schedule-publish-0018-operational.test.mjs": "b86f100784c723a710e2b764482e8e2228ee7c0b64bd64ac2d8dfed432e0a70b",
+    "tests/campaign-revision-identity-migration.test.mjs": "f62bb4c7780ba5da7d7ccfde976f09a9050e49a3a35c4906bd9975a317eacd01"
+  },
+  "qaAndReviewedDependencyHashes": {
+    "tests/qa-publish-control-reproof-0018.test.mjs": "04990336f5ca8d972199c337356a1571d37ce38a86774369f653883bc1eeeb3d",
+    "docs/qa/publish-control-independent-20261203.md": "bf1fa2462d27174cbd266af2fcc7fe3c8d3aced328efa3996c4d512640ae8e83",
+    "server/intake/compact-revision-validation.mjs": "0d8e3aa357f35cc0f6e22b5fa0c8f4d43b57bbc9b667f000a606225472bab8ff",
+    "server/intake/main-checkpoint-v2-gateway.mjs": "a21e868b5011253213ddf89238610af03efc9d07db1f01aae8acbc55637a1b52",
+    "server/intake/main-checkpoint-v2-migration-plan.mjs": "7ad6000b5ba99c9bcceed9671e08db1d8785470fc388b66ec16e561a839effee",
+    "server/campaign-queue-controls-schema.mjs": "ffddc41a119fa4d5101637bda37d8e66f2029e3ac927607482d345de6c87da9d"
+  },
+  "log": {
+    "path": "/tmp/posta-qa-publish-control-0018.log",
+    "sha256": "9d243e2decac7a3f28b93b4dd467808aec36fa5d6589d7e0971a1982d1137280"
+  },
+  "productionAdmission": false,
+  "ac9Accepted": false
+}

@@ -1,0 +1,25 @@
+{
+  "checkedAtUtc": "2026-12-03T17:43:47.338558+00:00",
+  "command": [
+    "aws",
+    "sns",
+    "get-topic-attributes",
+    "--topic-arn",
+    "arn:aws:sns:us-east-2:620444453976:posta-ses-events",
+    "--profile",
+    "rhcursos-email-deployer",
+    "--region",
+    "us-east-2",
+    "--output",
+    "json",
+    "--no-cli-pager",
+    "--no-cli-auto-prompt",
+    "--cli-connect-timeout",
+    "5",
+    "--cli-read-timeout",
+    "10"
+  ],
+  "exitCode": 254,
+  "value": null,
+  "error": "aws: [ERROR]: An error occurred (AuthorizationError) when calling the GetTopicAttributes operation (reached max retries: 0): User: arn:aws:sts::620444453976:assumed-role/rhcursos-email-deployer/botocore-session-1796319802 is not authorized to perform: SNS:GetTopicAttributes on resource: arn:aws:sns:us-east-2:620444453976:posta-ses-events because no identity-based policy allows the SNS:GetTopicAttributes action"
+}

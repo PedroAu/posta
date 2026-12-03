@@ -1,0 +1,151 @@
+{
+  "checks": [
+    {
+      "check": "version",
+      "atUtc": "2026-12-03T17:29:47.383094+00:00",
+      "command": [
+        "aws",
+        "--version"
+      ],
+      "exitCode": 0,
+      "stdout": "aws-cli/2.36.28 Python/3.14.6 Darwin/27.2.0 script-exe/arm64",
+      "stderr": ""
+    },
+    {
+      "check": "defaultIdentity",
+      "atUtc": "2026-12-03T17:29:48.414055+00:00",
+      "command": [
+        "aws",
+        "sts",
+        "get-caller-identity",
+        "--output",
+        "json",
+        "--cli-connect-timeout",
+        "5",
+        "--cli-read-timeout",
+        "10"
+      ],
+      "exitCode": 255,
+      "stdout": "",
+      "stderr": "aws: [ERROR]: Your session has expired. Please reauthenticate using 'aws login'."
+    },
+    {
+      "check": "postaIdentity",
+      "atUtc": "2026-12-03T17:29:49.192895+00:00",
+      "command": [
+        "aws",
+        "sts",
+        "get-caller-identity",
+        "--profile",
+        "rhcursos-email-deployer",
+        "--region",
+        "us-east-2",
+        "--output",
+        "json",
+        "--cli-connect-timeout",
+        "5",
+        "--cli-read-timeout",
+        "10"
+      ],
+      "exitCode": 255,
+      "stdout": "",
+      "stderr": "aws: [ERROR]: Your session has expired. Please reauthenticate using 'aws login'."
+    }
+  ],
+  "profileMetadata": {
+    "default": {
+      "region": "sa-east-1",
+      "credentialProcessConfigured": false,
+      "loginSessionConfigured": true
+    },
+    "profile rhcursos-email-deployer": {
+      "region": "us-east-2",
+      "role_arn": "arn:aws:iam::620444453976:role/rhcursos-email-deployer",
+      "source_profile": "default",
+      "credentialProcessConfigured": false,
+      "loginSessionConfigured": true
+    }
+  },
+  "awsEnvironmentVariableNames": [],
+  "loginStarted": false,
+  "resourceMutation": false,
+  "protocol": "POSTA_AWS_ACCESS_READONLY_EVIDENCE_V1",
+  "expectedAccount": "620444453976",
+  "serviceRegion": "us-east-2",
+  "currentIdentityVerified": false,
+  "services": {
+    "sesAccount": {
+      "value": null,
+      "reason": "credentials_expired_before_identity_verification",
+      "queried": false
+    },
+    "sesIdentity": {
+      "value": null,
+      "reason": "credentials_expired_before_identity_verification",
+      "queried": false
+    },
+    "sesConfigurationSet": {
+      "value": null,
+      "reason": "credentials_expired_before_identity_verification",
+      "queried": false
+    },
+    "snsSubscription": {
+      "value": null,
+      "reason": "credentials_expired_before_identity_verification",
+      "queried": false
+    },
+    "sqsEventQueue": {
+      "value": null,
+      "reason": "credentials_expired_before_identity_verification",
+      "queried": false
+    },
+    "sqsFailureQueue": {
+      "value": null,
+      "reason": "credentials_expired_before_identity_verification",
+      "queried": false
+    },
+    "ssmInstance": {
+      "value": null,
+      "reason": "credentials_expired_before_identity_verification",
+      "queried": false
+    },
+    "ec2Instance": {
+      "value": null,
+      "reason": "credentials_expired_before_identity_verification",
+      "queried": false
+    }
+  },
+  "currentHostRuntimeVerified": false,
+  "productionReady": false,
+  "ack": false,
+  "send": false,
+  "nextAction": {
+    "requiresUserConfirmation": true,
+    "command": [
+      "aws",
+      "login"
+    ],
+    "reason": "Refresh the default login session used as source_profile by rhcursos-email-deployer; no login started.",
+    "afterLoginCommands": [
+      [
+        "aws",
+        "sts",
+        "get-caller-identity",
+        "--profile",
+        "rhcursos-email-deployer",
+        "--region",
+        "us-east-2"
+      ],
+      [
+        "node",
+        "scripts/posta-aws-inventory.mjs",
+        "--profile",
+        "rhcursos-email-deployer"
+      ]
+    ]
+  },
+  "sources": {
+    "scripts/posta-aws-inventory.mjs": "57cf23dd1338f1669646d0f26d179c6108a0cee0d8ebbee30eb30d41abc387c5",
+    "signingInSkill": "/Users/pedroaugusto/.agents/skills/signing-in-to-aws/SKILL.md"
+  }
+}

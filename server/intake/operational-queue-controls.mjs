@@ -35,6 +35,26 @@ function operation(db,args,request){
 }
 function fingerprint(args,request){return hash(JSON.stringify(['posta/queue-control/v1',args.tenant,args.actor,args.campaign,request.payload.action,request.payload.confirmName,request.payload.expectedVersion]));}
 function metadata(row,progress=false){return {protocol:'POSTA_QUEUE_RESULT_V1',operationId:row.operation_id,version:row.version,status:JSON.parse(row.result_fields).status,digest:row.result_digest,bytes:row.result_bytes,cleanupPending:row.action==='cancel'&&(!progress||!row.cleanup_done)};}
+// Shared historical receipt semantics. This pure helper grants no authority;
+// its caller must supply either a fully audited snapshot or an original proof.
+export function inspectCompletedQueueControl(row,args,request){
+ if(!row||request.operation!=='queue.control')throw failure(503);
+ if(row.operation_id!==request.operationId||row.tenant!==args.tenant||row.actor!==args.actor||row.campaign!==args.campaign)throw failure(404);
+ if(row.fingerprint!==fingerprint(args,request))throw failure(409);
+ return metadata(row);
+}
+// Pure historical byte reconstruction; no authority is granted by these rows.
+export function inspectCompletedQueueResult(row,{campaign,state},request){
+ if(!state||state.status!==campaign.status||!Number.isSafeInteger(state.version))throw failure(503);
+  if(hash(JSON.stringify(editorial(campaign)))!==row.base_digest)throw failure(409);
+  const source={...editorial(campaign),...JSON.parse(row.result_fields)};
+  const result=Object.fromEntries(JSON.parse(row.result_keys).map(key=>[key,source[key]]));
+  const bytes=Buffer.from(JSON.stringify(result));
+  if(bytes.length!==row.result_bytes||hash(bytes)!==row.result_digest)throw failure(409);
+  const offset=request.payload.offset;if(offset<0||offset%2048!==0||offset>=bytes.length)throw failure(400);
+  const end=Math.min(offset+2048,bytes.length);
+  return {...metadata(row),offset,nextOffset:end===bytes.length?null:end,chunk:bytes.subarray(offset,end).toString('base64')};
+}
 function current(db,args){
  const campaign=operationalScheduleStore(db).get(args.tenant,'campaigns',args.campaign);if(!campaign)throw failure(404);
  const state=db.prepare(SQL.state).get(args.tenant,args.campaign);if(!state||state.status!==campaign.status||!Number.isSafeInteger(state.version))throw failure(503);
@@ -44,14 +64,7 @@ export function inspectQueueControl(db,args,request){
  const row=operation(db,args,request);
  if(request.operation==='queue.result'){
   if(!row||row.result_digest!==request.payload.digest)throw failure(404);
-  const {campaign}=current(db,args);if(hash(JSON.stringify(editorial(campaign)))!==row.base_digest)throw failure(409);
-  const source={...editorial(campaign),...JSON.parse(row.result_fields)};
-  const result=Object.fromEntries(JSON.parse(row.result_keys).map(key=>[key,source[key]]));
-  const bytes=Buffer.from(JSON.stringify(result));
-  if(bytes.length!==row.result_bytes||hash(bytes)!==row.result_digest)throw failure(409);
-  const offset=request.payload.offset;if(offset<0||offset%2048!==0||offset>=bytes.length)throw failure(400);
-  const end=Math.min(offset+2048,bytes.length);
-  return {...metadata(row),offset,nextOffset:end===bytes.length?null:end,chunk:bytes.subarray(offset,end).toString('base64')};
+  return inspectCompletedQueueResult(row,current(db,args),request);
  }
  if(request.operation==='queue.cleanup'){
   if(!row||row.action!=='cancel')throw failure(404);
@@ -59,7 +72,7 @@ export function inspectQueueControl(db,args,request){
   const {campaign}=current(db,args);if(campaign.status!=='cancelled')throw failure(409);
   return {cleanupCount:row.cleanup_count,result:null};
  }
- if(row){if(row.fingerprint!==fingerprint(args,request))throw failure(409);return {result:metadata(row)};}
+ if(row)return {result:inspectCompletedQueueControl(row,args,request)};
  const {campaign,state}=current(db,args);
  if(request.payload.expectedVersion!==null&&request.payload.expectedVersion!==state.version)throw failure(409);
  const action=request.payload.action;

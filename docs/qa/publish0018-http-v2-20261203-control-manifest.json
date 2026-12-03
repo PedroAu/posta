@@ -1,0 +1,10 @@
+{
+  "snapshot": "/var/folders/rp/m5lflbgn7x9fkf511pzh467h0000gn/T/posta-publish0018-http-v2-20261203-fw7uv7dp",
+  "files": 1328,
+  "change": "Same 0018 fixture and initial/batch proofs; temporary executor overlay forces full audit only for publish. No working source modified.",
+  "file": "server/intake/async-commit-executor-engine.mjs",
+  "originalSha256": "c1ff8568bc494e436d4fa71e76c3f5beb03f61921e5c18197bd8f4efc2a827c9",
+  "controlSha256": "5a6684d51bdb5c968c6b0b2f9b3fda3eff83f027e676ffab341a93908a2d9147",
+  "original": "const compactSelected=hasMainCheckpointV2 && operational?.domainDecision && ['schedule-stage','schedule-publish'].includes(phase) && resolveOperationalCompactWriteDecision(operational.context,operational.domainDecision,operational.scope);",
+  "replacement": "const compactCandidate=hasMainCheckpointV2 && operational?.domainDecision && ['schedule-stage','schedule-publish'].includes(phase) && resolveOperationalCompactWriteDecision(operational.context,operational.domainDecision,operational.scope);\n    const compactSelected=compactCandidate && compactCandidate.step!=='publish' ? compactCandidate : null;"
+}

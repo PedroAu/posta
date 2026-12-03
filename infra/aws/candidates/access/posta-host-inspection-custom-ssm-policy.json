@@ -1,0 +1,34 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "RunFixedPostaInspectionDocument",
+      "Effect": "Allow",
+      "Action": "ssm:SendCommand",
+      "Resource": [
+        "arn:aws:ssm:us-east-2:620444453976:document/PostaHostMetadata-716d356c108bab78f2fe582473849da59d9f02b7eb22a79be6c58ddf74452b34",
+        "arn:aws:ec2:us-east-2:620444453976:instance/i-088289af2e249c75e"
+      ]
+    },
+    {
+      "Sid": "VerifyFixedPostaInspectionDocument",
+      "Effect": "Allow",
+      "Action": [
+        "ssm:GetDocument",
+        "ssm:DescribeDocument"
+      ],
+      "Resource": "arn:aws:ssm:us-east-2:620444453976:document/PostaHostMetadata-716d356c108bab78f2fe582473849da59d9f02b7eb22a79be6c58ddf74452b34"
+    },
+    {
+      "Sid": "ReadInspectionInvocationInOhio",
+      "Effect": "Allow",
+      "Action": "ssm:GetCommandInvocation",
+      "Resource": "*",
+      "Condition": {
+        "StringEquals": {
+          "aws:RequestedRegion": "us-east-2"
+        }
+      }
+    }
+  ]
+}

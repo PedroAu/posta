@@ -8,6 +8,7 @@ export const SCHEDULE_PUBLISH_WRITE_SQL=Object.freeze({
  close:'DELETE FROM campaign_schedule_publish_scope WHERE singleton=1 AND intent_id=?',
 });
 const columns={
+ campaign_queue_control_state:['tenant','campaign','version','status'],
  campaign_schedule_publish_scope:['singleton','intent_id','materialization_id','global_root','dependency_roots','nonce'],
  campaign_schedule_staging:['intent_id','materialization_id','tenant','campaign','revision','authority_generation','actor','state','total','staged_count','cursor','reason','created_at','updated_at'],
  campaign_queue_intent_counts:['intent_id','total','matching_mode','fully_bound','staged','queued','processing','pending_ses','visible'],
@@ -31,6 +32,12 @@ export function expectedSchedulePublishChangesV2(current,args){
  change('campaign_schedule_staging',stage,{...stage,state:'published',updated_at:stamp});
  change('campaign_queue_intent_counts',counts,counts);change('campaign_queue_quota',quota,quota);
  add('campaign_runtime_status','insert',{tenant:intent.tenant,campaign:intent.campaign,revision:intent.revision,materialization_id:current.identity,authority_generation:args.generationId,version:0,status:'queued',scheduled_at:null,send_mode:intent.mode,approval_revision:intent.revision,base_version_hash:checked.runtimeStatus.versionHash,overrides_json:'{}',updated_at:stamp});
+ if(current.publishControlProfile){
+  const old=current.publishControl;
+  if(old&&(old.tenant!==intent.tenant||old.campaign!==intent.campaign||old.status!=='draft'||!Number.isSafeInteger(old.version)||old.version<0||old.version>=Number.MAX_SAFE_INTEGER))fail();
+  const next={tenant:intent.tenant,campaign:intent.campaign,version:old?old.version+1:0,status:'queued'};
+  if(old)change('campaign_queue_control_state',old,next);else add('campaign_queue_control_state','insert',next);
+ }
  change('campaign_revision_compact_state',publishState,{...publishState,campaign_status:'queued'});
  add('campaign_schedule_materializations','insert',{intent_id:intent.id,tenant:intent.tenant,campaign:intent.campaign,revision:intent.revision,mode:intent.mode,job_count:stage.total,created_at:stamp});
  change('campaign_queue_intent_counts',counts,{...counts,visible:1});change('campaign_queue_quota',quota,{...quota,pending_ses:pending});

@@ -1,0 +1,62 @@
+[
+  {
+    "name": "topic",
+    "atUtc": "2026-12-03T18:03:54.983285+00:00",
+    "exitCode": 0,
+    "value": {
+      "Attributes": {
+        "Policy": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Sid\":\"SESPublishFromOwnConfigurationSet\",\"Effect\":\"Allow\",\"Principal\":{\"Service\":\"ses.amazonaws.com\"},\"Action\":\"sns:Publish\",\"Resource\":\"arn:aws:sns:us-east-2:620444453976:posta-ses-events\",\"Condition\":{\"StringEquals\":{\"aws:SourceAccount\":\"620444453976\"},\"ArnEquals\":{\"aws:SourceArn\":\"arn:aws:ses:us-east-2:620444453976:configuration-set/posta-marketing\"}}}]}",
+        "Owner": "620444453976",
+        "SubscriptionsPending": "0",
+        "KmsMasterKeyId": "arn:aws:kms:us-east-2:620444453976:key/12e82ac4-8fca-4185-a4f5-0760ea51d173",
+        "TopicArn": "arn:aws:sns:us-east-2:620444453976:posta-ses-events",
+        "EffectiveDeliveryPolicy": "{\"http\":{\"defaultHealthyRetryPolicy\":{\"minDelayTarget\":20,\"maxDelayTarget\":20,\"numRetries\":3,\"numMaxDelayRetries\":0,\"numNoDelayRetries\":0,\"numMinDelayRetries\":0,\"backoffFunction\":\"linear\"},\"disableSubscriptionOverrides\":false,\"defaultRequestPolicy\":{\"headerContentType\":\"text/plain; charset=UTF-8\"}}}",
+        "SubscriptionsConfirmed": "2",
+        "DisplayName": "",
+        "SubscriptionsDeleted": "0"
+      }
+    },
+    "error": ""
+  },
+  {
+    "name": "httpsSubscription",
+    "atUtc": "2026-12-03T18:03:56.034713+00:00",
+    "exitCode": 0,
+    "value": {
+      "Attributes": {
+        "SubscriptionPrincipal": "arn:aws:iam::620444453976:root",
+        "Owner": "620444453976",
+        "RawMessageDelivery": "false",
+        "TopicArn": "arn:aws:sns:us-east-2:620444453976:posta-ses-events",
+        "Endpoint": "https://posta.rhcursos.com.br/webhooks/ses",
+        "RedrivePolicy": "{\"deadLetterTargetArn\":\"arn:aws:sqs:us-east-2:620444453976:posta-event-dlq-EventDlq-srifnVGvZBoG\"}",
+        "EffectiveDeliveryPolicy": "{\"healthyRetryPolicy\":{\"minDelayTarget\":20,\"maxDelayTarget\":20,\"numRetries\":3,\"numMaxDelayRetries\":0,\"numNoDelayRetries\":0,\"numMinDelayRetries\":0,\"backoffFunction\":\"linear\"},\"sicklyRetryPolicy\":null,\"throttlePolicy\":null,\"requestPolicy\":{\"headerContentType\":\"text/plain; charset=UTF-8\"},\"guaranteed\":false}",
+        "Protocol": "https",
+        "PendingConfirmation": "false",
+        "ConfirmationWasAuthenticated": "true",
+        "SubscriptionArn": "arn:aws:sns:us-east-2:620444453976:posta-ses-events:cc3abf70-d466-4d4f-8324-992678b91d8c"
+      }
+    },
+    "error": ""
+  },
+  {
+    "name": "sqsSubscription",
+    "atUtc": "2026-12-03T18:03:56.957384+00:00",
+    "exitCode": 0,
+    "value": {
+      "Attributes": {
+        "SubscriptionPrincipal": "arn:aws:iam::620444453976:root",
+        "Owner": "620444453976",
+        "RawMessageDelivery": "false",
+        "TopicArn": "arn:aws:sns:us-east-2:620444453976:posta-ses-events",
+        "Endpoint": "arn:aws:sqs:us-east-2:620444453976:posta-event-direct-queue-EventQueue-OxHrc9DnY1M4",
+        "RedrivePolicy": "{\"deadLetterTargetArn\":\"arn:aws:sqs:us-east-2:620444453976:posta-event-direct-queue-SubscriptionFailureQueue-GivjnUG815kO\"}",
+        "Protocol": "sqs",
+        "PendingConfirmation": "false",
+        "ConfirmationWasAuthenticated": "true",
+        "SubscriptionArn": "arn:aws:sns:us-east-2:620444453976:posta-ses-events:643da84d-05f0-49c2-9329-0f9a519b7468"
+      }
+    },
+    "error": ""
+  }
+]

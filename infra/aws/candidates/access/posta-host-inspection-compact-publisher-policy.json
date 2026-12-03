@@ -1,0 +1,15 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "PublishOnlyThisInspectionDocument",
+      "Effect": "Allow",
+      "Action": [
+        "ssm:CreateDocument",
+        "ssm:GetDocument",
+        "ssm:DescribeDocument"
+      ],
+      "Resource": "arn:aws:ssm:us-east-2:620444453976:document/PostaHostMetadataCompact-252dd6381dab7da495bd184a413237df36e9df56bd885e9f03cdededd099a7bc"
+    }
+  ]
+}

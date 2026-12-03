@@ -1,0 +1,14 @@
+{
+  "artifacts": {
+    "docs/qa/aws-inventory-current-20261203-identity.json": "bb6f8a71dc2059a15f8ea683ff9bbd4eb439e36454ff61761985349a183d86f8",
+    "docs/qa/aws-inventory-current-20261203-inventory.json": "7c1126e83896e95feb1e14671bab578d769d897e794e8a8fd93ed23fbfadaaf7",
+    "docs/qa/aws-inventory-current-20261203-sns-topic.json": "e3bbb2b16697c5ae36a1f8672c12b70a0a74c1a214ea7dee6c9e9673dcb188bc",
+    "docs/qa/aws-inventory-current-20261203-additional.json": "6c76e17a873ff289651c2bc11079311535931fa2ef748913a1a1b1e4412d01b8"
+  },
+  "inventorySourceSha256": "57cf23dd1338f1669646d0f26d179c6108a0cee0d8ebbee30eb30d41abc387c5",
+  "inventoryExitCode": 1,
+  "remoteCommands": false,
+  "resourceMutations": false,
+  "send": false,
+  "ack": false
+}

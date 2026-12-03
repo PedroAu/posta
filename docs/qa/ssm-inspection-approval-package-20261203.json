@@ -1,0 +1,30 @@
+{
+  "status": "awaiting-specific-approval",
+  "account": "620444453976",
+  "region": "us-east-2",
+  "profile": "rhcursos-email-deployer",
+  "roleArn": "arn:aws:iam::620444453976:role/rhcursos-email-deployer",
+  "instanceId": "i-088289af2e249c75e",
+  "documentName": "PostaHostMetadata-716d356c108bab78f2fe582473849da59d9f02b7eb22a79be6c58ddf74452b34",
+  "documentVersion": "1",
+  "inlinePolicyNames": [
+    "PostaHostMetadataPublisher716d356c",
+    "PostaHostMetadataRunner716d356c"
+  ],
+  "allowedFinalRequestChange": [
+    "DocumentHash from authenticated and content-matched AWS DescribeDocument"
+  ],
+  "cleanupIncluded": false,
+  "awsCallsInThisPreparation": false,
+  "files": {
+    "infra/aws/candidates/inspection/ssm-host-metadata-document.json": "716d356c108bab78f2fe582473849da59d9f02b7eb22a79be6c58ddf74452b34",
+    "infra/aws/candidates/inspection/ssm-host-metadata-create.json": "444d00b2fd02629a824220d193043f83bb01fdba647f0f03732e1176a138e073",
+    "infra/aws/candidates/inspection/ssm-host-metadata-custom-request.template.json": "a7612530f5fb916898a27ca76cca64918fa36bdeb8839ecd80c8b3b5f471380e",
+    "infra/aws/candidates/access/posta-host-inspection-custom-ssm-policy.json": "46b2f236f31a2df5947ce39d74efa1bbdabdc4b949fc8d2c98fbbfa85e0f7a31",
+    "infra/aws/candidates/access/posta-host-inspection-document-publisher-policy.json": "a54c561ffada5ff038bf833e1d5c9a78b57f9ae2c3c9600e7beb6f6873789457",
+    "infra/aws/candidates/inspection/ssm-host-metadata-put-publisher.json": "53f763a3c359da34051f04faa964e40a71b144f9b0c8c0fe95e9273c46d40e20",
+    "infra/aws/candidates/inspection/ssm-host-metadata-put-runner.json": "0e2babb08ff7d7be1d2a1c7e958d9d1d194b96849cc8cdddac3953087db8891b",
+    "docs/qa/ssm-inspection-approval-package-20261203.md": "96d9ed74b3a2445b6f34d37aefc9c6ea97f5f573bf6478b8d32ccec2f49507e6"
+  },
+  "validation": "PASS local hashes and exact two policy bindings; no AWS calls"
+}

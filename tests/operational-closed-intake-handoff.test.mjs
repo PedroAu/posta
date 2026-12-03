@@ -407,6 +407,33 @@ test("binds the cutover watermark to a fully applied copy without opening gates"
 	}
 });
 
+test("an applied copy with the exact replay barrier cannot establish source coverage", () => {
+	const source = fixture({ state: "pending" });
+	const replayed = fixture({ state: "applied" });
+	const barrier = createHash("sha256")
+		.update("posta/private-replay-barrier/v1\0")
+		.update(identity.installationId)
+		.update("\0")
+		.update(identity.tenantId)
+		.digest();
+	try {
+		replayed.db.prepare("INSERT INTO intake_spool_conflicts VALUES(?,?)")
+			.run(barrier, "POSTA_INTERNAL_REPLAY_BARRIER_V1");
+		const session = claimOperationalClosedIntakeHandoffFixture(
+			prepareOperationalClosedIntakeHandoffFixture(source.config),
+		);
+		assert.throws(
+			() => prepareOperationalClosedIntakeCoverageFixture(coverageConfig(session, replayed)),
+			/unavailable/,
+		);
+		assert.equal(replayed.db.prepare("SELECT count(*) n FROM intake_spool_conflicts WHERE delivery=? AND detected_at='POSTA_INTERNAL_REPLAY_BARRIER_V1'").get(barrier).n, 1);
+		assert.equal(replayed.db.prepare("SELECT count(*) n FROM intake_spool_intents WHERE state='applied'").get().n, 1);
+	} finally {
+		close(source);
+		close(replayed);
+	}
+});
+
 test("coverage rejects unresolved, divergent and unbranded copies", () => {
 	for (const replayState of ["pending", "quarantine"]) {
 		const source = fixture({ state: "pending" });

@@ -1,3 +1,5 @@
+import {proveOperationalQueueResult,finishOperationalQueueResult,closeOperationalQueueResult} from './operational-queue-result-readset.mjs';
+import {proveOperationalQueueReplay,finishOperationalQueueReplay,closeOperationalQueueReplay} from './operational-queue-replay-readset.mjs';
 import {verifySnsNotificationBody} from './sns-notification-verifier.mjs';
 import {capturePublicTokenLookup,inspectPublicTokenInSnapshot} from './operational-public-token-domain.mjs';
 import {applyQueueControl,inspectQueueControl,queueAuthorityId} from './operational-queue-controls.mjs';
@@ -1069,14 +1071,24 @@ export async function executeOperationalQueueRequest(context,session,input,diagn
  const request=captureOperationalQueueRequest(input),state=contexts.get(context);
  if(!state||state.operationBusy||state.domainBusy||state.recoveryRequired)throw consentDomainFailure(503);
  state.domainBusy=true;
- let decision;
+ let decision,replayProof,resultProof;
  try{
   assertOperationalMainCoordinatorContext(context);
   if((await resolveOperationalSupervisorMode(session,context)).mode!=='normal')throw consentDomainFailure(503);
   assertOperationalSupervisorSession(session,context);
   let head;
   state.db.exec('BEGIN');
-  try{head=await inspectFreshnessJournal(state.verifier);assertOperationalSupervisorSession(session,context);authorizeOperationalQueueRequest(state.db,state.anchor,request);}
+  try{
+   if(request.operation==='queue.control'&&state.mainCheckpointV2){
+    head=inspectMainCheckpointV2IndexedHead(state.verifier,state.mainCheckpointV2);assertOperationalSupervisorSession(session,context);
+    replayProof=proveOperationalQueueReplay(state.db,state.mainCheckpointV2,head.snapshot,state.anchor,request,Date.now(),()=>assertOperationalSupervisorSession(session,context));
+   }
+   if(request.operation==='queue.result'&&state.mainCheckpointV2){
+    head=inspectMainCheckpointV2IndexedHead(state.verifier,state.mainCheckpointV2);assertOperationalSupervisorSession(session,context);
+    resultProof=proveOperationalQueueResult(state.db,state.mainCheckpointV2,head.snapshot,state.anchor,request,Date.now(),()=>assertOperationalSupervisorSession(session,context));
+   }
+   if(!replayProof&&!resultProof){const full=await inspectFreshnessJournal(state.verifier);assertOperationalSupervisorSession(session,context);if(head&&['version','position','commitment','snapshot'].some(key=>head[key]!==full[key]))throw unavailable();head=full;authorizeOperationalQueueRequest(state.db,state.anchor,request);}
+  }
   finally{if(state.db.isTransaction)state.db.exec('ROLLBACK');}
   const remote=await state.client.observeHead({expectedVersion:head.version,previousPosition:head.position,previousCommitment:head.commitment});
   assertOperationalSupervisorSession(session,context);
@@ -1084,9 +1096,15 @@ export async function executeOperationalQueueRequest(context,session,input,diagn
   let result;
   state.db.exec('BEGIN');
   try{
-   const current=await inspectFreshnessJournal(state.verifier);assertOperationalSupervisorSession(session,context);
+   const current=(replayProof||resultProof)?inspectMainCheckpointV2IndexedHead(state.verifier,state.mainCheckpointV2):await inspectFreshnessJournal(state.verifier);assertOperationalSupervisorSession(session,context);
    if(['version','position','commitment','snapshot'].some(key=>head[key]!==current[key]))throw unavailable();
-   result=inspectOperationalQueueRequest(state.db,state.anchor,request);
+   if(replayProof){
+    result={result:finishOperationalQueueReplay(replayProof,state.db,state.mainCheckpointV2,current.snapshot,state.anchor,request,Date.now(),()=>assertOperationalSupervisorSession(session,context))};
+    const final=inspectMainCheckpointV2IndexedHead(state.verifier,state.mainCheckpointV2);if(['version','position','commitment','snapshot'].some(key=>current[key]!==final[key]))throw unavailable();
+   }else if(resultProof){
+    result=finishOperationalQueueResult(resultProof,state.db,state.mainCheckpointV2,current.snapshot,state.anchor,request,Date.now(),()=>assertOperationalSupervisorSession(session,context));
+    const final=inspectMainCheckpointV2IndexedHead(state.verifier,state.mainCheckpointV2);if(['version','position','commitment','snapshot'].some(key=>current[key]!==final[key]))throw unavailable();
+   }else result=inspectOperationalQueueRequest(state.db,state.anchor,request);
    assertOperationalSupervisorSession(session,context);
   }finally{if(state.db.isTransaction)state.db.exec('ROLLBACK');}
   assertOperationalSupervisorSession(session,context);
@@ -1109,7 +1127,7 @@ export async function executeOperationalQueueRequest(context,session,input,diagn
   domainDecisions.set(decision,{kind,context,request,plan,active:true,authorityId:queueAuthorityId(state.anchor,args,request,plan),window,channel:diagnostics?.channel,observation,providerConfig});
   const committed=await executeMainOperation(context,session,kind,{},decision);
   assertOperationalSupervisorSession(session,context);return Object.freeze(committed.value);
- }finally{if(decision)domainDecisions.get(decision).active=false;state.domainBusy=false;}
+ }finally{closeOperationalQueueReplay(replayProof);closeOperationalQueueResult(resultProof);if(decision)domainDecisions.get(decision).active=false;state.domainBusy=false;}
 }
 
 // Fixed autonomous continuation: only an existing durable cancellation in the

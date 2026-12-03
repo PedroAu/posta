@@ -1,0 +1,163 @@
+{
+  "version": 2,
+  "checked_at_utc": "2026-12-03T17:43:43.443Z",
+  "region": "us-east-2",
+  "account_verified": true,
+  "checks": {
+    "host_stack": {
+      "value": {
+        "status": "UPDATE_COMPLETE",
+        "historical_instance_matches": true
+      },
+      "reason": null
+    },
+    "events_stack": {
+      "value": {
+        "status": "CREATE_COMPLETE",
+        "historical_topic_matches": true
+      },
+      "reason": null
+    },
+    "instance": {
+      "value": null,
+      "reason": "access_denied"
+    },
+    "ssm": {
+      "value": null,
+      "reason": "access_denied"
+    },
+    "ses_account": {
+      "value": {
+        "production_access": true,
+        "sending_enabled": true,
+        "quota_24h": 50000,
+        "max_rate_per_second": 14
+      },
+      "reason": null
+    },
+    "ses_identity": {
+      "value": null,
+      "reason": "access_denied"
+    },
+    "ses_destination": {
+      "value": null,
+      "reason": "access_denied"
+    },
+    "sns_subscription": {
+      "value": null,
+      "reason": "access_denied"
+    },
+    "authority_stack": {
+      "value": {
+        "status": "CREATE_COMPLETE"
+      },
+      "reason": null
+    },
+    "authority_resources": {
+      "value": {
+        "authority_table_matches": true,
+        "resource_count": 1
+      },
+      "reason": null
+    },
+    "authority_table": {
+      "value": {
+        "identity_matches": true,
+        "status": "ACTIVE",
+        "key_schema_matches": true,
+        "billing_mode": "PAY_PER_REQUEST",
+        "deletion_protection": true,
+        "encryption_enabled": true,
+        "item_count_estimate": 0
+      },
+      "reason": null
+    },
+    "authority_recovery": {
+      "value": {
+        "continuous_backups_enabled": true,
+        "point_in_time_recovery_enabled": true,
+        "recovery_period_days": 35
+      },
+      "reason": null
+    },
+    "event_queue_stack": {
+      "value": {
+        "status": "UPDATE_COMPLETE"
+      },
+      "reason": null
+    },
+    "event_queue_resources": {
+      "value": {
+        "event_queue_matches": true,
+        "subscription_failure_queue_matches": true,
+        "event_subscription_matches": true,
+        "alarm_resources_present": true,
+        "resource_count": 8
+      },
+      "reason": null
+    },
+    "event_queue": {
+      "value": {
+        "visible_estimate": 0,
+        "in_flight_estimate": 0,
+        "delayed_estimate": 0,
+        "retention_seconds": 1209600,
+        "visibility_timeout_seconds": 30,
+        "kms_key_in_expected_account": true,
+        "processing_redrive_configured": false
+      },
+      "reason": null
+    },
+    "subscription_failure_queue": {
+      "value": {
+        "visible_estimate": 0,
+        "in_flight_estimate": 0,
+        "delayed_estimate": 0,
+        "retention_seconds": 1209600,
+        "visibility_timeout_seconds": 30,
+        "kms_key_in_expected_account": true,
+        "processing_redrive_configured": false
+      },
+      "reason": null
+    },
+    "event_alarms": {
+      "value": {
+        "expected_alarms_present": true,
+        "all_actions_enabled": true,
+        "all_alarm_actions_match": true,
+        "all_insufficient_data_actions_match": true,
+        "all_metrics_match": true,
+        "states": {
+          "event_age": "INSUFFICIENT_DATA",
+          "subscription_failure": "INSUFFICIENT_DATA"
+        }
+      },
+      "reason": null
+    },
+    "posta_lambdas": {
+      "value": {
+        "visible_posta_prefixed_count": 0,
+        "listing_complete": true
+      },
+      "reason": null
+    }
+  },
+  "authority": {
+    "value": null,
+    "reason": "storage_observed_mediator_absent"
+  },
+  "runtime": {
+    "value": null,
+    "reason": "no_remote_commands_executed"
+  },
+  "production_ready": false,
+  "limitations": [
+    "No host commands, database, send gates, application backup, fencing or operational mediator were verified.",
+    "SQS message counts and DynamoDB item counts are approximate metadata, not proof of processing or continuity.",
+    "Successful AWS metadata queries do not authorize deployment or sending."
+  ],
+  "identity": {
+    "value": "expected_account",
+    "reason": null
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "status": "PASS",
+  "scope": "authorized-exact-inline-policy-and-readonly-revalidation",
+  "policyInstalled": true,
+  "preexistingDocumentsUnchanged": true,
+  "inventoryExitCode": 1,
+  "productionReady": false,
+  "files": {
+    "docs/qa/aws-read-policy-application-20261203.md": "6d3d934c412ee95c982e820a80f9ac2cb6f7d42fad24550cef1769a22922c569",
+    "docs/qa/aws-read-policy-application-20261203.json": "4a460724ccb7896b0ebc478dac9ec4a96c54265e2e1f313ff78c5429f799c38c",
+    "docs/qa/aws-read-policy-application-20261203-inventory.json": "f83f43793c3d84e28fa0a9aed9f8f1a4a5f01c9618763a47bed493257cbe147a",
+    "docs/qa/aws-read-policy-application-20261203-sns.json": "4e50b651de0805e83e96e23a26762e7d5155119da6c51afe2e86f908f5f189be",
+    "infra/aws/candidates/access/posta-cutover-readonly-metadata-policy.json": "4263aec758cddc12eded51f46256d89aa9af3d40a8ca41f35dfbe7df77839bfb",
+    "scripts/posta-aws-inventory.mjs": "57cf23dd1338f1669646d0f26d179c6108a0cee0d8ebbee30eb30d41abc387c5"
+  }
+}

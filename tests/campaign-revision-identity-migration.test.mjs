@@ -132,7 +132,7 @@ test('identity population participates in V2 capture, rollback, independent rebu
  }finally{if(db.isTransaction)db.exec('ROLLBACK');if(gateway)closeMainCheckpointV2Gateway(gateway);db.close();}
 });
 
-test('0018 reaches publication with reviewed initial and unchanged publication fallback',async()=>{
+test('0018 reaches publication with reviewed initial and publication proofs',async()=>{
  const f=await purposeFixture();let gateway;try{
   const {db}=f,before=historical(db),args={tenant:'tenant',intentId:f.intent.id,installationId:'installation',generationId:'generation',ownerEmail:'owner@example.invalid',now:Date.parse(f.seed.request.dueAt)+1,ready:true,sendEnabled:true,providerMode:'ses',appUrl:'https://posta.example.invalid',sender:'owner@example.invalid',remaining:10000};
   const sourceOptions={db,installationId:'installation',storeId:'main',generationId:'old',epochId:'epoch',policyVersion:'policy',integrityKey:Buffer.alloc(32,8),maxRows:100000,maxBytes:100000000,assertFence:()=>true},target={...sourceOptions,generationId:'generation'};
@@ -141,7 +141,7 @@ test('0018 reaches publication with reviewed initial and unchanged publication f
   for(const step of ['compact-start','compact-page','compact-activate','initial','publish']){
    db.exec('BEGIN');verifyMainCheckpointV2GatewayReadSet(gateway);
    const proof={gateway,receipt:captureMainCheckpointV2ReadRoots(gateway,{expectedGlobalRoot:root})},plan=prepareScheduleMaterializationV2(db,args,proof);
-   assert.equal(plan.step,step);if(['initial','publish'].includes(step))assert.equal(resolveScopedScheduleWriteStepV2(plan.decision,gateway),step==='initial'?'initial':null);
+   assert.equal(plan.step,step);if(['initial','publish'].includes(step))assert.equal(resolveScopedScheduleWriteStepV2(plan.decision,gateway),step);
    beginMainCheckpointV2Mutation(gateway,root);assert.equal(applyScheduleMaterializationV2(db,plan.decision,proof).step,step);
    root=finishMainCheckpointV2Mutation(gateway).commitment;assert.equal(verifyMainCheckpointV2GatewayReadSet(gateway).commitment,root);db.exec('COMMIT');
   }

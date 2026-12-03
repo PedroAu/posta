@@ -1,0 +1,17 @@
+{
+  "DocumentVersion": "1",
+  "InstanceIds": [
+    "i-088289af2e249c75e"
+  ],
+  "Comment": "Posta approved metadata inspection only; no SQLite/credentials/send",
+  "TimeoutSeconds": 60,
+  "MaxConcurrency": "1",
+  "MaxErrors": "0",
+  "CloudWatchOutputConfig": {
+    "CloudWatchOutputEnabled": false
+  },
+  "DocumentName": "PostaHostMetadata-716d356c108bab78f2fe582473849da59d9f02b7eb22a79be6c58ddf74452b34",
+  "DocumentHash": "REQUIRES_VERIFIED_AWS_SHA256_AFTER_PUBLICATION",
+  "DocumentHashType": "Sha256",
+  "Parameters": {}
+}

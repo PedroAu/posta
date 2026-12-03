@@ -1,0 +1,23 @@
+{
+  "validation": "PASS",
+  "kind": "local-json-and-exact-scope",
+  "actions": [
+    "ec2:DescribeInstances",
+    "ses:GetConfigurationSetEventDestinations",
+    "ses:GetEmailIdentity",
+    "sns:GetSubscriptionAttributes",
+    "sns:GetTopicAttributes",
+    "ssm:DescribeInstanceInformation"
+  ],
+  "statementCount": 4,
+  "iamApplied": false,
+  "iamSimulationExecuted": false,
+  "awsCallsInThisPreparation": false,
+  "files": {
+    "infra/aws/candidates/access/posta-cutover-readonly-metadata-policy.json": "4263aec758cddc12eded51f46256d89aa9af3d40a8ca41f35dfbe7df77839bfb",
+    "docs/qa/aws-cutover-read-access-request-20261203.md": "6e6bf7b115e5e86f255984b2fe6e4fc58956646e06f635710b354b2b96e6c1f5",
+    "docs/qa/aws-inventory-current-20261203-inventory.json": "7c1126e83896e95feb1e14671bab578d769d897e794e8a8fd93ed23fbfadaaf7",
+    "docs/qa/aws-inventory-current-20261203-sns-topic.json": "e3bbb2b16697c5ae36a1f8672c12b70a0a74c1a214ea7dee6c9e9673dcb188bc",
+    "docs/qa/aws-inventory-current-20261203-additional.json": "6c76e17a873ff289651c2bc11079311535931fa2ef748913a1a1b1e4412d01b8"
+  }
+}

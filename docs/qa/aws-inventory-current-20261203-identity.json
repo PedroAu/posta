@@ -1,0 +1,28 @@
+{
+  "protocol": "POSTA_AWS_LOGIN_VERIFIED_V1",
+  "loginExitCode": 0,
+  "checks": [
+    {
+      "profile": "default",
+      "atUtc": "2026-12-03T17:43:22.585100+00:00",
+      "exitCode": 0,
+      "identity": {
+        "UserId": "AIDAZA5K7BRMKXNADYGBU",
+        "Account": "620444453976",
+        "Arn": "arn:aws:iam::620444453976:user/rhcursos-deployer-login"
+      },
+      "stderr": ""
+    },
+    {
+      "profile": "rhcursos-email-deployer",
+      "atUtc": "2026-12-03T17:43:24.103331+00:00",
+      "exitCode": 0,
+      "identity": {
+        "UserId": "AROAZA5K7BRMIRWDPKAZK:botocore-session-1796319802",
+        "Account": "620444453976",
+        "Arn": "arn:aws:sts::620444453976:assumed-role/rhcursos-email-deployer/botocore-session-1796319802"
+      },
+      "stderr": ""
+    }
+  ]
+}

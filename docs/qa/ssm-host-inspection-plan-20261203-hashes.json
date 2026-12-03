@@ -1,0 +1,25 @@
+{
+  "status": "prepared-not-executed",
+  "host": "i-088289af2e249c75e",
+  "sourceBundleSha256": "8a19553f4d0ad9d7a5eb6807528d349848e0f056a2d4bf8d43bf3e528b408a06",
+  "sources": {
+    "scripts/posta_host_inventory.py": "99efe0eef08202b090b32da5367ef7a8d4859a7eec28d41377f395060f2e0b01",
+    "scripts/posta_supervisor_clock.py": "b467b5abd51c4f2ea3355b273bf8863efa469d580a38b0d6a9971d15bae755be",
+    "infra/aws/candidates/inspection/host-metadata.py": "80d1c2408a581df5a35a2d9912b7d5e7813975800244d92951325256301fd8e8"
+  },
+  "requestSha256": "fad8c473536ecee1a4e54e12534456ff69ba967149ffad0ac977381f1d460149",
+  "requestBytes": 14360,
+  "hostCommandsExecuted": false,
+  "validation": {
+    "pythonAst": "PASS",
+    "embeddedSourceHashes": "PASS",
+    "inventoryTests": 27,
+    "clockTests": 5,
+    "remoteExecution": false
+  },
+  "additionalFiles": {
+    "docs/qa/ssm-host-inspection-plan-20261203.md": "15cae7d519c8629ba4c4da1b63cb03c01f268a9671cedf5175d46c270fe4319f",
+    "docs/qa/ssm-host-inspection-plan-20261203-iam.json": "bafde4b8d31af2ada8951b170431c6160036d2d5e49625efa738ee9ee0b4d63e",
+    "infra/aws/candidates/access/posta-host-inspection-ssm-policy.json": "eb141517ea8e37eaa9b1b918dbba6222fba16a599258a37603923f444cb6b9fe"
+  }
+}

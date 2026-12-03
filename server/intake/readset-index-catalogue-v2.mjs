@@ -38,6 +38,8 @@ export const READSET_INDEX_DEFINITIONS_V2 = Object.freeze([
   definition("read_schedule_operation_v1", "campaign_schedule_operations", ["operation_id"]),
   definition("read_consent_operation_v1", "intake_consent_operations", ["operation_id"]),
   definition("read_meta_key_v1", "meta", ["key"]),
+  definition("read_queue_operation_id_v1", "campaign_queue_control_operations", ["operation_id"]),
+  definition("read_queue_control_state_v1", "campaign_queue_control_state", ["tenant", "campaign"]),
   definition("read_queue_quota_v1", "campaign_queue_quota", ["scope"]),
   definition("read_queue_campaign_counts_v1", "campaign_queue_campaign_counts", ["tenant", "campaign", "mode"]),
   definition("read_queue_intent_counts_v1", "campaign_queue_intent_counts", ["intent_id"]),

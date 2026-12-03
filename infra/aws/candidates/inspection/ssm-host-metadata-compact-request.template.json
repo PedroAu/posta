@@ -1,0 +1,17 @@
+{
+  "DocumentVersion": "1",
+  "InstanceIds": [
+    "i-088289af2e249c75e"
+  ],
+  "Comment": "Posta compact metadata inspection; explicit omissions; no SQLite/credentials/send",
+  "TimeoutSeconds": 60,
+  "MaxConcurrency": "1",
+  "MaxErrors": "0",
+  "CloudWatchOutputConfig": {
+    "CloudWatchOutputEnabled": false
+  },
+  "DocumentName": "PostaHostMetadataCompact-252dd6381dab7da495bd184a413237df36e9df56bd885e9f03cdededd099a7bc",
+  "DocumentHash": "REQUIRES_VERIFIED_AWS_SHA256_AFTER_PUBLICATION",
+  "DocumentHashType": "Sha256",
+  "Parameters": {}
+}

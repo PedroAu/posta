@@ -20,9 +20,15 @@ export function readCampaignRuntimeStatus(db,tenant,campaign){
 }
 export function effectiveCampaign(db,tenant,campaign,data){
  const row=readCampaignRuntimeStatus(db,tenant,campaign);
+ return mergeCampaignRuntimeStatus(data,row);
+}
+// Pure merge shared by full-audit and authenticated readset consumers.
+// The caller proves the sidecar's published lineage before supplying it.
+export function mergeCampaignRuntimeStatus(data,row){
  if(!row)return data;
  return {...data,...JSON.parse(row.overrides_json),status:row.status,scheduledAt:row.scheduled_at,sendMode:row.send_mode,approvalRevision:row.approval_revision};
 }
+
 function editorial(value){return Object.fromEntries(Object.entries(value).filter(([key])=>!operational.has(key)));}
 // The legacy controller supplies a complete campaign. Compare the editorial
 // object before accepting a control update, but never rewrite that large row.

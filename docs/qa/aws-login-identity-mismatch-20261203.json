@@ -1,0 +1,66 @@
+{
+  "loginAuthorized": true,
+  "loginCommand": [
+    "aws",
+    "login",
+    "--profile",
+    "default"
+  ],
+  "overwritePrompt": {
+    "previousArn": "arn:aws:iam::620444453976:user/rhcursos-deployer-login",
+    "proposedArn": "arn:aws:iam::620444453976:root",
+    "answer": "n",
+    "exitCode": 0
+  },
+  "postDeclineChecks": [
+    {
+      "check": "defaultIdentity",
+      "atUtc": "2026-12-03T17:40:15.177242+00:00",
+      "command": [
+        "aws",
+        "sts",
+        "get-caller-identity",
+        "--profile",
+        "default",
+        "--region",
+        "us-east-2",
+        "--output",
+        "json",
+        "--cli-connect-timeout",
+        "5",
+        "--cli-read-timeout",
+        "10"
+      ],
+      "exitCode": 255,
+      "stdout": "",
+      "stderr": "aws: [ERROR]: Your session has expired. Please reauthenticate using 'aws login'."
+    },
+    {
+      "check": "postaIdentity",
+      "atUtc": "2026-12-03T17:40:16.092722+00:00",
+      "command": [
+        "aws",
+        "sts",
+        "get-caller-identity",
+        "--profile",
+        "rhcursos-email-deployer",
+        "--region",
+        "us-east-2",
+        "--output",
+        "json",
+        "--cli-connect-timeout",
+        "5",
+        "--cli-read-timeout",
+        "10"
+      ],
+      "exitCode": 255,
+      "stdout": "",
+      "stderr": "aws: [ERROR]: Your session has expired. Please reauthenticate using 'aws login'."
+    }
+  ],
+  "rootUsedForInventory": false,
+  "serviceQueriesPerformed": false,
+  "protocol": "POSTA_AWS_LOGIN_IDENTITY_MISMATCH_EVIDENCE_V1",
+  "productionReady": false,
+  "nextLoginStarted": false
+}
