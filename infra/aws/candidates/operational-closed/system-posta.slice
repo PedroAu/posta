@@ -1,0 +1,11 @@
+# Fixed hierarchy for exactly coordinator, receiver and worker.
+[Unit]
+Description=Posta operational CLOSED generation slice
+StopWhenUnneeded=yes
+
+[Slice]
+CPUAccounting=yes
+MemoryAccounting=yes
+TasksAccounting=yes
+
+# Intentionally no [Install] section.

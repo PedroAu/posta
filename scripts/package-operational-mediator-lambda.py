@@ -23,8 +23,12 @@ ARTIFACTS = (
     ('administrative-public-key.pem', 4096),
     ('main-witness-public-key.pem', 4096),
     ('dlq-witness-public-key.pem', 4096),
+    ('main-witness-pins.json', 4096),
+    ('dlq-witness-pins.json', 4096),
 )
 API_ID = re.compile(r'^[a-z0-9]{5,20}$')
+PIN_ID = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$')
+PIN_HASH = re.compile(r'^[0-9a-f]{64}$')
 
 
 def read_regular(path, limit):
@@ -80,6 +84,24 @@ def validate_bindings(artifacts, api_id):
             any(main.get(field) != dlq.get(field) for field in common) or
             values['main-bundle.json'].get('publicKeyPem') !=
             values['dlq-bundle.json'].get('publicKeyPem')):
+        raise RuntimeError('operational mediator package unavailable')
+    pins = []
+    expected_pin_fields = {
+        'authorityDomainId', 'objectId', 'witnessId', 'observerKeyId'}
+    for name in ('main-witness-pins.json', 'dlq-witness-pins.json'):
+        try:
+            value = json.loads(dict(artifacts)[name])
+        except (KeyError, TypeError, UnicodeDecodeError, json.JSONDecodeError) as error:
+            raise RuntimeError('operational mediator package unavailable') from error
+        if (not isinstance(value, dict) or set(value) != expected_pin_fields or
+                any(not PIN_ID.fullmatch(value.get(field, '')) for field in
+                    ('authorityDomainId', 'objectId', 'witnessId')) or
+                not PIN_HASH.fullmatch(value.get('observerKeyId', ''))):
+            raise RuntimeError('operational mediator package unavailable')
+        pins.append(value)
+    if (pins[0]['objectId'] == pins[1]['objectId'] or
+            pins[0]['witnessId'] == pins[1]['witnessId'] or
+            pins[0]['observerKeyId'] == pins[1]['observerKeyId']):
         raise RuntimeError('operational mediator package unavailable')
 
 

@@ -1,0 +1,61 @@
+{
+  "date": "2026-12-02",
+  "scope": "local authenticated witness peer and fixed coordinator artifacts",
+  "production_ready": false,
+  "send_enabled": false,
+  "ack_enabled": false,
+  "delete_enabled": false,
+  "gates": {
+    "node": {
+      "tests": 1700,
+      "passed": 1682,
+      "skipped": 18,
+      "failed": 0
+    },
+    "python": {
+      "tests": 437,
+      "passed": 431,
+      "skipped": 6,
+      "failed": 0
+    },
+    "lint": "passed; 4 infos",
+    "typecheck": "passed",
+    "build": "passed"
+  },
+  "linux": {
+    "executor": "delegated implementation specialist",
+    "independent_review": "source and contract reviewed",
+    "network": "none",
+    "artifact_positive": true,
+    "external_pin_negative": true,
+    "credentials_unchanged": true,
+    "unix_authentication_negative_cases": true,
+    "production_installation_proven": false
+  },
+  "aws": {
+    "mutation": false,
+    "profile": "rhcursos-email-deployer",
+    "sts": "session expired; no identity returned",
+    "browser_checked": false
+  },
+  "files": {
+    "server/intake/operational-v2-coordinator-artifact-loader.mjs": "1098e4fb79b7d5675e039a8a5e49495ef731af8a0cbe6728b8e7398281217d1e",
+    "server/intake/operational-v2-coordinator-artifact-loader-engine.mjs": "c93c5795319d6fc724f82cf335b2cf606a59ce405eac8e7b41ded93ec0de9290",
+    "server/intake/mediator-binding-loader.mjs": "282981b1d8ab4149d3dc85da71359abc4e55cd79f58dc53361fe6108a6245961",
+    "server/intake/dlq-mediator-binding-loader.mjs": "d5fe375833bfebff47ede2e3de2d1598b1f136b30c345e26a2bf4206a98572d0",
+    "server/intake/mediator-binding-bytes.mjs": "b34b277cc6eb43c173a183fbc03f8251e3cbcf13e89a32be3e32315962bceeb3",
+    "server/intake/dlq-mediator-binding-bytes.mjs": "902ccb59ea58094ba6dbc8b51a31381156663b635b66d656f188469956395b44",
+    "scripts/posta-witness-observe-unix.py": "70a77b8e5de8397dc2c77efb90ef7a7d4c530923981eb1f32f8bfa432edef450",
+    "scripts/posta-witness-observe-peer.py": "9e6e2d8ed4d76e5879ade469f645dbddcaa1c9cebdf2dcfbdb13751d4e276e3c",
+    "tests/operational-v2-coordinator-artifact-loader.test.mjs": "8d89de38333e32a3c149e9eeca8695b9e06ac3f904583f8d232ec88ded6dc4ab",
+    "tests/helpers/operational-v2-coordinator-artifact-material.mjs": "874c3ee3fdf6aa5e28aee56daab31a9265bfa530ada1298d13036648ac9e0c27",
+    "tests/helpers/prepare-operational-v2-coordinator-artifacts.mjs": "eea884c935f5e380470e42b947b52eaae4de3ba0ea435f7e8e96b59113690533",
+    "tests/helpers/operational-v2-coordinator-artifacts-linux.mjs": "5371a8fc1778e282e561012ce58458e85fd1d18dc8fa65139829f2e7351e33c9",
+    "tests/linux/run-coordinator-v2-artifacts-fixture.py": "32f4c03867b21709b181669732373a9fd08a3201a003c02a9fd826ca1972d66c",
+    "tests/linux/run-witness-observe-unix-fixture.py": "77fa0d6e9620621a270026ac4841f05f6a65a2e7e3f915df6310b6f625ae1278",
+    "tests/posta_witness_observe_unix_test.py": "ecc2d78dde02696ee5ec76292df3ca9f1e4c0eacbd665e4590aaaad3288334ca",
+    "tests/package_intake_coordinator_release_test.py": "5b3c68d5ae019725c35084f035fa393a70978347a47c9c4dbb9a499dbfd6a526",
+    "docs/architecture/decisions/ADR-018-autoridade-externa-frescor.md": "0a61f621386a992f33cc9131ea966916ad8966d85c5424ce5671c9de1e9964b1",
+    "docs/qa/witness-artifact-authentication-20261202.md": "800504d300cbffab5b5972e22b350bf82733a487a541f8f1141c1de10c0314f7"
+  }
+}

@@ -1,0 +1,15 @@
+[Unit]
+Description=Posta operational V2 authority dispatcher Unix socket candidate
+Conflicts=posta-intake-authority-broker.socket posta-intake-authority.socket
+
+[Socket]
+ListenStream=/run/posta-authority-v2-dispatch/control.sock
+SocketUser=posta-intake-coordinator
+SocketGroup=posta-authority-v2-dispatch
+SocketMode=0660
+DirectoryMode=0755
+RemoveOnStop=yes
+Accept=no
+FileDescriptorName=posta-authority-v2-dispatch
+
+# Candidate only. Intentionally no [Install].

@@ -1,0 +1,17 @@
+[Unit]
+Description=Posta V2 witness observation listener
+BindsTo=posta-coordinator-supervisor.service posta-intake-coordinator.service
+After=posta-coordinator-supervisor.service
+
+[Socket]
+ListenStream=/run/posta-witness-observe/control.sock
+FileDescriptorName=witness-observe
+SocketUser=posta-intake-coordinator
+SocketGroup=posta-witness-observer
+SocketMode=0660
+DirectoryMode=0755
+RemoveOnStop=yes
+FlushPending=yes
+Service=posta-witness-observe.service
+
+# Candidate only. Intentionally no [Install].

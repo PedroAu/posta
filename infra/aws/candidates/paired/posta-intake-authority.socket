@@ -1,0 +1,15 @@
+# CLOSED local authority fence. It is not an intake, SQS or ACK socket.
+[Unit]
+Description=Posta intake authority local fence socket candidate
+
+[Socket]
+ListenStream=/run/posta-intake-authority/fence.sock
+SocketUser=posta-intake-coordinator
+SocketGroup=posta-intake-authority
+SocketMode=0660
+DirectoryMode=0755
+RemoveOnStop=yes
+Accept=no
+FileDescriptorName=posta-intake-authority
+
+# Intentionally no [Install].

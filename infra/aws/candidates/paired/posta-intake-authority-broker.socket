@@ -1,0 +1,15 @@
+# CLOSED coordinator-to-broker control socket. Not an intake or queue socket.
+[Unit]
+Description=Posta intake authority broker control socket candidate
+
+[Socket]
+ListenStream=/run/posta-intake-authority-broker/control.sock
+SocketUser=posta-intake-coordinator
+SocketGroup=posta-intake-authority-broker
+SocketMode=0660
+DirectoryMode=0755
+RemoveOnStop=yes
+Accept=no
+FileDescriptorName=posta-intake-authority-broker
+
+# Intentionally no [Install].

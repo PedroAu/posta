@@ -44,7 +44,7 @@ export async function createMaintenanceExitCore(config) {
   namespace(db);
   const migrations = await loadMigrations();
   namespace(db);
-  if (migrations.at(-1)?.id !== "0010") throw new Error("Catálogo indisponível.");
+  if (migrations.at(-1)?.id !== "0013") throw new Error("Catálogo indisponível.");
   let busy = false;
 
   function resume(request) {
@@ -83,7 +83,7 @@ export async function createMaintenanceExitCore(config) {
             WHERE sessions.token=? AND sessions.expires>?`).get(args.session, now);
           if (!user || user.demo || user.id !== ownerUserId || user.tenant !== tenantId) throw new Error("Autorização indisponível.");
           const status = inspectDatabase(db, migrations, {});
-          if (!status.databaseValid || status.schemaVersion !== "0010" || status.migrations.pending.length || status.ledgerCompatibility !== "ok") throw new Error("Schema indisponível.");
+          if (!status.databaseValid || status.schemaVersion !== "0013" || status.migrations.pending.length || status.ledgerCompatibility !== "ok") throw new Error("Schema indisponível.");
           const current = db.prepare("SELECT value FROM meta WHERE key='posta_maintenance_generation'").get()?.value;
           const state = maintenanceStatus(db);
           if (current !== args.generation || !state.active || !state.drained ||

@@ -1,0 +1,18 @@
+# Local control bootstrap only. This is not an HTTP or domain ingress socket.
+[Unit]
+Description=Posta operational CLOSED peer control socket
+BindsTo=posta-coordinator-supervisor.service
+PartOf=posta-operational-closed.target
+After=posta-coordinator-supervisor.service
+
+[Socket]
+ListenStream=/run/posta-operational-closed.sock
+FileDescriptorName=closed-control
+SocketUser=posta-coordinator
+SocketGroup=posta-channel
+SocketMode=0660
+RemoveOnStop=yes
+FlushPending=yes
+Service=posta-coordinator.service
+
+# Intentionally no [Install] section.

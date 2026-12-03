@@ -1,0 +1,10 @@
+[Unit]
+Description=Posta authority-observed CLOSED slice
+StopWhenUnneeded=yes
+
+[Slice]
+CPUAccounting=yes
+MemoryAccounting=yes
+TasksAccounting=yes
+
+# Manual only; no [Install].

@@ -1,0 +1,25 @@
+# Administrative observer outside the managed application slice. No Install.
+[Unit]
+Description=Posta fixed checkpoint succession observation
+BindsTo=posta-coordinator-supervisor.service
+
+[Service]
+Type=exec
+ExecStart=/usr/bin/python3 -I -B /opt/posta-supervisor/lib/posta-main-checkpoint-preauthorize.py
+User=root
+Group=root
+Restart=no
+KillMode=control-group
+TimeoutStartSec=25s
+RuntimeMaxSec=25s
+TimeoutStopSec=3s
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+ReadWritePaths=/run/posta-supervisor/preauthorization
+# Read-only credentials are loaded from fixed root-protected administrative
+# files by the already-pinned worker. No credential bytes enter argv/env.

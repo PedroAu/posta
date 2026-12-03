@@ -35,7 +35,7 @@ function syncResult(result) {
 export function createSpoolStore({ db, installationId, tenantId, generationId, policyVersion, maxRecords, maxPayloadBytes, clock, keyProvider, attestationVerifier, withIdentityLock, transactionRunner, asyncTransactionRunner, withAsyncIdentityLock, schemaMode = "legacy" }) {
   for (const value of [installationId, tenantId, generationId, policyVersion]) required(value);
   if (!db || db.isTransaction !== false || !Number.isSafeInteger(maxRecords) || maxRecords < 1 || !Number.isSafeInteger(maxPayloadBytes) || maxPayloadBytes < 1 || typeof clock?.now !== "function" || typeof keyProvider?.activeWrite !== "function" || typeof keyProvider?.readById !== "function" || typeof attestationVerifier?.verifyWrite !== "function" || typeof withIdentityLock !== "function") throw new Error("invalid configuration");
-  if (!["legacy", "managed", "ordered-candidate"].includes(schemaMode) || (schemaMode === 'ordered-candidate' && process.env.NODE_ENV === 'production')) throw new Error("invalid schema mode");
+  if (!["legacy", "managed", "ordered-candidate"].includes(schemaMode)) throw new Error("invalid schema mode");
   if (schemaMode === "legacy") {
   db.exec("PRAGMA foreign_keys=ON; PRAGMA synchronous=FULL; CREATE TABLE IF NOT EXISTS intake_spool_intents (id TEXT PRIMARY KEY, installation TEXT NOT NULL, tenant TEXT NOT NULL, generation TEXT NOT NULL, kind TEXT NOT NULL, policy TEXT NOT NULL, delivery BLOB NOT NULL UNIQUE, digest BLOB NOT NULL, key_id TEXT NOT NULL, epoch_id TEXT NOT NULL, nonce BLOB NOT NULL, ciphertext BLOB NOT NULL, tag BLOB NOT NULL, created_at TEXT NOT NULL, state TEXT NOT NULL CHECK(state IN ('pending','applied','quarantine'))); CREATE TABLE IF NOT EXISTS intake_spool_conflicts (delivery BLOB PRIMARY KEY, detected_at TEXT NOT NULL);");
   db.exec("CREATE TABLE IF NOT EXISTS intake_dedup_key_guards (installation TEXT PRIMARY KEY, key_id TEXT NOT NULL, epoch_id TEXT NOT NULL, verifier BLOB NOT NULL CHECK(length(verifier)=32), identity_version INTEGER NOT NULL CHECK(identity_version=2))");
@@ -90,8 +90,11 @@ export function createSpoolStore({ db, installationId, tenantId, generationId, p
     for (const row of rows) {
       if (!row.verifier) throw new Error("legacy payload key state requires migration");
       let key;
-      try { key = keyMaterial(syncResult(keyProvider.readById(installationId, "payload", row.key_id, row.epoch_id))?.key); } catch { throw new Error("historical key integrity unavailable"); }
-      if (!equals(row.verifier, mac(key, ["posta/key-material-commitment/v1", installationId]))) throw new Error("historical key integrity unavailable");
+      try {
+        key = keyMaterial(syncResult(keyProvider.readById(installationId, "payload", row.key_id, row.epoch_id))?.key);
+        if (!equals(row.verifier, mac(key, ["posta/key-material-commitment/v1", installationId]))) throw new Error("historical key integrity unavailable");
+      } catch { throw new Error("historical key integrity unavailable"); }
+      finally { key?.fill(0); }
     }
   }
   function assertActiveBindingsInTransaction(dedup, payload, transactionDb = db) {
@@ -403,9 +406,11 @@ export function createSpoolStore({ db, installationId, tenantId, generationId, p
     if (!row) throw new Error("intent unavailable");
     let key;
     try { key = keyMaterial(syncResult(keyProvider.readById(installationId, "payload", row.key_id, row.epoch_id))?.key); } catch { throw new Error("key unavailable"); }
-    assertReadMaterial(installationId, row.key_id, row.epoch_id, key);
-    const meta = { installationId, tenantId, generationId: row.generation, intentId: row.id, kind: row.kind, keyId: row.key_id, policyVersion: row.policy };
-    return openEnvelope({ meta, ciphertext: row.ciphertext, tag: row.tag, nonce: row.nonce, key });
+    try {
+      assertReadMaterial(installationId, row.key_id, row.epoch_id, key);
+      const meta = { installationId, tenantId, generationId: row.generation, intentId: row.id, kind: row.kind, keyId: row.key_id, policyVersion: row.policy };
+      return openEnvelope({ meta, ciphertext: row.ciphertext, tag: row.tag, nonce: row.nonce, key });
+    } finally { key.fill(0); }
   }
   // Recompute the protected SNS delivery identity and digest from the exact
   // authenticated evidence before replay. This verifies only the present row;
@@ -417,11 +422,13 @@ export function createSpoolStore({ db, installationId, tenantId, generationId, p
     if (!row || row.kind !== "sns" || !guard || guard.identity_version !== 2) throw new Error("identity unavailable");
     let key;
     try { key = keyMaterial(syncResult(keyProvider.readById(installationId, "dedup", guard.key_id, guard.epoch_id))?.key); } catch { throw new Error("key unavailable"); }
-    if (!equals(guard.verifier, mac(key, ["posta/dedup-key-verifier/v1", installationId]))) throw new Error("key unavailable");
-    const identity = mac(key, ["posta/sns-delivery/v2", installationId, topicArn, messageId]);
-    const digest = mac(key, ["posta/verified-digest/v2", installationId, Buffer.from(verifiedDigest).toString("hex")]);
-    if (!equals(row.delivery, identity) || !equals(row.digest, digest)) throw new Error("identity unavailable");
-    return true;
+    try {
+      if (!equals(guard.verifier, mac(key, ["posta/dedup-key-verifier/v1", installationId]))) throw new Error("key unavailable");
+      const identity = mac(key, ["posta/sns-delivery/v2", installationId, topicArn, messageId]);
+      const digest = mac(key, ["posta/verified-digest/v2", installationId, Buffer.from(verifiedDigest).toString("hex")]);
+      if (!equals(row.delivery, identity) || !equals(row.digest, digest)) throw new Error("identity unavailable");
+      return true;
+    } finally { key.fill(0); }
   }
   function status() {
     // This partial primitive has no durable, independently fenced recovery
@@ -446,9 +453,11 @@ export function createSpoolStore({ db, installationId, tenantId, generationId, p
         syncResult(assertFence());
         const item = syncResult(keyProvider.readById(row.installation, "payload", row.key_id, row.epoch_id));
         const key = keyMaterial(item?.key);
-        assertReadMaterial(row.installation, row.key_id, row.epoch_id, key);
-        const meta = { installationId: row.installation, tenantId: row.tenant, generationId: row.generation, intentId: row.id, kind: row.kind, keyId: row.key_id, policyVersion: row.policy };
-        openEnvelope({ meta, ciphertext: row.ciphertext, tag: row.tag, nonce: row.nonce, key });
+        try {
+          assertReadMaterial(row.installation, row.key_id, row.epoch_id, key);
+          const meta = { installationId: row.installation, tenantId: row.tenant, generationId: row.generation, intentId: row.id, kind: row.kind, keyId: row.key_id, policyVersion: row.policy };
+          openEnvelope({ meta, ciphertext: row.ciphertext, tag: row.tag, nonce: row.nonce, key });
+        } finally { key.fill(0); }
       }
       // These checks only detect the failures exercised by the caller. They
       // cannot establish an irrevocable fence over the SQLite commit itself.

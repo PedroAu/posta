@@ -1,0 +1,43 @@
+{
+  "recordedAt": "2026-12-02T14:35:56.804841+00:00",
+  "scope": "local V2 channel, package, main recovery; no AWS deployment",
+  "operationalReady": false,
+  "sendingEnabled": false,
+  "node": {
+    "total": 1679,
+    "passed": 1661,
+    "skipped": 18,
+    "failed": 0
+  },
+  "python": {
+    "total": 421,
+    "passed": 416,
+    "skipped": 5,
+    "failed": 0
+  },
+  "sources": {
+    "server/intake/operational-v2-mediator-lambda-entrypoint.mjs": "2040b5759fcb00cd24ff49ccefbc7e43ba91903a32cc29a6efdd0754cc6d921f",
+    "scripts/package-operational-v2-mediator-lambda.py": "5da103814c4a95990831a2fb9ab80beed90886f9893a0ed42731385c002349e8",
+    "tests/package_operational_v2_mediator_lambda_test.py": "de15d9d004373bc7fbb41e2db35c301de98a8ab19742ae40242281fe38513743",
+    "tests/helpers/operational-v2-authority-fixture.mjs": "23485e29492dbec8382eba3bf63db84b9cff30508bc1983c49519b4328835e77",
+    "scripts/posta-authority-v2-dispatch-openat.py": "3c75f1c5c279e0a35c106a33bf58ed58efeac9cf80e0b99471de6f47c6021015",
+    "scripts/posta-authority-v2-dispatch-unix-service.py": "c7156452bff9e6024da7a4b931612921279d8440118e27ec1b3f7189726c0e3c",
+    "scripts/posta-authority-v2-dispatch-unix-peer.py": "498956d949b52c814b1070bffe00a827313a796f38639881d30e74b380719529",
+    "server/intake/operational-v2-dispatch-client.mjs": "9c5d53d7bef5bc93480368cda26474e438ed5169d9d436b2db0dc0ade72b5815",
+    "tests/operational-v2-dispatch-client.test.mjs": "b1f9f573fb8ea31e66c95005ad93b4800ff19528d24c0ee3e2e813d83d544ac0",
+    "tests/posta_authority_v2_dispatch_unix_test.py": "5c8f4a758b2342a992c47659ea1c8c6b9665680666878bb9f41986a9c02113a8",
+    "tests/linux/authority-v2-dispatch-unix-process-fixture.py": "20be1894bc71263196fff750adf3fdc91dad7ced90ee0264df193d3a0c6fb7d1",
+    "infra/aws/candidates/paired/posta-authority-v2-dispatch.service": "eef475f9745d333368f49b8eb3064f113c48347a2caf47aabbca14bd1e1849ad",
+    "infra/aws/candidates/paired/posta-authority-v2-dispatch.socket": "a6e2ff4ec0261b3059ddf99d742a9379207c0d1cba50009e44334d56baf6389a",
+    "infra/aws/candidates/paired/posta-intake-coordinator.service": "9116b06ed609a7a7ec4027769a94a38160266081c34eabd47b9df949836456e5",
+    "scripts/posta_intake_coordinator_openat.py": "a8964b58a7f194c4d9f3ff2b6076443aceda9e04b58e5ae89dfd17bf1d9a4907",
+    "scripts/posta-intake-coordinator-context.mjs": "07b2475eaa4067cb1801e01ce407bb88e9c2b05d8d613610509e3fec175b60cd",
+    "scripts/install-intake-coordinator-release.py": "9b6bff43bb1f18e0b2defa2fcad6ca1d562d1d6599a179cad8858bda982e0518",
+    "tests/posta_intake_coordinator_openat_test.py": "8b5a48d330ba1ffa35a7a67058c1f66ab9a1dd9fc4dfa3796068663fc8908683",
+    "tests/linux/run-operational-v2-dispatch-channel-loader.py": "3dac0a2b76748bb4b4e82100e68bb1a61e7db673850d4174d4b72b971ccef4f4",
+    "tests/helpers/operational-v2-dispatch-channel-loader-probe.mjs": "41675c8cf12b293604788e5522275aea1e9349bb095411b1223ccc3a63ac0035",
+    "tests/helpers/operational-v2-executor-dispatch-fixture.mjs": "1b76412eec8c5ff13cafd33575388588cbc631eb1de3220317d7295ea970e3bd",
+    "tests/linux/run-authority-v2-dispatch-transport-fixture.py": "749293e4ca9e290f3225401cabcd3fdeab04e9b709c38377d9c8576e17cdea95",
+    "tests/linux/operational-v2-dispatch-server-fixture.mjs": "20c9595c85436274c420083358c50621a65e7859c6a518b604510e7e4b2aefce"
+  }
+}

@@ -1,0 +1,48 @@
+# Manual, networkless cold reopen of one sealed generation-genesis phase.
+# Exit 0 is not authority, recovery permission, activation or production readiness.
+# A canonical root-owned credential selects one exact content-addressed release.
+[Unit]
+Description=Posta closed generation-genesis V2 cold reopen
+Conflicts=posta-coordinator.service posta-coordinator-recovery-only.service posta-coordinator-recovery-replay-only.service posta-coordinator-recovery-staging-v2-only.service
+
+[Service]
+Type=oneshot
+User=posta-recovery
+Group=posta-recovery
+Environment=NODE_ENV=production
+UnsetEnvironment=AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_PROFILE AWS_DEFAULT_PROFILE AWS_CONFIG_FILE AWS_SHARED_CREDENTIALS_FILE AWS_CONTAINER_CREDENTIALS_RELATIVE_URI AWS_CONTAINER_CREDENTIALS_FULL_URI AWS_CONTAINER_AUTHORIZATION_TOKEN AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE AWS_WEB_IDENTITY_TOKEN_FILE AWS_ROLE_ARN AWS_ROLE_SESSION_NAME SEND_ENABLED TEST_SEND_ENABLED
+ExecStart=/usr/bin/python3 -I -B /opt/posta/libexec/posta-generation-genesis-cold-openat.py
+LoadCredential=posta-recovery-generation-genesis-release-selection:/etc/posta/recovery/posta-recovery-generation-genesis-release-selection.json
+LoadCredential=posta-recovery-generation-genesis-phase-ref:/etc/posta/recovery/posta-recovery-generation-genesis-phase-ref.json
+LoadCredentialEncrypted=posta-recovery-generation-main-journal-key-v2:/etc/posta/recovery/posta-recovery-generation-main-journal-key-v2.cred
+LoadCredentialEncrypted=posta-recovery-generation-spool-journal-key-v2:/etc/posta/recovery/posta-recovery-generation-spool-journal-key-v2.cred
+UMask=0077
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateNetwork=yes
+ProtectControlGroups=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+RestrictAddressFamilies=AF_UNIX
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+ReadOnlyPaths=/var/lib/posta-recovery/generation-genesis-v2
+ReadOnlyPaths=/opt/posta/releases/operational-recovery-generation-genesis-cold-v2
+ReadOnlyPaths=/opt/posta/libexec/posta-generation-genesis-cold-openat.py
+ReadOnlyPaths=/etc/systemd/system/posta-coordinator-recovery-generation-genesis-cold-v2.service
+InaccessiblePaths=-/opt/posta/data -/var/lib/posta-coordinator -/etc/posta/credentials -/var/lib/posta-recovery/archives -/var/lib/posta-recovery/workspaces-v2 -/var/lib/posta-recovery/staged-v2
+KillMode=control-group
+Restart=no
+TimeoutStartSec=2min
+TimeoutStopSec=30s
+
+# Intentionally no [Install], ConditionPath*, network, AWS credentials or writable path.
+# An operator invokes this validator only after placing the release selection,
+# fixed phase reference and two encrypted journal integrity credentials.

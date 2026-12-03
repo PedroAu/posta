@@ -6,16 +6,11 @@ import { verifySignedAuthorityAnchor } from './signed-authority-anchor.mjs';
 import { createExperimentalDlqMediatorAuthority as createDlqAuthority, createOperationalDlqMediatorAuthority as createOperationalDlqAuthority } from './dlq-mediator-authority.mjs';
 import { createExperimentalMediatorHandler, createOperationalMediatorHandler } from './mediator-http-candidate.mjs';
 
-const fields = ['installationId', 'generationId', 'epochId', 'sessionId', 'apiId', 'certificateSha256', 'anchorDigest', 'rootVersion'];
-const id = /^[A-Za-z0-9._-]{1,128}$/;
-const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-const hash = /^[a-f0-9]{64}$/;
+import { dlqMediatorBindingBytes } from './dlq-mediator-binding-bytes.mjs';
+export { dlqMediatorBindingBytes } from './dlq-mediator-binding-bytes.mjs';
 
-export function dlqMediatorBindingBytes(value) {
-  const binding = capturePlainData(value, fields);
-  if (Object.keys(binding).length !== fields.length || !['installationId', 'generationId', 'epochId'].every(k => typeof binding[k] === 'string' && id.test(binding[k])) || typeof binding.sessionId !== 'string' || !uuid.test(binding.sessionId) || typeof binding.apiId !== 'string' || !/^[a-z0-9]{5,20}$/.test(binding.apiId) || typeof binding.certificateSha256 !== 'string' || !hash.test(binding.certificateSha256) || typeof binding.anchorDigest !== 'string' || !hash.test(binding.anchorDigest) || typeof binding.rootVersion !== 'string' || !/^(0|[1-9][0-9]{0,19})$/.test(binding.rootVersion) || BigInt(binding.rootVersion) > (1n << 64n) - 1n) throw new Error('DLQ mediator binding unavailable');
-  return Buffer.from(JSON.stringify(['posta/dlq-mediator-binding/v1', ...fields.map(k => binding[k])]));
-}
+const fields = ['installationId', 'generationId', 'epochId', 'sessionId', 'apiId', 'certificateSha256', 'anchorDigest', 'rootVersion'];
+const hash = /^[a-f0-9]{64}$/;
 
 export function createExperimentalDlqMediatorAuthority({ client, envelope, publicKey, expectedRootVersion, expectedAnchorDigest, binding, bindingSignature, expectedBindingDigest, timeoutMs, assertDispatchAllowed }) {
   if (process.env.NODE_ENV === 'production' || process.env.AWS_LAMBDA_FUNCTION_NAME) throw new Error('DLQ mediator composition unavailable');

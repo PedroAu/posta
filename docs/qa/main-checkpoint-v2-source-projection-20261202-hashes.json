@@ -1,0 +1,5 @@
+{
+  "server/intake/main-checkpoint-v2-source-projection.mjs": "279cc4284738723c233ec73d6528f2fe8ee87ad87a35b019d4baa565f5145c4a",
+  "tests/main-checkpoint-v2-source-projection.test.mjs": "a05f89fe6d2e025c4348605a72af0838ac4d5df8269fbd58dfb218ff4c95f194",
+  "tests/main-checkpoint-v2-capture-codec.test.mjs": "aad0a5858fecb4d5f428963296bcbc16f423c1b8650bda404b4b541dc5f23d3e"
+}

@@ -2,8 +2,8 @@
 # cgroup; it does not authorize ingress, ACK, queue deletion or sending.
 [Unit]
 Description=Posta allowlisted coordinator supervisor candidate
-Requires=system-posta.slice
-After=system-posta.slice
+Requires=system-posta.slice posta-mediator-preflight.service
+After=system-posta.slice posta-mediator-preflight.service
 
 [Service]
 Type=notify

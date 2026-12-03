@@ -613,7 +613,7 @@ export default function Composer({
             <div className="alert">
               {state.provider.ready
                 ? "A aprovação da revisão e a disponibilidade do provedor são verificadas separadamente antes do envio."
-                : "O provedor ainda não está configurado. Testes e simulações ficam na caixa local."}
+                : "Confira as condições do provedor em Configurações. Simulações e prévias locais ficam na caixa de teste. O teste técnico, quando habilitado, envia uma mensagem real ao proprietário."}
             </div>
             <div className="review-actions">
               <button
@@ -778,9 +778,9 @@ export default function Composer({
       {modal === "send" && (
         <Modal title="Confirmar envio real" onClose={() => setModal(null)}>
           <p>
-            Esta ação enviará emails para{" "}
-            <strong>{review?.eligible} contatos</strong> pelo seu provedor de
-            email.
+            Ao confirmar, a campanha entrará na fila do Posta para enviar emails
+            a <strong>{review?.eligible} contatos</strong>, conforme as condições
+            de envio.
           </p>
           <Field label={`Digite o nome da campanha: ${campaign.name}`}>
             <input
@@ -800,7 +800,7 @@ export default function Composer({
                 if (latest.id !== approval.id || latest.current !== true || latest.invalidatedAt !== null || !latest.approval || latest.approval.invalidated_at !== null || latest.windowState !== "active") throw new Error("A aprovação não está válida para esta janela. Consulte a revisão e crie outra se necessário.");
                 await api(`/campaigns/${c.id}/send`, "POST", { confirmName });
                 await refresh();
-                notify("Envio colocado na fila do provedor.");
+                notify("Campanha colocada na fila do Posta. Confira o andamento no relatório; a inclusão na fila não confirma aceite ou entrega.");
                 onBack();
               })
             }

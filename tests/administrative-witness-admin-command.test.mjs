@@ -325,6 +325,24 @@ test("v2 observation signature binds identities, challenge, canonical state and 
 	const bytes = administrativeWitnessObservationBytes(observation);
 	const signature = sign(null, bytes, witnessKeys.privateKey);
 	assert.equal(verify(null, bytes, witnessKeys.publicKey, signature), true);
+	const sorted = (value) => {
+		if (Array.isArray(value)) return value.map(sorted);
+		if (value && typeof value === "object") {
+			return Object.fromEntries(
+				Object.keys(value)
+					.sort()
+					.map((key) => [key, sorted(value[key])]),
+			);
+		}
+		return value;
+	};
+	const transported = JSON.parse(JSON.stringify(sorted(observation)));
+	const transportedBytes = administrativeWitnessObservationBytes(transported);
+	assert.deepEqual(transportedBytes, bytes);
+	assert.equal(
+		verify(null, transportedBytes, witnessKeys.publicKey, signature),
+		true,
+	);
 	for (const tampered of [
 		{ ...observation, challenge: nonce(8) },
 		{

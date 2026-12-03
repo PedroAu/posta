@@ -52,7 +52,8 @@ function safeIdentity(value, kind) {
       !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(table.tableId ?? '')) throw unavailable();
   return Object.freeze({ installationId: input.installationId, generationId: input.generationId,
     epochId: input.epochId, subjectId, rootVersion: safeCounter(input.rootVersion),
-    bindingDigest: digest, table: Object.freeze({ ...table }) });
+    bindingDigest: digest, table: Object.freeze({ account: table.account, region: table.region,
+      tableName: table.tableName, tableId: table.tableId }) });
 }
 
 export function captureSignedWitnessPlan(value) {
@@ -76,12 +77,12 @@ export function captureSignedWitnessPlan(value) {
       previous.epochId === barrier.epochId || pending.epochId === barrier.epochId ||
       BigInt(pending.rootVersion) !== BigInt(previous.rootVersion) + 1n ||
       pending.rootVersion !== barrier.rootVersion || pending.bindingDigest === barrier.bindingDigest) throw unavailable();
-  const binding = identity => Object.freeze({ installationId: identity.installationId,
+  const planBinding = identity => Object.freeze({ installationId: identity.installationId,
     generationId: identity.generationId, epochId: identity.epochId, rootVersion: identity.rootVersion,
     digest: identity.bindingDigest, table: identity.table,
     ...(plan.kind === 'main' ? { storeId: identity.subjectId } : { sessionId: identity.subjectId }) });
-  const summary = Object.freeze({ kind: plan.kind, previous: binding(previous),
-    pending: binding(pending), barrier: binding(barrier) });
+  const summary = Object.freeze({ kind: plan.kind, previous: planBinding(previous),
+    pending: planBinding(pending), barrier: planBinding(barrier) });
   const operationId = createHash('sha256').update(Buffer.from(JSON.stringify(
     ['posta/two-domain-root-transition/v1', summary]))).digest('hex');
   if (operationId !== plan.operationId) throw unavailable();

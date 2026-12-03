@@ -18,7 +18,7 @@
     }
   },
   "Parameters": {
-    "Phase": { "Type": "String", "AllowedValues": ["Closed", "Operational"] },
+    "Phase": { "Type": "String", "AllowedValues": ["Closed", "Operational", "ObservedClosed", "AttestedClosed"] },
     "ArtifactBucket": { "Type": "String", "AllowedPattern": "[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]" },
     "ArtifactKey": { "Type": "String", "MinLength": 1, "MaxLength": 1024 },
     "ArtifactObjectVersion": { "Type": "String", "MinLength": 1, "MaxLength": 1024 },
@@ -27,14 +27,12 @@
     "ServerCertificateArn": { "Type": "String", "AllowedPattern": "arn:aws:acm:us-east-2:620444453976:certificate/[a-f0-9-]+" },
     "TruststoreUri": { "Type": "String", "AllowedPattern": "s3://[a-z0-9.-]+/.+" },
     "TruststoreVersion": { "Type": "String", "MinLength": 1, "MaxLength": 1024 },
-    "AuthorityTableArn": { "Type": "String", "Default": "arn:aws:dynamodb:us-east-2:620444453976:table/closed-placeholder", "AllowedPattern": "^arn:aws:dynamodb:us-east-2:620444453976:table/[A-Za-z0-9_.-]{3,255}$" },
     "InstallationId": { "Type": "String", "Default": "", "AllowedPattern": "^$|^[A-Za-z0-9._-]{1,128}$" },
-    "MainWitnessEndpoint": { "Type": "String", "Default": "", "AllowedPattern": "^$|^https://[A-Za-z0-9.-]+/v1/witness/exchange$" },
-    "MainWitnessId": { "Type": "String", "Default": "", "AllowedPattern": "^$|^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$" },
+    "MainWitnessEndpoint": { "Type": "String", "Default": "", "AllowedPattern": "^$|^https://[A-Za-z0-9.-]+/v2/witness/observe$" },
     "MainWitnessSecretArn": { "Type": "String", "Default": "", "AllowedPattern": "^$|^arn:aws:secretsmanager:us-east-2:620444453976:secret:[A-Za-z0-9/_+=.@-]+$" },
-    "DlqWitnessEndpoint": { "Type": "String", "Default": "", "AllowedPattern": "^$|^https://[A-Za-z0-9.-]+/v1/witness/exchange$" },
-    "DlqWitnessId": { "Type": "String", "Default": "", "AllowedPattern": "^$|^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$" },
-    "DlqWitnessSecretArn": { "Type": "String", "Default": "", "AllowedPattern": "^$|^arn:aws:secretsmanager:us-east-2:620444453976:secret:[A-Za-z0-9/_+=.@-]+$" }
+    "DlqWitnessEndpoint": { "Type": "String", "Default": "", "AllowedPattern": "^$|^https://[A-Za-z0-9.-]+/v2/witness/observe$" },
+    "DlqWitnessSecretArn": { "Type": "String", "Default": "", "AllowedPattern": "^$|^arn:aws:secretsmanager:us-east-2:620444453976:secret:[A-Za-z0-9/_+=.@-]+$" },
+    "AuthorityTableArn": { "Type": "String", "Default": "", "AllowedPattern": "^$|^arn:aws:dynamodb:us-east-2:620444453976:table/[A-Za-z0-9_.-]{3,255}$" }
   },
   "Rules": {
     "AccountAndRegion": {
@@ -44,24 +42,40 @@
       ]
     },
     "OperationalInputs": {
-      "RuleCondition": { "Fn::Equals": [{ "Ref": "Phase" }, "Operational"] },
+      "RuleCondition": { "Fn::Or": [
+        { "Fn::Equals": [{ "Ref": "Phase" }, "Operational"] },
+        { "Fn::Equals": [{ "Ref": "Phase" }, "ObservedClosed"] },
+        { "Fn::Equals": [{ "Ref": "Phase" }, "AttestedClosed"] }
+      ] },
       "Assertions": [
-        { "Assert": { "Fn::Not": [{ "Fn::Equals": [{ "Ref": "AuthorityTableArn" }, "arn:aws:dynamodb:us-east-2:620444453976:table/closed-placeholder"] }] }, "AssertDescription": "Operational exige a tabela de autoridade" },
         { "Assert": { "Fn::Not": [{ "Fn::Equals": [{ "Ref": "InstallationId" }, ""] }] }, "AssertDescription": "Operational exige a instalacao" },
         { "Assert": { "Fn::Not": [{ "Fn::Equals": [{ "Ref": "MainWitnessEndpoint" }, ""] }] }, "AssertDescription": "Operational exige endpoint principal" },
         { "Assert": { "Fn::Not": [{ "Fn::Equals": [{ "Ref": "DlqWitnessEndpoint" }, ""] }] }, "AssertDescription": "Operational exige endpoint DLQ" },
-        { "Assert": { "Fn::Not": [{ "Fn::Equals": [{ "Ref": "MainWitnessId" }, ""] }] }, "AssertDescription": "Operational exige identidade principal" },
-        { "Assert": { "Fn::Not": [{ "Fn::Equals": [{ "Ref": "DlqWitnessId" }, ""] }] }, "AssertDescription": "Operational exige identidade DLQ" },
         { "Assert": { "Fn::Not": [{ "Fn::Equals": [{ "Ref": "MainWitnessSecretArn" }, ""] }] }, "AssertDescription": "Operational exige segredo principal" },
         { "Assert": { "Fn::Not": [{ "Fn::Equals": [{ "Ref": "DlqWitnessSecretArn" }, ""] }] }, "AssertDescription": "Operational exige segredo DLQ" },
         { "Assert": { "Fn::Not": [{ "Fn::Equals": [{ "Ref": "MainWitnessEndpoint" }, { "Ref": "DlqWitnessEndpoint" }] }] }, "AssertDescription": "Os endpoints dos dois testemunhos devem ser distintos" },
-        { "Assert": { "Fn::Not": [{ "Fn::Equals": [{ "Ref": "MainWitnessId" }, { "Ref": "DlqWitnessId" }] }] }, "AssertDescription": "As identidades dos dois testemunhos devem ser distintas" },
         { "Assert": { "Fn::Not": [{ "Fn::Equals": [{ "Ref": "MainWitnessSecretArn" }, { "Ref": "DlqWitnessSecretArn" }] }] }, "AssertDescription": "Os service tokens dos dois testemunhos devem ser distintos" }
+      ]
+    },
+    "ObservedClosedInputs": {
+      "RuleCondition": { "Fn::Or": [
+        { "Fn::Equals": [{ "Ref": "Phase" }, "ObservedClosed"] },
+        { "Fn::Equals": [{ "Ref": "Phase" }, "AttestedClosed"] }
+      ] },
+      "Assertions": [
+        { "Assert": { "Fn::Not": [{ "Fn::Equals": [{ "Ref": "AuthorityTableArn" }, ""] }] }, "AssertDescription": "ObservedClosed exige a tabela exata" }
       ]
     }
   },
   "Conditions": {
-    "IsOperational": { "Fn::Equals": [{ "Ref": "Phase" }, "Operational"] }
+    "IsOperational": { "Fn::Equals": [{ "Ref": "Phase" }, "Operational"] },
+    "IsObservedClosed": { "Fn::Or": [
+      { "Fn::Equals": [{ "Ref": "Phase" }, "ObservedClosed"] },
+      { "Fn::Equals": [{ "Ref": "Phase" }, "AttestedClosed"] }
+    ] },
+    "IsAttestedClosed": { "Fn::Equals": [{ "Ref": "Phase" }, "AttestedClosed"] },
+    "IsNotAttestedClosed": { "Fn::Not": [{ "Fn::Equals": [{ "Ref": "Phase" }, "AttestedClosed"] }] },
+    "IsWitnessed": { "Fn::Not": [{ "Fn::Equals": [{ "Ref": "Phase" }, "Closed"] }] }
   },
   "Resources": {
     "MediatorLogGroup": {
@@ -85,10 +99,10 @@
       "Type": "AWS::IAM::Role",
       "Metadata": {
         "com.aws.cloudformation.Context": {
-          "why": "gives the versioned mediator only log access while closed and exact authority-table transactions while operational",
+          "why": "gives Closed and Operational only log access; ObservedClosed additionally reads the pinned administrative roots",
           "must": [
-            "no SES, SQS, STS AssumeRole, secret read or wildcard action",
-            "all table writes remain conditional transactions scoped to main or DLQ partitions"
+            "ObservedClosed is limited to DescribeTable and transactional GetItem on the exact table and administrative partition keys",
+            "no DynamoDB write, SES, SQS, STS AssumeRole, secret read or wildcard action"
           ],
           "mutable": "change-with-constraints"
         }
@@ -110,38 +124,29 @@
               }]
             }
           },
-          { "Fn::If": ["IsOperational", {
-            "PolicyName": "posta-mediator-authority",
+          { "Fn::If": ["IsObservedClosed", {
+            "PolicyName": "posta-mediator-observed-closed-read",
             "PolicyDocument": {
               "Version": "2012-10-17",
               "Statement": [
-                { "Sid": "DescribePhysicalAuthorityTable", "Effect": "Allow", "Action": "dynamodb:DescribeTable", "Resource": { "Ref": "AuthorityTableArn" } },
                 {
-                  "Sid": "MainAuthorityTransactions",
+                  "Sid": "DescribePinnedTable",
                   "Effect": "Allow",
-                  "Action": ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:ConditionCheckItem"],
-                  "Resource": { "Ref": "AuthorityTableArn" },
-                  "Condition": {
-                    "Null": { "dynamodb:LeadingKeys": "false" },
-                    "ForAllValues:StringEquals": { "dynamodb:LeadingKeys": [
-                      { "Fn::Sub": "INSTALL#${InstallationId}#STORE#main" },
-                      { "Fn::Sub": "FRESHROOT#${InstallationId}#STORE#main" }
-                    ] },
-                    "ForAnyValue:StringEquals": { "dynamodb:EnclosingOperation": ["TransactWriteItems", "TransactGetItems"] }
-                  }
+                  "Action": "dynamodb:DescribeTable",
+                  "Resource": { "Ref": "AuthorityTableArn" }
                 },
                 {
-                  "Sid": "DlqAuthorityTransactions",
+                  "Sid": "ReadPinnedAdministrativeRootsInOneTransaction",
                   "Effect": "Allow",
-                  "Action": ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:ConditionCheckItem"],
+                  "Action": "dynamodb:GetItem",
                   "Resource": { "Ref": "AuthorityTableArn" },
                   "Condition": {
-                    "Null": { "dynamodb:LeadingKeys": "false" },
+                    "StringEquals": { "dynamodb:EnclosingOperation": "TransactGetItems" },
                     "ForAllValues:StringEquals": { "dynamodb:LeadingKeys": [
-                      { "Fn::Sub": "DLQ#${InstallationId}" },
+                      { "Fn::Sub": "FRESHROOT#${InstallationId}#STORE#main" },
                       { "Fn::Sub": "DLQROOT#${InstallationId}" }
                     ] },
-                    "ForAnyValue:StringEquals": { "dynamodb:EnclosingOperation": ["TransactWriteItems", "TransactGetItems"] }
+                    "Null": { "dynamodb:LeadingKeys": "false" }
                   }
                 }
               ]
@@ -155,11 +160,12 @@
       "DependsOn": ["MediatorLogGroup"],
       "Metadata": {
         "com.aws.cloudformation.Context": {
-          "why": "runs either immutable closed code or dual-witness operational authority behind one unexposed latest version",
+          "why": "runs immutable closed, witnessed closed, or Dynamo-observed closed code behind one unexposed latest version",
           "must": [
             "reserved concurrency stays 1",
             "API invokes only a published version through ActiveAlias",
             "operational env values come from two distinct Secrets Manager dynamic references",
+            "ObservedClosed observes only the table description and eight administrative root records; it does not observe head, queue, reservation, fencing or recovery readiness",
             "function never receives SES or SQS permission"
           ],
           "mutable": "change-with-constraints",
@@ -178,14 +184,14 @@
         "Environment": {
           "Variables": {
             "NODE_ENV": "production",
-            "POSTA_MAIN_WITNESS_ENDPOINT": { "Fn::If": ["IsOperational", { "Ref": "MainWitnessEndpoint" }, { "Ref": "AWS::NoValue" }] },
-            "POSTA_MAIN_WITNESS_ID": { "Fn::If": ["IsOperational", { "Ref": "MainWitnessId" }, { "Ref": "AWS::NoValue" }] },
-            "POSTA_MAIN_WITNESS_CLIENT_ID": { "Fn::If": ["IsOperational", { "Fn::Sub": "{{resolve:secretsmanager:${MainWitnessSecretArn}:SecretString:clientId}}" }, { "Ref": "AWS::NoValue" }] },
-            "POSTA_MAIN_WITNESS_CLIENT_SECRET": { "Fn::If": ["IsOperational", { "Fn::Sub": "{{resolve:secretsmanager:${MainWitnessSecretArn}:SecretString:clientSecret}}" }, { "Ref": "AWS::NoValue" }] },
-            "POSTA_DLQ_WITNESS_ENDPOINT": { "Fn::If": ["IsOperational", { "Ref": "DlqWitnessEndpoint" }, { "Ref": "AWS::NoValue" }] },
-            "POSTA_DLQ_WITNESS_ID": { "Fn::If": ["IsOperational", { "Ref": "DlqWitnessId" }, { "Ref": "AWS::NoValue" }] },
-            "POSTA_DLQ_WITNESS_CLIENT_ID": { "Fn::If": ["IsOperational", { "Fn::Sub": "{{resolve:secretsmanager:${DlqWitnessSecretArn}:SecretString:clientId}}" }, { "Ref": "AWS::NoValue" }] },
-            "POSTA_DLQ_WITNESS_CLIENT_SECRET": { "Fn::If": ["IsOperational", { "Fn::Sub": "{{resolve:secretsmanager:${DlqWitnessSecretArn}:SecretString:clientSecret}}" }, { "Ref": "AWS::NoValue" }] }
+            "POSTA_MEDIATOR_PHASE": { "Ref": "Phase" },
+            "POSTA_AUTHORITY_TABLE_ARN": { "Fn::If": ["IsObservedClosed", { "Ref": "AuthorityTableArn" }, { "Ref": "AWS::NoValue" }] },
+            "POSTA_MAIN_WITNESS_ENDPOINT": { "Fn::If": ["IsWitnessed", { "Ref": "MainWitnessEndpoint" }, { "Ref": "AWS::NoValue" }] },
+            "POSTA_MAIN_WITNESS_CLIENT_ID": { "Fn::If": ["IsWitnessed", { "Fn::Sub": "{{resolve:secretsmanager:${MainWitnessSecretArn}:SecretString:clientId}}" }, { "Ref": "AWS::NoValue" }] },
+            "POSTA_MAIN_WITNESS_CLIENT_SECRET": { "Fn::If": ["IsWitnessed", { "Fn::Sub": "{{resolve:secretsmanager:${MainWitnessSecretArn}:SecretString:clientSecret}}" }, { "Ref": "AWS::NoValue" }] },
+            "POSTA_DLQ_WITNESS_ENDPOINT": { "Fn::If": ["IsWitnessed", { "Ref": "DlqWitnessEndpoint" }, { "Ref": "AWS::NoValue" }] },
+            "POSTA_DLQ_WITNESS_CLIENT_ID": { "Fn::If": ["IsWitnessed", { "Fn::Sub": "{{resolve:secretsmanager:${DlqWitnessSecretArn}:SecretString:clientId}}" }, { "Ref": "AWS::NoValue" }] },
+            "POSTA_DLQ_WITNESS_CLIENT_SECRET": { "Fn::If": ["IsWitnessed", { "Fn::Sub": "{{resolve:secretsmanager:${DlqWitnessSecretArn}:SecretString:clientSecret}}" }, { "Ref": "AWS::NoValue" }] }
           }
         },
         "Code": {
@@ -275,9 +281,19 @@
     },
     "MediatorRoute": {
       "Type": "AWS::ApiGatewayV2::Route",
+      "Condition": "IsNotAttestedClosed",
       "Properties": {
         "ApiId": { "Ref": "MediatorApi" },
-        "RouteKey": "POST /v1/authority/{operation}",
+        "RouteKey": "POST /v2/mediator/preflight",
+        "Target": { "Fn::Join": ["/", ["integrations", { "Ref": "MediatorIntegration" }]] }
+      }
+    },
+    "MediatorAttestedClosedRoute": {
+      "Type": "AWS::ApiGatewayV2::Route",
+      "Condition": "IsAttestedClosed",
+      "Properties": {
+        "ApiId": { "Ref": "MediatorApi" },
+        "RouteKey": "POST /v2/mediator/attested-closed",
         "Target": { "Fn::Join": ["/", ["integrations", { "Ref": "MediatorIntegration" }]] }
       }
     },
@@ -334,6 +350,7 @@
     },
     "InvocationPermission": {
       "Type": "AWS::Lambda::Permission",
+      "Condition": "IsNotAttestedClosed",
       "Metadata": {
         "com.aws.cloudformation.Context": {
           "why": "allows only this account, API, stage, method and authority path to invoke the active alias",
@@ -346,7 +363,18 @@
         "FunctionName": { "Ref": "ActiveAlias" },
         "Principal": "apigateway.amazonaws.com",
         "SourceAccount": { "Ref": "AWS::AccountId" },
-        "SourceArn": { "Fn::Sub": "arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${MediatorApi}/$default/POST/v1/authority/*" }
+        "SourceArn": { "Fn::Sub": "arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${MediatorApi}/$default/POST/v2/mediator/preflight" }
+      }
+    },
+    "AttestedClosedInvocationPermission": {
+      "Type": "AWS::Lambda::Permission",
+      "Condition": "IsAttestedClosed",
+      "Properties": {
+        "Action": "lambda:InvokeFunction",
+        "FunctionName": { "Ref": "ActiveAlias" },
+        "Principal": "apigateway.amazonaws.com",
+        "SourceAccount": { "Ref": "AWS::AccountId" },
+        "SourceArn": { "Fn::Sub": "arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${MediatorApi}/$default/POST/v2/mediator/attested-closed" }
       }
     }
   },

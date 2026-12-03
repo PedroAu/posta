@@ -1,0 +1,159 @@
+{
+  "date": "2026-12-02",
+  "command": "python3 tests/linux/run-operational-v2-systemd-composition-fixture.py",
+  "exitCode": 0,
+  "result": {
+    "authorityExternalVerified": false,
+    "awsUsed": false,
+    "compositionConverged": true,
+    "coordinatorCredentialAccessDenied": true,
+    "coordinatorCredentialDacDenied": false,
+    "coordinatorFailureLocation": null,
+    "credentialDacProbe": {
+      "credentialStat": "23101:0:400:985",
+      "denied": true,
+      "probes": {
+        "posta-witness-egress-dlq.service": {
+          "denied": true,
+          "errno": 13,
+          "exitCode": 0,
+          "gid": 23104,
+          "mechanism": "dac",
+          "uid": 23104
+        },
+        "posta-witness-egress-main.service": {
+          "denied": true,
+          "errno": 13,
+          "exitCode": 0,
+          "gid": 23103,
+          "mechanism": "dac",
+          "uid": 23103
+        },
+        "posta-witness-observe.service": {
+          "denied": true,
+          "errno": 2,
+          "exitCode": 0,
+          "gid": 23102,
+          "mechanism": "namespace-mask",
+          "uid": 23102
+        }
+      }
+    },
+    "dependencyUnits": {
+      "posta-authority-egress-v2-dlq-guard.service": {
+        "ActiveState": "active",
+        "ControlGroup": "/system.slice/posta-authority-egress-v2-dlq-guard.service",
+        "LoadState": "loaded",
+        "MainPID": "282",
+        "Result": "success",
+        "SubState": "running"
+      },
+      "posta-authority-egress-v2-main-guard.service": {
+        "ActiveState": "active",
+        "ControlGroup": "/system.slice/posta-authority-egress-v2-main-guard.service",
+        "LoadState": "loaded",
+        "MainPID": "283",
+        "Result": "success",
+        "SubState": "running"
+      },
+      "posta-authority-v2-dispatch.socket": {
+        "ActiveState": "active",
+        "ControlGroup": "/system.slice/posta-authority-v2-dispatch.socket",
+        "LoadState": "loaded",
+        "Result": "success",
+        "SubState": "listening"
+      },
+      "posta-witness-egress-dlq.socket": {
+        "ActiveState": "active",
+        "ControlGroup": "/system.slice/posta-witness-egress-dlq.socket",
+        "LoadState": "loaded",
+        "Result": "success",
+        "SubState": "running"
+      },
+      "posta-witness-egress-main.socket": {
+        "ActiveState": "active",
+        "ControlGroup": "/system.slice/posta-witness-egress-main.socket",
+        "LoadState": "loaded",
+        "Result": "success",
+        "SubState": "running"
+      },
+      "posta-witness-observe.socket": {
+        "ActiveState": "active",
+        "ControlGroup": "/system.slice/posta-witness-observe.socket",
+        "LoadState": "loaded",
+        "Result": "success",
+        "SubState": "running"
+      }
+    },
+    "dispatchDataPathExercised": false,
+    "esbuildSha256": "90bd269553d258e80b19e3ccab4f98f0831f87442a2f056510ce24fd1b425fc2",
+    "failedUnits": [],
+    "interpreterAliasMaterializedInFixture": false,
+    "localDirtyLedgerObserved": true,
+    "materializerOutsidePostaSlice": true,
+    "materializerReady": true,
+    "namespaceMaskVerified": true,
+    "networkMode": "none",
+    "observerFailureLocation": null,
+    "postaUnits": {
+      "posta-coordinator-supervisor.service": {
+        "ActiveState": "active",
+        "ControlGroup": "/system.slice/posta-coordinator-supervisor.service",
+        "LoadState": "loaded",
+        "MainPID": "261",
+        "Result": "success",
+        "SubState": "running"
+      },
+      "posta-intake-coordinator.service": {
+        "ActiveState": "active",
+        "ControlGroup": "/system.slice/system-posta.slice/posta-intake-coordinator.service",
+        "LoadState": "loaded",
+        "MainPID": "325",
+        "Result": "success",
+        "SubState": "running"
+      },
+      "posta-witness-egress-dlq.service": {
+        "ActiveState": "active",
+        "ControlGroup": "/system.slice/system-posta.slice/posta-witness-egress-dlq.service",
+        "LoadState": "loaded",
+        "MainPID": "321",
+        "Result": "success",
+        "SubState": "running"
+      },
+      "posta-witness-egress-main.service": {
+        "ActiveState": "active",
+        "ControlGroup": "/system.slice/system-posta.slice/posta-witness-egress-main.service",
+        "LoadState": "loaded",
+        "MainPID": "322",
+        "Result": "success",
+        "SubState": "running"
+      },
+      "posta-witness-observe.service": {
+        "ActiveState": "active",
+        "ControlGroup": "/system.slice/system-posta.slice/posta-witness-observe.service",
+        "LoadState": "loaded",
+        "MainPID": "323",
+        "Result": "success",
+        "SubState": "running"
+      }
+    },
+    "productionReady": false,
+    "roleStartReturnCode": 0,
+    "servicesStarted": true,
+    "sustainedHealthSeconds": 25,
+    "systemdPrivateCgroup": true,
+    "systemdState": "running"
+  },
+  "sha256": {
+    "scripts/install-intake-coordinator-release.py": "9c44b638c22569bb7e5a5833d7afd1f9a548244c4f0482b80eb5992816718f34",
+    "scripts/posta_intake_coordinator_openat.py": "ab5542d4ca5eca24cfdfb5d6b082cd1d2e840d804d6a5e7ee46537d355c34ac2",
+    "scripts/posta-supervisor-operational-v2.py": "987aa1c16fe6a39f3b09a61b51f1ca22d01d7608ad6ee4c9cfb830cf9e5c18b7",
+    "tests/package_intake_coordinator_release_test.py": "97e754144acf48fb5d99e367d8461173724dafcd8fc16f6e921a7b28f8a30124",
+    "tests/posta_intake_coordinator_openat_test.py": "bc219536578cbb95cd17b5083be37190b26a8d7d646c8464c3fc1c85b49f78a9",
+    "tests/linux/run-operational-v2-systemd-composition-fixture.py": "9285f91fd33cccc035e607f6bde9937846add93b6ee11f75aa864cbef904bab1",
+    "tests/helpers/diagnose-witness-observer-systemd.py": "a8a98c53e3f23176668d53fad39182598c419b43c4ddc57e4e0e94d02a061c25",
+    "tests/helpers/diagnose-intake-coordinator-systemd.py": "97a9f88667d6e001452b66df9cf0ed4c184e39de52fd0bc027fe84dca3343da3",
+    "server/intake/operational-v2-bindings-capability.mjs": "e38d97e4e7c6407fd4d00f9de39a616528d0b7965d894d261e7fd2fa03c19295",
+    "tests/operational-v2-coordinator-witness-session.test.mjs": "07e10b9161c83263e9580bf225afa9b5d00c3907c0cdcc193bd208d7690f16bb"
+  }
+}

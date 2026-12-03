@@ -21,6 +21,10 @@ ENTRY = '/opt/posta-supervisor/lib/posta-supervisor-allowlisted.py'
 LEDGER = '/opt/posta-supervisor/lib/posta_generation_ledger.py'
 MANIFEST = '/opt/posta-supervisor/lib/posta-supervisor-integrity.json'
 SOURCES = (ENTRY, SOURCE, LEDGER)
+FRAGMENTS = (
+    '/etc/systemd/system/posta-coordinator-supervisor.service',
+    '/etc/systemd/system/posta-mediator-preflight.service',
+)
 _DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 _FILE_FLAGS = os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK
 _LIMIT = 16 * 1024 * 1024
@@ -100,12 +104,14 @@ def _load_manifest():
         raise RuntimeError('supervisor unavailable') from None
     finally:
         os.close(fd)
-    if (not isinstance(payload, dict) or set(payload) != {'version', 'interpreter', 'sources'} or
+    if (not isinstance(payload, dict) or set(payload) != {'version', 'interpreter', 'sources', 'fragments'} or
             payload['version'] != 1 or not isinstance(payload['interpreter'], dict) or
             set(payload['interpreter']) != {'path', 'sha256'} or not isinstance(payload['sources'], dict) or
-            set(payload['sources']) != set(SOURCES)):
+            set(payload['sources']) != set(SOURCES) or not isinstance(payload['fragments'], dict) or
+            set(payload['fragments']) != set(FRAGMENTS)):
         raise RuntimeError('supervisor unavailable')
-    items = ((payload['interpreter']['path'], payload['interpreter']['sha256']), *payload['sources'].items())
+    items = ((payload['interpreter']['path'], payload['interpreter']['sha256']),
+             *payload['sources'].items(), *payload['fragments'].items())
     for path, digest in items:
         if (not isinstance(path, str) or not path.startswith('/') or os.path.normpath(path) != path or
                 not isinstance(digest, str) or not re.fullmatch(r'[0-9a-f]{64}', digest) or digest == '0' * 64):
@@ -127,10 +133,10 @@ def verify_chain():
     finally:
         os.close(running_fd)
         os.close(interpreter_fd)
-    for path in SOURCES:
+    for path, expected in (*manifest['sources'].items(), *manifest['fragments'].items()):
         fd = _open_protected(path)
         try:
-            if _digest(fd) != manifest['sources'][path]:
+            if _digest(fd) != expected:
                 raise RuntimeError('supervisor unavailable')
         finally:
             os.close(fd)
@@ -138,18 +144,20 @@ def verify_chain():
 
 
 def load_bootstrap():
-    verify_chain()
+    manifest = verify_chain()
     fd = _open_protected(SOURCE)
     try:
         before = os.fstat(fd)
         if (not stat.S_ISREG(before.st_mode) or before.st_uid != 0 or before.st_nlink != 1 or
                 before.st_mode & 0o022 or before.st_size < 1 or before.st_size > 262144):
             raise RuntimeError('supervisor unavailable')
-        loader = importlib.machinery.SourceFileLoader('posta_supervisor_bootstrap', f'/proc/self/fd/{fd}')
-        spec = importlib.util.spec_from_loader(loader.name, loader)
+        raw = os.read(fd, 262145)
+        if len(raw) != before.st_size or hashlib.sha256(raw).hexdigest() != manifest['sources'][SOURCE]:
+            raise RuntimeError('supervisor unavailable')
+        spec = importlib.util.spec_from_loader('posta_supervisor_bootstrap', loader=None)
         if spec is None: raise RuntimeError('supervisor unavailable')
         module = importlib.util.module_from_spec(spec)
-        code = loader.get_code(loader.name)
+        code = compile(raw, SOURCE, 'exec')
         after = os.fstat(fd)
         fields = ('st_dev', 'st_ino', 'st_uid', 'st_mode', 'st_nlink', 'st_size', 'st_mtime_ns', 'st_ctime_ns')
         if code is None or any(getattr(before, name) != getattr(after, name) for name in fields):

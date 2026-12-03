@@ -1,0 +1,39 @@
+# Negative-only network preflight. Even a canonical unavailable response exits
+# non-zero and proves no remote identity, so this unit cannot satisfy the
+# supervisor dependency.
+[Unit]
+Description=Posta closed mediator negative preflight candidate
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=posta-preflight
+Group=posta-channel
+Environment=NODE_ENV=test
+UnsetEnvironment=AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_PROFILE AWS_DEFAULT_PROFILE AWS_CONTAINER_CREDENTIALS_RELATIVE_URI AWS_CONTAINER_CREDENTIALS_FULL_URI AWS_WEB_IDENTITY_TOKEN_FILE AWS_ROLE_ARN
+ExecStart=/opt/posta/current/bin/node /opt/posta/current/scripts/posta-mediator-closed-preflight.mjs
+LoadCredentialEncrypted=posta-dlq-client-key:/etc/posta/credentials/posta-dlq-client-key.cred
+LoadCredential=posta-dlq-trust:/etc/posta/credentials/posta-dlq-trust.json
+UMask=0077
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateNetwork=no
+ProtectControlGroups=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+IPAddressDeny=169.254.169.254/32
+IPAddressDeny=fd00:ec2::254/128
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+InaccessiblePaths=-/opt/posta/data -/var/lib/posta-coordinator
+
+# No enablement stanza. This is not a role and never grants readiness.

@@ -1,0 +1,49 @@
+[Unit]
+Description=Posta V2 main witness egress guard
+BindsTo=posta-coordinator-supervisor.service posta-intake-coordinator.service
+After=posta-coordinator-supervisor.service systemd-resolved.service
+Before=posta-witness-egress-main.service posta-witness-observe.service
+
+[Service]
+Type=notify
+NotifyAccess=main
+User=root
+Group=root
+Environment=NODE_ENV=production
+Environment=POSTA_PROCESS_ROLE=witness-egress-v2-guard
+Environment=POSTA_WITNESS_EGRESS_KIND=main
+UnsetEnvironment=AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_PROFILE AWS_DEFAULT_PROFILE AWS_CONFIG_FILE AWS_SHARED_CREDENTIALS_FILE AWS_CONTAINER_CREDENTIALS_RELATIVE_URI AWS_CONTAINER_CREDENTIALS_FULL_URI AWS_CONTAINER_AUTHORIZATION_TOKEN AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE AWS_WEB_IDENTITY_TOKEN_FILE AWS_ROLE_ARN AWS_ROLE_SESSION_NAME SES_CONFIGURATION_SET SES_SNS_TOPIC_ARN SQS_QUEUE_URL SEND_ENABLED TEST_SEND_ENABLED EMAIL_PROVIDER NODE_OPTIONS NODE_PATH PYTHONPATH PYTHONHOME PYTHONINSPECT PYTHONWARNINGS PYTHONSTARTUP HOME BASH_ENV ENV GCONV_PATH GETCONF_DIR HOSTALIASES LOCALDOMAIN LOCPATH MALLOC_TRACE MALLOC_CHECK_ MALLOC_PERTURB_ NIS_PATH NLSPATH RES_OPTIONS TMPDIR TZDIR HTTP_PROXY HTTPS_PROXY ALL_PROXY http_proxy https_proxy all_proxy
+ExecStart=/usr/bin/python3 -I -B /opt/posta/libexec/posta-witness-egress-guard.py
+ExecStopPost=/usr/bin/python3 -I -B /opt/posta/libexec/posta-witness-egress-guard.py --cleanup
+RuntimeDirectory=posta-authority-egress-v2
+RuntimeDirectoryMode=0755
+RuntimeDirectoryPreserve=yes
+UMask=0022
+NoNewPrivileges=yes
+CapabilityBoundingSet=CAP_NET_ADMIN
+AmbientCapabilities=CAP_NET_ADMIN
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateNetwork=no
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+ReadOnlyPaths=/opt/posta/libexec/posta-witness-egress-guard.py
+ReadOnlyPaths=/etc/posta/intake/posta-witness-egress-main.json
+ReadOnlyPaths=/etc/systemd/system/posta-authority-egress-v2-main-guard.service
+ReadWritePaths=/run/posta-authority-egress-v2
+InaccessiblePaths=-/opt/posta/data -/var/lib/posta-coordinator -/var/lib/posta-intake-coordinator /run/credentials
+ProtectControlGroups=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+KillMode=control-group
+Restart=no
+TimeoutStartSec=45s
+TimeoutStopSec=30s
+WatchdogSec=30s
+
+# Candidate only. Intentionally no [Install].

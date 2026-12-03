@@ -63,7 +63,7 @@ test('catalogue migration 0010 preserves data and verifies a local backup', asyn
   const env={SEND_ENABLED:'false',TEST_SEND_ENABLED:'false'};
   try {
     db.exec(readFileSync('tests/fixtures/legacy-v0.sql','utf8'));
-    const migrations=await loadMigrations(), prior=migrations.filter(item=>item.id<='0009');
+    const migrations=(await loadMigrations()).filter(item=>item.id<='0010'), prior=migrations.filter(item=>item.id<='0009');
     applyUp({db,databasePath:path,migrations:prior,backupDirectory:join(dir,'prior'),env});
     db.prepare('INSERT INTO tenants VALUES(?,?,?,?)').run('t','Fixture',0,'{}');
     db.prepare('INSERT INTO suppressions VALUES(?,?,?)').run('t','PERSON@example.invalid','2026-11-05T00:00:00.000Z');

@@ -1,0 +1,18 @@
+[Unit]
+Description=Posta authority-observed public maintenance socket
+BindsTo=posta-authority-observed-supervisor.service posta-coordinator.service
+PartOf=posta-authority-observed-closed.target
+After=posta-authority-observed-supervisor.service
+
+[Socket]
+ListenStream=/run/posta-public-intake/http.sock
+FileDescriptorName=public-intake
+SocketUser=posta-receiver
+SocketGroup=posta-channel
+SocketMode=0600
+DirectoryMode=0750
+RemoveOnStop=yes
+FlushPending=yes
+Service=posta-receiver.service
+
+# Manual only; no [Install].

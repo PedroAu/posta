@@ -3,12 +3,59 @@
 // must independently authenticate the anchor and enforce continuous fencing.
 // Never use a successful result to grant production admission or HTTP ACK.
 import { capturePlainData } from '../plain-data.mjs';
+import { TransactGetItemsCommand } from '@aws-sdk/client-dynamodb';
+import { buildOperationalAuthorityCurrentGenerationV2Observation, matchesOperationalAuthorityCurrentGenerationV2Observation, buildOperationalAuthorityCurrentGenerationPreparedV2Observation, matchesOperationalAuthorityCurrentGenerationPreparedV2Observation } from './operational-authority-handover-finalization-v2.mjs';
 import { createFreshnessDynamoClientCore } from './freshness-dynamo-client-core.mjs';
 import { captureFreshnessTableAnchor, inspectFreshnessTable } from './freshness-table-inspection.mjs';
 import { verifySignedAuthorityAnchor } from './signed-authority-anchor.mjs';
 import { singleAttemptRetryStrategy } from './single-attempt-retry.mjs';
 import { requireSynchronousGuard } from './guard-result.mjs';
 import { createExperimentalFreshnessBindingGuard, createOperationalFreshnessBindingGuard } from './freshness-binding-guard.mjs';
+import { assertOperationalV2UnifiedWitnessBindings } from './operational-v2-unified-witness-bindings.mjs';
+import { createOperationalV2FreshnessBindingGuard } from './operational-v2-freshness-binding-guard.mjs';
+
+// V2 is a separate entry point. The witness resolution authenticates the
+// selected identity; only the guard's atomic root + GENV2 checks constrain
+// each operation. Neither this factory nor DescribeTable establishes host
+// containment, grants an ACK or enables sending.
+export function createOperationalV2InspectedDynamoAuthority(options) {
+  const fields = ['client', 'bindings', 'verifiedHandover', 'timeoutMs', 'assertDispatchAllowed'];
+  const input = capturePlainData(options, fields);
+  const active = () => process.env.NODE_ENV === 'production' && Boolean(process.env.AWS_LAMBDA_FUNCTION_NAME);
+  if (!active() || Object.keys(input).length !== fields.length ||
+      typeof input.assertDispatchAllowed !== 'function' ||
+      !Number.isSafeInteger(input.timeoutMs) || input.timeoutMs < 1 || input.timeoutMs > 25000) {
+    throw new Error('inspected authority unavailable');
+  }
+  const bindings = assertOperationalV2UnifiedWitnessBindings(input.bindings);
+  const { main } = bindings;
+  const verified = verifySignedAuthorityAnchor({
+    envelope: main.envelope,
+    publicKey: main.publicKey,
+    expectedInstallationId: main.identity.installationId,
+    expectedStoreId: main.identity.storeId,
+    expectedRootVersion: main.expectedRootVersion,
+    expectedAnchorDigest: main.expectedAnchorDigest,
+  });
+  if (verified.table.account !== '620444453976' || verified.table.region !== 'us-east-2' ||
+      main.identity.storeId !== 'main') throw new Error('inspected authority unavailable');
+  const bindingGuard = createOperationalV2FreshnessBindingGuard({
+    bindings,
+    verifiedHandover: input.verifiedHandover,
+  });
+  return createInspectedDynamoAuthorityCore({
+    client: input.client,
+    identity: main.identity,
+    anchor: verified.table,
+    timeoutMs: input.timeoutMs,
+    assertDispatchAllowed() {
+      if (!active()) throw new Error('inspected authority unavailable');
+      return input.assertDispatchAllowed();
+    },
+    bindingGuard,
+    verifiedHandover: input.verifiedHandover,
+  });
+}
 
 // This seam relies on the caller to supply a protected verifier key and an
 // independently current root version. It is not an operational bootstrap.
@@ -34,11 +81,11 @@ export function createInspectedDynamoAuthority({ client, identity, anchor, timeo
   return createInspectedDynamoAuthorityCore({ client, identity, anchor, timeoutMs, assertDispatchAllowed, bindingGuard });
 }
 
-function createInspectedDynamoAuthorityCore({ client, identity, anchor, timeoutMs, assertDispatchAllowed = () => {}, bindingGuard }) {
+function createInspectedDynamoAuthorityCore({ client, identity, anchor, timeoutMs, assertDispatchAllowed = () => {}, bindingGuard, verifiedHandover }) {
   const boundIdentity = capturePlainData(identity, ['table', 'installationId', 'storeId', 'generationId', 'epochId']);
   const boundAnchor = captureFreshnessTableAnchor(anchor);
   if (boundIdentity.table !== boundAnchor.tableName) throw new Error('inspected authority unavailable');
-  let closed = false, busy = false, poisoned = false, active;
+  let closed = false, busy = false, poisoned = false, active, generationController;
   const pending = new Set();
   if (!client || typeof client.send !== 'function' || typeof client.config?.retryStrategy !== 'function' || typeof assertDispatchAllowed !== 'function') throw new Error('inspected authority unavailable');
   const guardedClient = Object.freeze({ async send(command, options) {
@@ -74,13 +121,26 @@ function createInspectedDynamoAuthorityCore({ client, identity, anchor, timeoutM
         (async () => {
           const before = await inspectFreshnessTable({ client: guardedClient, anchor: boundAnchor, timeoutMs });
           if (closed || poisoned || before.matches !== true) throw new Error('identity unavailable');
-          const outcome = await core[method](value);
+          let outcome;
+          if (method === 'observeFinalization' || method === 'observeFinalizationPrepared') {
+            if (!verifiedHandover || !bindingGuard) throw new Error('authority unavailable');
+            const prepared = method === 'observeFinalizationPrepared';
+            const fields = prepared ? ['operationId','operationType','expectedVersion','previousCommitment','previousPosition','position','nextCommitment'] : ['expectedVersion', 'previousPosition', 'previousCommitment'];
+            const payload = capturePlainData(value, fields);
+            if (Object.keys(payload).length !== fields.length) throw new Error('authority unavailable');
+            const request = prepared ? buildOperationalAuthorityCurrentGenerationPreparedV2Observation(verifiedHandover, payload.operationId) : buildOperationalAuthorityCurrentGenerationV2Observation(verifiedHandover);
+            generationController = new AbortController();
+            const observed = await guardedClient.send(new TransactGetItemsCommand(request), { abortSignal: generationController.signal });
+            if (observed?.$metadata?.httpStatusCode !== 200) throw new Error('authority unavailable');
+            const matched = prepared ? matchesOperationalAuthorityCurrentGenerationPreparedV2Observation(verifiedHandover, payload, observed) : matchesOperationalAuthorityCurrentGenerationV2Observation(verifiedHandover, payload, observed);
+            outcome = Object.freeze({ transport: 'RESPONSE_RECEIVED', remoteState: matched ? (prepared ? 'PREPARED' : 'CONFIRMED') : 'UNCERTAIN', clean: false, admission: false, ack: false });
+          } else outcome = await core[method](value);
           if (closed || poisoned || outcome?.transport !== 'RESPONSE_RECEIVED') throw new Error('authority uncertain');
           const after = await inspectFreshnessTable({ client: guardedClient, anchor: boundAnchor, timeoutMs });
           if (closed || poisoned || after.matches !== true) throw new Error('identity unavailable');
           return outcome;
         })(),
-        new Promise((_, reject) => { timer = setTimeout(() => { poisoned = true; core.close(); reject(new Error('authority timeout')); }, timeoutMs); }),
+        new Promise((_, reject) => { timer = setTimeout(() => { poisoned = true; core.close(); generationController?.abort(); reject(new Error('authority timeout')); }, timeoutMs); }),
       ]);
       if (closed || poisoned) throw new Error('authority uncertain');
       return outcome;
@@ -88,13 +148,14 @@ function createInspectedDynamoAuthorityCore({ client, identity, anchor, timeoutM
       poisoned = true;
       core.close();
       return unknown();
-    } finally { clearTimeout(timer); busy = false; active = undefined; finish(); }
+    } finally { clearTimeout(timer); generationController = undefined; busy = false; active = undefined; finish(); }
   }
 
   function close() {
     if (busy || pending.size) poisoned = true;
     closed = true;
     core.close();
+    generationController?.abort();
   }
 
   return Object.freeze({
@@ -105,6 +166,7 @@ function createInspectedDynamoAuthorityCore({ client, identity, anchor, timeoutM
     installRecoveryBarrier: value => perform('installRecoveryBarrier', value),
     observe: value => perform('observe', value),
     observeHead: value => perform('observeHead', value),
+    ...(verifiedHandover ? { observeFinalization: value => perform('observeFinalization', value), observeFinalizationPrepared: value => perform('observeFinalizationPrepared', value) } : {}),
     discoverPrepared: () => perform('discoverPrepared'),
     status() { return Object.freeze({ closed, uncertain: poisoned, busy, pending: pending.size, clean: false, admission: false, ack: false }); },
     close,

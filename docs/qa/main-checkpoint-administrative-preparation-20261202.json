@@ -1,0 +1,39 @@
+{
+  "claims": {
+    "admission": false,
+    "awsUsed": false,
+    "completeMigrationCLI": false,
+    "iamVerified": false,
+    "installed": false,
+    "send": false
+  },
+  "gates": {
+    "lint": "PASS (6 infos)",
+    "npmFull": "pending coordinated scheduler0012 run",
+    "typecheck": "PASS"
+  },
+  "logs": {
+    "/tmp/posta-migration-admin-final-lint.log": "5c863d3ae350bf3587837a4f23ce70ef75ee3e6ce8d23ac90e3a30128c7f15e5",
+    "/tmp/posta-migration-admin-final-typecheck.log": "809ef3abe4a6d21938a073d6e19ae7a489347937b99131a3ee1ed12ce36dadb5",
+    "/tmp/posta-migration-admin-read-lint.log": "585079f16552e5d2e0bc64392004127942a02ccd430c9375d907f9975272ceeb",
+    "/tmp/posta-migration-admin-read.log": "59a272bfb4b745e81e50ec686be4ca25c736d9cbdaf09ce0eb239c02357fabad",
+    "/tmp/posta-migration-backup-linux.log": "646036cd0f8b4f046d26569520f49771631ef89a476e9351ca0c927b0f395298"
+  },
+  "protocol": "POSTA_MAIN_CHECKPOINT_ADMINISTRATIVE_PREPARATION_EVIDENCE_V1",
+  "sources": {
+    "scripts/main-checkpoint-administrative-authority.mjs": "07fec2d9e2a9cdb7fd8464de42605ace6c69a40fd2506b934f1924065c3c0b9e",
+    "scripts/posta_main_checkpoint_publication.py": "a804804e6b91785f7900ea974277254b9825c20eb31d391a739896642e243c0f",
+    "tests/main-checkpoint-administrative-authority.test.mjs": "6272fa1647f5f6c8718872ed0aaf544c3cb72ea9ae954017f4f1d1ae9c7ac8b0",
+    "tests/posta_main_checkpoint_publication_test.py": "1c8384a4e8e995cb958af5e925740bceb15f15d4b379ddf926c9cffa7551d010"
+  },
+  "tests": {
+    "node": {
+      "pass": 5,
+      "total": 5
+    },
+    "pythonLinuxRoot": {
+      "pass": 11,
+      "total": 11
+    }
+  }
+}

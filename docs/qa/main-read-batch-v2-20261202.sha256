@@ -1,0 +1,9 @@
+e3a4d64d0bf890836527a90eff1f799460c8a49635c70834db34a4eadc5469f2  server/intake/main-checkpoint-v2-gateway.mjs
+ac0d279332bb88e1cc093dd01cf6cbadf1c27f817586c79a75f4b1c6f86818a2  server/intake/ordered-index-v2.mjs
+e2eeb8fdb3bbe900ff5610d3f0ffdb6e9a8b065530501ba8851a48ae680df714  server/intake/schedule-materialization-v2.mjs
+48a40a853d240bcbfa27f5365cb8c3cd3aab8001536927fbd866b5802010945a  tests/main-read-batch-v2.test.mjs
+5f6cf5accc2648ff4e352a951c05b49de90f9602df4ab86f94a7dda642423eaf  tests/ordered-index-v2.test.mjs
+9977f54a23bc73831515a484a74746c0f6aeafb53904ecccaffa9f1665477d19  tests/qa-ordered-index-v2.test.mjs
+b88010ebd30259c099731076637fae8909b7130bf87e20d62b7223ac2e4a94ff  tests/bench/schedule-v2-workload.mjs
+7813541bd94842c1dd1476ff98ced57411652d5eb0ba459e11d8cec90a2d0e52  docs/qa/main-read-batch-v2-before-20261202.jsonl
+7b52b67b03d654d0bc5988f22d87cf0486034deebea20f1d156f190e80f562f9  docs/qa/main-read-batch-v2-after-20261202.jsonl

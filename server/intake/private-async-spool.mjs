@@ -22,6 +22,13 @@ const missingToken = Symbol("missing token");
 const guardedSpools = new WeakMap();
 const boundSendFences = new WeakMap();
 const operationCapabilities = new WeakMap();
+// A successful coordinator result is still not an HTTP/SQS acknowledgement.
+// Keep the stronger, internal fact (the journalled commit was confirmed while
+// the global guard remained held) out of the public result shape.  A trusted
+// composition can transfer that fact exactly once without accepting a caller-
+// supplied boolean or a copied result object.
+const confirmedIngressResults = new WeakMap();
+const confirmedPersistenceCapabilities = new WeakMap();
 
 // Private composition functions: neither capabilities nor callbacks are part of
 // the spool's exposed fixed interface or accepted from a request.
@@ -371,6 +378,7 @@ export function createAsyncIntakeCoordinator({ spool, withGlobalLock, resolveTok
   let closed = false;
   let pending = false;
   let closing;
+  let coordinator;
   const confirmedTokenMisses = new WeakSet();
   const peerTokenMisses = new WeakSet();
   function requireOpen() {
@@ -389,6 +397,7 @@ export function createAsyncIntakeCoordinator({ spool, withGlobalLock, resolveTok
     let calls = 0;
     let completed = false;
     let expected;
+    let acceptedKind;
     let work;
     try {
       const result = await withGlobalLock((capability) => {
@@ -403,6 +412,7 @@ export function createAsyncIntakeCoordinator({ spool, withGlobalLock, resolveTok
             completed = true;
             return expected;
           }
+          acceptedKind = intent?.kind;
           const operation = Object.freeze(Object.create(null));
           operationCapabilities.set(operation, () => {
             if (!accepting) throw new Error("intake unavailable");
@@ -424,6 +434,14 @@ export function createAsyncIntakeCoordinator({ spool, withGlobalLock, resolveTok
       });
       if (calls !== 1 || !completed || result !== expected) throw new Error("intake unavailable");
       requireOpen();
+      if (expected === missingToken) return expected;
+      if (!['unsubscribe', 'sns'].includes(acceptedKind)) throw new Error("intake unavailable");
+      confirmedIngressResults.set(expected, Object.freeze({
+        coordinator,
+        kind: acceptedKind,
+        status: expected.status,
+        assertOpen: requireOpen,
+      }));
       return expected;
     } catch (error) {
       if (work && (!completed || expected === missingToken)) markGlobalGuardUncertain(spool);
@@ -480,7 +498,7 @@ export function createAsyncIntakeCoordinator({ spool, withGlobalLock, resolveTok
     }
     return closing;
   }
-  const coordinator = Object.freeze({ submitUnsubscribe, submitSns, status, close,
+  coordinator = Object.freeze({ submitUnsubscribe, submitSns, status, close,
     consumeConfirmedTokenMiss(error, forPeer = false) {
       if (!error || typeof error !== 'object' || !confirmedTokenMisses.delete(error)) return false;
       if (forPeer === true) peerTokenMisses.add(error);
@@ -489,6 +507,49 @@ export function createAsyncIntakeCoordinator({ spool, withGlobalLock, resolveTok
     consumePeerTokenMiss: error => Boolean(error && typeof error === 'object' && peerTokenMisses.delete(error)) });
   guardedSpools.get(spool)?.registerCoordinator(coordinator);
   return coordinator;
+}
+
+/**
+ * Transfers the exact confirmed-persistence fact produced by this module into
+ * an opaque, one-shot capability.  This deliberately does not grant HTTP ACK,
+ * SQS deletion, clean state, recovery completion, or permission to send.
+ *
+ * Losing the result (for example, a response loss or process crash) loses only
+ * this transient capability: the durable identity remains and a source retry
+ * can obtain a fresh capability from the idempotent duplicate path.
+ */
+export function claimPrivateConfirmedIntakePersistence(coordinator, result) {
+  const state = result && typeof result === 'object' ? confirmedIngressResults.get(result) : undefined;
+  if (!state || state.coordinator !== coordinator) throw new Error('confirmed intake persistence unavailable');
+  confirmedIngressResults.delete(result);
+  state.assertOpen();
+  const capability = Object.freeze(Object.create(null));
+  confirmedPersistenceCapabilities.set(capability, state);
+  return capability;
+}
+
+/**
+ * Consumes a confirmed-persistence capability once and projects only the
+ * non-authorizing facts needed by a later trusted disposition gate.  Kind is
+ * checked by the consumer so an unsubscribe receipt cannot be relabelled as an
+ * SNS/SQS receipt (or vice versa).
+ */
+export function consumePrivateConfirmedIntakePersistence(capability, coordinator, expectedKind) {
+  const state = capability && typeof capability === 'object' ? confirmedPersistenceCapabilities.get(capability) : undefined;
+  confirmedPersistenceCapabilities.delete(capability);
+  if (!state || state.coordinator !== coordinator || state.kind !== expectedKind || !['persisted', 'duplicate'].includes(state.status)) throw new Error('confirmed intake persistence unavailable');
+  state.assertOpen();
+  return Object.freeze({
+    kind: state.kind,
+    status: state.status,
+    persistenceConfirmed: true,
+    authorityAndFenceConfirmedAtCommit: true,
+    authorityAndFenceCurrent: false,
+    recoveryValidated: false,
+    clean: false,
+    httpAcknowledgementPermitted: false,
+    deletePermitted: false,
+  });
 }
 
 // For the trusted V2 bootstrap only. An empty local spool is one condition

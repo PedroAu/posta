@@ -1,0 +1,51 @@
+{
+  "date": "2026-12-02",
+  "container": {
+    "image": "node:24-bookworm",
+    "node_runtime_image": "node:22.23.5-bookworm-slim",
+    "flags": ["--rm", "--network none", "--tmpfs /tmp:rw,exec,size=256m"],
+    "mounts": [
+      "server/:ro",
+      "scripts/:ro",
+      "tests/:ro",
+      "node_modules/:ro",
+      "package.json:ro",
+      "temporary artifact directory:rw"
+    ],
+    "process_uid_gid": "1000:1000",
+    "fixed_child_fds": "23..28"
+  },
+  "artifacts": {
+    "transport_bundle_sha256": "c2d68483279e1033c05d4f9a8599c5d74ba3c7df9d6f0d88346c288aa1449451",
+    "node_22_23_5_sha256": "bb71f797d1b3d156d012c59b152c413cf7d4940156cafcde28f1731201ceaf1c"
+  },
+  "directed_node22": {
+    "tests": 52,
+    "passed": 52,
+    "failed": 0,
+    "skipped": 0,
+    "exit_code": 0
+  },
+  "integration": {
+    "exit_code": 0,
+    "observed": [
+      "mTLS dispatcher completed reserve-observe-confirm-observe over V2 CAS",
+      "executor committed locally before confirm and lost the post-CAS response",
+      "reconcileCommitted observed CONFIRMED without redispatching confirm",
+      "pre-dispatch confirm loss recovered with exactly one confirm dispatch",
+      "nonroot uid=1000, fixed FDs 23..28, network isolated by caller"
+    ]
+  },
+  "cleanup": {
+    "container_auto_removed": true,
+    "temporary_directory": "/tmp/posta-v2-final-qa.5TyBbz",
+    "temporary_directory_removed": true,
+    "logs": ["node22.log", "integration.log"],
+    "log_scope": "limited test summary and PASS lines; no secrets or payload contents"
+  },
+  "limits": [
+    "No AWS resources or production host were used.",
+    "No systemd bootstrap, ZIP packaging, real DynamoDB, API Gateway, or SES path was qualified.",
+    "The integration fixture rebinds dispatcher paths to an isolated temporary tree; it does not prove final /var/lib, /run/credentials, or /opt/posta installation paths."
+  ]
+}

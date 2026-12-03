@@ -1,0 +1,18 @@
+{
+  "server/intake/schedule-materialization-v2.mjs": "f019a9f734300bacff2875131f8603a58f12a4b04201fdd49421aba54613919a",
+  "server/intake/schedule-validation-roots-v2.mjs": "6c443df8c362fb2fc640e4a8ff3899e3cf1277198425bdf43cf4f07f08945152",
+  "server/campaign-schedule-staging.mjs": "999fa55cc0964e4cd3c5296f7903ec1a7a5e74100c7e922d74275a9c82813b6d",
+  "server/campaign-schedule-staging-schema.mjs": "936fa496de6f9c92b75d31eb27e38eaf260e2fa8d274b0a0df5766ae773ec627",
+  "server/campaign-schedule-validation-schema.mjs": "43ef75a665a1546ccc35838e70d97323f2df1a0ca6fb03132192bae52ec56c63",
+  "server/campaign-schedule-publication-schema.mjs": "ced1247a7b8fa9289a3a17984acb224ab63a695039a58780b78bc06ddd15c75e",
+  "server/campaign-queue-counters.mjs": "f9a7c54c0d22832f711a5104cf5865e5060e90c5e7772040a51839d2cd0b2118",
+  "server/migrations/0012-schedule-authenticated-publication.mjs": "917353abadadde92b58c912635445cdb0a707e7ef8e278f10f66680aea0fb560",
+  "server/intake/main-checkpoint-v2-gateway.mjs": "b570e40d0db0b3a4810643d608d29bd9ff8221cb9be8e08fc0fe4026c82909e5",
+  "server/intake/readset-index-catalogue-v2.mjs": "5ced070849ff0c9ad51200d19c3695b890463a9c6e04c36a0d1551a67f3786c7",
+  "server/intake/ordered-index-v2.mjs": "a4babecb5775e9a8a3334055d0b50c3bc41b7a3640f054bf42700b20fdb00ff9",
+  "server/intake/freshness-journal-verifier.mjs": "6b8dcf6796c0e2485a01161ca84eb7c39978fbb763ce460790bbf49b5f6a7dde",
+  "server/intake/operational-main-coordinator-context-engine.mjs": "365e69f5acae85e434474c7e97fe420e0461d48a55b2f724419248c8a78b4198",
+  "tests/helpers/schedule-materialization-v2-fixture.mjs": "be292580d185301de0ff3652be32fa6e18f3e1709e747100a7f870922446ea44",
+  "tests/qa-schedule-v2-domain.test.mjs": "f0a3fffc598b567cc734c0a90bdd5a519d7d0213d6b4a7eef37a734985b1ac7e",
+  "/tmp/posta-qa-schedule-v2-domain-final.log": "262d804f5ad93ed8cdee005569cb80b797cfdee294d9ce8a0b3a6c31fe4246b8"
+}

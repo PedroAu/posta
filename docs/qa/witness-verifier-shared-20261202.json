@@ -1,0 +1,49 @@
+{
+  "observedAtUtc": "2026-12-02T15:11:24.963827+00:00",
+  "scope": "local cryptographic extraction and isolated runtime tests; no AWS changes",
+  "sourceSha256": {
+    "server/intake/operational-v2-witness-observation.mjs": "f46728d053691c962c90d14d59a400a69a475bbde9bf37976a4315d015efa5c0",
+    "server/intake/operational-v2-signed-witness.mjs": "e46a1244bbfb95959271af456f3ce687522343ddc1e186187920d6387778515b",
+    "tests/operational-v2-mediator-host-bootstrap.test.mjs": "1ca545d37469bb7285e36408d29069b3fc11c689a2dd06458749ef6476a8d1b6",
+    "tests/linux/run-operational-writable-context-runtime.py": "bc0b65c55b8820fde1042c8034665f1c9cec9ee239168230e27854764bfb458a",
+    "scripts/posta-authority-v2-dispatch-unix-peer.py": "63ce5f1081df6b2682eeca1c88bb73816e940ee52b6927d7c8ab14e053281194",
+    "tests/posta_authority_v2_dispatch_unix_test.py": "f16f8c2dd76f53cfe02f95a5240ad5c1e5b83aef6055b920ad6c379a0b980bd6",
+    "tests/linux/build-operational-writable-context-release-fixture.py": "027e6e94a616d2313ef89ab7236dbab608d38d3d389ee35974187cbeeae5d02c",
+    "tests/helpers/prepare-operational-writable-context-runtime-fixture.mjs": "0602ad12fa4c2b04951396b255ba7fd450d84db823babe4ef5595beaa908b6b0",
+    "scripts/package-intake-coordinator-release.py": "0fd52d6c30889d7edac2ac75eb1a1e8cefe31e2cbd5eea9a63221716a3b23acf",
+    "scripts/posta-intake-coordinator-context.mjs": "76fc175f1ea5f0e9e942228872fd16fb11799104c12db79ffe4795b69a30795d",
+    "docs/architecture/decisions/ADR-018-autoridade-externa-frescor.md": "f1ef3951cb879de96e68e29756521c32905e6eeaa047de0c055e267fa0933574"
+  },
+  "gates": {
+    "node": {
+      "total": 1680,
+      "passed": 1662,
+      "skipped": 18,
+      "failed": 0
+    },
+    "python": {
+      "total": 425,
+      "passed": 420,
+      "skipped": 5,
+      "failed": 0
+    },
+    "lint": "PASS (four preexisting informational findings)",
+    "typecheck": "PASS",
+    "build": "PASS",
+    "diffCheck": "PASS"
+  },
+  "productionReady": false,
+  "send": false,
+  "runtimeEvidence": {
+    "node": "22.23.5",
+    "network": "none",
+    "separateFreshContainerPerCase": true,
+    "rawSetupRuntime": "PASS, root",
+    "rawSetupNegativeAnchor": "PASS, root",
+    "bundledSetupRuntime": "PASS, independent QA",
+    "bundledSetupNegativeAnchor": "PASS, independent QA",
+    "closedNode22Preflight": "PASS, independent QA",
+    "historicalSetupFailureCause": "undetermined; not reproduced on current sources",
+    "systemdAws": "not executed"
+  }
+}

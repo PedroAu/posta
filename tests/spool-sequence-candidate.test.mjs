@@ -11,6 +11,8 @@ import { fileURLToPath } from 'node:url';
 import { initializeManagedSpoolSchema } from '../server/intake/spool-schema.mjs';
 import { initializeCandidateReceiptOrder, appendCandidateReceiptOrder, listCandidatePendingInReceiptOrder } from '../server/intake/spool-sequence-candidate.mjs';
 import { computeSpoolCommitment, computeCandidateOrderedSpoolCommitment, computeCandidateOrderedSpoolCommitmentAsync } from '../server/intake/spool-checkpoint.mjs';
+import { createNonceAllocator } from '../server/intake/envelope.mjs';
+import { createSpoolStore } from '../server/intake/spool-store.mjs';
 
 function insert(db,id,created,tenant='t') {
   db.prepare('INSERT INTO intake_spool_intents VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)').run(id,'i',tenant,'g','unsubscribe','p',Buffer.from(id),Buffer.alloc(32),'key','epoch',Buffer.alloc(12),Buffer.from('encrypted'),Buffer.alloc(16),created,'pending');
@@ -53,6 +55,23 @@ test('missing ordering rows or disabled foreign keys fail closed', () => {
     db.exec('BEGIN'); insert(db,'unsequenced','2026-01-01'); assert.throws(()=>list(db),/indisponível/); db.exec('ROLLBACK');
     db.exec('PRAGMA foreign_keys=OFF; BEGIN'); assert.throws(()=>list(db),/indisponível/); db.exec('ROLLBACK');
   } finally { if(db.isTransaction) db.exec('ROLLBACK'); db.close(); }
+});
+
+test('fresh receipt order persists atomically through the ordered store in production', async () => {
+  const db=new DatabaseSync(':memory:'), previous=process.env.NODE_ENV;
+  try {
+    process.env.NODE_ENV='production';
+    db.exec('PRAGMA foreign_keys=ON; BEGIN IMMEDIATE'); initializeManagedSpoolSchema(db); initializeCandidateReceiptOrder(db); db.exec('COMMIT');
+    createNonceAllocator(db,undefined,'managed').initialize({installationId:'i',purpose:'payload',epochId:'e',prefix:Buffer.from([1,2,3,4])});
+    const keyProvider={activeWrite(_installation,purpose){return {key:Buffer.alloc(32,purpose==='payload'?1:2),keyId:`${purpose}-key`,epochId:'e',proof:'fixture'};},readById(_installation,purpose){return {key:Buffer.alloc(32,purpose==='payload'?1:2)};}};
+    const store=createSpoolStore({db,installationId:'i',tenantId:'t',generationId:'g',policyVersion:'p',maxRecords:10,maxPayloadBytes:1024,clock:{now:()=>new Date('2026-11-30T12:00:00.000Z')},keyProvider,attestationVerifier:{verifyWrite:({materialCommitment})=>({valid:true,materialUnique:true,continuity:true,materialCommitment})},withIdentityLock:(_id,fn)=>fn(),asyncTransactionRunner:async({db:connection},fn)=>{connection.exec('BEGIN IMMEDIATE');try{const value=fn(connection);connection.exec('COMMIT');return {confirmed:true,value};}catch(error){if(connection.isTransaction)connection.exec('ROLLBACK');throw error;}},withAsyncIdentityLock:async(_id,fn)=>fn({assertHeld:()=>true}),schemaMode:'ordered-candidate'});
+    const result=await store.persistAsync({kind:'unsubscribe',deliveryFields:['receipt-a'],verifiedDigest:Buffer.alloc(32,7),plaintext:Buffer.from('{"fixture":true}')});
+    assert.equal(result.status,'persisted');
+    db.exec('BEGIN'); assert.deepEqual(list(db).map(row=>[row.id,row.sequence]),[[result.id,1]]); db.exec('ROLLBACK');
+  } finally {
+    if(previous===undefined) delete process.env.NODE_ENV; else process.env.NODE_ENV=previous;
+    if(db.isTransaction) db.exec('ROLLBACK'); db.close();
+  }
 });
 
 test('candidate checkpoint authenticates receipt order and rejects catalog tampering', () => {

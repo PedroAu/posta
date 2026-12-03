@@ -1,0 +1,6 @@
+[Unit]
+Description=Posta authority-observed CLOSED generation
+BindsTo=system-posta.slice posta-authority-observed-supervisor.service posta-authority-egress-guard.service posta-authority-egress.socket posta-authority-egress-dialer.service posta-authority-observed-closed.socket posta-receiver.socket posta-coordinator.service posta-receiver.service posta-worker.service posta-authority-observer-credentials.service posta-authority-observer.service
+After=posta-authority-observed-supervisor.service posta-authority-egress-guard.service posta-authority-egress.socket posta-authority-egress-dialer.service posta-authority-observed-closed.socket posta-receiver.socket posta-authority-observer-credentials.service
+
+# Manual only; no [Install].

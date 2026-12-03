@@ -1,0 +1,74 @@
+{
+  "date": "2026-12-02",
+  "scope": "candidate coordinator launcher, witness startup and synthetic Linux checks",
+  "production_ready": false,
+  "send_enabled": false,
+  "ack_enabled": false,
+  "delete_enabled": false,
+  "aws_operations": false,
+  "gates": {
+    "node": {
+      "tests": 1706,
+      "passed": 1688,
+      "skipped": 18,
+      "failed": 0
+    },
+    "python": {
+      "tests": 439,
+      "passed": 433,
+      "skipped": 6,
+      "failed": 0
+    },
+    "lint": "passed; 4 infos",
+    "typecheck": "passed",
+    "build": "passed"
+  },
+  "linux": {
+    "image_id": "sha256:7c400d78797d8cbe3f6bb21d2227b86af4cd24b0014cc9f62ff989cc16de988e",
+    "peer_pin": "passed; manual Node descriptor mapping, no production permission argv",
+    "remapping": "passed; real launcher remapping, mocked starters and exec",
+    "full_composition_verified": false,
+    "systemd_verified": false
+  },
+  "open_findings": [
+    {
+      "priority": "P2",
+      "finding": "Full simultaneous helper and entrypoint proof under production permission argv still missing"
+    }
+  ],
+  "files": {
+    "server/intake/operational-v2-coordinator-witness-session.mjs": "f30202dab404509e298479b653f23beb48281a6c94d8501a8b64a9e7158503e1",
+    "scripts/posta-intake-coordinator-context.mjs": "8569ba1e255b8731ff080c45536d3b89b01789e5844628287d14e303b292a556",
+    "scripts/posta_intake_coordinator_openat.py": "d61643c5e311275fe06c5ddde473f2a418515d51ae35ebb08a0e6b860a038c7f",
+    "scripts/install-intake-coordinator-release.py": "f45b557da4a257021fb1a74db61408b1c9081dbd4e22afad2046793d5306cbea",
+    "infra/aws/candidates/paired/posta-intake-coordinator.service": "440888e58fcf5dd43150f1125100440c4fc9e3a1b0349a02b4fb67e038cbb927",
+    "tests/operational-v2-coordinator-witness-session.test.mjs": "a855e082ed71612486444a36ce352457d5504709b0bcaff3a5942a55ee2b885d",
+    "tests/helpers/operational-v2-authority-fixture.mjs": "62eebd1b417d560d700218bcc4853a90053f931b721421c177920f6ab83db3c9",
+    "tests/posta_intake_coordinator_openat_test.py": "5cf5490cbf5b4e1b77aed4ce09ca380635851d8b91c52861324a5f1c0a87b4b6",
+    "tests/linux/run-intake-coordinator-witness-launcher-fixture.py": "c04d8ca98f8d2068c123cb31aabb57d7775a60d06eebf0dba6c39b664ea1f290",
+    "docs/architecture/decisions/ADR-018-autoridade-externa-frescor.md": "4ca5871389db5c45f00d2e51975bac5365281742617d07963f29c53c50b44a02",
+    "docs/qa/coordinator-witness-launcher-20261202.md": "923191bfda6c6ba6b4794a0814b3648c648fe7fbbcb632e7cb2d95fb0b9fc6ed"
+  },
+  "logs": {
+    "node": {
+      "path": "/tmp/posta-coordinator-launch-node-final-20261202.log",
+      "sha256": "2e064b8c8f4cbbcbeddf98f874d1ab40c7cd2b9ab959b883136ea32bfebc9ee0"
+    },
+    "python": {
+      "path": "/tmp/posta-coordinator-launch-python-20261202.log",
+      "sha256": "95482fdb02cb76ecacc040d4c05206f548ca6019d594e5aa1af0b4ba1734bc9f"
+    },
+    "lint": {
+      "path": "/tmp/posta-coordinator-launch-lint-20261202.log",
+      "sha256": "b75f4cf1f77bb22d1122f73d59d538ac3cd965f8504d381d7bf55d2267992069"
+    },
+    "typecheck": {
+      "path": "/tmp/posta-coordinator-launch-typecheck-20261202.log",
+      "sha256": "809ef3abe4a6d21938a073d6e19ae7a489347937b99131a3ee1ed12ce36dadb5"
+    },
+    "build": {
+      "path": "/tmp/posta-coordinator-launch-build-20261202.log",
+      "sha256": "35f589a6296c785ca4c3dc5b3334fd2b615053162505ecf660ca41711a676ff9"
+    }
+  }
+}

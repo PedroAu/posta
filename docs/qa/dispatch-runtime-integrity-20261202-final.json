@@ -1,0 +1,120 @@
+{
+  "version": 1,
+  "capturedAt": "2026-12-02T18:56:21.207965+00:00",
+  "stories": [
+    "1.1",
+    "0.2"
+  ],
+  "status": "LOCAL_RUNTIME_INTEGRITY_AND_SYNTHETIC_TRANSPORT_VALIDATED",
+  "send": false,
+  "productionReady": false,
+  "awsUsed": false,
+  "externalMutations": false,
+  "gates": {
+    "node": {
+      "total": 1709,
+      "passed": 1691,
+      "skipped": 18,
+      "failed": 0
+    },
+    "python": {
+      "total": 532,
+      "passed": 520,
+      "skipped": 12,
+      "failed": 0
+    },
+    "directed": {
+      "total": 36,
+      "passed": 31,
+      "skipped": 5
+    },
+    "rootLinuxRuntimeTests": {
+      "passed": 5,
+      "failed": 0
+    },
+    "lint": "PASS_WITH_4_INFOS",
+    "typecheck": "PASS",
+    "build": "PASS"
+  },
+  "sourceIntegrity": {
+    "capturedSources": 15,
+    "capturedUnits": 13,
+    "distinctUidGidVerified": true,
+    "servicesStarted": false
+  },
+  "isolatedTransport": {
+    "nodeVersion": "22.23.5",
+    "nonrootUid": 1000,
+    "authoritySynthetic": true,
+    "mtls": true,
+    "reserveObserveConfirmObserve": true,
+    "localCommitBeforeConfirm": true,
+    "postCasResponseLost": true,
+    "reopenedMainSuppressionCount": 2,
+    "oldCopyRejectedBeforeMutation": true,
+    "reconcileWithoutConfirmRedispatch": true,
+    "predispatchLossRecoveredWithExactlyOneConfirm": true,
+    "dispatchDataPathExercised": true
+  },
+  "fullSystemdComposition": {
+    "converged": false,
+    "status": "INTEGRATION_IN_PROGRESS",
+    "dispatchDataPathExercised": false
+  },
+  "files": {
+    "scripts/posta-authority-v2-dispatch-openat.py": "e8b5c77d179296ef9f334f92e345fe39785bdf8a34859996c4e0a541ed0659c5",
+    "scripts/posta-supervisor-operational-v2.py": "d1ab7376ab3e3f4a95dc10ae8db0427fe9305bfcc634a9675657278d3db5bec8",
+    "infra/aws/candidates/paired/posta-authority-v2-dispatch.service": "a383a5b121505abb7f59058ffcf99790114e493eb5473d316273b0ee307a29d6",
+    "tests/posta_authority_v2_dispatch_openat_test.py": "442b03bdacdcc4c2d5cf6da455b4a7d365a3525b5b1dd50e3955670f6e0ab2ca",
+    "tests/linux/run-authority-v2-dispatch-transport-fixture.py": "aebc91089756ce9862fa25d5b59c48a42e43213857955e4bdc1ba532fd2fbc68",
+    "tests/linux/operational-v2-dispatch-server-fixture.mjs": "6f2b273a3fad57d4d445067e9d0024add7f88943ec8b5880395fb2647be05ef7",
+    "tests/linux/run-supervisor-v2-integrity-fixture.py": "28134f879cd01d002b16fa8ed3a6ffbf3329cefa855ca66ea2c51c8d647c2909",
+    "tests/linux/run-supervisor-v2-selected-release-fixture.py": "56cd0d7c8bc45f5d1dd52645c5698cdf28893ba0ea2445dc75d76ecafbb306c1",
+    "docs/qa/dispatch-runtime-integrity-20261202.md": "509710977ae57203c0e096ab322605b37484e23d378547daadc2a6eaa5aea1cd",
+    "docs/architecture/decisions/ADR-018-autoridade-externa-frescor.md": "7928cb3921b12e16759bcb6a93804d25b235ae4a1ac3f7b2f7daf9f76a308d7c",
+    "docs/stories/1.1.story.md": "457f7bcc1460e602ef15cb92f2c1e9538f9ba33389eb820cd228f295989d590c",
+    "docs/stories/0.2.story.md": "a25a19f17da61dd4a0f77739296273f980b4158bc76e248d6d6eb11262af0346",
+    "docs/stories/README.md": "97ecdd5efb591a924214dd7b2f85cc724f1ceaa821fe1be5c867f292304f778d",
+    "docs/estado-do-projeto.md": "1cc2b9d996adcb7996954a434b2db2d797b94e206f9073d15acd15de8ce4898d",
+    "docs/implantacao-posta-producao.md": "dc6c3cea04789c3a43fcb01a07bcaaba6150d63fee959699fa526c6a8a610d81"
+  },
+  "temporaryLogs": {
+    "directed": {
+      "path": "/tmp/posta-dispatch-runtime-directed-20261202.log",
+      "sha256": "c63d776ee82fd99c8447b239589f09f997642ff1c3aa7cb39464bc87b7f81c8e"
+    },
+    "node": {
+      "path": "/tmp/posta-dispatch-runtime-node-20261202.log",
+      "sha256": "0a1d8a9207355a1920e2d5ed66d15d6c6b5481fd6552e3fdc3085cf7bbfc66d4"
+    },
+    "python": {
+      "path": "/tmp/posta-dispatch-runtime-python-20261202.log",
+      "sha256": "9fdca9945576acda0bf3f9b553a63589745d4f0ac2f3d0fb8f32a51a4c171406"
+    },
+    "typecheck": {
+      "path": "/tmp/posta-dispatch-runtime-typecheck-20261202.log",
+      "sha256": "809ef3abe4a6d21938a073d6e19ae7a489347937b99131a3ee1ed12ce36dadb5"
+    },
+    "build": {
+      "path": "/tmp/posta-dispatch-runtime-build-20261202.log",
+      "sha256": "8579b4346d5c1707de033925b8c4f4e21a51374e5b58af39a6b899db3efe11a8"
+    },
+    "transport": {
+      "path": "/tmp/posta-dispatch-runtime-transport-20261202.log",
+      "sha256": "a3205a3f7b97dd7dbb5c899e3c5b61b458c5afb4748b2b7d44284d752842ff25"
+    },
+    "lint": {
+      "path": "/tmp/posta-dispatch-runtime-lint-final-20261202.log",
+      "sha256": "d83ad48256bedd9455c656f6368d4f265ff5c04f9950e0468e58631f123e16f5"
+    },
+    "integrity": {
+      "path": "/tmp/posta-dispatch-source-integrity-20261202.log",
+      "sha256": "569464ae4e3e278f89ab2e5c6fe2d5b4eb914e418089aa4b7e5edc972d890ce9"
+    }
+  },
+  "limits": [
+    "Runtime hashing is per RPC; production performance not validated.",
+    "Synthetic trust, identity, certificates and authority; no AWS proof.",
+    "Separate transport test does not prove complete systemd supervision or full recovery in production."
+  ]
+}

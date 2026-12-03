@@ -10,9 +10,19 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / 'scripts/package-operational-mediator-lambda.py'
+OBSERVED_SCRIPT = ROOT / 'scripts/package-observed-closed-mediator-lambda.py'
+ATTESTED_SCRIPT = ROOT / 'scripts/package-attested-closed-mediator-lambda.py'
 SPEC = importlib.util.spec_from_file_location('package_operational_mediator_lambda', SCRIPT)
 MODULE = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(MODULE)
+OBSERVED_SPEC = importlib.util.spec_from_file_location(
+    'package_observed_closed_mediator_lambda', OBSERVED_SCRIPT)
+OBSERVED_MODULE = importlib.util.module_from_spec(OBSERVED_SPEC)
+OBSERVED_SPEC.loader.exec_module(OBSERVED_MODULE)
+ATTESTED_SPEC = importlib.util.spec_from_file_location(
+    'package_attested_closed_mediator_lambda', ATTESTED_SCRIPT)
+ATTESTED_MODULE = importlib.util.module_from_spec(ATTESTED_SPEC)
+ATTESTED_SPEC.loader.exec_module(ATTESTED_MODULE)
 
 
 class OperationalMediatorPackageTest(unittest.TestCase):
@@ -22,6 +32,18 @@ class OperationalMediatorPackageTest(unittest.TestCase):
         for name, _ in MODULE.ARTIFACTS:
             value = b'fixture\n' if name.endswith('.pem') else b'{}\n'
             (config / name).write_bytes(value)
+        (config / 'main-witness-pins.json').write_text(json.dumps({
+            'authorityDomainId': 'cloudflare-rhcursos',
+            'objectId': 'main-object',
+            'witnessId': 'main-witness',
+            'observerKeyId': 'a' * 64,
+        }))
+        (config / 'dlq-witness-pins.json').write_text(json.dumps({
+            'authorityDomainId': 'cloudflare-rhcursos',
+            'objectId': 'dlq-object',
+            'witnessId': 'dlq-witness',
+            'observerKeyId': 'b' * 64,
+        }))
         common = {
             'installationId': 'install',
             'generationId': 'generation',
@@ -58,7 +80,53 @@ class OperationalMediatorPackageTest(unittest.TestCase):
                     self.assertEqual(stat.S_IMODE(info.external_attr >> 16), 0o444)
                 source = archive.read('index.mjs')
                 self.assertIn(b'createOperationalMediatorLambdaBootstrap', source)
+                self.assertIn(b'/v2/witness/observe', source)
+                self.assertNotIn(b'/v1/witness/exchange', source)
+                self.assertNotIn(b'/v2/witness/admin', source)
+                self.assertNotIn(b'DynamoDBClient', source)
+                self.assertNotIn(b'createOperationalUnifiedMediatorRuntime', source)
                 self.assertNotIn(b'accessKeyId: "synthetic"', source)
+
+    def test_observed_closed_package_contains_only_read_commands(self):
+        with tempfile.TemporaryDirectory() as directory:
+            config = self.configuration(directory)
+            target = Path(directory) / 'observed-closed.zip'
+            OBSERVED_MODULE.package(str(config), str(target), 'abcde')
+            with zipfile.ZipFile(target) as archive:
+                source = archive.read('index.mjs')
+            self.assertIn(b'DynamoDBClient', source)
+            self.assertIn(b'TransactGetItemsCommand', source)
+            self.assertIn(b'DescribeTableCommand', source)
+            self.assertNotIn(b'AttestedClosed', source)
+            self.assertNotIn(b'/v2/mediator/attested-closed', source)
+            self.assertNotIn(b'createAttestedClosedPackagedHandler', source)
+            for forbidden in (
+                    b'TransactWriteItemsCommand', b'PutItemCommand',
+                    b'DeleteItemCommand', b'BatchWriteItemCommand',
+                    b'UpdateItemCommand', b'CreateTableCommand',
+                    b'DeleteTableCommand', b'ExecuteStatementCommand'):
+                self.assertNotIn(forbidden, source)
+
+    def test_attested_closed_package_is_separate_and_read_only(self):
+        with tempfile.TemporaryDirectory() as directory:
+            config = self.configuration(directory)
+            attested = Path(directory) / 'attested.zip'
+            observed = Path(directory) / 'observed.zip'
+            ATTESTED_MODULE.package(
+                str(config), str(attested), 'abcde')
+            OBSERVED_MODULE.package(str(config), str(observed), 'abcde')
+            self.assertNotEqual(attested.read_bytes(), observed.read_bytes())
+            with zipfile.ZipFile(attested) as archive:
+                source = archive.read('index.mjs')
+            self.assertIn(b'createAttestedClosedPackagedHandler', source)
+            self.assertIn(b'AttestedClosed', source)
+            self.assertIn(b'TransactGetItemsCommand', source)
+            for forbidden in (
+                    b'TransactWriteItemsCommand', b'PutItemCommand',
+                    b'DeleteItemCommand', b'BatchWriteItemCommand',
+                    b'UpdateItemCommand', b'CreateTableCommand',
+                    b'DeleteTableCommand', b'ExecuteStatementCommand'):
+                self.assertNotIn(forbidden, source)
 
     def test_refuses_symlinked_artifact_and_existing_destination(self):
         with tempfile.TemporaryDirectory() as directory:

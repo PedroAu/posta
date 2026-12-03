@@ -1,3 +1,5 @@
+import { supportedApplicationSchema } from "./supported-application-schema.mjs";
+import { publishedJobsSource, claimPublishedJob, assertPublishedScheduleHistory } from "./published-job-visibility.mjs";
 // Internal building block for operation attribution. It is not yet connected to
 // app.mjs, does not attest host identity or fence a process, and never resumes
 // maintenance or authorizes a provider call. Integrators must prove those gates.
@@ -46,7 +48,7 @@ export async function createMaintenanceV2({ store, identity, appUrl, testPolicy,
   if (!db || db.isTransaction !== false || !opaqueId(identity?.installationId) || !opaqueId(identity?.hostId) || !opaqueId(identity?.bootId) || !required(appUrl) || (verifySendFence !== undefined && typeof verifySendFence !== "function")) throw new Error("Identidade de manutenção indisponível.");
   const migrations = await loadMigrations();
   const status = inspectDatabase(db, migrations, {});
-  if (!status.databaseValid || status.schemaVersion !== "0010" || status.migrations.pending.length) throw new Error("Schema 0010 de manutenção obrigatório.");
+  if (!supportedApplicationSchema(status)) throw new Error("Schema compatível de manutenção obrigatório.");
   const context = Object.freeze({ installationId: identity.installationId, hostId: identity.hostId, bootId: identity.bootId, instanceId: randomUUID() });
   // Captured by trusted bootstrap only; never supply this policy from HTTP.
   // Provider readiness and the non-bypassable send fence remain external gates.
@@ -200,11 +202,8 @@ export async function createMaintenanceV2({ store, identity, appUrl, testPolicy,
 
   // Performs all existing queued-job checks and the V2 attempt insert in a
   // single transaction. The job selector comes from trusted worker state.
-  function assertScheduleHistoryAvailable(tenant, campaign) {
-    if (!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='campaign_schedule_auto_attempts'").get())
-      throw new Error("Histórico de tentativas indisponível.");
-    if (db.prepare("SELECT 1 FROM campaign_schedule_auto_attempts WHERE tenant=? AND campaign=? LIMIT 1").get(tenant, campaign))
-      throw new Error("Tentativa de agendamento requer reconciliação.");
+  function assertScheduleHistoryAvailable(tenant, campaign, jobId) {
+    assertPublishedScheduleHistory(db, tenant, campaign, jobId);
   }
 
   function claimWorker(token, { tenant, jobId }, section) {
@@ -217,16 +216,16 @@ export async function createMaintenanceV2({ store, identity, appUrl, testPolicy,
       // A prior ambiguous call, including one belonging to a closed operation,
       // blocks all new calls until an approved recovery protocol exists.
       if (db.prepare("SELECT 1 FROM maintenance_send_attempts WHERE state IN ('prepared','uncertain') LIMIT 1").get()) throw new Error("Tentativa pendente de reconciliação.");
-      const job = db.prepare("SELECT * FROM jobs WHERE id=? AND tenant=? AND status='queued' AND mode IN ('ses','smtp')").get(jobId, tenant);
+      const job = db.prepare(`SELECT * FROM ${publishedJobsSource(db)} WHERE id=? AND tenant=? AND status='queued' AND mode IN ('ses','smtp')`).get(jobId, tenant);
       if (!job) throw new Error("Job indisponível.");
-      assertScheduleHistoryAvailable(tenant, job.campaign);
+      assertScheduleHistoryAvailable(tenant, job.campaign, job.id);
       const campaign = store.get(tenant, "campaigns", job.campaign);
       if (campaign?.status !== "queued" || !campaign.approvalRevision) throw new Error("Campanha indisponível.");
       requireApprovedJob(store, { tenant, campaign: job.campaign, job: job.id, revision: campaign.approvalRevision, status: "queued", appUrl });
       const contact = db.prepare("SELECT email,status,consent FROM contacts WHERE tenant=? AND id=?").get(tenant, job.contact);
       if (!contact || contact.email !== job.email || contact.status !== "subscribed" || !contact.consent || db.prepare("SELECT 1 FROM suppressions WHERE tenant=? AND email=? COLLATE NOCASE").get(tenant, job.email)) throw new Error("Destinatário indisponível.");
       if (db.prepare("SELECT 1 FROM maintenance_send_attempts WHERE tenant_id=? AND job_id=? AND state IN ('prepared','uncertain')").get(tenant, job.id)) throw new Error("Tentativa bloqueada.");
-      if (db.prepare("UPDATE jobs SET status='processing' WHERE id=? AND tenant=? AND status='queued'").run(job.id, tenant).changes !== 1) throw new Error("Job indisponível.");
+      if (claimPublishedJob(db, tenant, job.id).changes !== 1) throw new Error("Job indisponível.");
       db.prepare("INSERT INTO maintenance_send_attempts VALUES(?,?,?,?,?,?,?,?,?)").run(attemptId, operation.id, tenant, job.id, "worker", new Date().toISOString(), null, "prepared", null);
     }, () => assertSendSection(section, attempt));
     attempts.set(attempt, { token, tenant, jobId, attemptId, section, kind: "worker", started: false, done: false });
@@ -260,7 +259,7 @@ export async function createMaintenanceV2({ store, identity, appUrl, testPolicy,
       if (!campaign || campaign.status !== "draft" || campaign.name !== confirmName || campaign.senderEmail !== policy.sender) throw new Error("Campanha indisponível.");
       const contact = db.prepare("SELECT * FROM contacts WHERE tenant=? AND email=? COLLATE NOCASE").get(user.tenant, policy.owner);
       if (!contact || contact.email.toLowerCase() !== policy.owner || contact.status !== "subscribed" || !contact.consent || db.prepare("SELECT 1 FROM suppressions WHERE tenant=? AND email=? COLLATE NOCASE").get(user.tenant, contact.email)) throw new Error("Destinatário indisponível.");
-      if (db.prepare("SELECT 1 FROM jobs WHERE tenant=? AND campaign=? AND contact=? AND mode='ses-test'").get(user.tenant, campaign.id, contact.id)) throw new Error("Teste já solicitado.");
+      if (db.prepare(`SELECT 1 FROM ${publishedJobsSource(db)} WHERE tenant=? AND campaign=? AND contact=? AND mode='ses-test'`).get(user.tenant, campaign.id, contact.id)) throw new Error("Teste já solicitado.");
       const settings = JSON.parse(user.settings);
       const checks = checkCampaign(campaign, [contact], settings, { ready: false, sender: policy.sender }).checks.filter((check) => !["Público com consentimento", "Endereço postal da empresa", "Provedor e remetente configurados"].includes(check.label));
       if (!checks.every((check) => check.ok)) throw new Error("Campanha inválida.");
@@ -269,7 +268,7 @@ export async function createMaintenanceV2({ store, identity, appUrl, testPolicy,
       db.prepare("INSERT INTO jobs(id,tenant,campaign,contact,email,status,mode,html,subject,sender,reply_to,token,created) VALUES(?,?,?,?,?,'processing','ses-test',?,?,?,?,?,?)")
         .run(jobId, user.tenant, campaign.id, contact.id, contact.email, renderEmail(campaign, contact, settings, `${appUrl}/u/${unsubscribeToken}`, { internalTest: true }), `[TESTE INTERNO] ${campaign.subject}`, JSON.stringify({ name: campaign.senderName, address: campaign.senderEmail }), campaign.replyTo, unsubscribeToken, timestamp);
       db.prepare("INSERT INTO maintenance_send_attempts VALUES(?,?,?,?,?,?,?,?,?)").run(attemptId, operation.id, user.tenant, jobId, "ses-test", timestamp, null, "prepared", null);
-      const storedJob = db.prepare("SELECT * FROM jobs WHERE tenant=? AND id=?").get(user.tenant, jobId);
+      const storedJob = db.prepare(`SELECT * FROM ${publishedJobsSource(db)} WHERE tenant=? AND id=?`).get(user.tenant, jobId);
       scope = { tenant: user.tenant, userId: user.id, sessionToken, campaignId: campaign.id, campaign: JSON.stringify(campaign), settings: user.settings, contactId: contact.id, email: contact.email, jobBinding: testJobProjection(storedJob) };
     }, () => assertSendSection(section, attempt));
     currentWork.outstanding++;
@@ -287,11 +286,11 @@ export async function createMaintenanceV2({ store, identity, appUrl, testPolicy,
       active(state.token, state.kind);
       if (maintenanceActive(db)) throw new Error("Posta em manutenção.");
       if (state.kind === "http" && (!httpOpen(capabilities.get(state.token)) || !httpWork.get(state.work)?.active)) throw new Error("Contexto HTTP encerrado.");
-      const job = db.prepare("SELECT * FROM jobs WHERE tenant=? AND id=? AND status='processing'").get(state.tenant, state.jobId);
+      const job = db.prepare(`SELECT * FROM ${publishedJobsSource(db)} WHERE tenant=? AND id=? AND status='processing'`).get(state.tenant, state.jobId);
       const campaign = job && store.get(state.tenant, "campaigns", job.campaign);
       if (state.kind === "worker") {
         if (!campaign || campaign.status !== "queued" || !campaign.approvalRevision) throw new Error("Campanha indisponível.");
-        assertScheduleHistoryAvailable(state.tenant, job.campaign);
+        assertScheduleHistoryAvailable(state.tenant, job.campaign, job.id);
         requireApprovedJob(store, { tenant: state.tenant, campaign: job.campaign, job: state.jobId, revision: campaign.approvalRevision, status: "processing", appUrl });
       } else {
         const scope = state.scope;
@@ -327,7 +326,7 @@ export async function createMaintenanceV2({ store, identity, appUrl, testPolicy,
       active(state.token, state.kind);
       const changed = db.prepare("UPDATE maintenance_send_attempts SET state=?,finished_at=?,provider_id=? WHERE attempt_id=? AND state='prepared'").run(outcome, new Date().toISOString(), providerId ?? null, state.attemptId);
       if (changed.changes !== 1) throw new Error("Tentativa indisponível.");
-      const current = db.prepare("SELECT j.email,c.email AS current_email,c.status,c.consent FROM jobs j LEFT JOIN contacts c ON c.id=j.contact AND c.tenant=j.tenant WHERE j.tenant=? AND j.id=?").get(state.tenant, state.jobId);
+      const current = db.prepare(`SELECT j.email,c.email AS current_email,c.status,c.consent FROM ${publishedJobsSource(db)} j LEFT JOIN contacts c ON c.id=j.contact AND c.tenant=j.tenant WHERE j.tenant=? AND j.id=?`).get(state.tenant, state.jobId);
       const blocked = !current || current.current_email !== current.email || current.status !== "subscribed" || !current.consent || db.prepare("SELECT 1 FROM suppressions WHERE tenant=? AND email=? COLLATE NOCASE").get(state.tenant, current.email);
       const jobStatus = outcome === "accepted" ? "accepted" : outcome === "not_started" ? (blocked ? "suppressed" : state.kind === "http" ? "cancelled" : "queued") : "failed";
       if (db.prepare("UPDATE jobs SET status=?,provider_id=?,error=? WHERE tenant=? AND id=? AND status='processing'").run(jobStatus, providerId ?? null, outcome === "uncertain" ? "Resultado incerto; reconciliação necessária." : null, state.tenant, state.jobId).changes !== 1) throw new Error("Job indisponível.");

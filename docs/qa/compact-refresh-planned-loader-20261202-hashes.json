@@ -1,0 +1,282 @@
+{
+  "protocol": "POSTA_DEV_COMPACT_REFRESH_SNAPSHOT_V1",
+  "capturedAt": "2026-12-03T00:38:54.342472+00:00",
+  "scope": "Story1.2 compact refresh and planned source reader; synthetic local authorities only",
+  "sources": [
+    {
+      "path": "server/campaign-revision-compact-schema.mjs",
+      "sha256": "25d600c3ebf0a3d85e782a5d8c4511180818b3be2166743cdbf01f5908f7d2bc",
+      "bytes": 12139
+    },
+    {
+      "path": "server/campaign-revision-compact-offline.mjs",
+      "sha256": "1e602d38bef9506a6639665c9ad94dbdc3eb9931cd5a3eb6e3ac11559ce93a4e",
+      "bytes": 1957
+    },
+    {
+      "path": "server/intake/compact-revision-validation.mjs",
+      "sha256": "b83dcdb47cf38ab4246f8031941737c659f7b6a9190b06ce75d7685913384498",
+      "bytes": 6484
+    },
+    {
+      "path": "server/intake/schedule-materialization-v2.mjs",
+      "sha256": "5bc636a569d29f52ec7b6640fb94113265ff51675efa09c519f60e58288479de",
+      "bytes": 16735
+    },
+    {
+      "path": "server/intake/operational-schedule-staging-statements.mjs",
+      "sha256": "e6e6692953ecfcdf86304166ef160e7f80bf2bdae838ecb85dbb12f567a07682",
+      "bytes": 5479
+    },
+    {
+      "path": "server/campaign-schedule-staging.mjs",
+      "sha256": "12c25cd5961a897ced9ce03fa06b26820ae62ccf082ebebd9cda0abb8dd77d75",
+      "bytes": 13438
+    },
+    {
+      "path": "server/intake/main-checkpoint-v2-gateway.mjs",
+      "sha256": "4b35d281a1dd3be2e8d4cd800ff1803abfd33379f997f147b0671fb9f12ba527",
+      "bytes": 26385
+    },
+    {
+      "path": "server/intake/readset-index-catalogue-v2.mjs",
+      "sha256": "d63eff7764f41f7d07c5a7a5c7d318be5520f5fde631681056c118ee8b4c25c8",
+      "bytes": 7707
+    },
+    {
+      "path": "server/migrations/0013-compact-approval-validation.mjs",
+      "sha256": "ca46652873cea5e3a8f55bd44a6ed88879a80c933327a136dad05289e3963346",
+      "bytes": 4391
+    },
+    {
+      "path": "server/migrations/runner.mjs",
+      "sha256": "eb12ed79950fc691d7d2cf7acb04e597f1004a8ad4a998c13e261cf30587a16c",
+      "bytes": 30906
+    },
+    {
+      "path": "server/supported-application-schema.mjs",
+      "sha256": "7d1ab28ee0f01f41a3b5992ccdc9c49f933d58ded12a6e2afa7b109c80229878",
+      "bytes": 602
+    },
+    {
+      "path": "server/db.mjs",
+      "sha256": "384201d4b27b9b88b8a77cc56ce1a2e327f390b5ac8a24612c853f953bde4ec8",
+      "bytes": 11464
+    },
+    {
+      "path": "server/intake/token-reference-snapshot.mjs",
+      "sha256": "c5b21146c284aa1fdd3bd49ea128e3046c7c2738da8b02f92bcb0533c2e66fb0",
+      "bytes": 12455
+    },
+    {
+      "path": "server/intake/operational-recovery-workspace-engine.mjs",
+      "sha256": "a61de21ab01d123d5505e4066a5732482ae87f1653637188e56781977c17c303",
+      "bytes": 35716
+    },
+    {
+      "path": "server/intake/operational-closed-recovery-replay-engine.mjs",
+      "sha256": "71f431d8f995de7d51542ca8dc057286e1effe2ae22a5b37daafa22648eac045",
+      "bytes": 14236
+    },
+    {
+      "path": "server/intake/main-checkpoint-migration-provenance.mjs",
+      "sha256": "674d39d21e7449e4b043cd1baba91599c75e5f50c51257b843352d18d1e5bce8",
+      "bytes": 9660
+    },
+    {
+      "path": "server/intake/operational-main-migration-source.mjs",
+      "sha256": "8fd05fbb2babc291a1b8ff23dcb1fdadfeed065f68d21b8da473794b25b37878",
+      "bytes": 11297
+    },
+    {
+      "path": "server/intake/main-checkpoint-v2-migration-plan.mjs",
+      "sha256": "7ad6000b5ba99c9bcceed9671e08db1d8785470fc388b66ec16e561a839effee",
+      "bytes": 14166
+    },
+    {
+      "path": "server/intake/main-checkpoint-migration-catalogue.mjs",
+      "sha256": "79645baf24afb09849e571825edf9cd562e3f2fcb2fdd8d8724b1704722728c8",
+      "bytes": 1874
+    },
+    {
+      "path": "server/intake/main-checkpoint-migration-compiled.mjs",
+      "sha256": "87f6ae2b089f76be627c7039b1091c9dd6fd3ebbdb1a464f60351164394f59cf",
+      "bytes": 573320
+    },
+    {
+      "path": "scripts/compile-main-checkpoint-migration-plan.mjs",
+      "sha256": "77b602b5df2625421446b758dec7c347314727fca1432e8989734778f22b5582",
+      "bytes": 3209
+    },
+    {
+      "path": "scripts/main-checkpoint-migration-materializer.mjs",
+      "sha256": "d8beb665be03fa07a3f9941a4955d99235b5718ef51d24537bdb295223e5b0b0",
+      "bytes": 13663
+    },
+    {
+      "path": "tests/campaign-revision-compact-offline.test.mjs",
+      "sha256": "9df90ef1c493755e4e87b17a7f5ae41ea709b7ea1748fe31d2064f88f40ccea3",
+      "bytes": 2236
+    },
+    {
+      "path": "tests/compact-revision-refresh.test.mjs",
+      "sha256": "bb4e205f001c190aaa37f7a981af7679e147c7176c28c86706429ae66241392d",
+      "bytes": 4536
+    },
+    {
+      "path": "tests/main-read-batch-v2.test.mjs",
+      "sha256": "a81c8edfd1c19438f8e5e4dafe81f9c7d7d27f22f0b8acdaa8868b9accae67d0",
+      "bytes": 4652
+    },
+    {
+      "path": "tests/main-checkpoint-migration-compiled.test.mjs",
+      "sha256": "2558cf1fa2179fb268843e7bae9ae6a5618b0a879a56556f1ac0c7506740e54d",
+      "bytes": 3465
+    },
+    {
+      "path": "tests/main-checkpoint-migration-provenance.test.mjs",
+      "sha256": "58ba806305744551e7912aa2fbd9abae5557c6479735a648dcea64dc7f7631d3",
+      "bytes": 4508
+    },
+    {
+      "path": "tests/main-checkpoint-migration-materializer.test.mjs",
+      "sha256": "e0c27bccafd43ad3d94124b0b7ec23b60b9998212f1dc4a96a152fed9abdee49",
+      "bytes": 11821
+    },
+    {
+      "path": "tests/operational-main-v3-context.test.mjs",
+      "sha256": "f1f90e162d5579dd8a3f79dd17f16c8179c671a506e9a6079bb8489a6a65a461",
+      "bytes": 18419
+    },
+    {
+      "path": "tests/helpers/operational-main-v3-fixture.mjs",
+      "sha256": "d05113fce5cf77967ebf120b8df67ef1c9439ce6169a58b03e695879415513df",
+      "bytes": 14595
+    },
+    {
+      "path": "tests/helpers/operational-schedule-seed.mjs",
+      "sha256": "afcd1346d12f48592345ad08a0db5f6715a3532e0985a24204d5a7e876ccb1cf",
+      "bytes": 3488
+    },
+    {
+      "path": "tests/helpers/schedule-materialization-v2-fixture.mjs",
+      "sha256": "d7c62055610be22edf08ad4eb65eeeda0ad7bd4eb98dfef5cddde2600f934006",
+      "bytes": 4093
+    },
+    {
+      "path": "tests/bench/schedule-compact-http-child.mjs",
+      "sha256": "7b089b577ce3eb158ae2fe2f1868bfe95047a3e56c95ebab1394561296b1fb69",
+      "bytes": 3102
+    },
+    {
+      "path": "tests/bench/schedule-compact-http-workload.mjs",
+      "sha256": "0b3d4b3e33b0e2aaa5a34cd8e73d21b8ed14bf42e9fb05af43600cf3bde24c94",
+      "bytes": 3117
+    },
+    {
+      "path": "tests/migrations.test.mjs",
+      "sha256": "66222f4323ab341c61d58ff9b7a6904828068ba6bdf6b92f626bfdb5782a2a35",
+      "bytes": 58671
+    },
+    {
+      "path": "tests/validated-store-bootstrap.test.mjs",
+      "sha256": "d23e4121f9aac6949e89d9b9216cc12da64b9a9e5fa67fe43aa52ec8122f6faa",
+      "bytes": 11024
+    },
+    {
+      "path": "tests/campaign-schedule-staging-readers.test.mjs",
+      "sha256": "0b5e2e6285e2ed8084968daf852babfdd302c2c0fcb4782b4b6262ea581dc30f",
+      "bytes": 9505
+    },
+    {
+      "path": "tests/helpers/maintenance-exit-kernel-fixture.mjs",
+      "sha256": "7f01e4f5c2eb0f03313cbc8197992cc5410f022f99631d69aeae1778b7170c9e",
+      "bytes": 7661
+    },
+    {
+      "path": "tests/operational-recovery-only.test.mjs",
+      "sha256": "2810dcc224d92682ea2cb0a4f5ec37e8d6a123905dfc79c58687c809786187e2",
+      "bytes": 21216
+    },
+    {
+      "path": "tests/main-checkpoint-v2-source-projection.test.mjs",
+      "sha256": "4425038197ebfab6bffe4bcab82e9575a32bf88c238780d7f44936be6c67d4e2",
+      "bytes": 7154
+    },
+    {
+      "path": "docs/qa/compact-refresh-planned-loader-20261202.md",
+      "sha256": "a0323a123b7d5da490b73729077c39344f39f94884605773fe3316a72a769f18",
+      "bytes": 7802
+    }
+  ],
+  "logs": [
+    {
+      "path": "/tmp/posta-compact-planned-v3-final.log",
+      "sha256": "130149528ea31ec9b25168d03c55a9bb87e43c73cd1f64bbb2f2e69a263651a2",
+      "bytes": 6982
+    },
+    {
+      "path": "/tmp/posta-compact-refresh-final.log",
+      "sha256": "d65441ff0b34b5ffddcb80ec54f5d504ed714d37ae162a63daaa44feb7c88580",
+      "bytes": 5075
+    },
+    {
+      "path": "/tmp/posta-compact-planned-package.log",
+      "sha256": "3906883af87de49850dc4486e279ed20aa84157d8a4050b781b915b299a718bc",
+      "bytes": 118
+    },
+    {
+      "path": "/tmp/posta-compact-final-lint.log",
+      "sha256": "52c787457a566934b3844ebaa3770b7214afd7af8343994e98618767ffa4f788",
+      "bytes": 8322
+    },
+    {
+      "path": "/tmp/posta-compact-final-typecheck.log",
+      "sha256": "809ef3abe4a6d21938a073d6e19ae7a489347937b99131a3ee1ed12ce36dadb5",
+      "bytes": 81
+    },
+    {
+      "path": "/tmp/posta-compact-schema.log",
+      "sha256": "b404dcfa4d4a45f0c49652e0a25a3dd92b5f76f9f657334735c2f28540d17d8b",
+      "bytes": 4349
+    }
+  ],
+  "checks": {
+    "linuxNode22V3Planned": {
+      "pass": 25,
+      "fail": 0,
+      "skip": 0
+    },
+    "linuxNode22CompactRefresh": {
+      "pass": 17,
+      "fail": 0,
+      "skip": 0
+    },
+    "restrictedPackager": {
+      "pass": 19,
+      "fail": 0
+    },
+    "lint": {
+      "exitCode": 0,
+      "warnings": 0,
+      "infos": 6
+    },
+    "typecheck": {
+      "exitCode": 0
+    },
+    "sharedNpmFull": {
+      "status": "inconclusive",
+      "session": 60741,
+      "log": "/tmp/posta-net-delta-full.log",
+      "reason": "No final summary in log and no running npm/node test process observed; fresh full run required."
+    }
+  },
+  "limitations": {
+    "ac9Accepted": false,
+    "automaticActivation": false,
+    "send": false,
+    "aws": false,
+    "cliPlannedCandidateIntegrated": false,
+    "fullReadSetStillRequired": true
+  }
+}

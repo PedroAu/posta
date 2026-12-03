@@ -13,7 +13,9 @@ import { parse } from "csv-parse/sync";
 
 const scriptDir = dirname(fileURLToPath(import.meta.url));
 const projectDir = resolve(scriptDir, "..");
-const agencyDir = "/Users/pedroaugusto/Documents/Agencia Marketing/campanhas/esocial-piloto";
+const agencyDir = process.env.ESOCIAL_CAMPAIGN_SOURCE_DIR
+  ? resolve(process.env.ESOCIAL_CAMPAIGN_SOURCE_DIR)
+  : resolve(projectDir, "../../Agencia Marketing/campanhas/esocial-piloto");
 const outputDir = resolve(
   projectDir,
   "data/campaigns/esocial-orgaos-publicos-2026-11",

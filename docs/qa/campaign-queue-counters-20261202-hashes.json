@@ -1,0 +1,7 @@
+{
+  "server/campaign-queue-counters.mjs": "f9a7c54c0d22832f711a5104cf5865e5060e90c5e7772040a51839d2cd0b2118",
+  "server/intake/main-checkpoint-v2-gateway.mjs": "b570e40d0db0b3a4810643d608d29bd9ff8221cb9be8e08fc0fe4026c82909e5",
+  "server/intake/main-checkpoint-v2.mjs": "5155b6a33fe10fcc67de7021f7092270b930c73ec80b33b83c805886c55b9765",
+  "server/intake/readset-index-catalogue-v2.mjs": "5ced070849ff0c9ad51200d19c3695b890463a9c6e04c36a0d1551a67f3786c7",
+  "tests/campaign-queue-counters.test.mjs": "f4fef9815c428a8c71c8dbecbf96dc8d5314c33c80f090278d085a6a43fc2e3e"
+}

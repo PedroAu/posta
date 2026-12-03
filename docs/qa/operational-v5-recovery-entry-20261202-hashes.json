@@ -1,0 +1,7 @@
+{
+  "server/intake/operational-supervisor-scope.mjs": "3f1a905a6bb649c66a7893541cbccb47df1c493586e8839081a9d9c11c4590b0",
+  "server/intake/operational-coordinator-recovery.mjs": "c40a58c65e36ebabc44c763fe31154ec4aeb3796e918a32d7c412846eefc2c50",
+  "server/intake/async-commit-executor-engine.mjs": "c0f073bd60288e0c4fd6531893e2cea8e7621e2df2d51a006dc44a7a80fdf6c0",
+  "scripts/posta-intake-coordinator-context.mjs": "302fe821d97f25900e6487c03828e4b7df4bcd2a095397de4e703352bdeca161",
+  "tests/operational-main-coordinator-context.test.mjs": "077c36e4a4df44aa75db32f49227cd0e9787308b497c9f6b7c1155b06d068c50"
+}

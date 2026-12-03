@@ -1,0 +1,15 @@
+# Recuperação V5 pelo entrypoint instalado
+
+O coordenador consulta `op:mode`, fase runtime, no FD6 autenticado antes de carregar FD7. Valida o envelope canônico, identidade completa de main/processos/release e digest do pedido de recuperação; a decisão permanece privada na sessão original. Um objeto copiado não substitui essa sessão. A concessão de consentimento é recusada no modo recovery mesmo quando a cabeça remota está confirmada.
+
+No modo recovery, o entrypoint executa `runOperationalCoordinatorRecovery`, que reconcilia o último commit autenticado e encerra. Não abre a aplicação, não promove geração e não escolhe automaticamente cancelamento ou barrier. O reconciliador verifica a cabeça remota correspondente ou a operação PREPARED descoberta com os campos causais exatos; verifica novamente a cabeça ao terminar. Journal não vazio por si só não autoriza reconciliação. Gênese, identidade divergente ou outra reserva pendente encerram a rotina sem nova mutação.
+
+A saída `coordinatorRecovery` registra somente sucesso de reconciliação exata após resposta de encerramento do scope, com clean/admission/send falsos. Não representa recuperação geral nem prontidão produtiva.
+
+Validação local: 27 testes main passaram, incluindo recuperação após confirmação perdida e as contraprovas de modo/digest/fase/identidade, tentativa de grant em recovery, gênese e PREPARED alheio. O empacotador real passou 19 testes sem relaxamento de política. Lint e typecheck passaram; lint mantém cinco informações, incluindo uma escape redundante no regex do proprietário. Logs `/tmp/posta-dev-mode-main.log`, `/tmp/posta-dev-mode-package.log`, `/tmp/posta-dev-mode-lint.log`, `/tmp/posta-dev-mode-typecheck.log`. A prova Linux usa os lançadores e entrypoint reais e está sendo executada separadamente pela infraestrutura.
+
+Arquivos deste recorte: `server/intake/operational-supervisor-scope.mjs`, `server/intake/operational-coordinator-recovery.mjs`, `server/intake/async-commit-executor-engine.mjs`, `scripts/posta-intake-coordinator-context.mjs`, `tests/operational-main-coordinator-context.test.mjs`, este relatório e a Story 1.1. A infraestrutura é proprietária das alterações de launcher, perfil e fixture Python.
+
+Prova integrada lida em `/tmp/posta-v5-recovery1.log`: HTTP 503 após perda da resposta de confirmação; publisher protegido cria pedido e nova sessão; aplicação ausente; `fixtureEntrypointAdapted=false`; reconciliação concluída com um claim e resultado durável. Main mantém device/inode, cabeça, snapshot, auditoria 1 e época 1. Autoridade permanece com uma reserva e uma confirmação, sem repetir mutação; a sucessora realiza apenas consultas. Dirty predecessor permanece idêntico. `productionReady=false`, `authorityExternalVerified=false` e `awsUsed=false`. A contraprova de aplicação indevida na recuperação pertence à infraestrutura e ainda está em execução.
+
+Hashes JS desse recorte em `operational-v5-recovery-entry-20261202-hashes.json`. Arquivos da agenda em desenvolvimento não compõem esse bundle V5.

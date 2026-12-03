@@ -1,0 +1,36 @@
+{
+  "scope": "Private V3 loader and causal committed recovery; no systemd V3, AC9 or sending acceptance",
+  "sources": {
+    "server/intake/operational-main-coordinator-context-engine.mjs": "3ab06ae8b50a86d1d4073327991dbb15307b88f9745431a7b8f4f434c5f71c2f",
+    "server/intake/operational-main-migration-source.mjs": "9dd45b0fef76e9e9df8aa289107e5be52168903e452553729c06c9b9b8b5a270",
+    "server/intake/main-checkpoint-migration-contract.mjs": "0e9fcc7b644807107d40856237b1ff2415349d39eacda38c3317d7c9c9ec5bc3",
+    "server/intake/main-checkpoint-migration-provenance.mjs": "b8575571bdfe3f4ac02f69ef1ddac180872abb92e6c66730992f4777f7d8e659",
+    "server/intake/freshness-journal-verifier.mjs": "6b8dcf6796c0e2485a01161ca84eb7c39978fbb763ce460790bbf49b5f6a7dde",
+    "server/intake/main-checkpoint-v2-anchor.mjs": "3c4c37a919dfdd0a38515ce7b02d62f454188c3873683939331344117a660294",
+    "server/intake/main-checkpoint-v2-gateway.mjs": "8179c9527470688fb2ec901052f2e9e715adbc8f0f223a4873fa2709f5a214b3",
+    "server/intake/main-checkpoint-v2-source-projection.mjs": "279cc4284738723c233ec73d6528f2fe8ee87ad87a35b019d4baa565f5145c4a",
+    "server/intake/async-commit-executor-engine.mjs": "2442a239bd4d447e919d575c53469138094a555f075c835cd70615b068936ff4",
+    "server/intake/operational-v2-dispatch-client.mjs": "7406f5c3ba81aeec2705b1bcb9034e207afa12f7eb413535eb3457c7981575c9",
+    "server/intake/operational-v2-authority-protocol.mjs": "fd191b8254b834eb0b8ba3aaad2607c1cac21da327ba57614312eb475565bd14",
+    "server/intake/operational-authority-handover-finalization-v2.mjs": "eb87a6eaf7919e8903284f34965c6948177e924175f792d81f5e44d1a4aff9c7",
+    "server/intake/inspected-dynamo-authority.mjs": "09631e25b4f97670392874810c46789852b0a06a97d84af4a7d7142b5ac802f2",
+    "server/intake/operational-coordinator-recovery.mjs": "c40a58c65e36ebabc44c763fe31154ec4aeb3796e918a32d7c412846eefc2c50",
+    "scripts/posta-intake-coordinator-context.mjs": "2f7a895bac09241b9cb2e29624a12c4ffe5779c2bcd2a3b97bcbceb4906eacf2",
+    "tests/operational-main-v3-context.test.mjs": "8eb14668cc87e7821d2b20cc68e414458fb21823b20703c20a8adaab82766b4c",
+    "tests/operational-main-migration-source.test.mjs": "764161c6e25e608fa40360ae3b9cf7c5cc2665285b092b668d23de11bdfe3696",
+    "tests/main-checkpoint-migration-contract.test.mjs": "362554fc755454c0cbde71e13305aa5a5e614cd9b8bfffc2a870d2f731550afa",
+    "tests/main-checkpoint-migration-provenance.test.mjs": "f91b99facfebe04a28c0398f989115a812ee08c65f57050335cf6847456e869f",
+    "tests/main-checkpoint-v2-journal-head.test.mjs": "f1cc42452f3f44617d902d365fbbf452a490361a8e67d652d9e46468cd5a93f8",
+    "tests/helpers/operational-v2-authority-fixture.mjs": "2c29814bbf451321ac372739fee182b7c36fc87b9d621f0bf840c81c7c494ec0",
+    "tests/helpers/main-checkpoint-migration-fixture.mjs": "957c0aec01f0954be6e64faaeb04589b3cec2be1d7273e7f68726e50737f88b5",
+    "docs/qa/main-v3-private-loader-20261202.md": "5473564f93bccf2f4a32d7a70eca8bd2369804ddc2328937097289d84c33a8f3"
+  },
+  "logs": {
+    "/tmp/posta-main-v3-final-directed.log": "6bfef1bd219102d372ba012e1178cf244c0b76de5989c20edba2260facc527f8",
+    "/tmp/posta-main-v3-final-full.log": "f811763f0c6725f75198fa42a6357502df2fd779483947c282ef5b54e93f6334",
+    "/tmp/posta-main-v3-final-lint.log": "c80a76a55b947b77197b819d3caaf82eeb69fa650027eae50af471a6604b0b1c",
+    "/tmp/posta-main-v3-final-typecheck.log": "809ef3abe4a6d21938a073d6e19ae7a489347937b99131a3ee1ed12ce36dadb5",
+    "/tmp/posta-main-v3-package.log": "a4e745cd7f16289e4bdf28858c42aa4d589a15c9a712ddda503e7db642f850de",
+    "/tmp/posta-main-v3-final-bundle-policy.log": "8546c5d9e69d62c828951b64022ea4b80887e4defec5c9f05c804e06fdc6ba55"
+  }
+}

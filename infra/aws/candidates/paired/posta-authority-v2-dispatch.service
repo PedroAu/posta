@@ -1,0 +1,57 @@
+[Unit]
+Description=Posta operational V2 authority durable dispatcher candidate
+Requires=posta-authority-v2-dispatch.socket
+After=posta-authority-v2-dispatch.socket network-online.target
+Wants=network-online.target
+Conflicts=posta-intake-authority-broker.service posta-intake-authority.service
+
+[Service]
+Type=simple
+User=posta-authority-v2-dispatch
+Group=posta-authority-v2-dispatch
+Environment=NODE_ENV=production
+Environment=POSTA_PROCESS_ROLE=authority-v2-dispatch-unix
+UnsetEnvironment=AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_PROFILE AWS_DEFAULT_PROFILE AWS_CONFIG_FILE AWS_SHARED_CREDENTIALS_FILE AWS_CONTAINER_CREDENTIALS_RELATIVE_URI AWS_CONTAINER_CREDENTIALS_FULL_URI AWS_CONTAINER_AUTHORIZATION_TOKEN AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE AWS_WEB_IDENTITY_TOKEN_FILE AWS_ROLE_ARN AWS_ROLE_SESSION_NAME SES_CONFIGURATION_SET SES_SNS_TOPIC_ARN SQS_QUEUE_URL SEND_ENABLED TEST_SEND_ENABLED EMAIL_PROVIDER NODE_OPTIONS NODE_PATH PYTHONPATH PYTHONHOME PYTHONINSPECT PYTHONWARNINGS PYTHONSTARTUP HOME BASH_ENV ENV HTTP_PROXY HTTPS_PROXY ALL_PROXY http_proxy https_proxy all_proxy
+LoadCredential=posta-authority-v2-dispatch-unix-config:/etc/posta/intake/posta-authority-v2-dispatch-unix-config.json
+LoadCredential=posta-authority-v2-dispatch-anchor:/etc/posta/intake/posta-authority-v2-dispatch-anchor.json
+LoadCredential=posta-authority-v2-dispatch-ledger-key:/etc/posta/intake/posta-authority-v2-dispatch-ledger-key
+LoadCredential=posta-authority-v2-transport-config:/etc/posta/intake/posta-authority-v2-transport-config.json
+LoadCredential=posta-authority-v2-client-key:/etc/posta/intake/posta-authority-v2-client-key.pem
+LoadCredential=posta-authority-v2-client-certificate:/etc/posta/intake/posta-authority-v2-client-certificate.pem
+LoadCredential=posta-authority-v2-server-ca:/etc/posta/intake/posta-authority-v2-server-ca.pem
+ExecStart=/usr/bin/python3 -I -B /opt/posta/libexec/posta-authority-v2-dispatch-unix-service.py
+UMask=0077
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+IPAddressDeny=169.254.169.254/32
+IPAddressDeny=169.254.170.2/32
+IPAddressDeny=fd00:ec2::254/128
+StateDirectory=posta-authority-v2-dispatch
+StateDirectoryMode=0700
+ReadWritePaths=/var/lib/posta-authority-v2-dispatch
+ReadOnlyPaths=/opt/posta/libexec/posta-authority-v2-dispatch-unix-service.py /opt/posta/libexec/posta-authority-v2-dispatch-openat.py
+ReadOnlyPaths=/opt/posta/releases/authority-v2-dispatch-v1/bin/node /opt/posta/releases/authority-v2-dispatch-v1/app/transport.mjs
+ReadOnlyPaths=/etc/posta/intake
+ReadOnlyPaths=/etc/posta/intake/posta-node22-runtime-trust.json
+ReadOnlyPaths=/etc/systemd/system/posta-authority-v2-dispatch.service /etc/systemd/system/posta-authority-v2-dispatch.socket
+InaccessiblePaths=-/opt/posta/data -/var/lib/posta-coordinator -/var/lib/posta-intake-coordinator -/var/lib/posta-intake-authority -/var/lib/posta-intake-authority-broker -/run/credentials/posta-intake-coordinator.service -/run/credentials/posta-intake-sqs-source.service
+ProtectControlGroups=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+KillMode=control-group
+Restart=no
+TimeoutStartSec=30s
+TimeoutStopSec=35s
+
+# No main/spool database, SQS, SES, IMDS or send credential.
+# Candidate only. Intentionally no [Install].

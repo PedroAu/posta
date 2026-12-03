@@ -1,3 +1,4 @@
+import { publishedJobsSource } from "./published-job-visibility.mjs";
 import { randomUUID } from 'node:crypto';
 
 const failure = (status, message) => Object.assign(new Error(message), { status });
@@ -18,7 +19,7 @@ export function listUnresolvedSendAttempts(store, tenant, { cursor = null } = {}
         j.campaign,j.status AS job_status,o.state AS operation_state,
         f.status AS feedback_status,f.created AS feedback_at
       FROM maintenance_send_attempts a
-      LEFT JOIN jobs j ON j.id=a.job_id AND j.tenant=a.tenant_id
+      LEFT JOIN ${publishedJobsSource(db)} j ON j.id=a.job_id AND j.tenant=a.tenant_id
       LEFT JOIN maintenance_operations o ON o.operation_id=a.operation_id
       LEFT JOIN job_feedback f ON f.job=j.id
       WHERE a.tenant_id=? AND a.state IN ('prepared','uncertain') AND (? IS NULL OR a.attempt_id>?)
@@ -57,12 +58,12 @@ export function listQueueReconciliation(store, tenant, { campaign = null, job = 
     const hasAttempts = !!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='maintenance_send_attempts'").get();
     const scope = "tenant=? AND status='failed' AND mode IN ('ses','smtp','ses-test') AND (? IS NULL OR campaign=?) AND (? IS NULL OR id=?)";
     const parameters = [tenant, campaign, campaign, job, job];
-    const total = db.prepare(`SELECT count(*) n FROM jobs WHERE ${scope}`).get(...parameters).n;
+    const total = db.prepare(`SELECT count(*) n FROM ${publishedJobsSource(db)} WHERE ${scope}`).get(...parameters).n;
     const rows = db.prepare(`SELECT j.id,j.campaign,j.mode,j.created,j.provider_id,
       ${hasAttempts ? "EXISTS(SELECT 1 FROM maintenance_send_attempts a WHERE a.tenant_id=j.tenant AND a.job_id=j.id AND a.state IN ('prepared','uncertain'))" : 'NULL'} AS unresolved_attempt,
       d.id AS decision_id,d.actor,d.evidence,d.reason,d.created_at AS decision_at,
       f.status AS feedback_status,f.created AS feedback_at
-      FROM jobs j LEFT JOIN queue_reconciliation_decisions d ON d.job=j.id AND d.tenant=j.tenant
+      FROM ${publishedJobsSource(db)} j LEFT JOIN queue_reconciliation_decisions d ON d.job=j.id AND d.tenant=j.tenant
       LEFT JOIN job_feedback f ON f.job=j.id
       WHERE j.tenant=? AND j.status='failed' AND j.mode IN ('ses','smtp','ses-test')
         AND (? IS NULL OR j.campaign=?) AND (? IS NULL OR j.id=?)
@@ -88,7 +89,7 @@ export function closeQueueReconciliation(store, { tenant, actor, job, evidence, 
   if (!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='maintenance_send_attempts'").get()) throw failure(503, 'Diagnóstico de tentativas indisponível.');
   db.exec('BEGIN IMMEDIATE');
   try {
-    const row = db.prepare("SELECT id,tenant,campaign FROM jobs WHERE tenant=? AND id=? AND status='failed' AND mode IN ('ses','smtp','ses-test')").get(tenant,job);
+    const row = db.prepare(`SELECT id,tenant,campaign FROM ${publishedJobsSource(db)} WHERE tenant=? AND id=? AND status='failed' AND mode IN ('ses','smtp','ses-test')`).get(tenant,job);
     if (!row) throw failure(404,'Item não encontrado.');
     if (db.prepare("SELECT 1 FROM maintenance_send_attempts WHERE tenant_id=? AND job_id=? AND state IN ('prepared','uncertain') LIMIT 1").get(tenant, job)) throw failure(409, 'A tentativa de envio exige reconciliação antes do encerramento.');
     const existing = db.prepare('SELECT id,actor,evidence,reason,created_at FROM queue_reconciliation_decisions WHERE tenant=? AND job=?').get(tenant,job);

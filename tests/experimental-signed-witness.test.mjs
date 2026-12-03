@@ -7,7 +7,7 @@ import { verifyDlqAdminBinding } from '../server/intake/dlq-admin-root-protocol.
 import { mediatorBindingBytes } from '../server/intake/mediator-composition-candidate.mjs';
 import { verifyFreshnessAdminBinding } from '../server/intake/freshness-admin-root-protocol.mjs';
 import { buildExperimentalTwoDomainPlan, createExperimentalTwoDomainTransition } from '../server/intake/experimental-two-domain-root-transition.mjs';
-import { createExperimentalSignedWitness, signedWitnessResponseBytes } from '../server/intake/experimental-signed-witness.mjs';
+import { captureSignedWitnessPlan, createExperimentalSignedWitness, signedWitnessResponseBytes } from '../server/intake/experimental-signed-witness.mjs';
 
 const originalNodeEnv = process.env.NODE_ENV;
 const keys = generateKeyPairSync('ed25519');
@@ -59,6 +59,23 @@ function dlqPlan() {
     pending: dlqBinding('2', 'g2', 'e2', 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'),
     barrier: dlqBinding('2', 'g3', 'e3', 'cccccccc-cccc-4ccc-8ccc-cccccccccccc') });
 }
+
+test('signed witness plans retain their identity after a sorted JSON transport roundtrip', () => {
+  const sortedWire = value => Array.isArray(value) ? value.map(sortedWire)
+    : value && typeof value === 'object'
+      ? Object.fromEntries(Object.keys(value).sort().map(key => [key, sortedWire(value[key])]))
+      : value;
+  for (const original of [plan(), dlqPlan()]) {
+    const captured = captureSignedWitnessPlan(original);
+    for (const input of [original, captured]) {
+      const received = JSON.parse(JSON.stringify(sortedWire(input)));
+      assert.deepEqual(captureSignedWitnessPlan(received), captured);
+      assert.equal(captureSignedWitnessPlan(received).operationId, original.operationId);
+      received.pending.table.tableId = 'ffffffff-ffff-ffff-ffff-ffffffffffff';
+      assert.throws(() => captureSignedWitnessPlan(received), /signed witness unavailable/);
+    }
+  }
+});
 
 function signedResponse(p, request, { version = '1', state = 'PREPARED', winner = null,
   challenge = request.challenge, signatureKey = witnessKeys.privateKey } = {}) {

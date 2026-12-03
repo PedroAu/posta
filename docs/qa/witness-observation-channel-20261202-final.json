@@ -1,0 +1,71 @@
+{
+  "observedAtUtc": "2026-12-02T15:27:46.729730+00:00",
+  "scope": "FD24 protocol, client and relay local implementation; production entrypoint not connected",
+  "sourceSha256": {
+    "server/intake/operational-v2-witness-channel-protocol.mjs": "7ba2ab5f42ff5e1a83db7a18d0e7280f25f14aaba3b05bab4b867fdae410f76a",
+    "server/intake/operational-v2-witness-channel.mjs": "90b3ef20b899ce4e670e078e909100ce7b13e361011986c32c1976b40aabe55c",
+    "server/intake/operational-v2-witness-relay.mjs": "d0b8c2bf7a4a3c7701b42ebe2d53c731cb647d0c096fab6063037ba19b45b95a",
+    "server/intake/operational-v2-witness-observation.mjs": "f46728d053691c962c90d14d59a400a69a475bbde9bf37976a4315d015efa5c0",
+    "server/intake/experimental-signed-witness.mjs": "e9fe231c5e3d4f4bd8247f457f967ab45bc3eb1d94e870e291a8576668795a62",
+    "tests/operational-v2-witness-channel.test.mjs": "f4946571761c82bb0dfeafea104614759bdfc5fa11b13c3fe5be0c423312611f",
+    "tests/operational-v2-witness-relay.test.mjs": "ca8bbc660759a684ef4c01818c68488851211896d0216e58479ca64061dc07a2",
+    "tests/package_intake_coordinator_release_test.py": "e8a468b6972ef4bb5988f514e51d3dc429beedc16aa35603bcde8f3aac5ea646",
+    "tests/helpers/operational-v2-witness-channel-linux-client.mjs": "dc354f56e421a1049b24f029abe9be3a52c35d524ecddd91703db5af1ae09876",
+    "tests/helpers/operational-v2-witness-channel-linux-relay.mjs": "5eb6500c9b1287b57497d182259593d07628d6487d0d753b11ec11bf5a23c697",
+    "tests/linux/run-witness-observation-channel-fixture.py": "ef361bcb2d43348c0758aed58acd2806356df3aea86799474ced8e2ef3a7d41c",
+    "docs/architecture/decisions/ADR-018-autoridade-externa-frescor.md": "db017b82338e762f20f3fba1461913873450202665ddcc355a6fc8bcb3a978e4"
+  },
+  "gates": {
+    "node": {
+      "total": 1696,
+      "passed": 1678,
+      "skipped": 18,
+      "failed": 0
+    },
+    "python": {
+      "total": 426,
+      "passed": 421,
+      "skipped": 5,
+      "failed": 0
+    },
+    "directedNode": {
+      "total": 16,
+      "passed": 16
+    },
+    "restrictedPackage": "PASS; original allowlist",
+    "lint": "PASS with four preexisting infos",
+    "typecheck": "PASS",
+    "build": "PASS",
+    "diffCheck": "PASS"
+  },
+  "linuxDeveloperReported": {
+    "node": "22.23.5",
+    "observationsVerified": 2,
+    "fd23Bytes": 0,
+    "brokerFrameRejected": true,
+    "networkUsed": false,
+    "peerCredentialAuthenticationProven": false,
+    "trustedCredentialProvisioningProven": false
+  },
+  "awsChanged": false,
+  "productionReady": false,
+  "send": false,
+  "linuxIndependentRoot": {
+    "node": "22.23.5",
+    "dockerNetwork": "none",
+    "exitCode": 0,
+    "stderrEmpty": true,
+    "observationsVerified": 2,
+    "fd23Bytes": 0,
+    "brokerFrameRejected": true,
+    "clientSha256": "bb9044140eb68d2ebef65baba47670284e4088d021013296760c9e49fc1657fd",
+    "relaySha256": "838defc1b098aeffeeff46ab6ff44e340e581e2cd316c792d498d7d1a6d2f855",
+    "trustedCredentialProvisioningProven": false,
+    "peerCredentialAuthenticationProven": false
+  },
+  "linuxIndependentQA": {
+    "reported": "PASS",
+    "clientSha256": "fb402c8cc3dfeccfbb4934a795bdb55036f9b703ad86000dc5ee3d49f432527c",
+    "relaySha256": "9bb702ed952aecf349906e9d0425f026ed5893ff0da724fc53a2fe510b9a75fd"
+  }
+}

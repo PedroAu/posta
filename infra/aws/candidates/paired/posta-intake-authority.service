@@ -1,0 +1,42 @@
+# CLOSED dedicated authority writer. Not connected to coordinator admission.
+[Unit]
+Description=Posta intake authority local writer candidate
+Requires=posta-intake-authority.socket
+After=posta-intake-authority.socket
+
+[Service]
+Type=simple
+User=posta-intake-authority
+Group=posta-intake-authority
+Environment=NODE_ENV=production
+Environment=POSTA_INTAKE_AUTHORITY_ROLE=writer
+UnsetEnvironment=AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_PROFILE AWS_DEFAULT_PROFILE AWS_CONFIG_FILE AWS_SHARED_CREDENTIALS_FILE AWS_CONTAINER_CREDENTIALS_RELATIVE_URI AWS_CONTAINER_CREDENTIALS_FULL_URI AWS_WEB_IDENTITY_TOKEN_FILE AWS_ROLE_ARN AWS_ROLE_SESSION_NAME SES_CONFIGURATION_SET SES_SNS_TOPIC_ARN SQS_QUEUE_URL SEND_ENABLED TEST_SEND_ENABLED EMAIL_PROVIDER
+LoadCredential=posta-intake-authority-config:/etc/posta/intake/posta-intake-authority-config.json
+LoadCredential=posta-intake-authority-key:/etc/posta/intake/posta-intake-authority-key
+ExecStart=/usr/bin/python3 -I -B /opt/posta/libexec/posta-intake-authority-service.py
+UMask=0077
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+ReadWritePaths=/var/lib/posta-intake-authority
+ReadOnlyPaths=/opt/posta/libexec/posta-intake-authority-service.py /opt/posta/libexec/posta_intake_authority_unix.py
+InaccessiblePaths=-/opt/posta/data -/var/lib/posta-coordinator -/var/lib/posta-intake-coordinator -/run/credentials/posta-intake-sqs-source.service
+ProtectControlGroups=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+KillMode=process
+Restart=no
+TimeoutStartSec=30s
+TimeoutStopSec=10s
+
+# Intentionally no [Install], network, main/spool DB, SQS, SES, ACK or send.

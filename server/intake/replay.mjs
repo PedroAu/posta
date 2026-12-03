@@ -1,3 +1,4 @@
+import { publishedJobsSource } from "../published-job-visibility.mjs";
 // Internal Story 0.5 replay primitive. Not wired to HTTP, workers or a real key provider.
 // The caller is trusted composition code and must attest the two database identities,
 // the cross-process identity lock and the historical subscription-epoch schema.
@@ -69,7 +70,7 @@ export function createUnsubscribeReplay({ spoolDb, mainDb, spoolStore, installat
           // grant that preceded the request from one that followed it. Preserve
           // the intent for reconciliation instead of revoking by guesswork.
           if (ref.version !== 2) return "quarantine";
-          const historical = tx.prepare("SELECT j.id AS job_id,typeof(j.contact) AS contact_type,CAST(j.contact AS BLOB) AS contact_bytes,typeof(j.email) AS email_type,CAST(j.email AS BLOB) AS email_bytes,e.epoch_id,e.purpose_id,e.current FROM jobs j JOIN intake_job_consent b ON b.job=j.id AND b.tenant=j.tenant AND b.contact=j.contact JOIN intake_subscription_epochs e ON e.tenant=b.tenant AND e.contact=b.contact AND e.epoch_id=b.epoch_id AND e.purpose_id=b.purpose_id WHERE e.epoch_id=? AND e.purpose_id=? AND j.id=? AND j.tenant=?").get(ref.subscriptionEpochId, ref.purposeId, ref.jobId, tenantId);
+          const historical = tx.prepare(`SELECT j.id AS job_id,typeof(j.contact) AS contact_type,CAST(j.contact AS BLOB) AS contact_bytes,typeof(j.email) AS email_type,CAST(j.email AS BLOB) AS email_bytes,e.epoch_id,e.purpose_id,e.current FROM ${publishedJobsSource(tx)} j JOIN intake_job_consent b ON b.job=j.id AND b.tenant=j.tenant AND b.contact=j.contact JOIN intake_subscription_epochs e ON e.tenant=b.tenant AND e.contact=b.contact AND e.epoch_id=b.epoch_id AND e.purpose_id=b.purpose_id WHERE e.epoch_id=? AND e.purpose_id=? AND j.id=? AND j.tenant=?`).get(ref.subscriptionEpochId, ref.purposeId, ref.jobId, tenantId);
           const expectedEmail = Buffer.from(ref.email, 'utf8');
           const expectedContact = Buffer.from(ref.contactId, 'utf8');
           if (expectedContact.toString('utf8') !== ref.contactId || ref.contactId.includes('\0') || expectedEmail.toString('utf8') !== ref.email || ref.email.includes('\0') || !historical || historical.contact_type !== 'text' || !(historical.contact_bytes instanceof Uint8Array) || !Buffer.from(historical.contact_bytes).equals(expectedContact) || historical.email_type !== 'text' || !(historical.email_bytes instanceof Uint8Array) || !Buffer.from(historical.email_bytes).equals(expectedEmail)) return "quarantine";
@@ -113,7 +114,7 @@ export function createUnsubscribeReplay({ spoolDb, mainDb, spoolStore, installat
           // The immutable consent binding establishes the contact identity.
           // Block its other queued jobs too, even if they retain an older
           // address; do not add a suppression for an unverified old address.
-          tx.prepare("UPDATE jobs SET status='suppressed' WHERE tenant=? AND (email=? COLLATE NOCASE OR contact=?) AND status='queued'").run(tenantId, ref.email, ref.contactId);
+          tx.prepare("UPDATE jobs SET status='suppressed' WHERE tenant=? AND (email=? COLLATE NOCASE OR contact=?) AND status IN ('queued','staged')").run(tenantId, ref.email, ref.contactId);
           tx.prepare("INSERT INTO intake_replay_applied(installation,intent_id,payload_digest,applied_at) VALUES(?,?,?,?)").run(installationId, intentId, digest, timestamp.toISOString());
         }
         return previous ? "already-applied" : "applied";

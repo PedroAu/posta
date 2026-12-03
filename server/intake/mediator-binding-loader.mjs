@@ -4,7 +4,7 @@
 import { createHash, createPublicKey, timingSafeEqual, verify } from 'node:crypto';
 import { capturePlainData } from '../plain-data.mjs';
 import { parseStrictJson } from './strict-json.mjs';
-import { mediatorBindingBytes } from './mediator-composition-candidate.mjs';
+import { mediatorBindingBytes } from './mediator-binding-bytes.mjs';
 import { verifySignedAuthorityAnchor } from './signed-authority-anchor.mjs';
 
 const bundleKeys = ['envelope', 'binding', 'bindingSignature', 'expectedAnchorDigest', 'expectedBindingDigest', 'expectedRootVersion', 'publicKeyPem'];
@@ -15,7 +15,7 @@ function freezeTree(value) {
   return value;
 }
 
-export function loadMediatorBinding(bundleBytes, trustedPins) {
+export function loadMediatorRecord(bundleBytes, trustedPins) {
   const pins = capturePlainData(trustedPins, pinKeys);
   if (Object.keys(pins).length !== pinKeys.length || typeof pins.publicKeyPem !== 'string' || Buffer.byteLength(pins.publicKeyPem) > 4096 || typeof pins.rootVersion !== 'string' || typeof pins.anchorDigest !== 'string' || !digestPattern.test(pins.anchorDigest) || typeof pins.bindingDigest !== 'string' || !digestPattern.test(pins.bindingDigest)) throw new Error('mediator trust unavailable');
   const bundle = parseStrictJson(bundleBytes, { maxBytes: 16384 });
@@ -29,12 +29,19 @@ export function loadMediatorBinding(bundleBytes, trustedPins) {
   if (trustedDer.length !== bundledDer.length || !timingSafeEqual(trustedDer, bundledDer)) throw new Error('mediator trust unavailable');
   if (bundle.expectedRootVersion !== pins.rootVersion || bundle.expectedAnchorDigest !== pins.anchorDigest || bundle.expectedBindingDigest !== pins.bindingDigest) throw new Error('mediator trust unavailable');
   const verified = verifySignedAuthorityAnchor({ envelope: bundle.envelope, publicKey, expectedInstallationId: pins.installationId, expectedStoreId: pins.storeId, expectedRootVersion: pins.rootVersion, expectedAnchorDigest: pins.anchorDigest });
-  const bindingBytes = mediatorBindingBytes(bundle.binding);
+  const bindingBytes = mediatorBindingBytes(Reflect.get(bundle, "binding"));
   const digest = createHash('sha256').update(bindingBytes).digest();
   if (!timingSafeEqual(digest, Buffer.from(pins.bindingDigest, 'hex')) || typeof bundle.bindingSignature !== 'string' || !/^[A-Za-z0-9_-]{86}$/.test(bundle.bindingSignature)) throw new Error('mediator trust unavailable');
   const signature = Buffer.from(bundle.bindingSignature, 'base64url');
   if (signature.length !== 64 || signature.toString('base64url') !== bundle.bindingSignature || !verify(null, bindingBytes, publicKey, signature)) throw new Error('mediator trust unavailable');
-  const b = bundle.binding;
+  const b = Reflect.get(bundle, "binding");
   if (b.installationId !== pins.installationId || b.storeId !== pins.storeId || b.generationId !== pins.generationId || b.epochId !== pins.epochId || b.rootVersion !== pins.rootVersion || b.anchorDigest !== pins.anchorDigest) throw new Error('mediator trust unavailable');
-  return Object.freeze({ identity: Object.freeze({ table: verified.table.tableName, installationId: b.installationId, storeId: b.storeId, generationId: b.generationId, epochId: b.epochId }), envelope: freezeTree(bundle.envelope), publicKey, expectedRootVersion: pins.rootVersion, expectedAnchorDigest: pins.anchorDigest, binding: freezeTree(bundle.binding), bindingSignature: bundle.bindingSignature, expectedBindingDigest: pins.bindingDigest });
+  return Object.freeze({ identity: Object.freeze({ table: verified.table.tableName, installationId: b.installationId, storeId: b.storeId, generationId: b.generationId, epochId: b.epochId }), envelope: freezeTree(bundle.envelope), publicKey, expectedRootVersion: pins.rootVersion, expectedAnchorDigest: pins.anchorDigest, record: freezeTree(Reflect.get(bundle, "binding")), bindingSignature: bundle.bindingSignature, expectedBindingDigest: pins.bindingDigest });
+}
+
+// Preserve the established composition API; the restricted host consumes the
+// verified record directly and does not retain this legacy field adapter.
+export function loadMediatorBinding(bundleBytes, trustedPins) {
+  const { record, ...metadata } = loadMediatorRecord(bundleBytes, trustedPins);
+  return Object.freeze({ ...metadata, binding: record });
 }

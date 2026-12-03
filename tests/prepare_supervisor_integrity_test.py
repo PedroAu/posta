@@ -5,6 +5,7 @@ from pathlib import Path
 import stat
 import tempfile
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 
 
@@ -16,8 +17,47 @@ spec.loader.exec_module(integrity)
 
 
 class PrepareSupervisorIntegrityTest(unittest.TestCase):
+    def test_v2_policy_measures_fixed_commands_and_distinct_local_identities(self):
+        identities = {role[0]: 22000 + index for index, role in enumerate(integrity.V2_ROLES.values())}
+        with patch.object(integrity.pwd, 'getpwnam', side_effect=lambda name: SimpleNamespace(pw_uid=identities[name])), \
+                patch.object(integrity.grp, 'getgrnam', side_effect=lambda name: SimpleNamespace(gr_gid=identities[name])), \
+                patch.object(integrity, '_digest', return_value='a' * 64):
+            payload = integrity.build_v2_policy()
+        self.assertEqual(set(payload['units']), set(integrity.V2_ROLES))
+        self.assertEqual(payload['version'], 4)
+        self.assertEqual(payload['helpers']['authority']['fdSet'], [0, 1, 2, 23, 24, 25])
+        self.assertEqual(payload['helpers']['witness']['fdSet'], [0, 1, 2, 24, 26, 27])
+        self.assertTrue(all(helper['uid'] == 22000 and helper['gid'] == 22000 for helper in payload['helpers'].values()))
+        for unit in payload['units'].values():
+            self.assertTrue(all(not value for key, value in unit.items() if key != 'ExecStart'))
+
+    def test_v2_policy_rejects_root_or_shared_role_identity(self):
+        for uid, gid in ((0, 22000), (22000, 0), (22000, 22000)):
+            with patch.object(integrity.pwd, 'getpwnam', return_value=SimpleNamespace(pw_uid=uid)), \
+                    patch.object(integrity.grp, 'getgrnam', return_value=SimpleNamespace(gr_gid=gid)), \
+                    patch.object(integrity, '_digest', return_value='a' * 64), self.assertRaises(RuntimeError):
+                integrity.build_v2_policy()
+
+    def test_v2_manifest_matches_the_fixed_runtime_contract(self):
+        v2spec = importlib.util.spec_from_file_location('v2',
+            Path(__file__).resolve().parents[1] / 'scripts/posta-supervisor-operational-v2.py')
+        contract = importlib.util.module_from_spec(v2spec)
+        v2spec.loader.exec_module(contract)
+        with patch.object(integrity, '_load_v2_contract', return_value=(contract, 'a' * 64)), \
+                patch.object(integrity, '_digest', return_value='a' * 64), \
+                patch.object(integrity.os.path, 'realpath', return_value='/usr/bin/python3.11'):
+            value = integrity.build_v2_manifest()
+        self.assertEqual(value['profile'], 'RoleProfileV2')
+        self.assertEqual(value['policyVersion'], 4)
+        self.assertEqual(set(value['sources']), set(contract.SOURCES))
+        self.assertEqual(set(value['fragments']), set(contract.FRAGMENTS))
+        self.assertEqual(value['rolePolicy']['path'], contract.POLICY)
+        with patch.object(integrity, '_load_v2_contract', return_value=(contract, 'b' * 64)), \
+                patch.object(integrity, '_digest', return_value='a' * 64):
+            with self.assertRaises(RuntimeError): integrity.build_v2_manifest()
+
     def test_manifest_binds_real_interpreter_path_and_all_fixed_sources(self):
-        values = {path: str(index + 1) * 64 for index, path in enumerate(integrity.SOURCES)}
+        values = {path: str(index + 1) * 64 for index, path in enumerate((*integrity.SOURCES, *integrity.FRAGMENTS))}
         values['/usr/bin/python3.11'] = 'f' * 64
         with patch.object(integrity.os.path, 'realpath', return_value='/usr/bin/python3.11'), \
                 patch.object(integrity, '_digest', side_effect=lambda path, owner=0: values[path]):
@@ -26,6 +66,7 @@ class PrepareSupervisorIntegrityTest(unittest.TestCase):
             'version': 1,
             'interpreter': {'path': '/usr/bin/python3.11', 'sha256': 'f' * 64},
             'sources': {path: values[path] for path in integrity.SOURCES},
+            'fragments': {path: values[path] for path in integrity.FRAGMENTS},
         })
 
     def test_manifest_refuses_source_set_or_unprivileged_cli(self):
@@ -36,7 +77,7 @@ class PrepareSupervisorIntegrityTest(unittest.TestCase):
                 integrity.main()
 
     def test_written_shape_is_canonical_ascii(self):
-        payload = {'version': 1, 'interpreter': {'path': '/x', 'sha256': 'a' * 64}, 'sources': {}}
+        payload = {'version': 1, 'interpreter': {'path': '/x', 'sha256': 'a' * 64}, 'sources': {}, 'fragments': {}}
         with tempfile.TemporaryDirectory() as directory:
             sources = tuple(str(Path(directory) / name) for name in ('entry.py', 'bootstrap.py', 'ledger.py'))
             for source in sources:

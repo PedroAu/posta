@@ -1,0 +1,10 @@
+{
+  "server/intake/main-checkpoint-v2-capture-codec.mjs": "7381a3321fd8ecc1a112debf89f3c5cd9ca8467356a3f315bcd5e29f833f0c69",
+  "server/intake/main-checkpoint-v2-change-capture.mjs": "63c61c5c71643e8b1d2db25765f32e2bb657ae9d609167cb12df3ed18e1cf390",
+  "server/intake/main-checkpoint-v2.mjs": "7b9177034108a9680977a9aaac97ac8e3e7ee2836f20d62bd95d2b0726ed31f5",
+  "server/intake/main-checkpoint-v2-gateway.mjs": "8179c9527470688fb2ec901052f2e9e715adbc8f0f223a4873fa2709f5a214b3",
+  "server/intake/readset-index-catalogue-v2.mjs": "6b98c212173eae344429c9db34779f43c0d4e8ebfee68d4189296b350d695734",
+  "tests/main-checkpoint-v2-capture-codec.test.mjs": "1bce2545f940c49ea5181e899cb4c9d537e58ccd8acab25623c1a35f19ba2cf3",
+  "tests/main-checkpoint-v2-change-capture.test.mjs": "47afa3366579991f0d9b5b556909c0842859c95f422fcd3ff85cd85d0026361d",
+  "tests/main-checkpoint-v2-gateway.test.mjs": "be3c32bda2ffaf3771a168a6906e8cfe67850fd32731eff0956df21cc777d2c2"
+}

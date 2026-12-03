@@ -1,0 +1,411 @@
+{
+  "date": "2026-12-02",
+  "command": "python3 tests/linux/run-operational-v2-systemd-composition-fixture.py --recovery-operation",
+  "exitCode": 0,
+  "run": "recovery4",
+  "result": {
+    "authorityExternalVerified": false,
+    "awsUsed": false,
+    "finalUnits": {
+      "posta-authority-egress-v2-dlq-guard.service": {
+        "ActiveState": "inactive",
+        "ControlGroup": "",
+        "LoadState": "loaded",
+        "MainPID": "0",
+        "Result": "success",
+        "SubState": "dead"
+      },
+      "posta-authority-egress-v2-main-guard.service": {
+        "ActiveState": "inactive",
+        "ControlGroup": "",
+        "LoadState": "loaded",
+        "MainPID": "0",
+        "Result": "success",
+        "SubState": "dead"
+      },
+      "posta-authority-v2-dispatch.service": {
+        "ActiveState": "inactive",
+        "ControlGroup": "",
+        "LoadState": "loaded",
+        "MainPID": "0",
+        "Result": "success",
+        "SubState": "dead"
+      },
+      "posta-authority-v2-dispatch.socket": {
+        "ActiveState": "inactive",
+        "ControlGroup": "",
+        "LoadState": "loaded",
+        "Result": "success",
+        "SubState": "dead"
+      },
+      "posta-coordinator-supervisor.service": {
+        "ActiveState": "inactive",
+        "ControlGroup": "",
+        "LoadState": "loaded",
+        "MainPID": "0",
+        "Result": "success",
+        "SubState": "dead"
+      },
+      "posta-intake-coordinator.service": {
+        "ActiveState": "failed",
+        "ControlGroup": "",
+        "LoadState": "loaded",
+        "MainPID": "0",
+        "Result": "signal",
+        "SubState": "failed"
+      },
+      "posta-witness-egress-dlq.service": {
+        "ActiveState": "failed",
+        "ControlGroup": "",
+        "LoadState": "loaded",
+        "MainPID": "0",
+        "Result": "signal",
+        "SubState": "failed"
+      },
+      "posta-witness-egress-dlq.socket": {
+        "ActiveState": "inactive",
+        "ControlGroup": "",
+        "LoadState": "loaded",
+        "Result": "success",
+        "SubState": "dead"
+      },
+      "posta-witness-egress-main.service": {
+        "ActiveState": "failed",
+        "ControlGroup": "",
+        "LoadState": "loaded",
+        "MainPID": "0",
+        "Result": "signal",
+        "SubState": "failed"
+      },
+      "posta-witness-egress-main.socket": {
+        "ActiveState": "inactive",
+        "ControlGroup": "",
+        "LoadState": "loaded",
+        "Result": "success",
+        "SubState": "dead"
+      },
+      "posta-witness-observe.service": {
+        "ActiveState": "failed",
+        "ControlGroup": "",
+        "LoadState": "loaded",
+        "MainPID": "0",
+        "Result": "signal",
+        "SubState": "failed"
+      },
+      "posta-witness-observe.socket": {
+        "ActiveState": "inactive",
+        "ControlGroup": "",
+        "LoadState": "loaded",
+        "Result": "success",
+        "SubState": "dead"
+      }
+    },
+    "firstInvocations": {
+      "posta-coordinator-supervisor.service": "f159bdc3b0d14c33aa30119e50b716b9",
+      "posta-intake-coordinator.service": "b22de4648dad4d13a690fdfcf7d22acb",
+      "posta-witness-egress-dlq.service": "e685680165c24aebb9544ce461c9bdf4",
+      "posta-witness-egress-main.service": "2cd69b872fe74c8c920bd530d960af0a",
+      "posta-witness-observe.service": "c45fee7496224d808e1112feebe41d1f"
+    },
+    "fixtureEntrypointAdapted": true,
+    "networkMode": "none",
+    "newInvocations": {
+      "posta-coordinator-supervisor.service": "5ba9eb71c12543388c7b0e48edcd87d7",
+      "posta-intake-coordinator.service": "2009ef1cb4294c2a83db42ecf143c207"
+    },
+    "predecessor": {
+      "auditRows": 1,
+      "authority": {
+        "droppedConfirmations": 1,
+        "ledger": "CONFIRMED",
+        "methods": {
+          "/v2/authority/confirm": 1,
+          "/v2/authority/observe": 1,
+          "/v2/authority/observeHead": 1,
+          "/v2/authority/reserve": 1
+        },
+        "position": "1",
+        "requests": 4,
+        "state": "CONFIRMED",
+        "statusCode": 200,
+        "version": "44"
+      },
+      "claims": [],
+      "dirtySha256": "e7b0e82aa6caf4d62d534a63b63242448a444789228f7568a8b30e7f344c1336",
+      "epochRows": 1,
+      "head": {
+        "commitment": "e50dcb0193034bd8791d6b7405e72b4773f8d9636edeb9026e1b52f03b48c872",
+        "position": "1",
+        "snapshot": "da5a31fd62016023eb10bceb34b39827a5972b7a865d25ac412a644181852ca5",
+        "version": "44"
+      },
+      "mainDev": "129",
+      "mainIno": "2521349",
+      "results": []
+    },
+    "productionReady": false,
+    "publisher": {
+      "admission": false,
+      "predecessorSha256": "e7b0e82aa6caf4d62d534a63b63242448a444789228f7568a8b30e7f344c1336",
+      "published": true,
+      "requestSha256": "7eb81ae6f9eb21da7a06910c67bd6a3a8814c322e9c0b171dec2433cdff803c1",
+      "send": false
+    },
+    "recoveryConfirmed": true,
+    "recoveryMutationRefused": false,
+    "successor": {
+      "auditRows": 1,
+      "authority": {
+        "droppedConfirmations": 1,
+        "ledger": "CONFIRMED",
+        "methods": {
+          "/v2/authority/confirm": 1,
+          "/v2/authority/observe": 2,
+          "/v2/authority/observeHead": 2,
+          "/v2/authority/reserve": 1
+        },
+        "position": "1",
+        "requests": 6,
+        "state": "CONFIRMED",
+        "statusCode": 200,
+        "version": "44"
+      },
+      "claims": [
+        "recovery-e7b0e82aa6caf4d62d534a63b63242448a444789228f7568a8b30e7f344c1336.claim.json"
+      ],
+      "dirtySha256": "e7b0e82aa6caf4d62d534a63b63242448a444789228f7568a8b30e7f344c1336",
+      "epochRows": 1,
+      "head": {
+        "commitment": "e50dcb0193034bd8791d6b7405e72b4773f8d9636edeb9026e1b52f03b48c872",
+        "position": "1",
+        "snapshot": "da5a31fd62016023eb10bceb34b39827a5972b7a865d25ac412a644181852ca5",
+        "version": "44"
+      },
+      "mainDev": "129",
+      "mainIno": "2521349",
+      "results": [
+        {
+          "claimSha256": "1a2700da4780f3c5faf6c5408bce50d74ade80970440641818950243f29be922",
+          "operation": "reconcile-committed",
+          "outcome": "reconciled",
+          "v": 1
+        }
+      ]
+    }
+  },
+  "sourceSha256": {
+    "scripts/posta_supervisor_operation_scope.py": "2cedfe3394c20c0c4aea752f3a2b5784b75d5013d9f65d1befc37e3bb176dfb3",
+    "scripts/posta-supervisor-bootstrap.py": "9a69e0851e31a76399d2770bf9d1805cb9b5c6e81ef3d7ce9d431dacd3752d2e",
+    "scripts/posta-supervisor-operational-v2.py": "be05b39c89b1f7e8b909e825cad7438331aff2a7418fa14329586cea76b51538",
+    "scripts/posta_intake_coordinator_openat.py": "17ec3662621076036b49706ef2b4487ac4d7829eeb74faed7b62091ef1333d90",
+    "scripts/posta_supervisor_release_v2.py": "139b5b46b34fbaba60e6152b045ababf919374c1e66c8bf13bbf4969385a954d",
+    "scripts/posta_supervisor_role_profile_v2.py": "9ab0c70cc67c97bac3e7f43c3aaaeecd0ed60e387cf58d3f39ba0e918e72d5c1",
+    "scripts/install-intake-coordinator-release.py": "97f16e164ed7a4c3751c3b341405a99f9c9e9d2b4c76ba182643e2ba59f3f932",
+    "scripts/posta-authority-v2-dispatch-unix-service.py": "dd1bcc4f2a7b3a1816d83841aeb952106c617957b88751bd39f90332acb42aa2",
+    "infra/aws/candidates/operational-v2/posta-coordinator-supervisor.service": "3b21b20942cda08188ee94d66d8c54783c295d07c199cb9e37a5b04911d1e33e",
+    "infra/aws/candidates/paired/posta-intake-coordinator.service": "723e8aa14ec77e18158991f00ce2c4f9222a28166320f24b9010a66374246bb8",
+    "tests/linux/run-operational-v2-systemd-composition-fixture.py": "fdc1bc5e5c1cd40d250178e820dc3b50bc241dc01985e3bb5b2ca2f3f5f5bb58",
+    "tests/helpers/operational-v2-systemd-composition-materializer.mjs": "e903353946802965611a0474a232f50252b9d1767dffdf0af4dff0bf427e882c",
+    "tests/helpers/operational-v2-systemd-authority-backend.mjs": "1409c316b224b1011b55f7515585b687d828e8ae7f2a8e2cdcea69e87e58777c",
+    "tests/helpers/operational-v2-fixture-state.mjs": "c50a197e50bc7ee373dd6d4d700e18740e3cf4fb863621375d51bea0f914fd1f",
+    "tests/posta_supervisor_operation_scope_test.py": "96d4f74e65882375c4c2f7399f105b495c9646aa11bf7b7395ebf1a5823c7677",
+    "tests/posta_supervisor_bootstrap_test.py": "5a27d1fbc5599c4116980b70291b62e64250ed59d0766bb83cf42f34b16f70cf",
+    "tests/qa_operation_scope_material_test.py": "056d406d247f67b94f37bc0dd4eaf1e9cd28d9d20a99c367b1b428ef7b66a086",
+    "scripts/posta_generation_ledger.py": "91a7327b440d0fe9c9f1e8fc76c3722254c11a4562ee22f55b6b0f12e375bcb5",
+    "scripts/publish-supervisor-recovery.py": "37e4e9e841166d60176a661c79c29797c7e36c66a138a28bca7916f290233a71",
+    "tests/posta_generation_recovery_ledger_test.py": "ee2c95e1707bdf2aa02aef5773aa0583169829614facd51b8db9e029ed489569",
+    "tests/posta_publish_supervisor_recovery_test.py": "68b9469c31b6e6911d32c46662c8db1553307ece5456a3ffdfa5ab5c52b61a45",
+    "tests/qa_recovery_publication_test.py": "53f2be137c313d9111d8cb934d7c6595ef4fe4ea38d45055a104051a2543848b"
+  },
+  "limitations": [
+    "temporary entry invocation; no FD7 proof",
+    "real mTLS and mediator but simulated authority state",
+    "no AWS, delivery or production readiness",
+    "does not promote recovery session or clear predecessor"
+  ],
+  "negativeCommand": "python3 tests/linux/run-operational-v2-systemd-composition-fixture.py --recovery-refuses-mutation",
+  "negativeExitCode": 0,
+  "negativeResult": {
+    "authorityExternalVerified": false,
+    "awsUsed": false,
+    "finalUnits": {
+      "posta-authority-egress-v2-dlq-guard.service": {
+        "ActiveState": "inactive",
+        "ControlGroup": "",
+        "LoadState": "loaded",
+        "MainPID": "0",
+        "Result": "success",
+        "SubState": "dead"
+      },
+      "posta-authority-egress-v2-main-guard.service": {
+        "ActiveState": "inactive",
+        "ControlGroup": "",
+        "LoadState": "loaded",
+        "MainPID": "0",
+        "Result": "success",
+        "SubState": "dead"
+      },
+      "posta-authority-v2-dispatch.service": {
+        "ActiveState": "inactive",
+        "ControlGroup": "",
+        "LoadState": "loaded",
+        "MainPID": "0",
+        "Result": "success",
+        "SubState": "dead"
+      },
+      "posta-authority-v2-dispatch.socket": {
+        "ActiveState": "inactive",
+        "ControlGroup": "",
+        "LoadState": "loaded",
+        "Result": "success",
+        "SubState": "dead"
+      },
+      "posta-coordinator-supervisor.service": {
+        "ActiveState": "failed",
+        "ControlGroup": "",
+        "LoadState": "loaded",
+        "MainPID": "0",
+        "Result": "exit-code",
+        "SubState": "failed"
+      },
+      "posta-intake-coordinator.service": {
+        "ActiveState": "failed",
+        "ControlGroup": "",
+        "LoadState": "loaded",
+        "MainPID": "0",
+        "Result": "exit-code",
+        "SubState": "failed"
+      },
+      "posta-witness-egress-dlq.service": {
+        "ActiveState": "failed",
+        "ControlGroup": "",
+        "LoadState": "loaded",
+        "MainPID": "0",
+        "Result": "signal",
+        "SubState": "failed"
+      },
+      "posta-witness-egress-dlq.socket": {
+        "ActiveState": "inactive",
+        "ControlGroup": "",
+        "LoadState": "loaded",
+        "Result": "success",
+        "SubState": "dead"
+      },
+      "posta-witness-egress-main.service": {
+        "ActiveState": "failed",
+        "ControlGroup": "",
+        "LoadState": "loaded",
+        "MainPID": "0",
+        "Result": "signal",
+        "SubState": "failed"
+      },
+      "posta-witness-egress-main.socket": {
+        "ActiveState": "inactive",
+        "ControlGroup": "",
+        "LoadState": "loaded",
+        "Result": "success",
+        "SubState": "dead"
+      },
+      "posta-witness-observe.service": {
+        "ActiveState": "failed",
+        "ControlGroup": "",
+        "LoadState": "loaded",
+        "MainPID": "0",
+        "Result": "signal",
+        "SubState": "failed"
+      },
+      "posta-witness-observe.socket": {
+        "ActiveState": "inactive",
+        "ControlGroup": "",
+        "LoadState": "loaded",
+        "Result": "success",
+        "SubState": "dead"
+      }
+    },
+    "firstInvocations": {
+      "posta-coordinator-supervisor.service": "40a657f349a948639f125c416e4b3a38",
+      "posta-intake-coordinator.service": "55bb6a3916164bc9ba5cb2c5052611e3",
+      "posta-witness-egress-dlq.service": "5530ed9f721945d8aaea9b1cbf7eb689",
+      "posta-witness-egress-main.service": "9848a12bdf454d71bbe6b3aefe8e7be9",
+      "posta-witness-observe.service": "8cb040fab66e47c3a998989dc4be381d"
+    },
+    "fixtureEntrypointAdapted": true,
+    "networkMode": "none",
+    "newInvocations": {
+      "posta-coordinator-supervisor.service": "0c6a438a14a940b28c1bad05e6da95cf",
+      "posta-intake-coordinator.service": "99a1fd6acf2e43eaa73c455ee497f4b8"
+    },
+    "predecessor": {
+      "auditRows": 1,
+      "authority": {
+        "droppedConfirmations": 1,
+        "ledger": "CONFIRMED",
+        "methods": {
+          "/v2/authority/confirm": 1,
+          "/v2/authority/observe": 1,
+          "/v2/authority/observeHead": 1,
+          "/v2/authority/reserve": 1
+        },
+        "position": "1",
+        "requests": 4,
+        "state": "CONFIRMED",
+        "statusCode": 200,
+        "version": "44"
+      },
+      "claims": [],
+      "dirtySha256": "7a97579c3224be615df305cd3d761b48de85abccdfa135adf1331e7918c479cd",
+      "epochRows": 1,
+      "head": {
+        "commitment": "24a9da20cf80a2d36680e0d220699be6f6096466e28deb3a3b5c4e8c8b2e18da",
+        "position": "1",
+        "snapshot": "15bb69f763fb09be3a96be56a2efaf058d805736061e8deba93ab0b95f549158",
+        "version": "44"
+      },
+      "mainDev": "129",
+      "mainIno": "2521351",
+      "results": []
+    },
+    "productionReady": false,
+    "publisher": {
+      "admission": false,
+      "predecessorSha256": "7a97579c3224be615df305cd3d761b48de85abccdfa135adf1331e7918c479cd",
+      "published": true,
+      "requestSha256": "6ae23fbb34daa1641865d39eaf3b79ca01ec13e5a6a14668cfd4014a3e3ed11e",
+      "send": false
+    },
+    "recoveryConfirmed": false,
+    "recoveryMutationRefused": true,
+    "successor": {
+      "auditRows": 1,
+      "authority": {
+        "droppedConfirmations": 1,
+        "ledger": "CONFIRMED",
+        "methods": {
+          "/v2/authority/confirm": 1,
+          "/v2/authority/observe": 1,
+          "/v2/authority/observeHead": 2,
+          "/v2/authority/reserve": 1
+        },
+        "position": "1",
+        "requests": 5,
+        "state": "CONFIRMED",
+        "statusCode": 200,
+        "version": "44"
+      },
+      "claims": [
+        "recovery-7a97579c3224be615df305cd3d761b48de85abccdfa135adf1331e7918c479cd.claim.json"
+      ],
+      "dirtySha256": "7a97579c3224be615df305cd3d761b48de85abccdfa135adf1331e7918c479cd",
+      "epochRows": 1,
+      "head": {
+        "commitment": "24a9da20cf80a2d36680e0d220699be6f6096466e28deb3a3b5c4e8c8b2e18da",
+        "position": "1",
+        "snapshot": "15bb69f763fb09be3a96be56a2efaf058d805736061e8deba93ab0b95f549158",
+        "version": "44"
+      },
+      "mainDev": "129",
+      "mainIno": "2521351",
+      "results": []
+    }
+  }
+}

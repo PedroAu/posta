@@ -1,3 +1,8 @@
+import authMigration from '../migrations/0014-operational-auth-sessions.mjs';
+import compactMigration from "../migrations/0013-compact-approval-validation.mjs";
+import publicationMigration from "../migrations/0012-schedule-authenticated-publication.mjs";
+import { publishedJobsSource } from "../published-job-visibility.mjs";
+import stagingMigration from "../migrations/0011-schedule-staging.mjs";
 // Experimental building block for a future private token index. The caller
 // owns the read transaction and must separately establish its cut, fencing,
 // key custody, coverage, and freshness. This is not an HTTP handler or ACK.
@@ -37,15 +42,18 @@ function fieldsFrom(options, fields) {
 }
 function checkDatabase(db) {
   if (!db || db.isTransaction !== true || db.prepare('PRAGMA database_list').all().some(row => !['main', 'temp'].includes(row.name)) || db.prepare('SELECT 1 FROM temp.sqlite_schema LIMIT 1').get()) throw new Error();
-  try { guardMigration.validateSchema(db); }
-  catch { try { currentMigration.validateSchema(db); } catch { migration.validateSchema(db); } }
+  try { authMigration.validateSchema(db); return; } catch {}
+  try { compactMigration.validateSchema(db); return; } catch {}
+  try { publicationMigration.validateSchema(db); return; } catch {}
+  try { stagingMigration.validateSchema(db); }
+  catch { try { guardMigration.validateSchema(db); } catch { try { currentMigration.validateSchema(db); } catch { migration.validateSchema(db); } } }
 }
 function captureValidated({ db, installationId, tenantId, token, deliveryKey, ambiguousOwners }) {
   if (!db || db.isTransaction !== true || !id(installationId) || !id(tenantId) || typeof token !== 'string' || !/^[0-9a-f]{64}$/.test(token) || !Buffer.isBuffer(deliveryKey) || deliveryKey.length !== 32) throw new Error('token reference unavailable');
     const jobs = db.prepare(`SELECT typeof(j.id) AS id_type,CAST(j.id AS BLOB) AS id_bytes,typeof(j.tenant) AS tenant_type,CAST(j.tenant AS BLOB) AS tenant_bytes,typeof(j.contact) AS contact_type,CAST(j.contact AS BLOB) AS contact_bytes,CAST(j.email AS BLOB) AS email_bytes,
         typeof(b.tenant) AS binding_tenant_type,CAST(b.tenant AS BLOB) AS binding_tenant_bytes,typeof(b.contact) AS binding_contact_type,CAST(b.contact AS BLOB) AS binding_contact_bytes,typeof(b.epoch_id) AS epoch_type,CAST(b.epoch_id AS BLOB) AS epoch_bytes,typeof(b.purpose_id) AS purpose_type,CAST(b.purpose_id AS BLOB) AS purpose_bytes,
         CAST(c.email AS BLOB) AS current_email
-      FROM main.jobs j LEFT JOIN main.intake_job_consent b ON b.job=j.id
+      FROM main.${publishedJobsSource(db)} j LEFT JOIN main.intake_job_consent b ON b.job=j.id
       LEFT JOIN main.contacts c ON c.tenant=j.tenant AND c.id=j.contact
       WHERE j.tenant=? AND j.token=? AND j.mode IN ('ses','smtp','ses-test') LIMIT 2`).all(tenantId, token);
     if (jobs.length !== 1) throw new Error();
@@ -111,7 +119,7 @@ export function buildMemoryTokenIndex(options) {
       ambiguousOwners.add(identifierFrom(row.id_type, row.id_bytes));
     }
     guard();
-    const records = db.prepare("SELECT typeof(token) AS token_type,CAST(token AS BLOB) AS token_bytes FROM main.jobs WHERE tenant=? AND mode IN ('ses','smtp','ses-test') ORDER BY id LIMIT ?").iterate(tenantId, maxRecords + 1);
+    const records = db.prepare(`SELECT typeof(token) AS token_type,CAST(token AS BLOB) AS token_bytes FROM main.${publishedJobsSource(db)} WHERE tenant=? AND mode IN ('ses','smtp','ses-test') ORDER BY id LIMIT ?`).iterate(tenantId, maxRecords + 1);
     let count = 0;
     for (const row of records) {
       guard();

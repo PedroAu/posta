@@ -1,0 +1,17 @@
+[Unit]
+Description=Posta authority-observed CLOSED control socket
+BindsTo=posta-authority-observed-supervisor.service
+PartOf=posta-authority-observed-closed.target
+After=posta-authority-observed-supervisor.service
+
+[Socket]
+ListenStream=/run/posta-authority-observed-closed.sock
+FileDescriptorName=closed-control
+SocketUser=posta-coordinator
+SocketGroup=posta-channel
+SocketMode=0660
+RemoveOnStop=yes
+FlushPending=yes
+Service=posta-coordinator.service
+
+# Manual only; no [Install].

@@ -1,3 +1,4 @@
+import { publishedJobsSource } from "./published-job-visibility.mjs";
 // A read-only projection of current job state. It does not infer delivery
 // from acceptance, recover old versions, or expose recipients or message data.
 export function campaignReport(db, { tenant, campaign, now = () => new Date() }) {
@@ -9,7 +10,7 @@ export function campaignReport(db, { tenant, campaign, now = () => new Date() })
       db.exec('ROLLBACK'); begun = false; return null;
     }
     const rows = db.prepare(`SELECT j.mode,j.status,f.status AS feedback,COUNT(*) AS n
-      FROM jobs j LEFT JOIN job_feedback f ON f.job=j.id
+      FROM ${publishedJobsSource(db)} j LEFT JOIN job_feedback f ON f.job=j.id
       WHERE j.tenant=? AND j.campaign=? GROUP BY j.mode,j.status,f.status`).all(tenant, campaign);
     const stamp = now();
     if (!(stamp instanceof Date) || !Number.isFinite(stamp.getTime())) throw new Error('Relatório indisponível.');

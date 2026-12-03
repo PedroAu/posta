@@ -1,5 +1,7 @@
 # Estado consolidado da Posta
 
+> **Sprint crítico ativo — 02/12/2026:** Prioridade às Stories 1.1 e 0.2, especialistas em paralelo e envio fechado. O [incremento atual](qa/dispatch-runtime-integrity-20261202.md) fixou o runtime do dispatcher por hash/FD, âncora V2 e trust store; ampliou o manifesto do supervisor. Testes Linux de integridade e despacho/recuperação com mTLS passaram, assim como lint/typecheck/testes/build. O instalador preserva o alias Python. A composição completa sob systemd ainda está em integração; produção depende da prova integrada e das validações de autoridade, ingressos/SQS, contenção e recuperação AWS. Este incremento não alterou recursos AWS.
+
 > **Implantação em andamento:** o [quadro de implantação](implantacao-posta-producao.md) reúne etapas, responsáveis por função, gates e evidências. A fila direta de eventos foi criada em 11/11; ela ainda não tem consumidor operacional e não protege descadastros. Produção e envio continuam fechados.
 
 > **Atualização de 09/11/2026 — produção não liberada.** A [Story 1.1](stories/1.1.story.md) continua em andamento. O código local atual recusa inicialização em produção; ele não é a release documentada em outubro. Não há prova de contenção contínua do escritor antigo, autoridade de frescor operacional, entrada durável de descadastros e eventos ou recuperação e saída de manutenção. Não habilitar envio ou recuperação concorrente com base nos registros históricos abaixo.

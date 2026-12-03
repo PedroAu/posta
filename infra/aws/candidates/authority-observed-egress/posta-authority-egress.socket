@@ -1,0 +1,19 @@
+[Unit]
+Description=Posta fixed authority egress socket
+Requires=posta-authority-egress-guard.service
+BindsTo=posta-authority-observed-supervisor.service
+PartOf=posta-authority-observed-closed.target
+After=posta-authority-egress-guard.service
+
+[Socket]
+ListenStream=/run/posta-authority-egress/dial.sock
+FileDescriptorName=authority-egress
+SocketUser=posta-authority-observer
+SocketGroup=posta-channel
+SocketMode=0600
+DirectoryMode=0755
+RemoveOnStop=yes
+FlushPending=yes
+Service=posta-authority-egress-dialer.service
+
+# Manual only; no [Install].

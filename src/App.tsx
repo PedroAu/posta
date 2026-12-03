@@ -315,10 +315,10 @@ export default function App() {
           </button>
           <div className="workspace-note">
             <span className="note-dot" />
-            {state.provider.ready ? "Envio disponível" : "Envio pendente"}
+            {state.provider.ready ? "Provedor configurado" : "Verifique o provedor"}
             <p>
               {state.provider.ready
-                ? "Seu workspace está pronto para revisar envios."
+                ? "Revise a campanha e as condições de envio antes de confirmar."
                 : "Consulte os requisitos de envio em Configurações."}
             </p>
             <button onClick={() => go("settings")}>

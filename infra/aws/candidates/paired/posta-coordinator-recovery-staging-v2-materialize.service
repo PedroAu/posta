@@ -1,0 +1,47 @@
+# Manual, networkless materialization of a closed recovery staging V2.
+# Exit 0 means only that a sealed pending reference exists; every operational
+# and send gate remains false and /etc is never modified by this unit.
+[Unit]
+Description=Posta closed recovery staging V2 materializer
+Conflicts=posta-coordinator-recovery-only.service posta-coordinator-recovery-replay-only.service posta-coordinator-recovery-staging-v2-only.service
+
+[Service]
+Type=oneshot
+User=posta-recovery
+Group=posta-recovery
+Environment=NODE_ENV=production
+UnsetEnvironment=AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_PROFILE AWS_DEFAULT_PROFILE AWS_CONFIG_FILE AWS_SHARED_CREDENTIALS_FILE AWS_CONTAINER_CREDENTIALS_RELATIVE_URI AWS_CONTAINER_CREDENTIALS_FULL_URI AWS_CONTAINER_AUTHORIZATION_TOKEN AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE AWS_WEB_IDENTITY_TOKEN_FILE AWS_ROLE_ARN AWS_ROLE_SESSION_NAME SEND_ENABLED TEST_SEND_ENABLED
+ExecStart=/opt/posta/current/bin/node /opt/posta/current/scripts/posta-coordinator-recovery-staging-v2-materialize.mjs
+LoadCredential=posta-recovery-archive-handoff-ref:/etc/posta/recovery/posta-recovery-archive-handoff-ref.json
+LoadCredential=posta-recovery-replay-handoff-ref:/etc/posta/recovery/posta-recovery-replay-handoff-ref.json
+LoadCredential=posta-recovery-authority-handover-v2:/etc/posta/recovery/posta-recovery-authority-handover-v2.json
+LoadCredential=posta-recovery-journal-manifest-v2:/etc/posta/recovery/posta-recovery-journal-manifest-v2.json
+LoadCredentialEncrypted=posta-recovery-journal-keyring-v2:/etc/posta/recovery/posta-recovery-journal-keyring-v2.cred
+StateDirectory=posta-recovery/staged-v2 posta-recovery/staging-reference-candidate-v2
+StateDirectoryMode=0700
+UMask=0077
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateNetwork=yes
+ProtectControlGroups=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+RestrictAddressFamilies=AF_UNIX
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+ReadOnlyPaths=/var/lib/posta-recovery/archives /var/lib/posta-recovery/workspaces-v2
+ReadWritePaths=/var/lib/posta-recovery/staged-v2 /var/lib/posta-recovery/staging-reference-candidate-v2
+InaccessiblePaths=-/opt/posta/data -/var/lib/posta-coordinator -/etc/posta/credentials -/etc/posta/recovery
+KillMode=control-group
+Restart=no
+TimeoutStartSec=10min
+TimeoutStopSec=30s
+
+# Deliberately no [Install] section. An operator starts this oneshot explicitly.

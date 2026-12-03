@@ -1,3 +1,4 @@
+import { publishedJobsSource } from "../published-job-visibility.mjs";
 // Internal SNS replay primitive. This is not an operational coordinator, HTTP
 // receipt, trusted certificate archive, filesystem fence, or permission to send.
 // A trusted composition must supply a verifier that revalidates the original
@@ -85,7 +86,7 @@ export function createSnsReplay({ spoolDb, mainDb, spoolStore, installationId, t
             // An applied spool row without a corresponding principal marker is
             // inconsistent, not permission to reconstruct missing history.
             if (row.state === "applied" && !previous) return "quarantine";
-            const rawCandidates = tx.prepare("SELECT typeof(id) AS id_type,CAST(id AS BLOB) AS id_bytes,typeof(tenant) AS tenant_type,CAST(tenant AS BLOB) AS tenant_bytes,typeof(email) AS email_type,CAST(email AS BLOB) AS email_bytes FROM jobs WHERE provider_id=? AND mode IN ('ses','ses-test')").all(event.mail.messageId);
+            const rawCandidates = tx.prepare(`SELECT typeof(id) AS id_type,CAST(id AS BLOB) AS id_bytes,typeof(tenant) AS tenant_type,CAST(tenant AS BLOB) AS tenant_bytes,typeof(email) AS email_type,CAST(email AS BLOB) AS email_bytes FROM ${publishedJobsSource(tx)} WHERE provider_id=? AND mode IN ('ses','ses-test')`).all(event.mail.messageId);
             const candidates = [];
             for (const candidate of rawCandidates) {
               const values = {};
@@ -128,7 +129,7 @@ export function createSnsReplay({ spoolDb, mainDb, spoolStore, installationId, t
                   const suppressionCreated = ensureReplaySuppression(tx, tenantId, job.email, now.toISOString());
                   if (candidateProvenance) recordCandidateSuppressionCause(tx, { tenant: tenantId, email: job.email, sourceRef: hash(Buffer.from(JSON.stringify(['posta/suppression/sns/v1', envelope.TopicArn, envelope.MessageId]))).toString('hex'), cause: type === 'Complaint' ? 'complaint' : 'hard_bounce', observedAt: new Date(envelope.Timestamp).toISOString(), suppressionCreated });
                   tx.prepare("UPDATE contacts SET status='unsubscribed' WHERE tenant=? AND email=? COLLATE NOCASE").run(tenantId, job.email);
-                  tx.prepare("UPDATE jobs SET status='suppressed' WHERE tenant=? AND email=? COLLATE NOCASE AND status='queued'").run(tenantId, job.email);
+                  tx.prepare("UPDATE jobs SET status='suppressed' WHERE tenant=? AND email=? COLLATE NOCASE AND status IN ('queued','staged')").run(tenantId, job.email);
                 }
               }
               tx.prepare("INSERT INTO intake_replay_applied(installation,intent_id,payload_digest,applied_at) VALUES(?,?,?,?)").run(installationId, id, payloadDigest, now.toISOString());
@@ -251,7 +252,7 @@ export function createSnsReplay({ spoolDb, mainDb, spoolStore, installationId, t
       // the provider ID has not appeared. The guarded transaction below still
       // revalidates all state before any future effect.
       assertHeld();
-      const candidates = mainDb.prepare("SELECT id,tenant,email FROM jobs WHERE provider_id=? AND mode IN ('ses','ses-test')").all(decoded.event.mail.messageId);
+      const candidates = mainDb.prepare(`SELECT id,tenant,email FROM ${publishedJobsSource(mainDb)} WHERE provider_id=? AND mode IN ('ses','ses-test')`).all(decoded.event.mail.messageId);
       const prior = mainDb.prepare("SELECT 1 FROM intake_replay_applied WHERE installation=? AND intent_id=?").get(installationId, id);
       assertHeld();
       if (row.state === "pending" && !prior && correlate(candidates, decoded.emails, tenantId).status === "missing") return { status: "deferred", reason: "provider_mapping_unavailable" };

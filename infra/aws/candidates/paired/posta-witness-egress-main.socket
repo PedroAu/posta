@@ -1,0 +1,17 @@
+[Unit]
+Description=Posta V2 main witness egress socket
+BindsTo=posta-coordinator-supervisor.service posta-intake-coordinator.service
+After=posta-coordinator-supervisor.service
+
+[Socket]
+ListenStream=/run/posta-authority-egress-v2/main.sock
+FileDescriptorName=witness-egress-main
+SocketUser=posta-witness-observer
+SocketGroup=posta-witness-observer
+SocketMode=0600
+DirectoryMode=0755
+RemoveOnStop=yes
+FlushPending=yes
+Service=posta-witness-egress-main.service
+
+# Candidate only. Intentionally no [Install].

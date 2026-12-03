@@ -1,0 +1,43 @@
+# Manual, networkless cold validation of an already sealed recovery staging V2.
+# Exit 0 never means recovery, activation, promotion or production readiness.
+[Unit]
+Description=Posta closed recovery staging V2 cold validator
+Requires=posta-coordinator-recovery-staging-v2-publish.service
+After=posta-coordinator-recovery-staging-v2-publish.service
+Conflicts=posta-coordinator-recovery-only.service posta-coordinator-recovery-replay-only.service
+
+[Service]
+Type=oneshot
+User=posta-recovery
+Group=posta-recovery
+Environment=NODE_ENV=production
+UnsetEnvironment=AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_PROFILE AWS_DEFAULT_PROFILE AWS_CONFIG_FILE AWS_SHARED_CREDENTIALS_FILE AWS_CONTAINER_CREDENTIALS_RELATIVE_URI AWS_CONTAINER_CREDENTIALS_FULL_URI AWS_CONTAINER_AUTHORIZATION_TOKEN AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE AWS_WEB_IDENTITY_TOKEN_FILE AWS_ROLE_ARN AWS_ROLE_SESSION_NAME SEND_ENABLED TEST_SEND_ENABLED
+ExecStart=/opt/posta/current/bin/node /opt/posta/current/scripts/posta-coordinator-recovery-staging-v2-only.mjs
+LoadCredential=posta-recovery-staging-ref:/etc/posta/recovery/posta-recovery-staging-ref.json
+UMask=0077
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateNetwork=yes
+ProtectControlGroups=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+RestrictAddressFamilies=AF_UNIX
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+ReadOnlyPaths=/var/lib/posta-recovery/archives /var/lib/posta-recovery/workspaces-v2 /var/lib/posta-recovery/staged-v2
+InaccessiblePaths=-/opt/posta/data -/var/lib/posta-coordinator -/etc/posta/credentials
+KillMode=control-group
+Restart=no
+TimeoutStartSec=2min
+TimeoutStopSec=30s
+
+# Intentionally no [Install] section. An operator starts this validator explicitly.
+# Missing roots or credentials must fail ExecStart; this unit deliberately uses
+# no ConditionPath*= directive that could turn an absent package into a skip.

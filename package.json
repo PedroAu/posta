@@ -18,7 +18,15 @@
     "verify:ui": "node scripts/verify-ui.mjs",
     "db:migrate": "node scripts/db-migrate.mjs",
     "ses:check": "node scripts/check-ses.mjs",
-    "ses:confirm-subscription": "node scripts/confirm-sns.mjs"
+    "ses:confirm-subscription": "node scripts/confirm-sns.mjs",
+    "test:linux:witness-tls": "docker run --rm --network none --pids-limit 128 --mount \"type=bind,src=$PWD,dst=/workspace,readonly\" --workdir /workspace node:22.23.5-bookworm python3 /workspace/tests/linux/run-witness-observer-tls-fixture.py /workspace/scripts/posta-witness-observe-unix.py /workspace/scripts/posta-witness-observe-service.py",
+    "test:linux:witness-nft": "docker run --rm --network none --cap-add NET_ADMIN --pids-limit 128 --mount \"type=bind,src=$PWD,dst=/workspace,readonly\" --workdir /workspace posta-systemd-fixture:20261202 python3 /workspace/tests/linux/run-witness-egress-nft-fixture.py /workspace/scripts/posta-witness-egress-guard.py",
+    "test:linux:supervisor-v2-integrity": "docker run --rm --network none --pids-limit 128 --mount \"type=bind,src=$PWD,dst=/workspace,readonly\" --workdir /workspace posta-systemd-fixture:20261202 python3 tests/linux/run-supervisor-v2-integrity-fixture.py",
+    "test:linux:supervisor-v2-units": "docker run --rm --network none --pids-limit 128 --mount \"type=bind,src=$PWD,dst=/workspace,readonly\" --workdir /workspace posta-systemd-fixture:20261202 python3 tests/linux/verify-operational-v2-systemd.py",
+    "test:linux:supervisor-v2-release": "docker run --rm --init --network none --pids-limit 128 --mount \"type=bind,src=$PWD,dst=/workspace,readonly\" --workdir /workspace posta-systemd-fixture:20261202 python3 -m unittest tests.posta_supervisor_release_v2_test -v",
+    "test:linux:coordinator-full-launcher": "sh tests/linux/run-intake-coordinator-full-launcher-fixture.sh",
+    "test:linux:private-systemd": "sh tests/linux/probe-private-systemd.sh",
+    "test:linux:supervisor-v2-selected-release": "python3 tests/linux/run-supervisor-v2-selected-release-fixture.py"
   },
   "dependencies": {
     "@aws-sdk/client-dynamodb": "^3.1162.0",

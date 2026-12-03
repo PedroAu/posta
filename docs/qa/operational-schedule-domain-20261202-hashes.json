@@ -1,0 +1,57 @@
+{
+  "scope": "HTTP/CLI/FD7 schedule operations only; automatic scheduler pending",
+  "date": "2026-12-02",
+  "gates": {
+    "lint": "PASS, 0 errors, 5 infos",
+    "typecheck": "PASS",
+    "build": "PASS",
+    "focused": {
+      "tests": 59,
+      "pass": 59
+    },
+    "nodeFull": {
+      "tests": 1761,
+      "pass": 1743,
+      "skipped": 18,
+      "fail": 0
+    },
+    "coordinatorPackager": {
+      "tests": 19,
+      "pass": 19
+    }
+  },
+  "externalMessagesSent": 0,
+  "automaticSchedulerReady": false,
+  "productionReady": false,
+  "files": {
+    "server/campaign-schedule-intents.mjs": "0a7ef68bb48d45026ec52c41eb3914c66c48a26a2e4bca680da0f4cad122be4e",
+    "server/campaign-schedule-intents-engine.mjs": "eea77c83abffbf5e364966d41b5e8118d60e60081ab02365139b146d9dbb2642",
+    "server/campaign-approvals.mjs": "35faa937ce08319af8eda1ada0d0e9be27d37b16c46e2c3cbd4138465668511c",
+    "server/campaign-approvals-engine.mjs": "0faad9c5f639bd12b33e9f0e9a957edc0f7b242bff9e4461ea80b5ed6927a5af",
+    "server/campaign-content-contract.mjs": "48ac464e19c9943cc3feca999ba3880460ed08c2bdddd36d259252b15b36e8a8",
+    "server/domain.mjs": "dc44d667ae0ae10e7e37a982601e35bb92b17c977fb50e138d9bf1558e35bb6e",
+    "server/domain-content.mjs": "ef710b83c778f6755a0af1b12169e0d5496a6081c9ba8f9c8575c41c79e782f9",
+    "server/provider.mjs": "fab99274f41d7020bef3e7865262a5cfe51f8f2739030ff24e96a4c1f8eacfd3",
+    "server/operational-application.mjs": "11ee3ca120966250ad94594ed51653aa7c37b66f010c4acf006c2575afc05707",
+    "server/intake/operational-schedule-domain.mjs": "ee5ebabb685c8ac9b5f59ab085d3b4fbfa13476d1c2890ef3a1cb65703d92ce9",
+    "server/intake/operational-schedule-statements.mjs": "1d3399f6457f3327e2af3950609f992c4c49d9713f3f4486803bf0672b688476",
+    "server/intake/operational-consent-domain.mjs": "c0a1a1fa27dae2c6c8bff37ee19bddbc45e6f24f38a401a5e705569f1e6934cf",
+    "server/intake/operational-domain-coordinator.mjs": "e39083ea2539b876f13a5ff2d158a521a1d943b72b001d6a38a03a38d457fb05",
+    "server/intake/operational-main-coordinator-context.mjs": "c570527f73d5ee89dfa3d8cbda4acc73fae50fdec4a0efc3d3031ccb37106f19",
+    "server/intake/operational-main-coordinator-context-engine.mjs": "d18efb87d012fe8599a542a735bbe1dcd4e549ef7412ac1d1285e4b44b2de8c5",
+    "server/intake/async-commit-executor-engine.mjs": "c5c0713c3cb7b62cacd2ffb604a3fb15c9d3f9156b22263c84781d84ff8aadcd",
+    "server/intake/operational-supervisor-scope.mjs": "c5ad53cd8c044b6bd89b7e3bd8dcfcd47b8ed474ffdd56b90691b059cdb8d132",
+    "server/intake/operational-v2-authority-protocol.mjs": "c70c6c5b1773a9d42b59e09945335e56b5448796654d072081494add00397c1b",
+    "server/intake/freshness-journal-verifier.mjs": "efa6ab7add1a683a0259fdd5a89bac697eb148134f268066ef0b55d5815b12f3",
+    "server/intake/freshness-dynamo-protocol.mjs": "25c77f79354d238b173270e33a5c2a377fb7f8c67888634968bf1e746bdf1952",
+    "scripts/schedule-operation-cli.mjs": "e7fa4c7bef9202141af3b98e41b630491c6c77f5dc39788f2184e64f0de53591",
+    "scripts/posta_supervisor_operation_scope.py": "af401ac37a6b1c1d83da9215d9d48325786c0165a8f37ca77551598a7fbbf783",
+    "tests/campaign-content-static-parity.test.mjs": "092bb9bc33af09a05c91d8190b0dc96dc670cf8e62a1056c1b94031fca7eee16",
+    "tests/provider-diagnostic-clock.test.mjs": "6e8d1a18e812cf20c97dcf1b307186045cd942cc25630b9a209a797fd9013390",
+    "tests/operational-main-coordinator-context.test.mjs": "a549dcb6e4a949b37eb592e500cee6cb1639258bfc1e61880bd856b3fee29782",
+    "tests/helpers/operational-schedule-seed.mjs": "50c02205b7c741567a656cff081bb1332194d49c3fa8084e996ed6143fec1af1",
+    "tests/qa-schedule-extraction-parity.test.mjs": "6b45e436c41c3cabe7cbc66d912186ce92ab15c7a727aea4399431742e70d7fb",
+    "tests/qa-schedule-invalid-input.test.mjs": "d02f4d0e87705d91223707aad95a7d803fef9769d16ee005d858bce76a4c0d6e",
+    "docs/qa/schedule-extraction-independent-20261202.md": "c29eef535ed621aa8f84ec1868fa795a18737629f794e4cc1c373122fc46b67f"
+  }
+}

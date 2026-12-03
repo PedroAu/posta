@@ -49,6 +49,18 @@ const essentialGroups = {
 };
 
 const securityGroups = {
+  loginOperations: [{table:"login_operations",orderBy:"operation_id",emptyColumns:["operation_id","tenant","user_id","request_fingerprint","session_token","state","expires","created"]}],
+  logoutOperations: [{table:"logout_operations",orderBy:"operation_id",emptyColumns:["operation_id","request_fingerprint","tenant","user_id","created"]}],
+  compactRevisions: [{ table: "campaign_revision_compact", orderBy: "revision", emptyColumns: ["revision", "tenant", "campaign", "approval_id", "projection_version", "projection_json", "projection_sha256", "dependency_roots", "source_global_root", "created_at", "invalidated_at", "invalidation_reason"] }],
+  compactState: [{ table: "campaign_revision_compact_state", orderBy: "revision", emptyColumns: ["revision", "tenant", "campaign", "approval_id", "campaign_status", "invalidated_at", "invalidation_reason"] }],
+  compactValidations: [{ table: "campaign_revision_validations", orderBy: "id", emptyColumns: ["id", "revision", "tenant", "campaign", "projection_sha256", "dependency_roots", "member_index_root", "schema_hash", "eligible_count", "previous_validation", "created_at"] }],
+  compactValidationPages: [{ table: "campaign_revision_validation_pages", orderBy: "validation_id,position", emptyColumns: ["validation_id", "position", "validated_count", "next_cursor", "complete", "created_at"] }],
+  compactValidationTip: [{ table: "campaign_revision_validation_tip", orderBy: "revision", emptyColumns: ["revision", "validation_id", "position"] }],
+  compactValidationActive: [{ table: "campaign_revision_validation_active", orderBy: "revision", emptyColumns: ["revision", "validation_id", "position"] }],
+  scheduleValidation: [{ table: "campaign_schedule_validations", orderBy: "intent_id", emptyColumns: ["intent_id","tenant","campaign","revision","materialization_id","authority_generation","dependency_roots","content_json","settings_json","purpose_id","window_start","window_end","eligible_count","round","state","target_count","validated_count","cursor","created_at","updated_at"] }],
+  schedulePublicationScope: [{ table: "campaign_schedule_publish_scope", orderBy: "singleton", emptyColumns: ["singleton","intent_id","materialization_id","global_root","dependency_roots","nonce"] }],
+  scheduleStaging: [{ table: "campaign_schedule_staging", orderBy: "intent_id", emptyColumns: ["intent_id", "materialization_id", "tenant", "campaign", "revision", "authority_generation", "actor", "state", "total", "staged_count", "cursor", "reason", "created_at", "updated_at"] }],
+  scheduleStagedJobs: [{ table: "campaign_schedule_staged_jobs", orderBy: "job", emptyColumns: ["job", "intent_id", "tenant", "contact", "epoch_id", "purpose_id"] }],
   sessions: [{ table: "sessions", orderBy: "token" }],
   internalCredentials: [{ table: "meta", orderBy: "key" }],
   scheduleOperations: [{ table: "campaign_schedule_operations", orderBy: "operation_id", emptyColumns: ["operation_id", "tenant", "actor", "campaign", "action", "payload_hash", "state", "result", "created_at"] }],
@@ -317,7 +329,7 @@ function foreignKeyViolations(db) {
 function activeQueueCount(db) {
   if (!tableExists(db, "jobs")) return 0;
   return db
-    .prepare("SELECT COUNT(*) AS total FROM jobs WHERE status IN ('queued','processing')")
+    .prepare("SELECT COUNT(*) AS total FROM jobs WHERE status IN ('queued','processing','staged')")
     .get().total;
 }
 
@@ -537,7 +549,7 @@ export function createPreMutationBackup(options) {
 }
 
 function configureMutableConnection(db) {
-  db.exec("PRAGMA foreign_keys=ON; PRAGMA busy_timeout=10000;");
+  db.exec("PRAGMA foreign_keys=ON; PRAGMA recursive_triggers=ON; PRAGMA busy_timeout=10000;");
 }
 
 function assertDatabaseIdentity(db, databasePath) {

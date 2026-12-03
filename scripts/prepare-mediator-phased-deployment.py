@@ -2,12 +2,14 @@
 """Prepare fail-closed CloudFormation parameters for the phased mediator.
 
 This command performs no AWS call and never uploads an artifact. It binds the
-local ZIP bytes to CodeSha256 and, for Operational, checks the embedded signed
-bundle identities before emitting a parameter file.
+local ZIP bytes to CodeSha256, reconstructs the canonical Closed ZIP, and for
+Operational also checks the embedded signed bundle identities and rebuilds the
+ZIP byte for byte from the approved configuration directory.
 """
 import argparse
 import base64
 import hashlib
+import importlib.util
 import io
 import json
 import os
@@ -15,6 +17,7 @@ from pathlib import Path
 import re
 import stat
 import sys
+import tempfile
 import zipfile
 
 
@@ -25,12 +28,13 @@ API_ID = re.compile(r'^[a-z0-9]{5,20}$')
 BUCKET = re.compile(r'^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$')
 CERTIFICATE_ARN = re.compile(
     rf'^arn:aws:acm:{REGION}:{ACCOUNT}:certificate/[a-f0-9-]+$')
-TABLE_ARN = re.compile(
-    rf'^arn:aws:dynamodb:{REGION}:{ACCOUNT}:table/[A-Za-z0-9_.-]{{3,255}}$')
 SECRET_ARN = re.compile(
     rf'^arn:aws:secretsmanager:{REGION}:{ACCOUNT}:secret:[A-Za-z0-9/_+=.@-]+$')
-ENDPOINT = re.compile(r'^https://[A-Za-z0-9.-]+/v1/witness/exchange$')
+ENDPOINT = re.compile(r'^https://[A-Za-z0-9.-]+/v2/witness/observe$')
+TABLE_ARN = re.compile(
+    rf'^arn:aws:dynamodb:{REGION}:{ACCOUNT}:table/[A-Za-z0-9_.-]{{3,255}}$')
 IDENTIFIER = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$')
+HASH = re.compile(r'^[0-9a-f]{64}$')
 INSTALLATION = re.compile(r'^[A-Za-z0-9._-]{1,128}$')
 OPERATIONAL_ENTRIES = (
     'index.mjs',
@@ -41,11 +45,45 @@ OPERATIONAL_ENTRIES = (
     'operational-mediator/administrative-public-key.pem',
     'operational-mediator/main-witness-public-key.pem',
     'operational-mediator/dlq-witness-public-key.pem',
+    'operational-mediator/main-witness-pins.json',
+    'operational-mediator/dlq-witness-pins.json',
 )
 COMMON_BINDING_FIELDS = (
     'installationId', 'generationId', 'epochId', 'apiId',
     'certificateSha256', 'rootVersion',
 )
+PACKAGER_PATH = Path(__file__).with_name(
+    'package-operational-mediator-lambda.py')
+PACKAGER_SPEC = importlib.util.spec_from_file_location(
+    'posta_operational_mediator_packager', PACKAGER_PATH)
+if PACKAGER_SPEC is None or PACKAGER_SPEC.loader is None:
+    raise RuntimeError('mediator deployment preparation unavailable')
+CANONICAL_PACKAGER = importlib.util.module_from_spec(PACKAGER_SPEC)
+PACKAGER_SPEC.loader.exec_module(CANONICAL_PACKAGER)
+OBSERVED_PACKAGER_PATH = Path(__file__).with_name(
+    'package-observed-closed-mediator-lambda.py')
+OBSERVED_PACKAGER_SPEC = importlib.util.spec_from_file_location(
+    'posta_observed_closed_mediator_packager', OBSERVED_PACKAGER_PATH)
+if OBSERVED_PACKAGER_SPEC is None or OBSERVED_PACKAGER_SPEC.loader is None:
+    raise RuntimeError('mediator deployment preparation unavailable')
+OBSERVED_PACKAGER = importlib.util.module_from_spec(OBSERVED_PACKAGER_SPEC)
+OBSERVED_PACKAGER_SPEC.loader.exec_module(OBSERVED_PACKAGER)
+ATTESTED_PACKAGER_PATH = Path(__file__).with_name(
+    'package-attested-closed-mediator-lambda.py')
+ATTESTED_PACKAGER_SPEC = importlib.util.spec_from_file_location(
+    'posta_attested_closed_mediator_packager', ATTESTED_PACKAGER_PATH)
+if ATTESTED_PACKAGER_SPEC is None or ATTESTED_PACKAGER_SPEC.loader is None:
+    raise RuntimeError('mediator deployment preparation unavailable')
+ATTESTED_PACKAGER = importlib.util.module_from_spec(ATTESTED_PACKAGER_SPEC)
+ATTESTED_PACKAGER_SPEC.loader.exec_module(ATTESTED_PACKAGER)
+CLOSED_PACKAGER_PATH = Path(__file__).with_name(
+    'package-mediator-lambda-closed.py')
+CLOSED_PACKAGER_SPEC = importlib.util.spec_from_file_location(
+    'posta_closed_mediator_packager', CLOSED_PACKAGER_PATH)
+if CLOSED_PACKAGER_SPEC is None or CLOSED_PACKAGER_SPEC.loader is None:
+    raise RuntimeError('mediator deployment preparation unavailable')
+CLOSED_PACKAGER = importlib.util.module_from_spec(CLOSED_PACKAGER_SPEC)
+CLOSED_PACKAGER_SPEC.loader.exec_module(CLOSED_PACKAGER)
 
 
 def unavailable():
@@ -126,8 +164,63 @@ def inspect_archive(data, phase, api_id=None, installation_id=None):
                         for field in COMMON_BINDING_FIELDS) or
                     main['publicKeyPem'] != dlq['publicKeyPem']):
                 unavailable()
+            pins = []
+            expected_pin_fields = {
+                'authorityDomainId', 'objectId', 'witnessId', 'observerKeyId'}
+            for name in ('operational-mediator/main-witness-pins.json',
+                         'operational-mediator/dlq-witness-pins.json'):
+                try:
+                    value = json.loads(archive.read(name))
+                except (KeyError, UnicodeDecodeError, json.JSONDecodeError) as error:
+                    raise RuntimeError(
+                        'mediator deployment preparation unavailable') from error
+                if (not isinstance(value, dict) or set(value) != expected_pin_fields or
+                        any(not IDENTIFIER.fullmatch(value.get(field, '')) for field in
+                            ('authorityDomainId', 'objectId', 'witnessId')) or
+                        not HASH.fullmatch(value.get('observerKeyId', ''))):
+                    unavailable()
+                pins.append(value)
+            if (pins[0]['objectId'] == pins[1]['objectId'] or
+                    pins[0]['witnessId'] == pins[1]['witnessId'] or
+                    pins[0]['observerKeyId'] == pins[1]['observerKeyId']):
+                unavailable()
     except (OSError, zipfile.BadZipFile, zipfile.LargeZipFile) as error:
         raise RuntimeError('mediator deployment preparation unavailable') from error
+
+
+def verify_canonical_witnessed_archive(data, config_dir, api_id, phase):
+    config = Path(config_dir) if isinstance(config_dir, str) else None
+    if (config is None or not config.is_absolute() or not config.is_dir() or
+            config.is_symlink()):
+        unavailable()
+    try:
+        with tempfile.TemporaryDirectory(
+                prefix='posta-mediator-preflight-') as directory:
+            canonical_path = Path(directory) / 'canonical.zip'
+            packager = (ATTESTED_PACKAGER if phase == 'AttestedClosed' else
+                        OBSERVED_PACKAGER if phase == 'ObservedClosed' else
+                        CANONICAL_PACKAGER)
+            packager.package(str(config), str(canonical_path), api_id)
+            canonical = read_regular(canonical_path)
+    except (OSError, RuntimeError, ValueError, zipfile.BadZipFile) as error:
+        raise RuntimeError(
+            'mediator deployment preparation unavailable') from error
+    if data != canonical:
+        unavailable()
+
+
+def verify_canonical_closed_archive(data):
+    try:
+        with tempfile.TemporaryDirectory(
+                prefix='posta-closed-mediator-preflight-') as directory:
+            canonical_path = Path(directory) / 'canonical.zip'
+            CLOSED_PACKAGER.package(str(canonical_path))
+            canonical = read_regular(canonical_path)
+    except (OSError, RuntimeError, ValueError, zipfile.BadZipFile) as error:
+        raise RuntimeError(
+            'mediator deployment preparation unavailable') from error
+    if data != canonical:
+        unavailable()
 
 
 def validate_common(values):
@@ -151,7 +244,7 @@ def parameter(name, value):
 
 
 def prepare(values):
-    if values['phase'] not in ('Closed', 'Operational'):
+    if values['phase'] not in ('Closed', 'Operational', 'ObservedClosed', 'AttestedClosed'):
         unavailable()
     validate_common(values)
     artifact = Path(values['artifact'])
@@ -163,6 +256,12 @@ def prepare(values):
     data = read_regular(artifact)
     inspect_archive(data, values['phase'], values.get('api_id'),
                     values.get('installation_id'))
+    if values['phase'] == 'Closed':
+        verify_canonical_closed_archive(data)
+    else:
+        verify_canonical_witnessed_archive(
+            data, values.get('operational_config_dir'), values.get('api_id'),
+            values['phase'])
     digest = hashlib.sha256(data).digest()
     parameters = [
         parameter('Phase', values['phase']),
@@ -175,15 +274,12 @@ def prepare(values):
         parameter('TruststoreUri', values['truststore_uri']),
         parameter('TruststoreVersion', values['truststore_version']),
     ]
-    if values['phase'] == 'Operational':
+    if values['phase'] in ('Operational', 'ObservedClosed', 'AttestedClosed'):
         operational = (
-            ('authority_table_arn', TABLE_ARN, 'AuthorityTableArn'),
             ('installation_id', INSTALLATION, 'InstallationId'),
             ('main_witness_endpoint', ENDPOINT, 'MainWitnessEndpoint'),
-            ('main_witness_id', IDENTIFIER, 'MainWitnessId'),
             ('main_witness_secret_arn', SECRET_ARN, 'MainWitnessSecretArn'),
             ('dlq_witness_endpoint', ENDPOINT, 'DlqWitnessEndpoint'),
-            ('dlq_witness_id', IDENTIFIER, 'DlqWitnessId'),
             ('dlq_witness_secret_arn', SECRET_ARN, 'DlqWitnessSecretArn'),
         )
         for source, pattern, target in operational:
@@ -193,11 +289,16 @@ def prepare(values):
             parameters.append(parameter(target, value))
         pairs = (
             ('main_witness_endpoint', 'dlq_witness_endpoint'),
-            ('main_witness_id', 'dlq_witness_id'),
             ('main_witness_secret_arn', 'dlq_witness_secret_arn'),
         )
         if any(values[left] == values[right] for left, right in pairs):
             unavailable()
+    if values['phase'] in ('ObservedClosed', 'AttestedClosed'):
+        authority_table_arn = values.get('authority_table_arn')
+        if (not isinstance(authority_table_arn, str) or
+                not TABLE_ARN.fullmatch(authority_table_arn)):
+            unavailable()
+        parameters.append(parameter('AuthorityTableArn', authority_table_arn))
     encoded = (json.dumps(parameters, indent=2, ensure_ascii=True) + '\n').encode()
     try:
         descriptor = os.open(destination, os.O_WRONLY | os.O_CREAT | os.O_EXCL |
@@ -228,7 +329,7 @@ def prepare(values):
 
 def parser():
     result = argparse.ArgumentParser()
-    result.add_argument('--phase', choices=('Closed', 'Operational'), required=True)
+    result.add_argument('--phase', choices=('Closed', 'Operational', 'ObservedClosed', 'AttestedClosed'), required=True)
     result.add_argument('--artifact', required=True)
     result.add_argument('--destination', required=True)
     result.add_argument('--artifact-bucket', required=True)
@@ -239,14 +340,13 @@ def parser():
     result.add_argument('--truststore-uri', required=True)
     result.add_argument('--truststore-version', required=True)
     result.add_argument('--api-id')
-    result.add_argument('--authority-table-arn')
+    result.add_argument('--operational-config-dir')
     result.add_argument('--installation-id')
     result.add_argument('--main-witness-endpoint')
-    result.add_argument('--main-witness-id')
     result.add_argument('--main-witness-secret-arn')
     result.add_argument('--dlq-witness-endpoint')
-    result.add_argument('--dlq-witness-id')
     result.add_argument('--dlq-witness-secret-arn')
+    result.add_argument('--authority-table-arn')
     return result
 
 

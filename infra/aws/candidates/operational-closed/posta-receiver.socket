@@ -1,0 +1,19 @@
+# Public maintenance endpoint. The receiver can only return a fixed HTTP 503.
+[Unit]
+Description=Posta operational CLOSED public maintenance socket
+BindsTo=posta-coordinator-supervisor.service posta-coordinator.service
+PartOf=posta-operational-closed.target
+After=posta-coordinator-supervisor.service
+
+[Socket]
+ListenStream=/run/posta-public-intake/http.sock
+FileDescriptorName=public-intake
+SocketUser=posta-receiver
+SocketGroup=posta-channel
+SocketMode=0600
+DirectoryMode=0750
+RemoveOnStop=yes
+FlushPending=yes
+Service=posta-receiver.service
+
+# Intentionally no [Install] section.

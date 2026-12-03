@@ -1,0 +1,115 @@
+{
+  "version": 1,
+  "capturedAt": "2026-12-02T18:45:20.091999+00:00",
+  "stories": [
+    "1.1",
+    "0.2"
+  ],
+  "status": "LOCAL_ALIAS_INCREMENT_VALIDATED_COMPOSITION_INCOMPLETE",
+  "send": false,
+  "productionReady": false,
+  "externalMutations": false,
+  "gates": {
+    "node": {
+      "total": 1709,
+      "passed": 1691,
+      "skipped": 18,
+      "failed": 0
+    },
+    "python": {
+      "total": 527,
+      "passed": 520,
+      "skipped": 7,
+      "failed": 0
+    },
+    "directed": {
+      "passed": 25
+    },
+    "lint": "PASS_WITH_4_INFOS",
+    "typecheck": "PASS",
+    "build": "PASS"
+  },
+  "selectedReleaseFixture": {
+    "authorityExternalVerified": false,
+    "awsUsed": false,
+    "buildCandidateProductionProtocol": true,
+    "builderCapabilitiesZero": true,
+    "builderIdentitySynthetic": true,
+    "captureChainVerified": true,
+    "containerCleanupVerified": true,
+    "esbuildIntegrityFromLockVerified": true,
+    "esbuildSha256": "90bd269553d258e80b19e3ccab4f98f0831f87442a2f056510ce24fd1b425fc2",
+    "executionImage": "posta-systemd-fixture:20261202",
+    "executionImageId": "sha256:2112f316cbc398294094df1850c75d4b70a0c50f4fb9a4b495f7a2c521b42d29",
+    "installedSelectionProductionProtocol": true,
+    "interpreterAliasMaterializedInFixture": false,
+    "isolatedSystemInterpreterAliasVerified": true,
+    "manifestSha256": "ce44b507b26135fd6dae7238848cc13613b7172ed8db45bea540755f38658f4a",
+    "networkDuringSelection": false,
+    "nodeImageId": "sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb",
+    "nodeRuntimeSha256": "bb71f797d1b3d156d012c59b152c413cf7d4940156cafcde28f1731201ceaf1c",
+    "nodeRuntimeTrustSynthetic": true,
+    "nodeVersion": "22.23.5",
+    "productionReady": false,
+    "releaseId": "sha256-ce44b507b26135fd6dae7238848cc13613b7172ed8db45bea540755f38658f4a",
+    "releaseVerifierCapturedAndRefreshed": true,
+    "send": false,
+    "servicesStarted": false,
+    "systemInterpreterLayoutVerified": false,
+    "systemdVerified": false,
+    "v2CapturedFiles": 27
+  },
+  "fullSystemdComposition": {
+    "converged": false,
+    "status": "INTEGRATION_IN_PROGRESS",
+    "priorStartupMissing": [
+      "credential materials",
+      "guard configuration"
+    ],
+    "supervisorTemporarilyActiveProvesHealth": false
+  },
+  "files": {
+    "scripts/install-intake-coordinator-release.py": "92b743f10c2793bf55a515ad0ba0966e59ed7faa459c9b8c335df2a3bc58e9bf",
+    "tests/posta_python_runtime_alias_test.py": "0686b98944130d3b0f40e191982a5dea3786b7a01a801ee931d6812afc07d817",
+    "tests/linux/run-supervisor-v2-selected-release-fixture.py": "591f3dc406bfd9e4eb2e1a9da82f4cc4ad619ed5a349c1d87f09d41d1842bdb4",
+    "docs/qa/supervisor-python-alias-20261202.md": "df0e29aa76d7877fa17f66fe41507403e395d97b722db490b058cb3f9d5cc161",
+    "docs/architecture/decisions/ADR-018-autoridade-externa-frescor.md": "252cd46f1fba4a37eb1c68f5384a1b82b255f3435a3ddc22740e8d43874f6e54",
+    "docs/stories/1.1.story.md": "d74ecdbbd03308eacaf6cbea6852ad575c3822292ff7e48d69ce89d57a934cf0",
+    "docs/stories/0.2.story.md": "4c0b967dea68e342bc44f508136664fbacb66c1fedc3a18d449b95782304caaa",
+    "docs/stories/README.md": "9e079b938b1443a3d67beb312c889a2f3257572e9db200b022f0e7f0851cc2e9",
+    "docs/estado-do-projeto.md": "e85d8cfc090430fff98f15c175e989577c0a840ff311bda30a248df15c46b4ad",
+    "docs/implantacao-posta-producao.md": "dd3a955b0c0517886d50c31d732eeb720bdb2da05623b7a106d0ba79a4727147"
+  },
+  "temporaryLogs": {
+    "node": {
+      "path": "/tmp/posta-python-alias-node-final-20261202.log",
+      "sha256": "e3f1574fabd9e6c98cb754cb57eefa5322a39909e9f003fe40ac458454845858"
+    },
+    "python": {
+      "path": "/tmp/posta-python-alias-python-final-20261202.log",
+      "sha256": "2b95647ffe1c584fcd2c595c750e98d5b94559728416a9a2cf2fb84b2caa3567"
+    },
+    "lint": {
+      "path": "/tmp/posta-python-alias-lint-final-20261202.log",
+      "sha256": "13262d771f30f2379598c4daa9416d60f37837d1e04c99133ecd3a8616eab7ee"
+    },
+    "typecheck": {
+      "path": "/tmp/posta-python-alias-typecheck-final-20261202.log",
+      "sha256": "809ef3abe4a6d21938a073d6e19ae7a489347937b99131a3ee1ed12ce36dadb5"
+    },
+    "build": {
+      "path": "/tmp/posta-python-alias-build-final-20261202.log",
+      "sha256": "b3d5a27904f3a763de02d52844f5acdae5458a86672e6597a5b7b4be88a4791e"
+    },
+    "directed": {
+      "path": "/tmp/posta-python-alias-directed-final-20261202.log",
+      "sha256": "46005f17c25b6b415e06c6ebcc4335e35c566f100855d168853c51d70b074672"
+    }
+  },
+  "limits": [
+    "The complete systemd composition has not passed.",
+    "AWS interpreter layout has not been observed.",
+    "Trust and authority are synthetic in the isolated selected-release fixture.",
+    "AWS authority, durable ingress, queue consumer, containment and recovery remain unverified."
+  ]
+}

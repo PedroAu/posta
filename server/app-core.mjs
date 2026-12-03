@@ -1,3 +1,5 @@
+import {hashPasswordCredential,verifyPasswordCredentialSync} from './password-credential.mjs';
+import { publishedJobsSource, claimPublishedJob, cancelPublishedJobs } from "./published-job-visibility.mjs";
 import { listRealScheduleIntents, inspectScheduleOperation, executeScheduleOperation, closeScheduleOperation, requireConsistentScheduleAudit } from "./campaign-schedule-intents.mjs";
 import { listQueueReconciliation, closeQueueReconciliation, listUnresolvedSendAttempts } from "./queue-reconciliation.mjs";
 import { campaignReport } from "./campaign-report.mjs";
@@ -12,8 +14,6 @@ import { createCampaignRevision, approveCampaignRevision, inspectCampaignApprova
 import {
   randomUUID,
   randomBytes,
-  scryptSync,
-  timingSafeEqual,
 } from "node:crypto";
 import { z } from "zod";
 import { resolve } from "node:path";
@@ -238,18 +238,6 @@ export function createAppCore(options = {}, internal = {}) {
     if (!item) throw fail(404, "Item não encontrado.");
     return item;
   };
-  const hashPassword = (password) => {
-    const salt = randomBytes(16).toString("hex");
-    return `${salt}:${scryptSync(password, salt, 64).toString("hex")}`;
-  };
-  const validPassword = (password, saved) => {
-    if (!saved.includes(":")) return false;
-    const [salt, hash] = saved.split(":");
-    return timingSafeEqual(
-      scryptSync(password, salt, 64),
-      Buffer.from(hash, "hex"),
-    );
-  };
   app.get("/api/health", (_req, res) => res.json({ ok: true }));
   app.get("/api/session", (req, res) => {
     const user = current(req);
@@ -301,7 +289,7 @@ export function createAppCore(options = {}, internal = {}) {
         tenant,
         data.email,
         data.name,
-        hashPassword(data.password),
+        hashPasswordCredential(data.password),
       );
       db.exec("COMMIT");
     } catch (e) {
@@ -318,7 +306,7 @@ export function createAppCore(options = {}, internal = {}) {
     const user = db
       .prepare("SELECT * FROM users WHERE email=?")
       .get(data.email.toLowerCase());
-    if (!user || !validPassword(data.password, user.password))
+    if (!user || !verifyPasswordCredentialSync(data.password, user.password))
       throw fail(401, "Email ou senha incorretos.");
     createSession(res, user.id);
     res.json({ ok: true });
@@ -386,24 +374,16 @@ export function createAppCore(options = {}, internal = {}) {
       segments: store.list(req.tenant, "segments"),
       automations: store.list(req.tenant, "automations"),
       deliveryStats: db
-        .prepare(
-          "SELECT campaign,status,COUNT(*) AS count FROM jobs WHERE tenant=? GROUP BY campaign,status",
-        )
+        .prepare(`SELECT campaign,status,COUNT(*) AS count FROM ${publishedJobsSource(db)} WHERE tenant=? GROUP BY campaign,status`)
         .all(req.tenant),
       feedbackStats: db
-        .prepare(
-          "SELECT f.status,COUNT(*) AS count FROM job_feedback f JOIN jobs j ON j.id=f.job WHERE j.tenant=? GROUP BY f.status",
-        )
+        .prepare(`SELECT f.status,COUNT(*) AS count FROM job_feedback f JOIN ${publishedJobsSource(db)} j ON j.id=f.job WHERE j.tenant=? GROUP BY f.status`)
         .all(req.tenant),
       dailyStats: db
-        .prepare(
-          "SELECT substr(created,1,10) AS day,COUNT(*) AS count FROM jobs WHERE tenant=? AND status='accepted' GROUP BY day ORDER BY day",
-        )
+        .prepare(`SELECT substr(created,1,10) AS day,COUNT(*) AS count FROM ${publishedJobsSource(db)} WHERE tenant=? AND status='accepted' GROUP BY day ORDER BY day`)
         .all(req.tenant),
       inbox: db
-        .prepare(
-          "SELECT j.id,j.campaign,j.email,j.status,j.mode,j.subject,j.created,j.error,j.provider_id,f.status AS delivery_status FROM jobs j LEFT JOIN job_feedback f ON f.job=j.id WHERE j.tenant=? ORDER BY j.created DESC LIMIT 500",
-        )
+        .prepare(`SELECT j.id,j.campaign,j.email,j.status,j.mode,j.subject,j.created,j.error,j.provider_id,f.status AS delivery_status FROM ${publishedJobsSource(db)} j LEFT JOIN job_feedback f ON f.job=j.id WHERE j.tenant=? ORDER BY j.created DESC LIMIT 500`)
         .all(req.tenant),
     });
   });
@@ -816,9 +796,7 @@ export function createAppCore(options = {}, internal = {}) {
         "Cadastre o proprietário com autorização para o teste. Cancelados não recebem emails.",
       );
     const existing = db
-      .prepare(
-        "SELECT id,status FROM jobs WHERE tenant=? AND campaign=? AND contact=? AND mode='ses-test'",
-      )
+      .prepare(`SELECT id,status FROM ${publishedJobsSource(db)} WHERE tenant=? AND campaign=? AND contact=? AND mode='ses-test'`)
       .get(req.tenant, c.id, contact.id);
     if (existing)
       throw fail(
@@ -833,9 +811,7 @@ export function createAppCore(options = {}, internal = {}) {
       );
     if (
       db
-        .prepare(
-          "SELECT 1 FROM jobs WHERE tenant=? AND campaign=? AND contact=? AND mode='ses-test'",
-        )
+        .prepare(`SELECT 1 FROM ${publishedJobsSource(db)} WHERE tenant=? AND campaign=? AND contact=? AND mode='ses-test'`)
         .get(req.tenant, c.id, contact.id)
     )
       throw fail(
@@ -876,7 +852,7 @@ export function createAppCore(options = {}, internal = {}) {
       try { result = await work.sendTest({ campaignId: c.id, confirmName }); }
       catch { throw fail(503, "Teste indisponível ou requer reconciliação."); }
       if (result.status !== "accepted") throw fail(502, "Não foi possível confirmar o teste. Consulte a Caixa de teste antes de tentar novamente.");
-      const saved = db.prepare("SELECT id,email,status FROM jobs WHERE tenant=? AND campaign=? AND contact=? AND mode='ses-test'").get(req.tenant, c.id, contact.id);
+      const saved = db.prepare(`SELECT id,email,status FROM ${publishedJobsSource(db)} WHERE tenant=? AND campaign=? AND contact=? AND mode='ses-test'`).get(req.tenant, c.id, contact.id);
       if (!saved || saved.status !== "accepted") throw fail(503, "Resultado requer reconciliação.");
       return res.status(201).json({ id: saved.id, status: "accepted", email: saved.email });
     }
@@ -1024,9 +1000,7 @@ export function createAppCore(options = {}, internal = {}) {
       throw fail(409, "Já existem mensagens desta campanha; reconcilie a fila antes de continuar.");
     if (mode === "ses") {
       const queued = db
-        .prepare(
-          "SELECT COUNT(*) AS n FROM jobs WHERE mode='ses' AND status IN ('queued','processing')",
-        )
+        .prepare(`SELECT COUNT(*) AS n FROM ${publishedJobsSource(db)} WHERE mode='ses' AND status IN ('queued','processing')`)
         .get().n;
       if (eligible.length + queued > emailProvider.remaining())
         throw fail(
@@ -1072,7 +1046,7 @@ export function createAppCore(options = {}, internal = {}) {
         schedule.assertGuard();
         assertSendingAllowed();
         if (emailProvider.mode !== mode || !providerFor(req.user).ready) throw fail(503, "Provedor indisponível.");
-        if (mode === "ses" && db.prepare("SELECT COUNT(*) AS n FROM jobs WHERE mode='ses' AND status IN ('queued','processing')").get().n > emailProvider.remaining()) throw fail(409, "Cota do provedor indisponível.");
+        if (mode === "ses" && db.prepare(`SELECT COUNT(*) AS n FROM ${publishedJobsSource(db)} WHERE mode='ses' AND status IN ('queued','processing')`).get().n > emailProvider.remaining()) throw fail(409, "Cota do provedor indisponível.");
         const commitTime = Date.now();
         if (!Number.isSafeInteger(commitTime) || commitTime < Date.parse(intent.due_at) || commitTime < Date.parse(confirmed.window.windowStart) || commitTime >= Date.parse(confirmed.window.windowEnd)) throw fail(409, "Janela de agendamento indisponível.");
       }
@@ -1204,9 +1178,7 @@ export function createAppCore(options = {}, internal = {}) {
       );
     db.exec("BEGIN");
     try {
-      db.prepare(
-        "UPDATE jobs SET status='cancelled' WHERE tenant=? AND campaign=? AND status='queued'",
-      ).run(req.tenant, campaign.id);
+      cancelPublishedJobs(db, req.tenant, campaign.id);
       const saved = queueState(req, campaign, "cancelled");
       db.exec("COMMIT");
       res.json(saved);
@@ -1277,7 +1249,7 @@ export function createAppCore(options = {}, internal = {}) {
   });
   app.get("/api/inbox/:id", (req, res) => {
     const item = db
-      .prepare("SELECT * FROM jobs WHERE tenant=? AND id=?")
+      .prepare(`SELECT * FROM ${publishedJobsSource(db)} WHERE tenant=? AND id=?`)
       .get(req.tenant, req.params.id);
     if (!item) throw fail(404, "Mensagem não encontrada.");
     res.json(item);
@@ -1344,9 +1316,7 @@ export function createAppCore(options = {}, internal = {}) {
     `<!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Preferências de email · Posta</title><body><main><h1>Preferências de email</h1><p>${message}</p>${form}</main></body></html>`;
   app.get("/u/:token", (req, res) => {
     const job = db
-      .prepare(
-        "SELECT * FROM jobs WHERE token=? AND mode IN ('smtp','ses','ses-test')",
-      )
+      .prepare(`SELECT * FROM ${publishedJobsSource(db)} WHERE token=? AND mode IN ('smtp','ses','ses-test')`)
       .get(req.params.token);
     if (!job)
       return res.status(404).send(unsubscribePage("Link não encontrado."));
@@ -1473,9 +1443,7 @@ export function createAppCore(options = {}, internal = {}) {
           }
         }
       const jobs = db
-        .prepare(
-          "SELECT j.* FROM jobs j JOIN entities c ON c.id=j.campaign AND c.tenant=j.tenant AND c.kind='campaigns' WHERE j.status='queued' AND json_extract(c.data,'$.status')='queued' ORDER BY j.created,j.id LIMIT 20",
-        )
+        .prepare(`SELECT j.* FROM ${publishedJobsSource(db)} j JOIN entities c ON c.id=j.campaign AND c.tenant=j.tenant AND c.kind='campaigns' WHERE j.status='queued' AND json_extract(c.data,'$.status')='queued' ORDER BY j.created,j.id LIMIT 20`)
         .all();
       let sesProcessed = false,
         sesRefreshed = false;
@@ -1485,7 +1453,7 @@ export function createAppCore(options = {}, internal = {}) {
           store.get(job.tenant, "campaigns", job.campaign)?.status ===
             "queued" &&
           db
-            .prepare("SELECT status FROM jobs WHERE tenant=? AND id=?")
+            .prepare(`SELECT status FROM ${publishedJobsSource(db)} WHERE tenant=? AND id=?`)
             .get(job.tenant, job.id)?.status === "queued";
         const pauseUnavailable = () => {
           const campaign = store.get(job.tenant, "campaigns", job.campaign);
@@ -1588,7 +1556,7 @@ export function createAppCore(options = {}, internal = {}) {
             .get(job.tenant, job.email)
         ) {
           db.prepare(
-            "UPDATE jobs SET status='suppressed' WHERE id=? AND status='queued'",
+            "UPDATE jobs SET status='suppressed' WHERE id=? AND status IN ('queued','staged')",
           ).run(job.id);
           continue;
         }
@@ -1608,7 +1576,7 @@ export function createAppCore(options = {}, internal = {}) {
           requireApprovedJob(store, { tenant: job.tenant, campaign: job.campaign, job: job.id, revision: campaign.approvalRevision, status: "queued", appUrl });
           const currentContact = db.prepare("SELECT email,status,consent FROM contacts WHERE tenant=? AND id=?").get(job.tenant, job.contact);
           if (!currentContact || currentContact.email !== job.email || currentContact.status !== "subscribed" || !currentContact.consent || db.prepare("SELECT 1 FROM suppressions WHERE tenant=? AND email=? COLLATE NOCASE").get(job.tenant, job.email)) throw fail(409, "Destinatário não elegível.");
-          claimed = db.prepare("UPDATE jobs SET status='processing' WHERE id=? AND tenant=? AND status='queued'").run(job.id, job.tenant);
+          claimed = claimPublishedJob(db, job.tenant, job.id);
           db.exec("COMMIT");
         } catch {
           db.exec("ROLLBACK");
@@ -1643,11 +1611,11 @@ export function createAppCore(options = {}, internal = {}) {
           .list(tenant.id, "campaigns")
           .filter((c) => ["queued", "paused"].includes(c.status))) {
           const statuses = db
-            .prepare("SELECT status FROM jobs WHERE tenant=? AND campaign=?")
+            .prepare(`SELECT status FROM ${publishedJobsSource(db)} WHERE tenant=? AND campaign=?`)
             .all(tenant.id, c.id)
             .map((j) => j.status);
           if (operationRuntime && c.sendMode !== "local" && db.prepare(`SELECT 1 FROM maintenance_send_attempts a
-            JOIN jobs j ON j.id=a.job_id AND j.tenant=a.tenant_id
+            JOIN ${publishedJobsSource(db)} j ON j.id=a.job_id AND j.tenant=a.tenant_id
             WHERE j.tenant=? AND j.campaign=? AND a.state IN ('prepared','uncertain') LIMIT 1`).get(tenant.id, c.id)) {
             const reason = "Resultado de envio incerto. Reconcilie a tentativa antes de retomar.";
             if (c.status !== "paused" || c.pauseReason !== reason) store.save(tenant.id, "campaigns", {

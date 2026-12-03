@@ -1,0 +1,12 @@
+{
+  "server/intake/persistent-row-multiset-v2.mjs": "c044bd4e616734787a167504f4cb9d8b1e879d7453670ab1897dda1bd99458ed",
+  "server/intake/ordered-index-v2.mjs": "a4babecb5775e9a8a3334055d0b50c3bc41b7a3640f054bf42700b20fdb00ff9",
+  "server/intake/schedule-index-catalogue-v2.mjs": "d0fdcac4006fb12a8a6d7e282ebad82eaf8d205bc8e63cd7b797f10b2d2cd3a8",
+  "server/intake/readset-index-catalogue-v2.mjs": "88bdaae75ac07eb4a1244e2906f224a430606bbbbe0f6263d5407006fa244f9c",
+  "server/intake/main-checkpoint-v2-gateway.mjs": "9fb7d0d53544737f96a1e2c200175273933f3b4bd0a53d40865c869c6bb6bca3",
+  "tests/primary-row-multiproof-v2.test.mjs": "3232fd747871cade2b3a3ef14e633b75e5488a533e00d6efef7328d92fae24b8",
+  "tests/ordered-index-v2.test.mjs": "6e675a94c81326399624f320d993544c0fc914bd31fa4b365bb6dd8186584263",
+  "tests/main-checkpoint-v2-indexes.test.mjs": "092023ef83cb683446a285fa2cde629e2baf29b671bf78f232606d692c892f4f",
+  "tests/main-checkpoint-v2-readset.test.mjs": "72d5b9450b88d3c44bfe9738fce71c655bdbf33e6253a305362bcec0fb34305c",
+  "scripts/benchmark-main-checkpoint-v2-indexes.mjs": "d7aaaa5b329f73dc4ab072a00e25e33931e460153272f92adfdaac0d5d868836"
+}

@@ -513,10 +513,10 @@ for (const point of ["discoverPrepared", "claimCancellation", "finalizeCancellat
       let subsequent = 0;
       const next = point === "discoverPrepared" ? "claimCancellation" : "observe";
       const nextOriginal = f.authority[next];
-      f.authority[next] = async (...args) => { subsequent++; return nextOriginal(...args); };
+      f.authority[next] = async (...args) => { if (reached) subsequent++; return nextOriginal(...args); };
       await assert.rejects(f.executor.reconcileUncommitted(), /uncertain/);
       assert.equal(reached, true);
-      assert.equal(subsequent, point === "finalizeCancellation" ? 1 : 0);
+      assert.equal(subsequent, 0);
       assert.equal(f.db.prepare('SELECT count(*) n FROM posta_freshness_log').get().n, point === "finalizeCancellation" ? 1 : 0);
       assert.equal(f.db.isTransaction, false);
     } finally { f.close(); }
@@ -706,13 +706,14 @@ test("spool rejects a substituted lock result even after an intent commits", asy
   } finally { f.close(); }
 });
 
-test('spool recovery never rolls back a replacement transaction after an authority await', async () => {
+test('spool recovery never rolls back a foreign transaction opened during an authority await', async () => {
   const f=setup(); let recovery;
   try {
     assert.equal((await f.store.persistAsync(intent())).status,'persisted');
     f.executor.close();
     const authority={...f.authority,async observe(request) {
-      f.db.exec('ROLLBACK; BEGIN IMMEDIATE');
+      assert.equal(f.db.isTransaction, false);
+      f.db.exec('BEGIN IMMEDIATE');
       f.db.prepare('INSERT INTO intake_spool_conflicts(delivery,detected_at) VALUES(?,?)').run(Buffer.alloc(32,7),'foreign-transaction');
       return f.authority.observe(request);
     }};

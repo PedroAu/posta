@@ -19,10 +19,11 @@ test("store V2 aceita catálogo 0010 sem criar lease nem alterar dados", async (
     const migrations = await loadMigrations();
     applyUp({ db, databasePath: path, migrations, env, backupDirectory: join(dir, "backup") });
     const before = captureProtectedState(db);
-    db.exec("PRAGMA query_only=ON");
+    db.exec("PRAGMA recursive_triggers=OFF; PRAGMA query_only=ON");
     const store = await createStoreFromValidatedConnection(db);
     assert.notEqual(store.db, db);
     assert.equal(store.startupRelease, null);
+    assert.equal(db.prepare("PRAGMA recursive_triggers").get().recursive_triggers,1);
     assert.equal(db.prepare("PRAGMA query_only").get().query_only, 1);
     assert.equal(captureProtectedState(db).sha256, before.sha256);
     assert.equal(db.prepare("SELECT COUNT(*) AS n FROM meta WHERE key LIKE 'posta_maintenance_lease:%'").get().n, 0);
@@ -35,7 +36,7 @@ test("store V2 recusa 0009 pendente sem alterar dados", async () => {
   const path = join(dir, 'fixture.sqlite'), { db } = createStore(path);
   try {
     const migrations = await loadMigrations();
-    applyUp({ db, databasePath: path, migrations: migrations.slice(0, -1), env, backupDirectory: join(dir, 'backup') });
+    applyUp({ db, databasePath: path, migrations: migrations.filter(migration => migration.id <= "0009"), env, backupDirectory: join(dir, 'backup') });
     const before = captureProtectedState(db).sha256;
     await assert.rejects(createStoreFromValidatedConnection(db), /Catálogo/);
     assert.equal(captureProtectedState(db).sha256, before);
@@ -155,7 +156,7 @@ test("preflight de snapshot isolado verifica 0010 sem criar WAL ou autorizar ope
   } finally { db.close(); }
   try {
     const before = readFileSync(path);
-    assert.deepEqual(await inspectOfflineBootstrapSnapshot(path), { catalogVersion: "0010", catalogVerified: true, operationalReady: false });
+    assert.deepEqual(await inspectOfflineBootstrapSnapshot(path), { catalogVersion: "0013", catalogVerified: true, operationalReady: false });
     assert.deepEqual(readFileSync(path), before);
     assert.equal(existsSync(`${path}-wal`), false);
     assert.equal(existsSync(`${path}-shm`), false);

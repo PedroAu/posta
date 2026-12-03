@@ -1,0 +1,11 @@
+{
+  "server/intake/persistent-row-multiset-v2.mjs": "d55923c2ed3d5daa15c6e76ef44001f81704757dad76111593a79d36920acc78",
+  "server/intake/main-checkpoint-v2-gateway.mjs": "4b35d281a1dd3be2e8d4cd800ff1803abfd33379f997f147b0671fb9f12ba527",
+  "server/intake/main-checkpoint-v2-change-capture.mjs": "63c61c5c71643e8b1d2db25765f32e2bb657ae9d609167cb12df3ed18e1cf390",
+  "server/intake/main-checkpoint-v2-capture-codec.mjs": "7381a3321fd8ecc1a112debf89f3c5cd9ca8467356a3f315bcd5e29f833f0c69",
+  "tests/main-checkpoint-v2-net-delta.test.mjs": "b286c75c7e00db8667f462f2538500894f4a981023caecc92aaff99194119903",
+  "tests/qa-main-net-delta-v2.test.mjs": "4f114658f7085a0ba18bb359b7ee4a6982d974ac4f446f393078fec37859fa65",
+  "docs/qa/net-delta-http-before-20261202.jsonl": "af767083da8f222c09ec1486e57144570b9892541fb7069542a1a33bc4fc0389",
+  "docs/qa/net-delta-http-after-20261202.jsonl": "15ed3176de54a3f2eed59b923b4f6dc54b661e2ab9d335082cc296febd13dc80",
+  "/tmp/posta-qa-main-net-delta-v2.log": "1e5021954e54b307e1081888d5c7c6f40769eeea637477e558dd0ce2bfa11fc9"
+}

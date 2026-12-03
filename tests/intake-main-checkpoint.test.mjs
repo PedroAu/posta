@@ -252,14 +252,14 @@ test('executor does not commit or roll back a replacement transaction during a p
   } finally { if(f.db.isTransaction) f.db.exec('ROLLBACK'); f.db.close(); }
 });
 
-test('recovery does not roll back a replacement transaction after an authority response', async () => {
+test('main recovery preserves a foreign transaction opened during an authority await', async () => {
   const f=fixture();
   const initialAuthority={async reserve(){return {transport:'RESPONSE_RECEIVED'};},async confirm(){return {transport:'RESPONSE_RECEIVED'};},async observe(request){return {transport:'RESPONSE_RECEIVED',remoteState:request.nextCommitment === undefined ? 'PREPARED' : 'CONFIRMED'};}};
   try {
     const writer=createAsyncCommitExecutor({...f.opts,authority:initialAuthority,genesis:f.genesis,maxJournalEntries:10,resourceKind:'main'});
     await writer.run({db:f.db,phase:'replay-main'},view=>view.prepare('INSERT OR IGNORE INTO suppressions(tenant,email,created) VALUES(?,?,?)').run('t','fixture@example.invalid','now'));
     writer.close();
-    const authority={...initialAuthority,async observe(){f.db.exec('ROLLBACK; BEGIN IMMEDIATE');f.db.prepare('INSERT INTO extra VALUES(?)').run('foreign-during-recovery');return {transport:'RESPONSE_RECEIVED',remoteState:'CONFIRMED'};}};
+    const authority={...initialAuthority,async observe(){assert.equal(f.db.isTransaction,false);f.db.exec('BEGIN IMMEDIATE');f.db.prepare('INSERT INTO extra VALUES(?)').run('foreign-during-recovery');return {transport:'RESPONSE_RECEIVED',remoteState:'CONFIRMED'};}};
     const recovery=createAsyncCommitExecutor({...f.opts,authority,genesis:f.genesis,maxJournalEntries:10,resourceKind:'main'});
     try {
       await assert.rejects(recovery.reconcileCommitted(),/external recovery uncertain/);

@@ -16,7 +16,7 @@ import { computeMainCommitment } from "../server/intake/main-checkpoint.mjs";
 import { createSpoolStore } from "../server/intake/spool-store.mjs";
 import { createUnsubscribeReplay } from "../server/intake/replay.mjs";
 import { createSnsReplay } from "../server/intake/sns-replay.mjs";
-import { bindPrivateIntakeSendFence, createPrivateAsyncSpool, createPrivateAsyncRecovery, createBoundPrivateAsyncRecovery } from "../server/intake/private-async-spool.mjs";
+import { bindPrivateIntakeSendFence, claimPrivateConfirmedIntakePersistence, consumePrivateConfirmedIntakePersistence, createPrivateAsyncSpool, createPrivateAsyncRecovery, createBoundPrivateAsyncRecovery } from "../server/intake/private-async-spool.mjs";
 import { createAsyncIntakeCoordinator } from "../server/intake/async-coordinator-core.mjs";
 import { createSnsVerifier, snsStringToSign } from "../server/ses-events.mjs";
 import { createExperimentalSnsDlqIngress } from "../server/intake/sns-dlq-ingress.mjs";
@@ -244,6 +244,97 @@ test("async coordinator awaits all journal phases and returns no HTTP permission
       assert.equal(Buffer.from(row.ciphertext).includes(Buffer.from("fixture-secret-token")), false);
     } finally { read.close(); }
   } finally { await f.close(); }
+});
+
+test("confirmed persistence transfers through an opaque one-shot capability without granting ACK or delete", async () => {
+  const f = fixture();
+  try {
+    const first = await f.coordinator.submitUnsubscribe("fixture-secret-token");
+    assert.deepEqual(first, { status: "persisted", clean: false, httpAcknowledgementPermitted: false });
+    assert.throws(
+      () => claimPrivateConfirmedIntakePersistence(f.coordinator, { ...first }),
+      /confirmed intake persistence unavailable/,
+    );
+
+    const firstCapability = claimPrivateConfirmedIntakePersistence(f.coordinator, first);
+    assert.throws(
+      () => claimPrivateConfirmedIntakePersistence(f.coordinator, first),
+      /confirmed intake persistence unavailable/,
+    );
+    assert.throws(
+      () => consumePrivateConfirmedIntakePersistence(firstCapability, f.coordinator, "sns"),
+      /confirmed intake persistence unavailable/,
+    );
+    assert.throws(
+      () => consumePrivateConfirmedIntakePersistence(firstCapability, f.coordinator, "unsubscribe"),
+      /confirmed intake persistence unavailable/,
+    );
+
+    const duplicate = await f.coordinator.submitUnsubscribe("fixture-secret-token");
+    const duplicateCapability = claimPrivateConfirmedIntakePersistence(f.coordinator, duplicate);
+    assert.deepEqual(
+      consumePrivateConfirmedIntakePersistence(duplicateCapability, f.coordinator, "unsubscribe"),
+      {
+        kind: "unsubscribe",
+        status: "duplicate",
+        persistenceConfirmed: true,
+        authorityAndFenceConfirmedAtCommit: true,
+        authorityAndFenceCurrent: false,
+        recoveryValidated: false,
+        clean: false,
+        httpAcknowledgementPermitted: false,
+        deletePermitted: false,
+      },
+    );
+    assert.throws(
+      () => consumePrivateConfirmedIntakePersistence(duplicateCapability, f.coordinator, "unsubscribe"),
+      /confirmed intake persistence unavailable/,
+    );
+  } finally { await f.close(); }
+});
+
+test("response loss and retry produce a fresh capability while shutdown preserves the request", async () => {
+  const f = fixture();
+  try {
+    // Simulate a response lost after the confirmed commit: the first transient
+    // result is intentionally discarded. The source retries the same identity.
+    await f.coordinator.submitUnsubscribe("fixture-secret-token");
+    const retry = await f.coordinator.submitUnsubscribe("fixture-secret-token");
+    const retryCapability = claimPrivateConfirmedIntakePersistence(f.coordinator, retry);
+    assert.equal(
+      consumePrivateConfirmedIntakePersistence(retryCapability, f.coordinator, "unsubscribe").status,
+      "duplicate",
+    );
+
+    const beforeShutdown = await f.coordinator.submitSns(sns());
+    const claimedBeforeShutdown = claimPrivateConfirmedIntakePersistence(f.coordinator, beforeShutdown);
+    await f.coordinator.close();
+    assert.throws(
+      () => consumePrivateConfirmedIntakePersistence(claimedBeforeShutdown, f.coordinator, "sns"),
+      /intake unavailable/,
+    );
+    assert.equal(beforeShutdown.httpAcknowledgementPermitted, false);
+  } finally { await f.close(); }
+});
+
+test("a confirmed result cannot cross coordinator identity and closing invalidates an unclaimed result", async () => {
+  const first = fixture();
+  const second = fixture();
+  try {
+    const result = await first.coordinator.submitUnsubscribe("fixture-secret-token");
+    assert.throws(
+      () => claimPrivateConfirmedIntakePersistence(second.coordinator, result),
+      /confirmed intake persistence unavailable/,
+    );
+    await first.coordinator.close();
+    assert.throws(
+      () => claimPrivateConfirmedIntakePersistence(first.coordinator, result),
+      /intake unavailable/,
+    );
+  } finally {
+    await first.close();
+    await second.close();
+  }
 });
 
 test("missing token ends before persistence and the next valid unsubscribe can commit", async () => {

@@ -1,0 +1,7 @@
+# Manual CLOSED composition. Reaching this target is not production admission.
+[Unit]
+Description=Posta operational CLOSED generation candidate
+Requires=system-posta.slice posta-coordinator-supervisor.service posta-operational-closed.socket posta-receiver.socket posta-coordinator.service posta-receiver.service posta-worker.service
+After=posta-coordinator-supervisor.service posta-operational-closed.socket posta-receiver.socket
+
+# Intentionally no [Install] section.

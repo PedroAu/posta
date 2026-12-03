@@ -1,3 +1,4 @@
+import { publishedJobsSource } from "./published-job-visibility.mjs";
 // Candidate consent ledger for future jobs. Not wired to HTTP, scheduling or
 // production until the migration, token index and authority are integrated.
 import { randomUUID } from "node:crypto";
@@ -103,7 +104,7 @@ export function revokeConsent(db, args) {
     db.prepare("UPDATE intake_subscription_epochs SET current=0 WHERE tenant=? AND contact=? AND current=1").run(args.tenant, args.contact);
     ensureSuppressed(db, args.tenant, email, created);
     db.prepare("UPDATE contacts SET status='unsubscribed' WHERE tenant=? AND id=?").run(args.tenant, args.contact);
-    db.prepare("UPDATE jobs SET status='suppressed' WHERE tenant=? AND (email=? COLLATE NOCASE OR contact=?) AND status='queued'").run(args.tenant, email, args.contact);
+    db.prepare("UPDATE jobs SET status='suppressed' WHERE tenant=? AND (email=? COLLATE NOCASE OR contact=?) AND status IN ('queued','staged')").run(args.tenant, email, args.contact);
     const audit = db.prepare("INSERT INTO intake_consent_audit VALUES(?,?,?,?,?,?,?,?,?)");
     for (const item of epochs) audit.run(randomUUID(), args.tenant, args.contact, item.epoch_id, item.purpose_id, args.actor, "revoke", args.evidence, created);
     return epoch.epoch_id;
@@ -130,7 +131,7 @@ export function suppressContactManually(db, { tenant, contact, actor, now }) {
     }
     ensureSuppressed(db, tenant, email, created);
     db.prepare("UPDATE contacts SET status='unsubscribed' WHERE tenant=? AND id=?").run(tenant, contact);
-    db.prepare("UPDATE jobs SET status='suppressed' WHERE tenant=? AND (email=? COLLATE NOCASE OR contact=?) AND status='queued'").run(tenant, email, contact);
+    db.prepare("UPDATE jobs SET status='suppressed' WHERE tenant=? AND (email=? COLLATE NOCASE OR contact=?) AND status IN ('queued','staged')").run(tenant, email, contact);
   });
 }
 
@@ -141,7 +142,7 @@ export function suppressFromDirectLink(db, { token, now }) {
   if (typeof token !== 'string' || !token || Buffer.byteLength(token) > 1024 || !(now instanceof Date) || !Number.isFinite(now.getTime())) throw new Error('Descadastro indisponível');
   const created = now.toISOString();
   return transaction(db, () => {
-    const row = db.prepare("SELECT typeof(id) AS id_type,CAST(id AS BLOB) AS id_bytes,typeof(tenant) AS tenant_type,CAST(tenant AS BLOB) AS tenant_bytes,typeof(contact) AS contact_type,CAST(contact AS BLOB) AS contact_bytes,typeof(email) AS email_type,CAST(email AS BLOB) AS email_bytes FROM jobs WHERE token=? AND mode IN ('smtp','ses','ses-test')").get(token);
+    const row = db.prepare(`SELECT typeof(id) AS id_type,CAST(id AS BLOB) AS id_bytes,typeof(tenant) AS tenant_type,CAST(tenant AS BLOB) AS tenant_bytes,typeof(contact) AS contact_type,CAST(contact AS BLOB) AS contact_bytes,typeof(email) AS email_type,CAST(email AS BLOB) AS email_bytes FROM ${publishedJobsSource(db)} WHERE token=? AND mode IN ('smtp','ses','ses-test')`).get(token);
     if (!row) return false;
     const job = Object.fromEntries(['id', 'tenant', 'contact', 'email'].map(field => [field, exactStoredText(row[`${field}_type`], row[`${field}_bytes`])]));
     // A legacy job can outlive its contact. An address later assigned to a
@@ -170,8 +171,8 @@ export function suppressFromDirectLink(db, { token, now }) {
     }
     ensureSuppressed(db, job.tenant, job.email, created);
     db.prepare("UPDATE contacts SET status='unsubscribed' WHERE tenant=? AND email=? COLLATE NOCASE").run(job.tenant,job.email);
-    if (verifiedContact) db.prepare("UPDATE jobs SET status='suppressed' WHERE tenant=? AND (email=? COLLATE NOCASE OR contact=?) AND status='queued'").run(job.tenant,job.email,job.contact);
-    else db.prepare("UPDATE jobs SET status='suppressed' WHERE tenant=? AND email=? COLLATE NOCASE AND status='queued'").run(job.tenant,job.email);
+    if (verifiedContact) db.prepare("UPDATE jobs SET status='suppressed' WHERE tenant=? AND (email=? COLLATE NOCASE OR contact=?) AND status IN ('queued','staged')").run(job.tenant,job.email,job.contact);
+    else db.prepare("UPDATE jobs SET status='suppressed' WHERE tenant=? AND email=? COLLATE NOCASE AND status IN ('queued','staged')").run(job.tenant,job.email);
     return true;
   });
 }
@@ -180,7 +181,7 @@ export function suppressFromDirectLink(db, { token, now }) {
 // binding for pre-existing jobs. Only the trusted future executor may call it.
 function bindNewJobConsent(db, { tenant, contact, job, purpose, now }) {
   if (db.isTransaction !== true || ![tenant, contact, job, purpose].every(id) || !(now instanceof Date) || !Number.isFinite(now.getTime())) throw new Error("Vínculo indisponível");
-  const row = db.prepare("SELECT j.email,c.status,c.consent,e.epoch_id FROM jobs j JOIN contacts c ON c.tenant=j.tenant AND c.id=j.contact AND c.email=j.email JOIN intake_subscription_epochs e ON e.tenant=c.tenant AND e.contact=c.id AND e.purpose_id=? AND e.current=1 WHERE j.id=? AND j.tenant=? AND j.contact=? AND j.status='queued' AND j.mode IN ('smtp','ses') AND NOT EXISTS (SELECT 1 FROM suppressions s WHERE s.tenant=j.tenant AND s.email=j.email COLLATE NOCASE)").get(purpose, job, tenant, contact);
+  const row = db.prepare(`SELECT j.email,c.status,c.consent,e.epoch_id FROM ${publishedJobsSource(db)} j JOIN contacts c ON c.tenant=j.tenant AND c.id=j.contact AND c.email=j.email JOIN intake_subscription_epochs e ON e.tenant=c.tenant AND e.contact=c.id AND e.purpose_id=? AND e.current=1 WHERE j.id=? AND j.tenant=? AND j.contact=? AND j.status='queued' AND j.mode IN ('smtp','ses') AND NOT EXISTS (SELECT 1 FROM suppressions s WHERE s.tenant=j.tenant AND s.email=j.email COLLATE NOCASE)`).get(purpose, job, tenant, contact);
   if (!row || row.status !== "subscribed" || row.consent !== 1) throw new Error("Vínculo indisponível");
   db.prepare("INSERT INTO intake_job_consent VALUES(?,?,?,?,?,?)").run(job, tenant, contact, row.epoch_id, purpose, now.toISOString());
   return row.epoch_id;

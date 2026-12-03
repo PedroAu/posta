@@ -1,0 +1,448 @@
+#!/usr/bin/python3
+"""Fixed, closed V2 supervisor entry. Never select a profile from caller input.
+
+Only captured and hash-verified bytes are executed. The root-owned manifest
+pins every local dependency; this proves neither external authority nor a
+production fence. Role readiness never grants admission, ACK or sending.
+"""
+import hashlib
+import json
+import os
+import pwd
+import re
+import signal
+import socket
+import stat
+import sys
+import time
+import types
+import traceback
+
+ENTRY = '/opt/posta-supervisor/lib/posta-supervisor-operational-v2.py'
+BOOTSTRAP = '/opt/posta-supervisor/lib/posta-supervisor-bootstrap.py'
+PROFILE = '/opt/posta-supervisor/lib/posta_supervisor_role_profile_v2.py'
+RELEASE = '/opt/posta-supervisor/lib/posta_supervisor_release_v2.py'
+SCOPE = '/opt/posta-supervisor/lib/posta_supervisor_operation_scope.py'
+CLOCK = '/opt/posta-supervisor/lib/posta_supervisor_clock.py'
+LAUNCHER = '/opt/posta/libexec/posta-intake-coordinator-openat.py'
+APPLICATION_LAUNCHER = '/opt/posta/libexec/posta-operational-application-openat.py'
+LEDGER = '/opt/posta-supervisor/lib/posta_generation_ledger.py'
+MANIFEST = '/opt/posta-supervisor/lib/posta-supervisor-v2-integrity.json'
+POLICY = '/opt/posta-supervisor/lib/posta-role-policy-v2.json'
+RECOVERY_REQUEST = '/etc/posta/intake/posta-supervisor-recovery.json'
+RECOVERY_PROTOCOL = 'POSTA_SUPERVISOR_V2_RECOVERY_V1'
+RECOVERY_V3_PROTOCOL = 'POSTA_SUPERVISOR_V3_RECOVERY_V1'
+MIGRATION_DIRECTORY = '/var/lib/posta-main-checkpoint-migration'
+NORMAL_MANIFEST = MIGRATION_DIRECTORY + '/normal-supervisor-manifest.json'
+CHECKPOINT_SELECTION = MIGRATION_DIRECTORY + '/selection.json'
+SUCCESSION_PROTOCOL = 'POSTA_SUPERVISOR_V3_SUCCESSION_V1'
+PREAUTHORIZATION = '/opt/posta-supervisor/lib/posta_main_checkpoint_preauthorization.py'
+PREAUTHORIZATION_ENTRY = '/opt/posta-supervisor/lib/posta-main-checkpoint-preauthorize.py'
+PREAUTHORIZATION_FRAGMENT = '/etc/systemd/system/posta-main-checkpoint-preauthorize.service'
+ADMINISTRATIVE_RELEASE = '/etc/posta/intake/posta-main-checkpoint-admin-release.json'
+SOURCES = (
+    ENTRY, BOOTSTRAP, PROFILE, RELEASE, SCOPE, CLOCK, LEDGER, LAUNCHER,
+    APPLICATION_LAUNCHER,
+    '/opt/posta/libexec/posta-intake-peer.py',
+    '/opt/posta/libexec/posta_operational_domain_peer.py',
+    "/opt/posta/libexec/posta-authority-v2-dispatch-unix-service.py",
+    "/opt/posta/libexec/posta-authority-v2-dispatch-openat.py",
+    "/etc/posta/intake/posta-node22-runtime-trust.json",
+    '/opt/posta/libexec/posta-authority-v2-dispatch-unix-peer.py',
+    '/opt/posta/libexec/posta-witness-observe-peer.py',
+    '/opt/posta/libexec/posta-witness-observe-unix.py',
+    '/opt/posta/libexec/posta-witness-observe-service.py',
+    '/opt/posta/libexec/posta-witness-egress-dialer.py',
+    '/opt/posta/libexec/posta-witness-egress-guard.py',
+)
+FRAGMENTS = tuple('/etc/systemd/system/' + name for name in (
+    'posta-coordinator-supervisor.service', 'system-posta.slice',
+    'posta-intake-coordinator.service',
+    'posta-application.service',
+    'posta-witness-observe.service', 'posta-witness-observe.socket',
+    'posta-witness-egress-main.service', 'posta-witness-egress-main.socket',
+    'posta-witness-egress-dlq.service', 'posta-witness-egress-dlq.socket',
+    'posta-authority-v2-dispatch.service', 'posta-authority-v2-dispatch.socket',
+    'posta-authority-egress-v2-main-guard.service',
+    'posta-authority-egress-v2-dlq-guard.service',
+))
+DIAGNOSTIC_SOURCES = (
+    '/opt/posta/libexec/posta-provider-diagnostics-openat.py',
+    '/opt/posta/libexec/posta_provider_diagnostics_peer.py',
+    '/etc/posta/intake/posta-provider-diagnostics-config.json',
+    '/etc/posta/intake/posta-provider-diagnostics-config-sha256',
+)
+DIAGNOSTIC_FRAGMENTS = ('/etc/systemd/system/posta-provider-diagnostics.service',)
+
+
+def sources_for_policy(version, *, succession=False):
+    return SOURCES + (DIAGNOSTIC_SOURCES if version == 6 else ()) + ((PREAUTHORIZATION, PREAUTHORIZATION_ENTRY, ADMINISTRATIVE_RELEASE) if succession else ())
+
+
+def fragments_for_policy(version, *, succession=False):
+    return FRAGMENTS + (DIAGNOSTIC_FRAGMENTS if version == 6 else ()) + ((PREAUTHORIZATION_FRAGMENT,) if succession else ())
+
+
+_DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+_FILE_FLAGS = os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK
+_LIMIT = 64 * 1024 * 1024
+_FIELDS = ('st_dev', 'st_ino', 'st_uid', 'st_gid', 'st_mode', 'st_nlink',
+           'st_size', 'st_mtime_ns', 'st_ctime_ns')
+
+
+def _fail():
+    raise RuntimeError('supervisor V2 unavailable')
+
+
+def _path(path):
+    if (not isinstance(path, str) or not path.startswith('/') or
+            os.path.normpath(path) != path or
+            any(not re.fullmatch(r'[A-Za-z0-9._-]+', p) for p in path[1:].split('/'))):
+        _fail()
+    return path
+
+
+def _protected(info, directory=False):
+    if (not (stat.S_ISDIR(info.st_mode) if directory else stat.S_ISREG(info.st_mode)) or
+            info.st_uid != 0 or info.st_gid != 0 or info.st_mode & 0o022 or
+            (not directory and info.st_nlink != 1)):
+        _fail()
+
+
+def _identity(info):
+    return tuple(getattr(info, key) for key in _FIELDS)
+
+
+def _read_fd(fd, limit):
+    before = os.fstat(fd)
+    _protected(before)
+    if not 0 < before.st_size <= limit:
+        _fail()
+    chunks, size = [], 0
+    while size <= limit:
+        chunk = os.read(fd, min(65536, limit + 1 - size))
+        if not chunk:
+            break
+        chunks.append(chunk)
+        size += len(chunk)
+    if size != before.st_size or _identity(before) != _identity(os.fstat(fd)):
+        _fail()
+    return b''.join(chunks), _identity(before)
+
+
+def read_protected(path, limit=_LIMIT):
+    parts = _path(path)[1:].split('/')
+    directory = os.open('/', _DIR_FLAGS)
+    fd = None
+    try:
+        _protected(os.fstat(directory), directory=True)
+        for part in parts[:-1]:
+            child = os.open(part, _DIR_FLAGS, dir_fd=directory)
+            os.close(directory)
+            directory = child
+            _protected(os.fstat(directory), directory=True)
+        fd = os.open(parts[-1], _FILE_FLAGS, dir_fd=directory)
+        raw, identity = _read_fd(fd, limit)
+        if _identity(os.stat(parts[-1], dir_fd=directory, follow_symlinks=False)) != identity:
+            _fail()
+        return raw, identity
+    finally:
+        if fd is not None:
+            os.close(fd)
+        os.close(directory)
+
+
+def read_recovery_material(path, limit=262144):
+    """Read only the two compiled V3 administrative references, never a caller path."""
+    if path not in (NORMAL_MANIFEST, CHECKPOINT_SELECTION):
+        _fail()
+    gid = pwd.getpwnam('posta-intake-coordinator').pw_gid
+    directory = os.open('/', _DIR_FLAGS)
+    fd = None
+    try:
+        _protected(os.fstat(directory), directory=True)
+        parts = path[1:].split('/')
+        for index, part in enumerate(parts[:-1]):
+            child = os.open(part, _DIR_FLAGS, dir_fd=directory)
+            os.close(directory)
+            directory = child
+            info = os.fstat(directory)
+            if index == len(parts) - 2:
+                if not stat.S_ISDIR(info.st_mode) or info.st_uid != 0 or info.st_gid != gid or stat.S_IMODE(info.st_mode) != 0o550:
+                    _fail()
+            else:
+                _protected(info, directory=True)
+        fd = os.open(parts[-1], _FILE_FLAGS, dir_fd=directory)
+        before = os.fstat(fd)
+        if not stat.S_ISREG(before.st_mode) or before.st_uid != 0 or before.st_gid != gid or stat.S_IMODE(before.st_mode) != 0o444 or before.st_nlink != 1 or not 0 < before.st_size <= limit:
+            _fail()
+        raw = os.pread(fd, limit + 1, 0)
+        identity = _identity(before)
+        if len(raw) != before.st_size or _identity(os.fstat(fd)) != identity or _identity(os.stat(parts[-1], dir_fd=directory, follow_symlinks=False)) != identity:
+            _fail()
+        return raw, identity
+    finally:
+        if fd is not None:
+            os.close(fd)
+        os.close(directory)
+
+
+def _strict_pairs(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            _fail()
+        result[key] = value
+    return result
+
+
+def parse_json(raw):
+    try:
+        return json.loads(raw.decode('ascii'), object_pairs_hook=_strict_pairs,
+                          parse_constant=lambda _: _fail())
+    except (ValueError, UnicodeError, TypeError):
+        _fail()
+
+
+def _digest(value):
+    if not isinstance(value, str) or not re.fullmatch(r'[0-9a-f]{64}', value) or value == '0' * 64:
+        _fail()
+
+
+def validate_manifest(payload):
+    fields = {'version', 'profile', 'policyVersion', 'interpreter', 'sources', 'fragments', 'rolePolicy'}
+    if isinstance(payload, dict) and payload.get('protocol') == RECOVERY_PROTOCOL:
+        fields |= {'protocol', 'recoveryRequest'}
+        request = payload.get('recoveryRequest')
+        if not isinstance(request, dict) or set(request) != {'path', 'sha256'} or request['path'] != RECOVERY_REQUEST:
+            _fail()
+        _digest(request['sha256'])
+    v3_recovery = isinstance(payload, dict) and payload.get('protocol') == RECOVERY_V3_PROTOCOL
+    if v3_recovery:
+        fields |= {'protocol', 'normalManifestSha256', 'selectionSha256', 'recoveryRequestSha256'}
+        for name in ('normalManifestSha256', 'selectionSha256', 'recoveryRequestSha256'):
+            _digest(payload.get(name))
+    succession = isinstance(payload, dict) and payload.get('protocol') in (SUCCESSION_PROTOCOL, RECOVERY_V3_PROTOCOL)
+    if succession:
+        fields |= {'protocol'}
+        if payload.get('policyVersion') != 6:
+            _fail()
+    if (not isinstance(payload, dict) or set(payload) !=
+            fields or
+            type(payload['version']) is not int or payload['version'] != 1 or
+            payload['profile'] != 'RoleProfileV2' or type(payload['policyVersion']) is not int or
+            payload['policyVersion'] not in (4, 5, 6)):
+        _fail()
+    for name in ('interpreter', 'rolePolicy'):
+        value = payload[name]
+        if not isinstance(value, dict) or set(value) != {'path', 'sha256'}:
+            _fail()
+        _path(value['path'])
+        _digest(value['sha256'])
+    if payload['rolePolicy']['path'] != POLICY:
+        _fail()
+    for name, expected in (('sources', sources_for_policy(payload['policyVersion'], succession=succession)), ('fragments', fragments_for_policy(payload['policyVersion'], succession=succession))):
+        if not isinstance(payload[name], dict) or set(payload[name]) != set(expected):
+            _fail()
+        for digest in payload[name].values():
+            _digest(digest)
+    interpreter = payload['interpreter']['path']
+    if interpreter in (*SOURCES, *FRAGMENTS, POLICY, MANIFEST):
+        _fail()
+    return payload
+
+
+def validate_recovery_delta(manifest, normal_raw, selection_raw):
+    if manifest.get('protocol') != RECOVERY_V3_PROTOCOL:
+        _fail()
+    normal = validate_manifest(parse_json(normal_raw))
+    selection = parse_json(selection_raw)
+    if (normal.get('protocol') != SUCCESSION_PROTOCOL or
+            hashlib.sha256(normal_raw).hexdigest() != manifest['normalManifestSha256'] or
+            hashlib.sha256(selection_raw).hexdigest() != manifest['selectionSha256'] or
+            not isinstance(selection, dict) or
+            selection.get('protocol') != 'POSTA_MAIN_CHECKPOINT_ADMINISTRATIVE_SELECTION_V1' or
+            selection.get('supervisorManifestSha256') != manifest['normalManifestSha256']):
+        _fail()
+    expected = {**normal, 'protocol': RECOVERY_V3_PROTOCOL,
+                **{key: manifest[key] for key in ('normalManifestSha256', 'selectionSha256', 'recoveryRequestSha256')}}
+    if manifest != expected:
+        _fail()
+    return normal
+
+
+def capture_chain():
+    raw_manifest, manifest_identity = read_protected(MANIFEST, 262144)
+    manifest = validate_manifest(parse_json(raw_manifest))
+    expected = dict(manifest['sources'])
+    expected.update(manifest['fragments'])
+    expected[POLICY] = manifest['rolePolicy']['sha256']
+    expected[manifest['interpreter']['path']] = manifest['interpreter']['sha256']
+    if manifest.get('protocol') == RECOVERY_PROTOCOL:
+        expected[RECOVERY_REQUEST] = manifest['recoveryRequest']['sha256']
+    if manifest.get('protocol') == RECOVERY_V3_PROTOCOL:
+        expected[RECOVERY_REQUEST] = manifest['recoveryRequestSha256']
+        expected[NORMAL_MANIFEST] = manifest['normalManifestSha256']
+        expected[CHECKPOINT_SELECTION] = manifest['selectionSha256']
+    captured, identities = {}, {}
+    for path, digest in expected.items():
+        reader = read_recovery_material if path in (NORMAL_MANIFEST, CHECKPOINT_SELECTION) else read_protected
+        raw, identity = reader(path)
+        if hashlib.sha256(raw).hexdigest() != digest:
+            _fail()
+        captured[path], identities[path] = raw, identity
+    if manifest.get('protocol') == RECOVERY_V3_PROTOCOL:
+        validate_recovery_delta(manifest, captured[NORMAL_MANIFEST], captured[CHECKPOINT_SELECTION])
+    running_fd = os.open('/proc/self/exe', os.O_RDONLY | os.O_CLOEXEC)
+    try:
+        raw, identity = _read_fd(running_fd, _LIMIT)
+        if (identity[:2] != identities[manifest['interpreter']['path']][:2] or
+                hashlib.sha256(raw).hexdigest() != manifest['interpreter']['sha256']):
+            _fail()
+    finally:
+        os.close(running_fd)
+    # Revalidate fixed names after the complete capture, before executing any byte.
+    for path, expected_identity in identities.items():
+        reader = read_recovery_material if path in (NORMAL_MANIFEST, CHECKPOINT_SELECTION) else read_protected
+        current, identity = reader(path)
+        if identity != expected_identity or current != captured[path]:
+            _fail()
+    current, identity = read_protected(MANIFEST, 262144)
+    if identity != manifest_identity or current != raw_manifest:
+        _fail()
+    return manifest, captured
+
+
+def verify_chain():
+    return capture_chain()[0]
+
+
+def _module(name, path, raw):
+    module = types.ModuleType(name)
+    module.__file__ = path
+    exec(compile(raw, path, 'exec'), module.__dict__)
+    return module
+
+
+def load_runtime():
+    manifest, captured = capture_chain()
+    recovery_pins = {}
+    if manifest.get('protocol') == RECOVERY_V3_PROTOCOL:
+        for path in (NORMAL_MANIFEST, CHECKPOINT_SELECTION):
+            value = read_recovery_material(path)
+            if value[0] != captured[path]:
+                _fail()
+            recovery_pins[path] = value
+    # All dependencies are captured before the first module executes. No import
+    # loader reopens a pathname or a .pyc after its hash has been checked.
+    ledger = _module('posta_v2_generation_ledger', LEDGER, captured[LEDGER])
+    bootstrap = _module('posta_v2_supervisor_bootstrap', BOOTSTRAP, captured[BOOTSTRAP])
+    profile_module = _module('posta_supervisor_role_profile_v2', PROFILE, captured[PROFILE])
+    launcher = _module('posta_selected_coordinator_launcher', LAUNCHER, captured[LAUNCHER])
+    release_module = _module('posta_supervisor_release_v2', RELEASE, captured[RELEASE])
+    scope_module = _module('posta_supervisor_operation_scope', SCOPE, captured[SCOPE])
+    clock_module = _module('posta_supervisor_clock', CLOCK, captured[CLOCK])
+    baseline = json.dumps(manifest, sort_keys=True, separators=(',', ':'))
+    def bound_chain():
+        current, files = capture_chain()
+        if json.dumps(current, sort_keys=True, separators=(',', ':')) != baseline:
+            _fail()
+        for path, expected in recovery_pins.items():
+            if read_recovery_material(path) != expected:
+                _fail()
+        return current, files
+    release_verifier = release_module.ReleaseVerifier(
+        launcher=launcher, read_protected=read_protected, manifest=manifest, captured=captured)
+    try:
+        profile = profile_module.RoleProfileV2(
+            chain_verifier=bound_chain, ledger=ledger, release_verifier=release_verifier)
+        profile.operation_scope_server_class = scope_module.OperationScopeServer
+        profile.clock_sampler_class = clock_module.KernelClock
+        if manifest['policyVersion'] in (5, 6):
+            application = release_module.ApplicationReleaseVerifier(
+                read_protected=read_protected, manifest=manifest, captured=captured)
+            profile.enable_application(application)
+        if manifest['policyVersion'] == 6:
+            diagnostics = release_module.ProviderDiagnosticsReleaseVerifier(
+                read_protected=read_protected, manifest=manifest, captured=captured)
+            profile.enable_diagnostics(diagnostics)
+        if manifest.get('protocol') == SUCCESSION_PROTOCOL:
+            profile.succession_adapter = _module('posta_main_checkpoint_preauthorization', PREAUTHORIZATION, captured[PREAUTHORIZATION])
+            profile.succession_manifest = manifest
+        if manifest.get('protocol') in (RECOVERY_PROTOCOL, RECOVERY_V3_PROTOCOL):
+            profile.recovery_request_bytes = captured[RECOVERY_REQUEST]
+            profile.recovery_request_sha256 = (manifest['recoveryRequestSha256'] if manifest.get('protocol') == RECOVERY_V3_PROTOCOL else manifest['recoveryRequest']['sha256'])
+            profile.enable_recovery()
+    except BaseException:
+        release_verifier.close()
+        raise
+    return bootstrap, profile, manifest
+
+
+class StopSignal:
+    def __init__(self):
+        self.requested = False
+    def set(self, *_args):
+        self.requested = True
+    def is_set(self):
+        return self.requested
+    def wait(self, seconds):
+        if not self.requested:
+            time.sleep(seconds)
+        return self.requested
+
+
+def notifier():
+    address = os.environ.get('NOTIFY_SOCKET', '')
+    if not address.startswith(('/', '@')) or len(address) > 107:
+        _fail()
+    target = '\0' + address[1:] if address.startswith('@') else address
+    def notify(message):
+        if message not in ('READY=1\nSTATUS=authority and application admission remain closed', 'WATCHDOG=1'):
+            _fail()
+        with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as channel:
+            channel.settimeout(1)
+            channel.connect(target)
+            return channel.send(message.encode('ascii')) == len(message)
+    return notify
+
+
+def main():
+    if sys.platform != 'linux' or os.geteuid() != 0 or os.getegid() != 0 or len(sys.argv) != 1:
+        _fail()
+    stop = StopSignal()
+    signal.signal(signal.SIGTERM, stop.set)
+    signal.signal(signal.SIGINT, stop.set)
+    bootstrap, profile, _manifest = load_runtime()
+    try:
+        if stop.is_set():
+            _fail()
+        supervise = (bootstrap.supervise_recovery_allowlisted
+                     if _manifest.get('protocol') in (RECOVERY_PROTOCOL, RECOVERY_V3_PROTOCOL)
+                     else bootstrap.supervise_allowlisted)
+        result = supervise(stop, notifier(), profile=profile)
+    finally:
+        profile.release_verifier.close()
+    if result != {'stopped': True, 'admission': False, 'ack': False, 'send': False}:
+        _fail()
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except BaseException as error:
+        locations = []
+        current = error
+        for _ in range(4):
+            if current is None:
+                break
+            frames = [
+                {"file": os.path.basename(frame.filename), "function": frame.name, "line": frame.lineno}
+                for frame in traceback.extract_tb(current.__traceback__)
+                if frame.filename in SOURCES
+            ]
+            locations.append({"errorType": type(current).__name__, "frames": frames})
+            current = current.__cause__ or current.__context__
+        sys.stderr.write(json.dumps({"failureLocations": locations}, sort_keys=True) + "\n")
+        sys.stderr.write('supervisor V2 unavailable admission=false ack=false send=false\n')
+        sys.exit(1)

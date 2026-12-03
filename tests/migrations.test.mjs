@@ -122,7 +122,7 @@ test("schema aplicado 0001 incompatível bloqueia status, preflight, up e down",
       applyUp(options);
       db.exec(extra);
       const status = inspectDatabase(db, migrations, safeEnv);
-      assert.equal(status.schemaVersion, "0010");
+      assert.equal(status.schemaVersion, "0013");
       assert.equal(status.databaseValid, false);
       assert.equal(status.readyForMigration, false);
       assert.match(status.schemaCompatibility, /Schema incompatível/);
@@ -135,7 +135,7 @@ test("schema aplicado 0001 incompatível bloqueia status, preflight, up e down",
       for (const action of [applyUp, applyDown]) {
         assert.throws(() => action(options), /Schema incompatível/);
       }
-      assert.equal(db.prepare("SELECT COUNT(*) AS total FROM schema_migrations").get().total, 10);
+      assert.equal(db.prepare("SELECT COUNT(*) AS total FROM schema_migrations").get().total, 13);
       assert.equal(db.prepare("SELECT COUNT(*) AS total FROM contacts").get().total, 1);
     } finally {
       db.close();
@@ -289,9 +289,9 @@ test("up e down recusam backup de outro banco e aceitam alias do mesmo arquivo",
     assert.equal(existsSync(work.backupDirectory), false);
     assert.throws(() => applyUp({ ...options, db: memory, databasePath: otherPath }), /arquivo identificável/);
     symlinkSync(work.databasePath, aliasPath);
-    assert.deepEqual(applyUp({ ...options, databasePath: aliasPath }).applied, ["0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009", "0010"]);
+    assert.deepEqual(applyUp({ ...options, databasePath: aliasPath }).applied, ["0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009", "0010", "0011", "0012", "0013"]);
     assert.throws(() => applyDown({ ...options, databasePath: otherPath }), /não corresponde/);
-    assert.equal(db.prepare("SELECT COUNT(*) AS total FROM schema_migrations").get().total, 10);
+    assert.equal(db.prepare("SELECT COUNT(*) AS total FROM schema_migrations").get().total, 13);
   } finally {
     db.close();
     other.close();
@@ -480,8 +480,8 @@ test("up migra banco novo e legado de forma determinística, idempotente e com m
       env: safeEnv,
       now: new Date("2026-10-25T15:00:00.000Z"),
     });
-    assert.deepEqual(emptyResult.applied, ["0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009", "0010"]);
-    assert.equal(emptyResult.status.schemaVersion, "0010");
+    assert.deepEqual(emptyResult.applied, ["0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009", "0010", "0011", "0012", "0013"]);
+    assert.equal(emptyResult.status.schemaVersion, "0013");
     assert.equal(emptyResult.status.integrity, "ok");
 
     legacyDb = createLegacy(legacy.databasePath);
@@ -494,7 +494,7 @@ test("up migra banco novo e legado de forma determinística, idempotente e com m
       env: safeEnv,
       now: new Date("2026-10-25T15:01:00.000Z"),
     });
-    assert.deepEqual(result.applied, ["0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009", "0010"]);
+    assert.deepEqual(result.applied, ["0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009", "0010", "0011", "0012", "0013"]);
     assert.deepEqual(captureProtectedState(legacyDb), before);
     assert.equal(result.status.integrity, "ok");
     assert.equal(result.status.foreignKeyViolations, 0);
@@ -614,7 +614,7 @@ test("entry point executa up e recusa down irreversível com caminho e backup ex
     );
     const up = JSON.parse(upOutput);
     assert.equal(up.changed, true);
-    assert.deepEqual(up.applied, ["0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009", "0010"]);
+    assert.deepEqual(up.applied, ["0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009", "0010", "0011", "0012", "0013"]);
     assert.equal(up.database.filename, "fixture.sqlite");
     assert.equal(upOutput.includes(work.databasePath), false);
     assert.equal(upOutput.includes(work.backupDirectory), false);
@@ -629,12 +629,12 @@ test("entry point executa up e recusa down irreversível com caminho e backup ex
       { encoding: "utf8", env: { ...process.env, ...safeEnv } },
     );
     assert.notEqual(down.status, 0);
-    assert.match(down.stderr, /0010 é irreversível; aplique uma correção forward/);
+    assert.match(down.stderr, /0013 é irreversível; aplique uma correção forward/);
     assert.equal(down.stderr.includes(work.databasePath), false);
     assert.equal(down.stderr.includes(work.backupDirectory), false);
     const db = new DatabaseSync(work.databasePath, { readOnly: true });
     try {
-      assert.equal(db.prepare("SELECT COUNT(*) AS total FROM schema_migrations").get().total, 10);
+      assert.equal(db.prepare("SELECT COUNT(*) AS total FROM schema_migrations").get().total, 13);
       assert.ok(
         db
           .prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='tenants'")
@@ -1213,7 +1213,7 @@ test("ledger recusa NUL, UTF-8 inválido e classe errada em cada TEXT antes de r
     assert.deepEqual(inspectDatabase(db,migrations,safeEnv).migrations.checksumMismatches,['0004']);
     db.prepare('UPDATE schema_migrations SET checksum=? WHERE rowid=?').run(original.checksum,original.rowid);
     assert.equal(readAppliedMigrations(db).length,4);
-    assert.deepEqual(applyUp({...options,migrations,backupDirectory:join(work.folder,'valid-upgrade')}).applied,['0005','0006','0007','0008','0009','0010']);
+    assert.deepEqual(applyUp({...options,migrations,backupDirectory:join(work.folder,'valid-upgrade')}).applied,['0005','0006','0007','0008','0009','0010','0011','0012','0013']);
   } finally {db.close();rmSync(work.folder,{recursive:true,force:true});}
 });
 
@@ -1261,11 +1261,34 @@ test('0006 atualiza 0005 em fixture com backup e ledger preservados; store antig
   const {createStoreFromValidatedConnection}=await import('../server/db.mjs');
   await assert.rejects(createStoreFromValidatedConnection(db),/indisponível/);
   const result=applyUp({...options,migrations,backupDirectory:join(work.folder,'upgrade-0006')});
-  assert.deepEqual(result.applied,['0006','0007','0008','0009','0010']);
+  assert.deepEqual(result.applied,['0006','0007','0008','0009','0010','0011','0012','0013']);
   assert.equal(captureProtectedState(db).sha256,before);
   assert.deepEqual(db.prepare("SELECT * FROM schema_migrations WHERE id<='0005' ORDER BY id").all(),ledger);
   const backup=new DatabaseSync(join(work.folder,'upgrade-0006',result.backup.file),{readOnly:true});
   try {assert.equal(backup.prepare('PRAGMA integrity_check').get().integrity_check,'ok');assert.equal(captureProtectedState(backup).sha256,before);assert.deepEqual(backup.prepare('SELECT * FROM schema_migrations ORDER BY id').all(),ledger);} finally {backup.close();}
   assert.equal(inspectDatabase(db,migrations,safeEnv).databaseValid,true);
  } finally {db.close();rmSync(work.folder,{recursive:true,force:true});}
+});
+
+test('0012 preserves historical rows, initializes authenticated queue counters and refuses active staging', async()=>{
+ const migrations=(await loadMigrations(productionMigrations)).filter(item=>item.id<='0012'),work=workspace(),db=createLegacy(work.databasePath);
+ try {
+  const options={db,databasePath:work.databasePath,env:safeEnv,backupDirectory:work.backupDirectory};
+  applyUp({...options,migrations:migrations.filter(item=>item.id<='0011')});
+  activateMaintenance(db,'fixture-owner');
+  const before=captureProtectedState(db),jobs=db.prepare('SELECT * FROM jobs ORDER BY id').all();
+  db.exec("UPDATE jobs SET status='staged'");
+  assert.throws(()=>applyUp({...options,migrations}),/fila ativa/);
+  for(const job of jobs)db.prepare('UPDATE jobs SET status=? WHERE id=?').run(job.status,job.id);
+  db.exec('PRAGMA recursive_triggers=OFF');
+  const result=applyUp({...options,migrations});assert.deepEqual(result.applied,['0012']);
+  assert.equal(db.prepare('PRAGMA recursive_triggers').get().recursive_triggers,1);
+  assert.deepEqual(db.prepare('SELECT * FROM jobs ORDER BY id').all(),jobs);
+  assert.equal(captureProtectedState(db).sha256,before.sha256);
+  assert.equal(db.prepare('SELECT count(*) n FROM campaign_schedule_validations').get().n,0);
+  assert.equal(db.prepare('SELECT count(*) n FROM campaign_schedule_publish_scope').get().n,0);
+  db.exec('BEGIN');
+  const {auditCampaignQueueCounters}=await import('../server/campaign-queue-counters.mjs');
+  assert.equal(auditCampaignQueueCounters(db),true);db.exec('ROLLBACK');
+ }finally{if(db.isTransaction)db.exec('ROLLBACK');db.close();rmSync(work.folder,{recursive:true});}
 });

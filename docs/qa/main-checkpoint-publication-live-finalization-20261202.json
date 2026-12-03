@@ -1,0 +1,177 @@
+{
+  "status": "PASS_BOUNDED_LOCAL",
+  "date": "2026-12-02",
+  "sourceHashes": {
+    "scripts/main-checkpoint-migration-materializer.mjs": {
+      "sha256": "bd3872e65f68670f9c6dd4c8acac6039521a10804111a9eed5cab4088bfe3683",
+      "size": 13035
+    },
+    "scripts/posta_main_checkpoint_publication.py": {
+      "sha256": "0eafedc0d555582f4a08a77ddfbe54e639912c08c96cb9a5800945bd3014effe",
+      "size": 10691
+    },
+    "server/intake/operational-authority-handover-finalization-v2.mjs": {
+      "sha256": "eb87a6eaf7919e8903284f34965c6948177e924175f792d81f5e44d1a4aff9c7",
+      "size": 18900
+    },
+    "server/intake/operational-v2-authority-protocol.mjs": {
+      "sha256": "fd191b8254b834eb0b8ba3aaad2607c1cac21da327ba57614312eb475565bd14",
+      "size": 13608
+    },
+    "server/intake/operational-v2-freshness-binding-guard.mjs": {
+      "sha256": "97a8d2a99ff61bb0815f9c9c964663a25fbe16414cf0ea89a8a833944d88ca51",
+      "size": 10387
+    },
+    "server/intake/operational-v2-mediator-runtime.mjs": {
+      "sha256": "615a073e336d707b8409d234f64846b6f56c9148366c37c2f4d645592b932b9c",
+      "size": 10059
+    },
+    "server/intake/inspected-dynamo-authority.mjs": {
+      "sha256": "09631e25b4f97670392874810c46789852b0a06a97d84af4a7d7142b5ac802f2",
+      "size": 12910
+    },
+    "scripts/posta-authority-v2-dispatch-openat.py": {
+      "sha256": "63e4531fa23dffbc82b19870e590abf5ed88e358e033c4f5d3f5e15fe274e6a9",
+      "size": 53218
+    },
+    "scripts/posta-authority-v2-dispatch-unix-service.py": {
+      "sha256": "a57b08c0ace53052ad1d3a4e87aa3478bcf3c64a153d5da3c947574bff86ff27",
+      "size": 11350
+    },
+    "scripts/posta-authority-v2-dispatch-unix-peer.py": {
+      "sha256": "ce690c181b46609159fa02ee48db2f27c77ef5b50b62d4d5ce629fc2acc8be58",
+      "size": 12574
+    },
+    "tests/main-checkpoint-migration-materializer.test.mjs": {
+      "sha256": "d2f75a1ff9bab0a87f70ef1582debcdbe0ed2bba2afdd406918f970ec848249a",
+      "size": 7334
+    },
+    "tests/posta_main_checkpoint_publication_test.py": {
+      "sha256": "1bd973e614cc249c6766aa5f0250c3b371f9282af6dafd4c4370400dae8acdba",
+      "size": 8261
+    },
+    "tests/helpers/main-checkpoint-migration-fixture.mjs": {
+      "sha256": "957c0aec01f0954be6e64faaeb04589b3cec2be1d7273e7f68726e50737f88b5",
+      "size": 8499
+    },
+    "tests/helpers/operational-v2-fixture-state.mjs": {
+      "sha256": "201ba6aefcf91b53ff340fbf6967f619f85cda6ad442a8a4af30544560053bcf",
+      "size": 5980
+    },
+    "tests/operational-v2-freshness-binding-guard.test.mjs": {
+      "sha256": "a0e09576fd5935c15f321d8a6afb1d9822b0dc5e30b9b4f2831c1a1737e0ba6a",
+      "size": 13255
+    },
+    "tests/operational-v2-mediator-runtime.test.mjs": {
+      "sha256": "bc8803f7e725e0917ec14a7ff0aa54ecd1539c05ac56c09b6de34e0d2dfa5e4c",
+      "size": 21635
+    },
+    "tests/operational-v2-systemd-authority-backend.test.mjs": {
+      "sha256": "4cf61bd427bb49796166f0e1a8b8776b92d48827d64c6992cad9fa09413a1c57",
+      "size": 5147
+    },
+    "tests/posta_authority_v2_dispatch_openat_test.py": {
+      "sha256": "0d3087002a4d141647dca376f9cd3d9233a6a7de242b908b893dec22ead9bdf8",
+      "size": 28899
+    },
+    "tests/posta_authority_v2_dispatch_unix_test.py": {
+      "sha256": "fb8f017414044ad30c0ed794dc6651db063721ec0606dc3c2e91b69c9f2ad5fc",
+      "size": 17177
+    }
+  },
+  "dependencyHashes": {
+    "server/intake/main-checkpoint-migration-contract.mjs": {
+      "sha256": "0e9fcc7b644807107d40856237b1ff2415349d39eacda38c3317d7c9c9ec5bc3",
+      "size": 6539
+    },
+    "server/intake/main-checkpoint-migration-provenance.mjs": {
+      "sha256": "b8575571bdfe3f4ac02f69ef1ddac180872abb92e6c66730992f4777f7d8e659",
+      "size": 8676
+    },
+    "server/intake/main-checkpoint-v2-source-projection.mjs": {
+      "sha256": "279cc4284738723c233ec73d6528f2fe8ee87ad87a35b019d4baa565f5145c4a",
+      "size": 7816
+    },
+    "server/intake/main-checkpoint-v2-anchor.mjs": {
+      "sha256": "3c4c37a919dfdd0a38515ce7b02d62f454188c3873683939331344117a660294",
+      "size": 3557
+    },
+    "server/intake/operational-v2-dispatch-client.mjs": {
+      "sha256": "7406f5c3ba81aeec2705b1bcb9034e207afa12f7eb413535eb3457c7981575c9",
+      "size": 9970
+    }
+  },
+  "logs": {
+    "/tmp/posta-migration-publisher-python.log": {
+      "sha256": "d88a95961d3631e2b10e699790be1248a984ee1064ff8b36669b9701681a3db7",
+      "size": 107
+    },
+    "/tmp/posta-migration-materializer-linux.log": {
+      "sha256": "f92fa8222e5e658435e642148f8e4fd4e086b798da71e39a8b0b59677481236c",
+      "size": 896
+    },
+    "/tmp/posta-live-finalization-final-node.log": {
+      "sha256": "d1d709bda54203135cd5901b20bf54c0423c34edea61ee6a358f42aa799529a6",
+      "size": 2372
+    },
+    "/tmp/posta-live-finalization-python-linux3.log": {
+      "sha256": "ea7bba8e6ea86b0571cfc70a45c5ac28684807631aed4c13b604db4c433d49ee",
+      "size": 149
+    },
+    "/tmp/posta-migration-live-final-lint.log": {
+      "sha256": "e8154c5de150c9e545cf5d8511a4e8d08610b26d68d3ec43133bdf7d44944596",
+      "size": 8322
+    },
+    "/tmp/posta-migration-live-final-package.log": {
+      "sha256": "05212efa68e0fcc88e376d7090c32dab7dd49396f3f6b07afbf266292578ce5d",
+      "size": 118
+    },
+    "/tmp/posta-migration-live-typecheck.log": {
+      "sha256": "809ef3abe4a6d21938a073d6e19ae7a489347937b99131a3ee1ed12ce36dadb5",
+      "size": 81
+    },
+    "/tmp/posta-main-v3-final-full.log": {
+      "sha256": "f811763f0c6725f75198fa42a6357502df2fd779483947c282ef5b54e93f6334",
+      "size": 177412
+    }
+  },
+  "tests": {
+    "materializerLinux": {
+      "passed": 2
+    },
+    "publisherPython": {
+      "passed": 9
+    },
+    "protocolGuardRuntimeTls": {
+      "passed": 24
+    },
+    "dispatchPythonLinuxRoot": {
+      "total": 38,
+      "passed": 37,
+      "skipped": 1
+    },
+    "package": {
+      "passed": 19
+    },
+    "sharedFinalNpmByDev": {
+      "total": 1892,
+      "passed": 1862,
+      "skipped": 30,
+      "failed": 0
+    }
+  },
+  "claims": {
+    "preparedPublicationOnly": true,
+    "historicalFinalizationIsNotCurrentAuthority": true,
+    "localTlsSyntheticDynamoOnly": true,
+    "awsInvoked": false,
+    "activeHostMigrated": false,
+    "operationalSelectionPublished": false,
+    "send": false
+  },
+  "pending": [
+    "root orchestration CLI and consistent backup/cut",
+    "explicit V3 launcher/unit/verifier pins and systemd proof",
+    "deployed authenticated AWS proof"
+  ]
+}

@@ -390,7 +390,7 @@ test("operational resolver accepts only production-Lambda witness capabilities",
 	}
 });
 
-test("Lambda bootstrap resolves both signed witnesses before exposing the closed authority API", async () => {
+test("Lambda bootstrap refuses the legacy v1 witness transport and artifacts", async () => {
 	const previous = process.env.NODE_ENV;
 	const previousLambda = process.env.AWS_LAMBDA_FUNCTION_NAME;
 	const previousFetch = globalThis.fetch;
@@ -499,18 +499,10 @@ test("Lambda bootstrap resolves both signed witnesses before exposing the closed
 			}),
 			/unavailable/,
 		);
-		const bootstrap = await createOperationalMediatorLambdaBootstrap({
-			artifacts,
-			environment,
-		});
-		const rejected = await bootstrap.handler(
-			{},
-			{ getRemainingTimeInMillis: () => 20000 },
+		await assert.rejects(
+			createOperationalMediatorLambdaBootstrap({ artifacts, environment }),
+			/unavailable/,
 		);
-		assert.equal(rejected.statusCode, 403);
-		assert.equal(bootstrap.status().closed, false);
-		await bootstrap.closeAndWait();
-		assert.equal(bootstrap.status().sdkDestroyed, true);
 	} finally {
 		process.env.NODE_ENV = previous;
 		if (previousLambda === undefined) delete process.env.AWS_LAMBDA_FUNCTION_NAME;

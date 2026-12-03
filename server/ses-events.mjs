@@ -1,3 +1,4 @@
+import { publishedJobsSource } from "./published-job-visibility.mjs";
 import { createHash, verify, X509Certificate } from "node:crypto";
 import { z } from "zod";
 import { parseStrictJson } from "./intake/strict-json.mjs";
@@ -244,7 +245,7 @@ export function recordSesEvent(store, message) {
   const emails = [...new Set(recipients.map((email) => email.toLowerCase()))];
   db.exec("BEGIN IMMEDIATE");
   try {
-    const candidates = db.prepare("SELECT * FROM jobs WHERE provider_id=? AND mode IN ('ses','ses-test')").all(event.mail.messageId);
+    const candidates = db.prepare(`SELECT * FROM ${publishedJobsSource(db)} WHERE provider_id=? AND mode IN ('ses','ses-test')`).all(event.mail.messageId);
     const jobs = [];
     for (const email of emails) {
       const matches = candidates.filter((job) => job.email.toLowerCase() === email);

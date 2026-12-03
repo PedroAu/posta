@@ -1,0 +1,41 @@
+# Manual root publisher for a sealed, closed recovery staging reference.
+# It has no network/provider credentials, retains the source candidate and
+# never invokes validation, recovery, activation or sending.
+[Unit]
+Description=Posta closed recovery staging V2 reference publisher
+Conflicts=posta-coordinator-recovery-staging-v2-materialize.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+User=root
+Group=root
+Environment=NODE_ENV=production
+UnsetEnvironment=AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_PROFILE AWS_DEFAULT_PROFILE AWS_CONFIG_FILE AWS_SHARED_CREDENTIALS_FILE AWS_CONTAINER_CREDENTIALS_RELATIVE_URI AWS_CONTAINER_CREDENTIALS_FULL_URI AWS_CONTAINER_AUTHORIZATION_TOKEN AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE AWS_WEB_IDENTITY_TOKEN_FILE AWS_ROLE_ARN AWS_ROLE_SESSION_NAME SES_ENDPOINT SQS_ENDPOINT SEND_ENABLED TEST_SEND_ENABLED
+ExecStart=/opt/posta/current/bin/node /opt/posta/current/scripts/posta-coordinator-recovery-staging-v2-publish.mjs
+UMask=0077
+NoNewPrivileges=yes
+CapabilityBoundingSet=CAP_DAC_READ_SEARCH
+AmbientCapabilities=CAP_DAC_READ_SEARCH
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateNetwork=yes
+ProtectControlGroups=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+RestrictAddressFamilies=AF_UNIX
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+ReadOnlyPaths=/var/lib/posta-recovery/staging-reference-candidate-v2
+ReadWritePaths=/etc/posta/recovery
+InaccessiblePaths=-/opt/posta/data -/var/lib/posta-coordinator -/etc/posta/credentials
+KillMode=control-group
+Restart=no
+TimeoutStartSec=2min
+TimeoutStopSec=30s
+
+# Deliberately no [Install] section. An operator starts this oneshot explicitly.

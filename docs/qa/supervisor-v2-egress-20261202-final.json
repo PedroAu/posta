@@ -1,0 +1,207 @@
+{
+  "version": 1,
+  "capturedAt": "2026-12-02T17:25:25.581265+00:00",
+  "status": "CANDIDATE_LOCAL_NOT_PRODUCTION",
+  "stories": [
+    "1.1",
+    "0.2"
+  ],
+  "externalMutations": false,
+  "send": false,
+  "productionReady": false,
+  "runtimes": {
+    "hostNode": "25.8.1",
+    "hostPython": "3.14.6",
+    "hostNodeWithinDeclaredEngines": false,
+    "linuxImage": "posta-systemd-fixture:20261202",
+    "linuxImageId": "sha256:2112f316cbc398294094df1850c75d4b70a0c50f4fb9a4b495f7a2c521b42d29"
+  },
+  "gates": {
+    "node": {
+      "total": 1706,
+      "passed": 1688,
+      "skipped": 18,
+      "failed": 0
+    },
+    "python": {
+      "total": 504,
+      "passed": 498,
+      "skipped": 6,
+      "failed": 0
+    },
+    "lint": "PASS_WITH_4_INFOS",
+    "typecheck": "PASS",
+    "build": "PASS",
+    "directedSupervisor": {
+      "total": 79,
+      "passed": 79
+    },
+    "systemd": "PARSE_ORDER_ONLY",
+    "nft": "REAL_TABLES_AND_KIND_SCOPED_MUTATION_ONLY",
+    "integrity": "REAL_ROOT_SOURCE_CAPTURE"
+  },
+  "openGaps": [
+    "Node FD19-22 hashes not yet bound to selected release",
+    "Real launcher-to-Node transition and two persistent helpers",
+    "Full composed systemd runtime including failures and recovery",
+    "Supported Node runtime validation",
+    "AWS deployment/authority/containment/ingress/SQS/recovery remain unproven"
+  ],
+  "files": {
+    "docs/architecture/decisions/ADR-018-autoridade-externa-frescor.md": "66b44427333a0a3350fce75c8b76d15716a2469eba4b4fb7eb4227650a8bbcb3",
+    "docs/estado-do-projeto.md": "fe166d56a7b53c46aea8cc83cb6597ea3760956a22e0f1959258e56a02b9b2fc",
+    "docs/implantacao-posta-producao.md": "26c6eb8e0dfd6fbe17063c8a05bdb9ee1735acaf1b2b0c7efb2281eafa702601",
+    "docs/qa/supervisor-v2-egress-20261202.md": "15eab6ad1e8ed88a63863e41927e25e0bf5abd5890dbaf5d3719785b2eb71a22",
+    "docs/stories/0.2.story.md": "662f33fae955d617d4c43c994c6001dcc9394f4e195899269e4855b2598b9b72",
+    "docs/stories/1.1.story.md": "0fcd4857d7bee8f1a69c31219d3db9b39cbe1fd99f4ecf1dfdc6e4040f7b4f6c",
+    "docs/stories/README.md": "c8b5cab3e3073a9a695957391cd2b6aaa0a5c7aca1cdf53850dafbb013526d3c",
+    "infra/aws/candidates/operational-v2/posta-coordinator-supervisor.service": "e52cd317bf773e9e8b5035f7eef892b204bdff258ba91ab2a497281a9d7bc746",
+    "infra/aws/candidates/paired/posta-authority-egress-v2-dlq-guard.service": "f37a321b6264b7650dce4c1c017109cac81d0566cb5dc89f6e4063bb456168dc",
+    "infra/aws/candidates/paired/posta-authority-egress-v2-main-guard.service": "e99717b1eab4b3b8112f66d907f797b765e8ee33e5acb1ffe713a95fe97102e4",
+    "infra/aws/candidates/paired/posta-intake-coordinator.service": "2c5c1847b7fd24d888d5d099fea0b7e246a3dcd0a86d2c145fe94ffca749fae1",
+    "infra/aws/candidates/paired/posta-witness-egress-dlq.service": "3e8a21b04233249d7bdfe3e34b8d3a3c60c1e71dd0be89baa0d8e78e844a1ad0",
+    "infra/aws/candidates/paired/posta-witness-egress-main.service": "ced8d9385d027ccbc2c721cac6839b8dd17b927d7b3544fcc20d56c89246228d",
+    "package.json": "210b763f832bea6c065783d85aa24b3260aeeb8c193d2243518c9b290f351492",
+    "scripts/install-intake-coordinator-release.py": "26ee18f554c2a6b1a0383f0f5ef8a46cd021a992d906b45f3652743fe48c11e1",
+    "scripts/posta-supervisor-allowlisted.py": "283b3ba3aed7010189fde2d2a8f2d9bc72e74951fde87b5482e2d2982ee816e3",
+    "scripts/posta-supervisor-bootstrap.py": "f8b1d8db31ae7ceb47568a71800ba8624d5b2be8d0dd78cac75efbbff15975d3",
+    "scripts/posta-supervisor-operational-v2.py": "e48a18cc32c79fc3717931fa05f5a76519e76329ff1d19fd9a65550b881b7864",
+    "scripts/posta-witness-egress-guard.py": "a4220e1809c3cb19ffad01f869e4f648121358a7e19e8b6b6cd5001c7adbe3db",
+    "scripts/posta_supervisor_role_profile_v2.py": "607bbaccfd16721071a5530db18d5d62fd3154ad7f117f105fbbad95dfbf0ad8",
+    "scripts/prepare-supervisor-integrity.py": "7762baf0b0de6ff898f70652493290d84e9031e006ce8aa055328d1412b345bd",
+    "tests/linux/run-supervisor-v2-integrity-fixture.py": "99ee9688d172157f50c1e919a9423456f552176593d09adf1e2f5ea15dc7b3cd",
+    "tests/linux/run-witness-egress-nft-fixture.py": "2d17bec7ed254a19eeaca51ffa5cb4b1e91439b1eac9379ce67cd475009972e5",
+    "tests/linux/verify-operational-v2-systemd.py": "b1432ca28f9bf09d9c26fc895262d9d15264a9fd58c200a7b6aca9c915aeea26",
+    "tests/posta_supervisor_allowlisted_entry_test.py": "ae6c4a37c7bdc41d959e1d7ff3b0947187825ee4cd040d4740a8604ef98a331a",
+    "tests/posta_supervisor_bootstrap_test.py": "26f9fa49dd24775b8ddff4f0999cc7eda48cc462ef3e4e11c229d9a9b2bc2375",
+    "tests/posta_supervisor_operational_v2_test.py": "9094e3c77db2801deba31194fd0e5e6b5b53230e3139ffde8afee0a6a85f3da1",
+    "tests/posta_supervisor_role_profile_v2_test.py": "876dde276794b51a066b8d83f56d1551f3d63f042912010a0e6fc07e2971b69d",
+    "tests/posta_witness_egress_guard_test.py": "33292891c01cd932910418b6c02ab27ffc0dea7d974aa18be29775c7a8916292",
+    "tests/prepare_supervisor_integrity_test.py": "b8b82221d6788d79984dcc3b2c7288cf2dcffee0c1c7ed5404d9c7919bfed838"
+  },
+  "logs": {
+    "node-final": {
+      "path": "/tmp/posta-supervisor-v2-node-final-20261202.log",
+      "sha256": "7fa52996ee235e2315b7057e31a661054df1727bc2443f4a86cd2e13b8c3fa23",
+      "tail": [
+        "✔ verificação isolada da cópia S3 exercita checksum e SQLite sintético (790.325083ms)",
+        "✔ worker send transport refuses non-test environments before opening a descriptor (0.553083ms)",
+        "ℹ tests 1706",
+        "ℹ suites 0",
+        "ℹ pass 1688",
+        "ℹ fail 0",
+        "ℹ cancelled 0",
+        "ℹ skipped 18",
+        "ℹ todo 0",
+        "ℹ duration_ms 97782.593125"
+      ]
+    },
+    "python-final": {
+      "path": "/tmp/posta-supervisor-v2-python-final-20261202.log",
+      "sha256": "8f6e0fe03a7a47a6d152aa38bb12e602667b342e6f872a3899c41408b1fa579d",
+      "tail": [
+        ".......reconciliation detail unavailable; generation remains closed",
+        "...reconciliation detail unavailable; generation remains closed",
+        ".reconciliation detail unavailable; generation remains closed",
+        "..........reconciliation detail unavailable; generation remains closed",
+        "....reconciliation detail unavailable; generation remains closed",
+        "................................................................................s..............................................................",
+        "----------------------------------------------------------------------",
+        "Ran 504 tests in 101.950s",
+        "",
+        "OK (skipped=6)"
+      ]
+    },
+    "lint-final": {
+      "path": "/tmp/posta-supervisor-v2-lint-final-20261202.log",
+      "sha256": "a7e53b81dce690ba9f8c4cdbafdfc802b54ef5c02c6ff3b1cb3b099854a314f2",
+      "tail": [
+        "  ",
+        "  i It is not necessary to use double-negation when a value will already be coerced to a boolean.",
+        "  ",
+        "  i Safe fix: Remove redundant double-negation",
+        "  ",
+        "    28 │ ····if·(p.action·===·\"cancel\"·&&·Object.keys(p).sort().join(\",\")·===·\"action,intentId\"·&&·typeof·p.intentId·===·\"string\"·&&·!!p.intentId)·return·value·as·PendingOperation;",
+        "       │                                                                                                                             --                                             ",
+        "",
+        "Checked 622 files in 599ms. No fixes applied.",
+        "Found 4 infos."
+      ]
+    },
+    "typecheck-final": {
+      "path": "/tmp/posta-supervisor-v2-typecheck-final-20261202.log",
+      "sha256": "809ef3abe4a6d21938a073d6e19ae7a489347937b99131a3ee1ed12ce36dadb5",
+      "tail": [
+        "",
+        "> posta-email-platform@0.1.0 typecheck",
+        "> tsc -p tsconfig.quality.json --noEmit",
+        ""
+      ]
+    },
+    "build-final": {
+      "path": "/tmp/posta-supervisor-v2-build-final-20261202.log",
+      "sha256": "27f7c0bb12a9b43473e0414bc23e58a908d6f59ef458aea6c1bfac9ae3e64d9d",
+      "tail": [
+        "dist/assets/manrope-latin-500-normal-DMZssgOp.woff         18.24 kB",
+        "dist/assets/dm-sans-latin-600-normal-BmdmIIQ2.woff         18.32 kB",
+        "dist/assets/dm-sans-latin-400-normal-BwCSEQnW.woff         18.36 kB",
+        "dist/assets/manrope-latin-600-normal-BqgrALkZ.woff         18.38 kB",
+        "dist/assets/manrope-latin-700-normal-DGRFkw-m.woff         18.41 kB",
+        "dist/assets/dm-sans-latin-700-normal-CUSSCpQX.woff         18.50 kB",
+        "dist/assets/dm-sans-latin-500-normal-Dr3UlScf.woff         18.52 kB",
+        "dist/assets/index-DPsqyrW6.css                             74.32 kB │ gzip:  25.03 kB",
+        "dist/assets/index-gfg-akLr.js                             355.63 kB │ gzip: 107.59 kB",
+        "✓ built in 1.07s"
+      ]
+    },
+    "integrity-linux": {
+      "path": "/tmp/posta-supervisor-v2-integrity-linux-20261202.log",
+      "sha256": "dec9da8253c2c81959f92fa058a189844ea6aff7684481fb6edfdb36444c2704",
+      "tail": [
+        "",
+        "> posta-email-platform@0.1.0 test:linux:supervisor-v2-integrity",
+        "> docker run --rm --network none --pids-limit 128 --mount \"type=bind,src=$PWD,dst=/workspace,readonly\" --workdir /workspace posta-systemd-fixture:20261202 python3 tests/linux/run-supervisor-v2-integrity-fixture.py",
+        "",
+        "{\"capturedSources\": 11, \"capturedUnits\": 13, \"policyOperational\": false, \"productionReady\": false, \"realRootOwnership\": true, \"rejected\": [\"modified-source\", \"symlink-source\", \"extra-hardlink\"], \"send\": false, \"servicesStarted\": false}"
+      ]
+    },
+    "systemd": {
+      "path": "/tmp/posta-supervisor-v2-systemd-20261202.log",
+      "sha256": "68795832ce00cc2a972e5cb4cf939ef87051c845463cc7e0a54d18bafebe651e",
+      "tail": [
+        "",
+        "> posta-email-platform@0.1.0 test:linux:supervisor-v2-units",
+        "> docker run --rm --network none --pids-limit 128 --mount \"type=bind,src=$PWD,dst=/workspace,readonly\" --workdir /workspace posta-systemd-fixture:20261202 python3 tests/linux/verify-operational-v2-systemd.py",
+        "",
+        "{\"parseAndOrderVerified\": true, \"productionReady\": false, \"send\": false, \"servicesStarted\": false, \"unitCount\": 13}"
+      ]
+    },
+    "nft-final": {
+      "path": "/tmp/posta-supervisor-v2-nft-final-20261202.log",
+      "sha256": "d6f7fdee7f9f108ad1c6e7903886d15763597c913f993ff3bd7cff335af76b07",
+      "tail": [
+        "",
+        "> posta-email-platform@0.1.0 test:linux:witness-nft",
+        "> docker run --rm --network none --cap-add NET_ADMIN --pids-limit 128 --mount \"type=bind,src=$PWD,dst=/workspace,readonly\" --workdir /workspace posta-systemd-fixture:20261202 python3 /workspace/tests/linux/run-witness-egress-nft-fixture.py /workspace/scripts/posta-witness-egress-guard.py",
+        "",
+        "{\"addressesSynthetic\":true,\"failureRejected\":true,\"kindScopedMutationVerified\":true,\"networkConnections\":0,\"nftObserved\":true}"
+      ]
+    },
+    "directed": {
+      "path": "/tmp/posta-supervisor-v2-directed-20261202.log",
+      "sha256": "14b3d177750ad505d211989eb7daea429284474475ad90528985363a3e4cd3c5",
+      "tail": [
+        ".......reconciliation detail unavailable; generation remains closed",
+        "...reconciliation detail unavailable; generation remains closed",
+        ".reconciliation detail unavailable; generation remains closed",
+        "..........reconciliation detail unavailable; generation remains closed",
+        "....reconciliation detail unavailable; generation remains closed",
+        "...........................",
+        "----------------------------------------------------------------------",
+        "Ran 79 tests in 0.128s",
+        "",
+        "OK"
+      ]
+    }
+  }
+}

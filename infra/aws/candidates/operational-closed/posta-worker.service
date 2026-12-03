@@ -1,0 +1,41 @@
+# Authenticated health/close peer only. No provider, queue or send adapter.
+[Unit]
+Description=Posta operational CLOSED worker peer
+Requires=posta-operational-closed.socket
+BindsTo=posta-coordinator-supervisor.service posta-coordinator.service
+PartOf=posta-operational-closed.target
+After=posta-coordinator-supervisor.service posta-operational-closed.socket
+
+[Service]
+Type=simple
+Slice=system-posta.slice
+User=posta-worker
+Group=posta-channel
+Environment=NODE_ENV=production
+UnsetEnvironment=AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_PROFILE AWS_DEFAULT_PROFILE AWS_CONFIG_FILE AWS_SHARED_CREDENTIALS_FILE AWS_CONTAINER_CREDENTIALS_RELATIVE_URI AWS_CONTAINER_CREDENTIALS_FULL_URI AWS_CONTAINER_AUTHORIZATION_TOKEN AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE AWS_WEB_IDENTITY_TOKEN_FILE AWS_ROLE_ARN AWS_ROLE_SESSION_NAME SES_CONFIGURATION_SET SES_SNS_TOPIC_ARN SQS_QUEUE_URL SEND_ENABLED TEST_SEND_ENABLED EMAIL_PROVIDER
+ExecStart=/opt/posta/releases/operational-closed-v1/bin/python3 -I -B /opt/posta/releases/operational-closed-v1/scripts/posta-operational-closed-peer.py
+UMask=0077
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ReadOnlyPaths=/opt/posta/releases/operational-closed-v1
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+InaccessiblePaths=-/opt/posta/data -/var/lib/posta-coordinator -/etc/posta
+ProtectControlGroups=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+KillMode=control-group
+Restart=no
+TimeoutStartSec=30s
+TimeoutStopSec=10s
+
+# Intentionally no [Install] section.

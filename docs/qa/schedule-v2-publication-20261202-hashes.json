@@ -1,0 +1,225 @@
+{
+  "protocol": "POSTA_SCHEDULE_V2_DEV_EVIDENCE_V1",
+  "capturedAt": "2026-12-02T23:59:09.581161+00:00",
+  "activationPermitted": false,
+  "ac9Accepted": false,
+  "sources": [
+    {
+      "path": "server/campaign-schedule-validation-schema.mjs",
+      "bytes": 4212,
+      "sha256": "43ef75a665a1546ccc35838e70d97323f2df1a0ca6fb03132192bae52ec56c63"
+    },
+    {
+      "path": "server/campaign-schedule-publication-schema.mjs",
+      "bytes": 2442,
+      "sha256": "ced1247a7b8fa9289a3a17984acb224ab63a695039a58780b78bc06ddd15c75e"
+    },
+    {
+      "path": "server/campaign-schedule-staging.mjs",
+      "bytes": 13169,
+      "sha256": "999fa55cc0964e4cd3c5296f7903ec1a7a5e74100c7e922d74275a9c82813b6d"
+    },
+    {
+      "path": "server/campaign-revision-compact.mjs",
+      "bytes": 4908,
+      "sha256": "ad60ebea5f7c67b2e68a5fa59eb73e6fb5e0293549a28194f0f94e3db78dc98a"
+    },
+    {
+      "path": "server/campaign-revision-compact-schema.mjs",
+      "bytes": 3351,
+      "sha256": "0ab3b6cba34dac7c5e86a4387ed1f75cd2116392348a6ecde3013eb2cd9bc468"
+    },
+    {
+      "path": "server/intake/campaign-revision-compact-backfill.mjs",
+      "bytes": 2305,
+      "sha256": "fb18d2da72dea41e3d1a6fb1b392e8655f84aeaeacde856f0b247ea9981bf889"
+    },
+    {
+      "path": "server/migrations/0012-schedule-authenticated-publication.mjs",
+      "bytes": 4348,
+      "sha256": "917353abadadde92b58c912635445cdb0a707e7ef8e278f10f66680aea0fb560"
+    },
+    {
+      "path": "server/supported-application-schema.mjs",
+      "bytes": 571,
+      "sha256": "62f2bc5732f48f7485837b5a05101932967ae2fa638faa4df755bacf69084609"
+    },
+    {
+      "path": "server/db.mjs",
+      "bytes": 11449,
+      "sha256": "454b8179647acb9c284bd859e1e3d06e01c399523ef015810ca6278c41d2eeda"
+    },
+    {
+      "path": "server/migrations/runner.mjs",
+      "bytes": 29593,
+      "sha256": "f32ebd0ceca9c405556cc8ce600b197611ec0184240d68076f4ff7af09d1ee10"
+    },
+    {
+      "path": "server/intake/schedule-validation-roots-v2.mjs",
+      "bytes": 2686,
+      "sha256": "6c443df8c362fb2fc640e4a8ff3899e3cf1277198425bdf43cf4f07f08945152"
+    },
+    {
+      "path": "server/intake/schedule-materialization-v2.mjs",
+      "bytes": 15442,
+      "sha256": "e2eeb8fdb3bbe900ff5610d3f0ffdb6e9a8b065530501ba8851a48ae680df714"
+    },
+    {
+      "path": "server/intake/operational-main-coordinator-context-engine.mjs",
+      "bytes": 38567,
+      "sha256": "365e69f5acae85e434474c7e97fe420e0461d48a55b2f724419248c8a78b4198"
+    },
+    {
+      "path": "server/intake/operational-schedule-staging-statements.mjs",
+      "bytes": 5156,
+      "sha256": "dca02e89f4f1a23c0ccf14e405e05c849abfebf3a6d369724e73efede710dd83"
+    },
+    {
+      "path": "server/intake/main-checkpoint-v2.mjs",
+      "bytes": 12293,
+      "sha256": "97f14179545e8cc0055e32f2086024a57965c5fa06725934342d128f4c73a2c8"
+    },
+    {
+      "path": "server/intake/main-checkpoint-v2-gateway.mjs",
+      "bytes": 25979,
+      "sha256": "e3a4d64d0bf890836527a90eff1f799460c8a49635c70834db34a4eadc5469f2"
+    },
+    {
+      "path": "server/intake/ordered-index-v2.mjs",
+      "bytes": 18461,
+      "sha256": "ac0d279332bb88e1cc093dd01cf6cbadf1c27f817586c79a75f4b1c6f86818a2"
+    },
+    {
+      "path": "server/intake/token-reference-snapshot.mjs",
+      "bytes": 12308,
+      "sha256": "f369b785711b110f80948d354618290d60eedda4f43edca1728f9d588abdfa5a"
+    },
+    {
+      "path": "server/intake/operational-recovery-workspace-engine.mjs",
+      "bytes": 35708,
+      "sha256": "75a4c38becdaf8bc5bc22bbd0e48fa75e8fe73346923897b6d987c166b14d5b4"
+    },
+    {
+      "path": "server/intake/operational-closed-recovery-replay-engine.mjs",
+      "bytes": 14228,
+      "sha256": "957246749ff8ef772610f3cf26ac41f9b006b4c07e24bfe91f7e3eec99d032a6"
+    },
+    {
+      "path": "tests/helpers/schedule-materialization-v2-fixture.mjs",
+      "bytes": 3528,
+      "sha256": "be292580d185301de0ff3652be32fa6e18f3e1709e747100a7f870922446ea44"
+    },
+    {
+      "path": "tests/schedule-materialization-v2.test.mjs",
+      "bytes": 3069,
+      "sha256": "5d0c8650dc0b4b9d8bc260b9271e61c88d53e50e6a3953a9f88f3368b95de35d"
+    },
+    {
+      "path": "tests/schedule-validation-roots-v2.test.mjs",
+      "bytes": 3449,
+      "sha256": "9a86d15573ab347cd5e9d2437b82e8c5187c2901cada7db0882f4b19ec7c33c8"
+    },
+    {
+      "path": "tests/campaign-revision-compact.test.mjs",
+      "bytes": 3792,
+      "sha256": "2661ef3236b2b38d3a380feb1815333c6fc49210070ddf127cf8d3857ba47dec"
+    },
+    {
+      "path": "tests/campaign-revision-compact-backfill.test.mjs",
+      "bytes": 4267,
+      "sha256": "1b2b36801c1ff8d55221c24138aa7d56f33130a785651626bd8aca6f509e28d5"
+    },
+    {
+      "path": "tests/operational-main-v3-context.test.mjs",
+      "bytes": 24220,
+      "sha256": "f5b5e8a88bd65e03dfa572929d01a94d13b110d6c7392315e4e6212a3e33826d"
+    },
+    {
+      "path": "tests/bench/schedule-v2-workload.mjs",
+      "bytes": 2837,
+      "sha256": "b88010ebd30259c099731076637fae8909b7130bf87e20d62b7223ac2e4a94ff"
+    },
+    {
+      "path": "tests/migrations.test.mjs",
+      "bytes": 58593,
+      "sha256": "63d428200dcd5bd4d8ffb41854653493ab512da64f60ce201bfff60f7df8d5a3"
+    },
+    {
+      "path": "tests/campaign-schedule-staging-readers.test.mjs",
+      "bytes": 9498,
+      "sha256": "06ba24a9b2f5c7d6d57aa87de77072c7d07ca7cfd76479b994f25f2423f81787"
+    },
+    {
+      "path": "tests/validated-store-bootstrap.test.mjs",
+      "bytes": 11024,
+      "sha256": "7ef1c1d348e5fcd2f8f9152e2a99ef46f75662ce4c2ba38bef6eb30fea6c460c"
+    },
+    {
+      "path": "tests/operational-recovery-only.test.mjs",
+      "bytes": 21216,
+      "sha256": "95ec6981de68cc5e323bcf6cdc4053c360c064abe52c08664b3e5865017cb22a"
+    },
+    {
+      "path": "tests/forward-recovery-drill.test.mjs",
+      "bytes": 13482,
+      "sha256": "d8ed834a1e2550c9560ba947ad798a7bd02d76ddfc4a492a1d5324257f6e4938"
+    },
+    {
+      "path": "tests/helpers/maintenance-exit-kernel-fixture.mjs",
+      "bytes": 7661,
+      "sha256": "bcc1e7f7cfb27bf398a6af102db9e7faed646dbe14fada3b47a4d1978a206b7b"
+    },
+    {
+      "path": "tests/main-checkpoint-v2-source-projection.test.mjs",
+      "bytes": 7154,
+      "sha256": "965729a137d5ca9b590712d5e774707becda96d1a14b6348debc9d94b11b8186"
+    },
+    {
+      "path": "docs/qa/schedule-v2-publication-20261202.md",
+      "bytes": 6188,
+      "sha256": "12461acba68ae80dac7f8fbdf60a0298da09d109757ea675f393dbc25df77616"
+    }
+  ],
+  "logs": [
+    {
+      "path": "/tmp/posta-read-batch-full.log",
+      "bytes": 181325,
+      "sha256": "bc7d4d5b869fcd58eb102331311454116f49db1fe93725eb905efe154b13fd10"
+    },
+    {
+      "path": "/tmp/posta-schedule-v2-linux-final.log",
+      "bytes": 5695,
+      "sha256": "5638a00a8905c9ab6883c941341c48dc308e14d92ea33c995fb9f314a8cc382d"
+    },
+    {
+      "path": "/tmp/posta-schedule-compact-final.log",
+      "bytes": 963,
+      "sha256": "25244925f787a3d370ba88752818db536800bf1408d3f483af92698304eeeba2"
+    },
+    {
+      "path": "/tmp/posta-schedule-v2-lint-final.log",
+      "bytes": 8322,
+      "sha256": "aa6e1bb5c21139331511dadd715c8a7a0e1a307324b44d965a7829b386a53386"
+    },
+    {
+      "path": "/tmp/posta-schedule-v2-typecheck-final.log",
+      "bytes": 81,
+      "sha256": "809ef3abe4a6d21938a073d6e19ae7a489347937b99131a3ee1ed12ce36dadb5"
+    },
+    {
+      "path": "/tmp/posta-schedule-v2-migration12.log",
+      "bytes": 234,
+      "sha256": "35f6c6e609b928b314b75e0b07411b459387d72fa9ad7a09c84e3a89a5cb1722"
+    },
+    {
+      "path": "/tmp/posta-schedule-v2-schema-regression.log",
+      "bytes": 1570,
+      "sha256": "21cf93c7872457ae2d1baa8943723217ec43265fbf622f800a1ac8cecd10766d"
+    },
+    {
+      "path": "/tmp/posta-schedule-v2-workload.log",
+      "bytes": 1504,
+      "sha256": "0b584e7f67ba75a8f44e9cb221405e033d7775e71e663036a94372ab02487fa4"
+    }
+  ]
+}

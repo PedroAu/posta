@@ -19,6 +19,7 @@ import subprocess
 import stat
 import sys
 import time
+import types
 import uuid
 from pathlib import Path
 
@@ -30,6 +31,10 @@ ALLOWED_GENERATION_UNITS = (
     'posta-coordinator.service',
     'posta-receiver.service',
     'posta-worker.service',
+)
+PINNED_UNIT_FRAGMENTS = ALLOWED_GENERATION_UNITS + (
+    'posta-coordinator-supervisor.service',
+    'posta-mediator-preflight.service',
 )
 ROLE_UNIT_IDENTITY = {
     'posta-coordinator.service': ('posta-coordinator', 'posta-channel'),
@@ -72,6 +77,10 @@ _SUPERVISOR_SOURCES = (
     '/opt/posta-supervisor/lib/posta-supervisor-allowlisted.py',
     '/opt/posta-supervisor/lib/posta-supervisor-bootstrap.py',
     '/opt/posta-supervisor/lib/posta_generation_ledger.py',
+)
+_CONTROL_FRAGMENTS = (
+    '/etc/systemd/system/posta-coordinator-supervisor.service',
+    '/etc/systemd/system/posta-mediator-preflight.service',
 )
 _OWNER = 0
 _DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
@@ -165,7 +174,7 @@ def _read_stable_digest(fd, *, limit=_ROLE_ARTIFACT_LIMIT):
 
 
 def _validate_integrity_manifest(payload):
-    if (not isinstance(payload, dict) or set(payload) != {'version', 'interpreter', 'sources'} or
+    if (not isinstance(payload, dict) or set(payload) != {'version', 'interpreter', 'sources', 'fragments'} or
             payload['version'] != 1):
         raise RuntimeError('supervisor unavailable')
     interpreter = payload['interpreter']
@@ -174,8 +183,11 @@ def _validate_integrity_manifest(payload):
     sources = payload['sources']
     if not isinstance(sources, dict) or set(sources) != set(_SUPERVISOR_SOURCES):
         raise RuntimeError('supervisor unavailable')
+    fragments = payload['fragments']
+    if not isinstance(fragments, dict) or set(fragments) != set(_CONTROL_FRAGMENTS):
+        raise RuntimeError('supervisor unavailable')
     checked = {}
-    for path, digest in ((interpreter['path'], interpreter['sha256']), *sources.items()):
+    for path, digest in ((interpreter['path'], interpreter['sha256']), *sources.items(), *fragments.items()):
         parts = path[1:].split('/') if isinstance(path, str) and path.startswith('/') else []
         if (not isinstance(path, str) or os.path.normpath(path) != path or not parts or
                 any(not re.fullmatch(r'[A-Za-z0-9._-]+', part) for part in parts) or
@@ -186,6 +198,7 @@ def _validate_integrity_manifest(payload):
     return {
         'interpreter': {'path': interpreter['path'], 'sha256': interpreter['sha256']},
         'sources': {path: checked[path] for path in _SUPERVISOR_SOURCES},
+        'fragments': {path: checked[path] for path in _CONTROL_FRAGMENTS},
     }
 
 
@@ -212,6 +225,7 @@ def _load_integrity_manifest_from(root_fd):
 def _verify_supervisor_chain_from(root_fd):
     manifest = _load_integrity_manifest_from(root_fd)
     artifacts = dict(manifest['sources'])
+    artifacts.update(manifest['fragments'])
     artifacts[manifest['interpreter']['path']] = manifest['interpreter']['sha256']
     for path, expected in sorted(artifacts.items()):
         fd = _open_protected_file_from(root_fd, tuple(path[1:].split('/')))
@@ -280,7 +294,7 @@ def _validate_role_policy(payload):
             raise RuntimeError('supervisor unavailable')
         checked_artifacts[path] = digest
     fragments = payload['fragments']
-    if not isinstance(fragments, dict) or set(fragments) != set(ALLOWED_GENERATION_UNITS):
+    if not isinstance(fragments, dict) or set(fragments) != set(PINNED_UNIT_FRAGMENTS):
         raise RuntimeError('supervisor unavailable')
     checked_fragments = {}
     for unit, digest in fragments.items():
@@ -316,9 +330,9 @@ def _verify_role_artifacts(artifacts):
 
 def _verify_role_fragments_from(root_fd, fragments):
     """Hash each fixed systemd fragment without accepting a policy path."""
-    if not isinstance(fragments, dict) or set(fragments) != set(ALLOWED_GENERATION_UNITS):
+    if not isinstance(fragments, dict) or set(fragments) != set(PINNED_UNIT_FRAGMENTS):
         raise RuntimeError('supervisor unavailable')
-    for unit in ALLOWED_GENERATION_UNITS:
+    for unit in PINNED_UNIT_FRAGMENTS:
         expected = fragments[unit]
         if (not isinstance(expected, str) or not re.fullmatch(r'[0-9a-f]{64}', expected) or
                 expected == '0' * 64):
@@ -340,8 +354,17 @@ def _verify_role_fragments(fragments):
         os.close(root_fd)
 
 
-def _load_role_policy():
+def _load_role_policy(profile=None, payload=None):
     """Load the administrator-owned allowlist without following path links."""
+    if profile is not None:
+        try:
+            policy = profile.load_policy(payload)
+        except (AttributeError, TypeError, ValueError, RuntimeError):
+            raise RuntimeError('supervisor unavailable') from None
+        digest = getattr(profile, 'policy_digest', None)
+        if digest is not None and (not isinstance(digest, str) or not re.fullmatch(r'[0-9a-f]{64}', digest)):
+            raise RuntimeError('supervisor unavailable')
+        return policy, digest
     root_fd = os.open('/', _DIR_FLAGS)
     try:
         fd = _open_protected_file_from(root_fd, _ROLE_POLICY_PARTS)
@@ -375,9 +398,10 @@ def _load_role_policy():
         os.close(fd)
 
 
-def _effective_role_commands(unit):
+def _effective_role_commands(unit, profile=None):
     """Read the command arrays actually loaded by systemd over its local D-Bus."""
-    if unit not in ALLOWED_GENERATION_UNITS:
+    allowed_units = tuple(getattr(profile, 'allowed_generation_units', ALLOWED_GENERATION_UNITS)) if profile is not None else ALLOWED_GENERATION_UNITS
+    if unit not in allowed_units:
         raise RuntimeError('supervisor unavailable')
     suffix = ''.join(ch if ch.isascii() and ch.isalnum() else f'_{ord(ch):02x}' for ch in unit)
     result = subprocess.run(['/usr/bin/busctl', '--system', '--json=short', 'get-property',
@@ -417,7 +441,12 @@ def _open_ledger():
         os.close(fd)
 
 
-def _load_ledger():
+def _load_ledger(profile=None):
+    if profile is not None:
+        ledger = getattr(profile, 'ledger', None)
+        if ledger is None:
+            raise RuntimeError('supervisor unavailable')
+        return ledger
     manifest = _verify_supervisor_chain()
     fd = _open_ledger()
     try:
@@ -476,9 +505,9 @@ def identity(*, stopping=False):
     return (boot, invocation, props['MainPID'], props['ControlGroup'])
 
 
-def prepare(generation=None):
+def prepare(generation=None, *, profile=None):
     before = identity()
-    ledger = _load_ledger()
+    ledger = _load_ledger(profile)
     if identity() != before:
         raise RuntimeError('supervisor unavailable')
     result = ledger.record_generation(generation if generation is not None else str(uuid.uuid4()), before[1])
@@ -551,13 +580,18 @@ def _read_proc_leaf(process_fd, name, *, limit=65536):
         os.close(fd)
 
 
-def _verify_host_role_processes(expected, *, proc_root=Path('/proc'), user_lookup=pwd.getpwnam):
+def _verify_host_role_processes(expected, *, proc_root=Path('/proc'), user_lookup=pwd.getpwnam, profile=None):
     """Reject a role UID process outside its one observed systemd cgroup.
 
     This is a host-wide periodic observation, not a kernel-enforced UID fence.
     Root, a process created between scans and an already issued external call
     remain outside the guarantee.
     """
+    if profile is not None:
+        try:
+            return profile.verify_host(expected, proc_root=proc_root, user_lookup=user_lookup)
+        except (AttributeError, TypeError, ValueError, RuntimeError):
+            raise RuntimeError('supervisor unavailable') from None
     if (not isinstance(expected, dict) or not set(expected).issubset(ALLOWED_GENERATION_UNITS) or
             not callable(user_lookup)):
         raise RuntimeError('supervisor unavailable')
@@ -723,6 +757,82 @@ def _retire_slice_if_present(expected_identity):
     return _retire_generation_slice(expected_identity, missing_ok=True)
 
 
+def prove_recovery_containment(profile):
+    """Read-only precondition for a new recovery session, never stop/clear state."""
+    if sys.platform != 'linux' or os.geteuid() != 0 or profile is None:
+        raise RuntimeError('recovery containment unavailable')
+    roles = tuple(getattr(profile, 'configured_generation_units', profile.allowed_generation_units))
+    outside = ('posta-authority-v2-dispatch.service',
+               'posta-authority-egress-v2-main-guard.service',
+               'posta-authority-egress-v2-dlq-guard.service')
+    sockets = ('posta-authority-v2-dispatch.socket', 'posta-witness-observe.socket',
+               'posta-witness-egress-main.socket', 'posta-witness-egress-dlq.socket')
+    paths = [Path(profile.generation_slice_path)]
+    paths += [Path('/sys/fs/cgroup/system.slice') / unit for unit in outside]
+
+    def empty_group(path):
+        try:
+            fd = os.open(path, _DIR_FLAGS)
+        except FileNotFoundError:
+            return
+        try:
+            opened = os.fstat(fd)
+            if _parse_populated(_read_events('cgroup.events', dir_fd=fd)):
+                raise RuntimeError('recovery containment unavailable')
+            if _read_events('cgroup.procs', dir_fd=fd).strip():
+                raise RuntimeError('recovery containment unavailable')
+            edge = os.stat(path, follow_symlinks=False)
+            if (opened.st_dev, opened.st_ino) != (edge.st_dev, edge.st_ino):
+                raise RuntimeError('recovery containment unavailable')
+        finally:
+            os.close(fd)
+
+    def observe():
+        _load_role_policy(profile)
+        observations = []
+        for unit in (*roles, *outside, *sockets):
+            output = subprocess.run(['/usr/bin/systemctl', '--system', 'show', '--all',
+                '--property=LoadState,ActiveState,MainPID,ControlPID,ControlGroup', unit],
+                check=True, capture_output=True, text=True, timeout=5,
+                env={'PATH': '/usr/bin:/bin', 'LC_ALL': 'C'}).stdout
+            rows = [line.split('=', 1) for line in output.splitlines()]
+            value = dict(rows)
+            if len(value) != len(rows) or value.get('LoadState') != 'loaded' or value.get('ActiveState') not in ('inactive', 'failed'):
+                raise RuntimeError('recovery containment unavailable')
+            if any(value.get(key, '0') != '0' for key in ('MainPID', 'ControlPID')):
+                raise RuntimeError('recovery containment unavailable')
+            expected = ('/system.slice/system-posta.slice/' if unit in roles else '/system.slice/') + unit
+            if value.get('ControlGroup', '') not in ('', expected):
+                raise RuntimeError('recovery containment unavailable')
+            observations.append((unit, tuple(sorted(value.items()))))
+        for path in paths:
+            empty_group(path)
+        _verify_host_role_processes({}, profile=profile)
+        dispatcher_uid = pwd.getpwnam('posta-authority-v2-dispatch').pw_uid
+        for item in Path('/proc').iterdir():
+            if not item.name.isdecimal():
+                continue
+            try:
+                fd = os.open(item, _DIR_FLAGS)
+            except FileNotFoundError:
+                continue
+            try:
+                try:
+                    ids = _parse_proc_uids(_read_proc_leaf(fd, 'status'))
+                except FileNotFoundError:
+                    continue
+                if dispatcher_uid in ids:
+                    raise RuntimeError('recovery containment unavailable')
+            finally:
+                os.close(fd)
+        return tuple(observations)
+
+    first = observe()
+    if observe() != first:
+        raise RuntimeError('recovery containment unavailable')
+    return True
+
+
 def _retire_residual_child(before):
     # Only genuine absence is harmless. Never remove an existing group whose
     # creation was not observed in this invocation.
@@ -731,12 +841,23 @@ def _retire_residual_child(before):
     return _retire_child_group(before)
 
 
-def _role_identity(unit, *, cgroup_processes, stopping=False, allow_starting=False, policy=None):
+def _role_identity(unit, *, cgroup_processes, stopping=False, allow_starting=False, policy=None, profile=None):
     """Validate one fixed generation role against systemd and procfs.
 
     This observes a process identity; it does not prove that the process still
     owns the database, an AWS credential or a live application protocol.
     """
+    if profile is not None:
+        try:
+            return profile.role_identity(
+                unit,
+                cgroup_processes=cgroup_processes,
+                stopping=stopping,
+                allow_starting=allow_starting,
+                policy=policy,
+            )
+        except (AttributeError, TypeError, ValueError, RuntimeError):
+            raise RuntimeError('supervisor unavailable') from None
     if unit not in ALLOWED_GENERATION_UNITS or sys.platform != 'linux' or os.geteuid() != 0:
         raise RuntimeError('supervisor unavailable')
     if (not isinstance(allow_starting, bool) or not isinstance(cgroup_processes, frozenset) or
@@ -811,7 +932,7 @@ def _slice_directories(slice_fd):
     return result
 
 
-def inspect_allowlisted_generation(expected_identity, *, stopping=False, require_all=False):
+def inspect_allowlisted_generation(expected_identity, *, stopping=False, require_all=False, profile=None, policy=None):
     """Observe only the fixed systemd role cgroups in the generation slice.
 
     Missing or empty allowlisted role groups are acceptable because the
@@ -819,20 +940,23 @@ def inspect_allowlisted_generation(expected_identity, *, stopping=False, require
     """
     if not isinstance(require_all, bool) or identity(stopping=stopping) != expected_identity:
         raise RuntimeError('supervisor unavailable')
-    slice_fd = os.open(GENERATION_SLICE, _DIR_FLAGS)
+    generation_slice = Path(getattr(profile, 'generation_slice_path', GENERATION_SLICE)) if profile is not None else GENERATION_SLICE
+    allowed_units = tuple(getattr(profile, 'allowed_generation_units', ALLOWED_GENERATION_UNITS)) if profile is not None else ALLOWED_GENERATION_UNITS
+    slice_fd = os.open(generation_slice, _DIR_FLAGS)
     try:
         opened = os.fstat(slice_fd)
-        current = os.stat(GENERATION_SLICE, follow_symlinks=False)
+        current = os.stat(generation_slice, follow_symlinks=False)
         if (not stat.S_ISDIR(opened.st_mode) or not stat.S_ISDIR(current.st_mode) or
                 (opened.st_dev, opened.st_ino) != (current.st_dev, current.st_ino)):
             raise RuntimeError('supervisor unavailable')
         first = _slice_directories(slice_fd)
-        allowed = set(ALLOWED_GENERATION_UNITS)
+        allowed = set(allowed_units)
         if not first.issubset(allowed) or (require_all and first != allowed):
             raise RuntimeError('supervisor unavailable')
         # Measure the supervisor chain, role policy and role artifacts once per
         # observation cycle. Per-role systemd/proc checks still happen below.
-        policy, _policy_digest = _load_role_policy()
+        if policy is None:
+            policy, _policy_digest = _load_role_policy(profile)
         observed = []
         expected_processes = {}
         for unit in sorted(first):
@@ -841,35 +965,51 @@ def inspect_allowlisted_generation(expected_identity, *, stopping=False, require
                 populated = _parse_populated(_read_events('cgroup.events', dir_fd=unit_fd))
                 if populated:
                     processes = _parse_cgroup_processes(_read_events('cgroup.procs', dir_fd=unit_fd))
-                    role = _role_identity(unit, cgroup_processes=processes, stopping=stopping,
-                                          allow_starting=not stopping and not require_all, policy=policy)
+                    role_kwargs = {
+                        'cgroup_processes': processes,
+                        'stopping': stopping,
+                        'allow_starting': not stopping and not require_all,
+                        'policy': policy,
+                    }
+                    if profile is not None:
+                        role_kwargs['profile'] = profile
+                    role = _role_identity(unit, **role_kwargs)
                     if _parse_cgroup_processes(_read_events('cgroup.procs', dir_fd=unit_fd)) != processes:
                         raise RuntimeError('supervisor unavailable')
                     if role is not None:
                         observed.append(role)
-                    expected_processes[unit] = (next(iter(processes)), '/system.slice/system-posta.slice/' + unit)
+                    if profile is None:
+                        expected_processes[unit] = (next(iter(processes)), '/system.slice/system-posta.slice/' + unit)
+                    else:
+                        expected_processes[unit] = {
+                            'pids': frozenset(processes),
+                            'cgroup': '/system.slice/system-posta.slice/' + unit,
+                        }
             finally: os.close(unit_fd)
-        _verify_host_role_processes(expected_processes)
+        if profile is None:
+            _verify_host_role_processes(expected_processes)
+        else:
+            _verify_host_role_processes(expected_processes, profile=profile)
         second = _slice_directories(slice_fd)
         after = os.fstat(slice_fd)
-        current = os.stat(GENERATION_SLICE, follow_symlinks=False)
+        current = os.stat(generation_slice, follow_symlinks=False)
         if (first != second or (opened.st_dev, opened.st_ino) != (after.st_dev, after.st_ino) or
                 (after.st_dev, after.st_ino) != (current.st_dev, current.st_ino) or
                 identity(stopping=stopping) != expected_identity):
             raise RuntimeError('supervisor unavailable')
-        if require_all and len(observed) != len(ALLOWED_GENERATION_UNITS):
+        if require_all and len(observed) != len(allowed_units):
             raise RuntimeError('supervisor unavailable')
         return tuple(observed)
     finally: os.close(slice_fd)
 
 
-def _pin_generation(generation, before):
-    return _load_ledger().pin_generation(generation, before[1], before[0])
+def _pin_generation(generation, before, *, profile=None):
+    return _load_ledger(profile).pin_generation(generation, before[1], before[0])
 
 
-def _note_reconciliation(generation, before, reason):
+def _note_reconciliation(generation, before, reason, *, profile=None):
     try:
-        result = _load_ledger().record_reconciliation(generation, before[1], before[0], reason)
+        result = _load_ledger(profile).record_reconciliation(generation, before[1], before[0], reason)
         return result == {'recorded': True, 'reconciliationRequired': True, 'admission': False, 'ack': False}
     except (RuntimeError, OSError, ValueError):
         # A missing detail is not evidence of a clean generation.
@@ -955,7 +1095,46 @@ def _supervise_with_pin(stop, before, pin, interval):
     return {'stopped': True, 'admission': False, 'ack': False}
 
 
-def supervise_allowlisted(stop, notify, *, interval=1, startup_timeout=20):
+def validate_recovery_material(profile, request):
+    verifier = profile.release_verifier
+    verifier._refresh_release()
+    selection, _ = verifier._open_read(verifier._selection['path'], 4096)
+    anchor_raw, _ = verifier._open_read('/etc/posta/intake/posta-intake-main-anchor.json', 16384)
+    authority_raw, _ = verifier._open_read('/etc/posta/intake/posta-authority-v2-dispatch-anchor.json', 16384)
+    if any(hashlib.sha256(raw).hexdigest() != request[key] for raw, key in (
+            (selection, 'releaseSelectionSha256'), (anchor_raw, 'mainAnchorSha256'),
+            (authority_raw, 'authorityAnchorSha256'))):
+        raise RuntimeError('recovery material unavailable')
+    anchor = json.loads(anchor_raw)
+    authority = json.loads(authority_raw)
+    if any(anchor.get(key) != request[key] for key in
+            ('installationId', 'storeId', 'generationId', 'epochId', 'mainDev', 'mainIno')):
+        raise RuntimeError('recovery material unavailable')
+    if any(authority.get(key) != request[key] for key in
+            ('installationId', 'storeId', 'generationId', 'epochId')):
+        raise RuntimeError('recovery material unavailable')
+    info = os.stat('/var/lib/posta-intake-coordinator/main.sqlite', follow_symlinks=False)
+    uid = pwd.getpwnam('posta-intake-coordinator').pw_uid
+    if (not stat.S_ISREG(info.st_mode) or info.st_uid != uid or info.st_nlink != 1
+            or stat.S_IMODE(info.st_mode) != 0o600 or str(info.st_dev) != request['mainDev']
+            or str(info.st_ino) != request['mainIno']):
+        raise RuntimeError('recovery material unavailable')
+    return True
+
+
+def supervise_allowlisted(stop, notify, *, interval=1, startup_timeout=20, profile=None):
+    return _supervise_allowlisted(stop, notify, interval=interval,
+                                 startup_timeout=startup_timeout, profile=profile)
+
+
+def supervise_recovery_allowlisted(stop, notify, *, interval=1, startup_timeout=20, profile):
+    if not isinstance(getattr(profile, 'recovery_request_bytes', None), bytes):
+        raise RuntimeError('supervisor recovery unavailable')
+    return _supervise_allowlisted(stop, notify, interval=interval,
+                                 startup_timeout=startup_timeout, profile=profile, recovery=True)
+
+
+def _supervise_allowlisted(stop, notify, *, interval=1, startup_timeout=20, profile=None, recovery=False):
     """Candidate lifecycle for fixed systemd roles, still closed to work.
 
     READY means only that the dirty generation was recorded, the local pin is
@@ -970,16 +1149,71 @@ def supervise_allowlisted(stop, notify, *, interval=1, startup_timeout=20):
     before = identity()
     generation = str(uuid.uuid4())
     recorded = False
+    acquired = False
     pin = None
+    scope_server = None
+    succession = not recovery and getattr(profile, 'succession_adapter', None) is not None
+    material = None
     try:
-        result = prepare(generation)
-        recorded = result == {'recorded': True, 'admission': False, 'ack': False}
+        # V2 must reject a legacy generation before recording or pinning its
+        # own ledger entry. This preflight is observational only; it never
+        # retires a cgroup owned by a prior generation.
+        if profile is not None:
+            inspect_allowlisted_generation(before, profile=profile)
+        if not recovery and not succession:
+            requires = getattr(getattr(profile, 'release_verifier', None), 'requires_checkpoint_succession', None)
+            if callable(requires) and requires() is not False:
+                raise RuntimeError('V3 normal startup requires authenticated succession')
+        if recovery:
+            prove_recovery_containment(profile)
+            ledger = _load_ledger(profile)
+            request = ledger.validate_recovery_request(profile.recovery_request_bytes)
+            if hashlib.sha256(profile.recovery_request_bytes).hexdigest() != profile.recovery_request_sha256:
+                raise RuntimeError('supervisor recovery unavailable')
+            validate_recovery_material(profile, request)
+            if identity() != before or stop.is_set():
+                raise RuntimeError('supervisor recovery unavailable')
+            pin = ledger.claim_recovery(profile.recovery_request_bytes, generation, before[1], before[0])
+            profile.recovery_material_request = request
+            recorded = True
+        elif succession:
+            adapter = profile.succession_adapter
+            prove_recovery_containment(profile)
+            material = adapter.SuccessionMaterial(profile, before)
+            def recheck_preclaim():
+                if identity() != before or stop.is_set():
+                    raise RuntimeError('supervisor succession unavailable')
+                prove_recovery_containment(profile)
+                return material.check_predecessor()
+            with adapter.obtain_authorization(manifest=profile.succession_manifest,
+                    bindings=material.bindings, recheck=recheck_preclaim, stop=stop) as peer:
+                recheck_preclaim(); peer.check()
+                claim = profile.ledger.claim_succession(material.request_raw, generation, before[1], before[0])
+                recorded = True
+                pin = adapter.SuccessionPin(claim, material)
+                if pin.check() is not True or identity() != before or stop.is_set():
+                    raise RuntimeError('supervisor succession unavailable')
+                adapter.finish_claim(peer, claim.claim_sha256)
+            material = None  # Ownership moved into the combined ledger/material pin.
+        else:
+            result = prepare(generation, profile=profile)
+            recorded = result == {'recorded': True, 'admission': False, 'ack': False}
         if not recorded or identity() != before or stop.is_set():
             raise RuntimeError('supervisor unavailable')
-        pin = _pin_generation(generation, before)
+        if not recovery and not succession:
+            pin = _pin_generation(generation, before, profile=profile)
         if pin.check() is not True or identity() != before:
             raise RuntimeError('supervisor unavailable')
-        inspect_allowlisted_generation(before)
+        acquired = True
+        scope_class = getattr(profile, 'operation_scope_server_class', None)
+        if scope_class is not None:
+            scope_server = scope_class(bootstrap=sys.modules.get(__name__) or types.SimpleNamespace(
+                identity=identity, inspect_allowlisted_generation=inspect_allowlisted_generation),
+                profile=profile, generation=generation, before=before, pin=pin, stop=stop)
+        if profile is None:
+            inspect_allowlisted_generation(before)
+        else:
+            inspect_allowlisted_generation(before, profile=profile)
         if notify('READY=1\nSTATUS=authority and application admission remain closed') is not True:
             raise RuntimeError('supervisor unavailable')
         startup_started = time.monotonic()
@@ -993,25 +1227,63 @@ def supervise_allowlisted(stop, notify, *, interval=1, startup_timeout=20):
             # not application readiness or admission. Once all fixed roles are
             # observed, every later heartbeat requires all of them; a partial
             # slice can therefore never look healthy indefinitely.
-            roles = inspect_allowlisted_generation(before, require_all=converged)
-            if len(roles) == len(ALLOWED_GENERATION_UNITS):
+            if profile is None:
+                roles = inspect_allowlisted_generation(before, require_all=converged)
+            else:
+                roles = inspect_allowlisted_generation(before, require_all=converged, profile=profile)
+            expected_count = len(getattr(profile, 'allowed_generation_units', ALLOWED_GENERATION_UNITS)) if profile is not None else len(ALLOWED_GENERATION_UNITS)
+            if len(roles) == expected_count:
                 converged = True
             elif time.monotonic() - startup_started >= startup_timeout:
                 raise RuntimeError('supervisor unavailable')
+            if scope_server is not None:
+                # The completed role inspection is a valid health checkpoint.
+                # Scope processing performs another full inspection before a
+                # grant; do not combine both scans into one watchdog interval.
+                if notify('WATCHDOG=1') is not True:
+                    raise RuntimeError('supervisor unavailable')
+                scope_server.poll(converged=converged)
             if notify('WATCHDOG=1') is not True:
                 raise RuntimeError('supervisor unavailable')
         if pin.check() is not True:
             raise RuntimeError('supervisor unavailable')
-        inspect_allowlisted_generation(before, stopping=True)
+        if recovery and scope_server is not None and scope_server.completed:
+            # The verified recovery caller closes its main descriptor after
+            # receiving end. Retirement below now owns shutdown; requiring its
+            # writable descriptor again would turn completed recovery into a
+            # false identity failure.
+            if identity(stopping=True) != before:
+                raise RuntimeError('supervisor recovery unavailable')
+        elif profile is None:
+            inspect_allowlisted_generation(before, stopping=True)
+        else:
+            inspect_allowlisted_generation(before, stopping=True, profile=profile)
     except BaseException:
-        if recorded and not _note_reconciliation(generation, before, 'supervisor_failure'):
+        if recorded and not recovery and not succession and not _note_reconciliation(generation, before, 'supervisor_failure', profile=profile):
             print('reconciliation detail unavailable; generation remains closed', file=sys.stderr)
         raise
     finally:
         try:
-            _retire_slice_if_present(before)
+            try:
+                if scope_server is not None:
+                    scope_server.close()
+            finally:
+                if acquired or (succession and recorded) or profile is None:
+                    _retire_slice_if_present(before)
+                    if recovery or succession:
+                        subprocess.run(['/usr/bin/systemctl', '--system', 'stop',
+                            *getattr(profile, 'configured_generation_units', profile.allowed_generation_units),
+                            'posta-authority-v2-dispatch.socket', 'posta-authority-v2-dispatch.service',
+                            'posta-witness-observe.socket', 'posta-witness-egress-main.socket',
+                            'posta-witness-egress-dlq.socket', 'posta-authority-egress-v2-main-guard.service',
+                            'posta-authority-egress-v2-dlq-guard.service'],
+                            check=True, capture_output=True, text=True, timeout=10,
+                            env={'PATH': '/usr/bin:/bin', 'LC_ALL': 'C'})
+                        prove_recovery_containment(profile)
         finally:
             pin.close() if pin is not None else None
+            if material is not None:
+                material.close()
     return {'stopped': True, 'admission': False, 'ack': False, 'send': False}
 
 

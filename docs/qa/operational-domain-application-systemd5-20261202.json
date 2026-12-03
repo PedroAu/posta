@@ -1,0 +1,319 @@
+{
+  "status": "PASS",
+  "scope": "FD7 helper group allowlist revalidation; V5 only before V6 edits",
+  "result": {
+    "applicationHttpProof": {
+      "conflict": {
+        "body": {
+          "error": "Opera\u00e7\u00e3o indispon\u00edvel."
+        },
+        "status": 409
+      },
+      "first": {
+        "body": {
+          "epochId": "7555f7ef-d8d0-4590-beb7-7dff069e8a13",
+          "operationId": "11111111-1111-4111-8111-111111111111",
+          "state": "completed"
+        },
+        "status": 200
+      },
+      "inspect": {
+        "body": {
+          "epochId": "7555f7ef-d8d0-4590-beb7-7dff069e8a13",
+          "operationId": "11111111-1111-4111-8111-111111111111",
+          "state": "completed"
+        },
+        "status": 200
+      },
+      "invalidSession": {
+        "body": {
+          "error": "Opera\u00e7\u00e3o indispon\u00edvel."
+        },
+        "status": 401
+      },
+      "missingSession": {
+        "body": {
+          "error": "Sess\u00e3o indispon\u00edvel."
+        },
+        "status": 401
+      },
+      "retry": {
+        "body": {
+          "epochId": "7555f7ef-d8d0-4590-beb7-7dff069e8a13",
+          "operationId": "11111111-1111-4111-8111-111111111111",
+          "state": "completed"
+        },
+        "status": 200
+      },
+      "wrongOrigin": {
+        "body": {
+          "error": "Origem inv\u00e1lida."
+        },
+        "status": 403
+      }
+    },
+    "applicationShutdownProof": {
+      "allGenerationPidsGone": true,
+      "dirtyPreserved": true,
+      "finalUnits": {
+        "posta-application.service": {
+          "ActiveState": "inactive",
+          "ControlGroup": "",
+          "LoadState": "loaded",
+          "MainPID": "0",
+          "Result": "success",
+          "SubState": "dead"
+        },
+        "posta-coordinator-supervisor.service": {
+          "ActiveState": "failed",
+          "ControlGroup": "",
+          "LoadState": "loaded",
+          "MainPID": "0",
+          "Result": "exit-code",
+          "SubState": "failed"
+        },
+        "posta-intake-coordinator.service": {
+          "ActiveState": "failed",
+          "ControlGroup": "",
+          "LoadState": "loaded",
+          "MainPID": "0",
+          "Result": "exit-code",
+          "SubState": "failed"
+        },
+        "posta-witness-egress-dlq.service": {
+          "ActiveState": "failed",
+          "ControlGroup": "",
+          "LoadState": "loaded",
+          "MainPID": "0",
+          "Result": "signal",
+          "SubState": "failed"
+        },
+        "posta-witness-egress-main.service": {
+          "ActiveState": "failed",
+          "ControlGroup": "",
+          "LoadState": "loaded",
+          "MainPID": "0",
+          "Result": "signal",
+          "SubState": "failed"
+        },
+        "posta-witness-observe.service": {
+          "ActiveState": "failed",
+          "ControlGroup": "",
+          "LoadState": "loaded",
+          "MainPID": "0",
+          "Result": "exit-code",
+          "SubState": "failed"
+        }
+      }
+    },
+    "authorityExternalVerified": false,
+    "authorityFixtureProof": {
+      "droppedConfirmations": 0,
+      "ledger": "CONFIRMED",
+      "methods": {
+        "/v2/authority/confirm": 1,
+        "/v2/authority/observe": 2,
+        "/v2/authority/observeHead": 4,
+        "/v2/authority/reserve": 1
+      },
+      "position": "1",
+      "requests": 8,
+      "state": "CONFIRMED",
+      "statusCode": 200,
+      "version": "44"
+    },
+    "awsUsed": false,
+    "compositionConverged": true,
+    "coordinatorCredentialAccessDenied": true,
+    "coordinatorCredentialDacDenied": false,
+    "coordinatorFailureLocation": null,
+    "credentialDacProbe": {
+      "credentialStat": "23101:0:400:985",
+      "denied": true,
+      "probes": {
+        "posta-application.service": {
+          "denied": true,
+          "errno": 2,
+          "exitCode": 0,
+          "gid": 23106,
+          "mechanism": "namespace-mask",
+          "uid": 23106
+        },
+        "posta-witness-egress-dlq.service": {
+          "denied": true,
+          "errno": 13,
+          "exitCode": 0,
+          "gid": 23104,
+          "mechanism": "dac",
+          "uid": 23104
+        },
+        "posta-witness-egress-main.service": {
+          "denied": true,
+          "errno": 13,
+          "exitCode": 0,
+          "gid": 23103,
+          "mechanism": "dac",
+          "uid": 23103
+        },
+        "posta-witness-observe.service": {
+          "denied": true,
+          "errno": 2,
+          "exitCode": 0,
+          "gid": 23102,
+          "mechanism": "namespace-mask",
+          "uid": 23102
+        }
+      }
+    },
+    "dependencyUnits": {
+      "posta-authority-egress-v2-dlq-guard.service": {
+        "ActiveState": "active",
+        "ControlGroup": "/system.slice/posta-authority-egress-v2-dlq-guard.service",
+        "LoadState": "loaded",
+        "MainPID": "367",
+        "Result": "success",
+        "SubState": "running"
+      },
+      "posta-authority-egress-v2-main-guard.service": {
+        "ActiveState": "active",
+        "ControlGroup": "/system.slice/posta-authority-egress-v2-main-guard.service",
+        "LoadState": "loaded",
+        "MainPID": "368",
+        "Result": "success",
+        "SubState": "running"
+      },
+      "posta-authority-v2-dispatch.socket": {
+        "ActiveState": "active",
+        "ControlGroup": "/system.slice/posta-authority-v2-dispatch.socket",
+        "LoadState": "loaded",
+        "Result": "success",
+        "SubState": "running"
+      },
+      "posta-witness-egress-dlq.socket": {
+        "ActiveState": "active",
+        "ControlGroup": "/system.slice/posta-witness-egress-dlq.socket",
+        "LoadState": "loaded",
+        "Result": "success",
+        "SubState": "running"
+      },
+      "posta-witness-egress-main.socket": {
+        "ActiveState": "active",
+        "ControlGroup": "/system.slice/posta-witness-egress-main.socket",
+        "LoadState": "loaded",
+        "Result": "success",
+        "SubState": "running"
+      },
+      "posta-witness-observe.socket": {
+        "ActiveState": "active",
+        "ControlGroup": "/system.slice/posta-witness-observe.socket",
+        "LoadState": "loaded",
+        "Result": "success",
+        "SubState": "running"
+      }
+    },
+    "dispatchDataPathExercised": true,
+    "esbuildSha256": "90bd269553d258e80b19e3ccab4f98f0831f87442a2f056510ce24fd1b425fc2",
+    "failedUnits": [],
+    "fixtureEntrypointAdapted": false,
+    "interpreterAliasMaterializedInFixture": false,
+    "localDirtyLedgerObserved": true,
+    "mainDatabaseProof": {
+      "consentAuditRows": 1,
+      "currentEpochRows": 1,
+      "head": {
+        "commitment": "ca63dff443e8793a63b2812c494d00046d225f1b76eef4dcada211e0b16dbba4",
+        "position": "1",
+        "snapshot": "99fad21bac7af848bfbe4a73d2aff1e349c7e2b9e81acf62708a650580c6e79a",
+        "version": "44"
+      }
+    },
+    "materializerOutsidePostaSlice": true,
+    "materializerReady": true,
+    "namespaceMaskVerified": true,
+    "networkMode": "none",
+    "observerFailureLocation": null,
+    "postaUnits": {
+      "posta-application.service": {
+        "ActiveState": "active",
+        "ControlGroup": "/system.slice/system-posta.slice/posta-application.service",
+        "LoadState": "loaded",
+        "MainPID": "369",
+        "Result": "success",
+        "SubState": "running"
+      },
+      "posta-coordinator-supervisor.service": {
+        "ActiveState": "active",
+        "ControlGroup": "/system.slice/posta-coordinator-supervisor.service",
+        "LoadState": "loaded",
+        "MainPID": "346",
+        "Result": "success",
+        "SubState": "running"
+      },
+      "posta-intake-coordinator.service": {
+        "ActiveState": "active",
+        "ControlGroup": "/system.slice/system-posta.slice/posta-intake-coordinator.service",
+        "LoadState": "loaded",
+        "MainPID": "413",
+        "Result": "success",
+        "SubState": "running"
+      },
+      "posta-witness-egress-dlq.service": {
+        "ActiveState": "active",
+        "ControlGroup": "/system.slice/system-posta.slice/posta-witness-egress-dlq.service",
+        "LoadState": "loaded",
+        "MainPID": "410",
+        "Result": "success",
+        "SubState": "running"
+      },
+      "posta-witness-egress-main.service": {
+        "ActiveState": "active",
+        "ControlGroup": "/system.slice/system-posta.slice/posta-witness-egress-main.service",
+        "LoadState": "loaded",
+        "MainPID": "409",
+        "Result": "success",
+        "SubState": "running"
+      },
+      "posta-witness-observe.service": {
+        "ActiveState": "active",
+        "ControlGroup": "/system.slice/system-posta.slice/posta-witness-observe.service",
+        "LoadState": "loaded",
+        "MainPID": "411",
+        "Result": "success",
+        "SubState": "running"
+      }
+    },
+    "preparedApplicationRelease": {
+      "build": {
+        "fixtureOnly": false,
+        "manifestSha256": "9d30ef555109a2679d911edaebef9a7469feb19718f0c6a3b24680c0b1b7d301",
+        "releaseDir": "/var/lib/posta-application-release-build/releases/sha256-9d30ef555109a2679d911edaebef9a7469feb19718f0c6a3b24680c0b1b7d301",
+        "releaseId": "sha256-9d30ef555109a2679d911edaebef9a7469feb19718f0c6a3b24680c0b1b7d301"
+      },
+      "install": {
+        "fixtureOnly": false,
+        "releaseDir": "/opt/posta/releases/operational-application/sha256-9d30ef555109a2679d911edaebef9a7469feb19718f0c6a3b24680c0b1b7d301",
+        "selectionSha256": "4d673dba7634b025899cd3fc9504619caeb3fac28e39c657914598f8f0569ed0"
+      }
+    },
+    "preparedRelease": {
+      "fixtureOnly": false,
+      "releaseDir": "/opt/posta/releases/operational-intake-coordinator/sha256-0c1d57ec2c68744611694e2cbe060de9d58261b0366392c0754f84e49a2a1072",
+      "selectionSha256": "4e0726bce99768cda51b0c569b0befcaaaa002fd58d3ee494f78216ed2aa2061"
+    },
+    "productionReady": false,
+    "roleStartReturnCode": 0,
+    "servicesStarted": true,
+    "sustainedHealthSeconds": 25,
+    "systemdPrivateCgroup": true,
+    "systemdState": "running",
+    "watchdogObservation": {
+      "maxObservedGapMicroseconds": 2361763,
+      "observedTimestamps": 17,
+      "samplingPeriodSeconds": 0.15,
+      "watchdogLimitMicroseconds": 3000000
+    }
+  },
+  "logSha256": "b47790f405bf68666a36aa7fddbd2306496f551ac46df15b927ecfa54a319cc6",
+  "helperSourceSha256": "abdf220adc47af61ad894eed4e7bb33a838b51d1bdcb4e209e8bacec4de016fb",
+  "supervisorSourceSnapshot": "not exported by this runner; later V6 edits are not attributed to this run"
+}

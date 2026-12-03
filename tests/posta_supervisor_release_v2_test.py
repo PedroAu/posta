@@ -1,0 +1,328 @@
+import base64
+import hashlib
+import importlib.util
+import json
+import os
+import sys
+import stat
+import tempfile
+import unittest
+from contextlib import ExitStack, contextmanager
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import call, patch
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def load(name, path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(module)
+    return module
+
+
+RELEASE = load("posta_supervisor_release_v2_tested", ROOT / "scripts/posta_supervisor_release_v2.py")
+LAUNCHER = load("posta_selected_launcher_tested", ROOT / "scripts/posta_intake_coordinator_openat.py")
+
+
+def identity(mode, size, inode):
+    return (1, inode, 0, 0, 0o100000 | mode, 1, size, inode, inode)
+
+
+class ReleaseVerifierTest(unittest.TestCase):
+    def fixture(self):
+        source_path = str(ROOT / "scripts/posta_intake_coordinator_openat.py")
+        source_bytes = (ROOT / "scripts/posta_intake_coordinator_openat.py").read_bytes()
+        authority_path = "/opt/posta/libexec/posta-authority-v2-dispatch-unix-peer.py"
+        witness_path = "/opt/posta/libexec/posta-witness-observe-peer.py"
+        authority = b"authority-peer"
+        witness = b"witness-peer"
+        policy_path = "/opt/posta-supervisor/lib/posta-role-policy-v2.json"
+        policy = {
+            "helpers": {
+                "authority": {
+                    "parentUnit": "posta-intake-coordinator.service", "uid": 21001, "gid": 21002,
+                    "argv": ["/proc/self/fd/24", "-I", "-B", "/proc/self/fd/25"],
+                    "fdSet": [0, 1, 2, 23, 24, 25], "sourceFd": 25,
+                    "source": authority_path, "sha256": hashlib.sha256(authority).hexdigest(),
+                },
+                "witness": {
+                    "parentUnit": "posta-intake-coordinator.service", "uid": 21003, "gid": 21004,
+                    "argv": ["/proc/self/fd/26", "-I", "-B", "/proc/self/fd/27"],
+                    "fdSet": [0, 1, 2, 24, 26, 27], "sourceFd": 27,
+                    "source": witness_path, "sha256": hashlib.sha256(witness).hexdigest(),
+                },
+            }
+        }
+        policy_bytes = json.dumps(policy, sort_keys=True, separators=(",", ":")).encode()
+        policy_sha = hashlib.sha256(policy_bytes).hexdigest()
+        artifacts = {
+            "bin/node": b"node-runtime",
+            "app/intake-bootstrap.mjs": b"bootstrap",
+            "app/intake-coordinator-context.mjs": b"context",
+            "app/intake-loader.mjs": b"loader",
+        }
+        release_manifest = {
+            "artifacts": {
+                key: {"mode": "0555" if key == "bin/node" else "0444",
+                      "sha256": hashlib.sha256(value).hexdigest(), "size": len(value)}
+                for key, value in sorted(artifacts.items())
+            },
+            "builderGid": 1000, "builderUid": 1000,
+            "protocol": LAUNCHER.RELEASE_PROTOCOL,
+            "requiredOwnerUid": 0,
+            "runtimeArchitecture": LAUNCHER.platform.machine().lower(),
+            "runtimePlatform": LAUNCHER.sys.platform.lower(), "version": 1,
+        }
+        manifest_bytes = LAUNCHER._canonical(release_manifest)
+        manifest_sha = hashlib.sha256(manifest_bytes).hexdigest()
+        selection = {
+            "launcherSha256": hashlib.sha256(source_bytes).hexdigest(),
+            "manifestSha256": manifest_sha, "protocol": LAUNCHER.SELECTION_PROTOCOL,
+            "pythonSha256": "a" * 64,
+            "releaseDir": LAUNCHER.RELEASES_ROOT + "/sha256-" + manifest_sha,
+            "unitSha256": hashlib.sha256(b"unit").hexdigest(), "version": 1,
+        }
+        selection_path = RELEASE.SELECTION_PATH
+        release_dir = selection["releaseDir"]
+        files = {
+            selection_path: LAUNCHER._canonical(selection),
+            LAUNCHER.FIXED_LAUNCHER: source_bytes,
+            LAUNCHER.FIXED_UNIT: b"unit",
+            release_dir + "/release-manifest.json": manifest_bytes,
+            release_dir + "/bin/node": artifacts["bin/node"],
+            release_dir + "/app/intake-bootstrap.mjs": artifacts["app/intake-bootstrap.mjs"],
+            release_dir + "/app/intake-coordinator-context.mjs": artifacts["app/intake-coordinator-context.mjs"],
+            release_dir + "/app/intake-loader.mjs": artifacts["app/intake-loader.mjs"],
+            LAUNCHER.FIXED_AUTHORITY_V2_ANCHOR_PIN: b"b" * 64 + b"\n",
+        }
+        identities = {path: identity(0o444, len(raw), i + 10)
+                      for i, (path, raw) in enumerate(files.items())}
+        identities[LAUNCHER.FIXED_LAUNCHER] = identity(0o555, len(files[LAUNCHER.FIXED_LAUNCHER]), 2)
+        identities[LAUNCHER.FIXED_UNIT] = identity(0o644, len(files[LAUNCHER.FIXED_UNIT]), 3)
+        identities[release_dir + "/bin/node"] = identity(0o555, len(artifacts["bin/node"]), 4)
+        captured = {
+            source_path: source_bytes, policy_path: policy_bytes,
+            authority_path: authority, witness_path: witness,
+        }
+        manifest = {
+            "sources": {source_path: hashlib.sha256(source_bytes).hexdigest()},
+            "rolePolicy": {"path": policy_path, "sha256": policy_sha},
+        }
+        def read(path, limit):
+            raw = files[path]
+            if len(raw) > limit:
+                raise RuntimeError("limit")
+            return raw, identities[path]
+        return read, manifest, captured
+
+    def test_captures_existing_selection_and_refreshes_identity(self):
+        read, manifest, captured = self.fixture()
+        verifier = RELEASE.ReleaseVerifier(
+            launcher=LAUNCHER, read_protected=read, manifest=manifest, captured=captured)
+        self.assertEqual(verifier._selection["value"]["version"], 1)
+        verifier._refresh_release()
+        verifier.close()
+        with self.assertRaises(RuntimeError):
+            verifier._refresh_release()
+
+    def test_helper_contract_checks_distinct_argv_and_python_fd_pin(self):
+        read, manifest, captured = self.fixture()
+        verifier = RELEASE.ReleaseVerifier(
+            launcher=LAUNCHER, read_protected=read, manifest=manifest, captured=captured)
+        with patch.object(verifier, "_proc_status_ids", return_value=(21001, 21002)), \
+                patch.object(verifier, "_proc_stat", return_value=(42, 9)), \
+                patch.object(verifier, "_verify_python_executable", return_value=(1, 2, 0, 0, 0o100555, 1, 1, 1, 1)), \
+                patch.object(verifier, "_proc_cmdline", return_value=["/proc/self/fd/24", "-I", "-B", "/proc/self/fd/25"]), \
+                patch("os.listdir", return_value=["0", "1", "2", "23", "24", "25"]), \
+                patch.object(verifier, "_hashed_fd", side_effect=[
+                    ((1, 2, 0, 0, 0o100555, 1, 1, 1, 1), b"python"),
+                    ((1, 3, 0, 0, 0o100444, 1, 1, 1, 1), b"authority"),
+                ]) as hashed:
+            verifier._verify_helper("authority", 43, source_fd=25, parent_pid=42)
+            self.assertEqual([call[0][1] for call in hashed.call_args_list], [24, 25])
+
+        with patch.object(verifier, "_proc_status_ids", return_value=(21001, 21002)), \
+                patch.object(verifier, "_proc_stat", return_value=(42, 9)), \
+                patch.object(verifier, "_verify_python_executable", return_value=(1, 2, 0, 0, 0o100555, 1, 1, 1, 1)), \
+                patch.object(verifier, "_proc_cmdline", return_value=["/wrong", "-I", "-B", "/proc/self/fd/25"]), \
+                patch("os.listdir", return_value=["0", "1", "2", "23", "24", "25"]):
+            with self.assertRaises(RuntimeError):
+                verifier._verify_helper("authority", 43, source_fd=25, parent_pid=42)
+
+    def test_helper_rejects_python_fd_not_matching_executable_and_final_drift(self):
+        read, manifest, captured = self.fixture()
+        verifier = RELEASE.ReleaseVerifier(
+            launcher=LAUNCHER, read_protected=read, manifest=manifest, captured=captured)
+        python_identity = (1, 2, 0, 0, 0o100555, 1, 1, 1, 1)
+        with patch.object(verifier, "_proc_status_ids", return_value=(21001, 21002)), \
+                patch.object(verifier, "_proc_stat", return_value=(42, 9)), \
+                patch.object(verifier, "_verify_python_executable", return_value=python_identity), \
+                patch.object(verifier, "_proc_cmdline", return_value=["/proc/self/fd/24", "-I", "-B", "/proc/self/fd/25"]), \
+                patch("os.listdir", return_value=["0", "1", "2", "23", "24", "25"]), \
+                patch.object(verifier, "_hashed_fd", side_effect=[
+                    ((1, 99, 0, 0, 0o100555, 1, 1, 1, 1), b"wrong-python"),
+                    (python_identity, b"authority"),
+                ]):
+            with self.assertRaises(RuntimeError):
+                verifier._verify_helper("authority", 43, source_fd=25, parent_pid=42)
+
+        with patch.object(verifier, "_refresh_release", side_effect=[None, RuntimeError("drift")]), \
+                patch.object(verifier, "_proc_stat", return_value=(42, 9)), \
+                patch.object(verifier, "_verify_helper"):
+            with self.assertRaises(RuntimeError):
+                verifier.verify_helper_process("authority", 43, source_fd=25)
+
+    @contextmanager
+    def main_process_fixture(self):
+        read, manifest, captured = self.fixture()
+        verifier = RELEASE.ReleaseVerifier(
+            launcher=LAUNCHER, read_protected=read, manifest=manifest, captured=captured)
+        with tempfile.NamedTemporaryFile() as node, ExitStack() as stack:
+            artifacts = verifier._release["artifacts"]
+            artifacts["bin/node"]["identity"] = RELEASE._identity(os.fstat(node.fileno()))
+            expected = {19: artifacts["bin/node"],
+                        20: artifacts["app/intake-coordinator-context.mjs"],
+                        21: artifacts["app/intake-loader.mjs"],
+                        22: artifacts["app/intake-bootstrap.mjs"]}
+            loader = b"loader"
+            command = [
+                "/proc/self/fd/19", "--no-addons", "--permission", "--allow-worker",
+                "--allow-fs-read=/proc/self/fd/3",
+                "--allow-fs-read=/proc/self/fd/4",
+                "--allow-fs-read=/proc/self/fd/5",
+                "--allow-fs-read=/proc/self/fdinfo/6",
+                "--allow-fs-read=/etc/posta/intake/posta-intake-main-anchor.sha256",
+            "--allow-fs-read=/proc/sys/kernel/random/boot_id",
+                "--allow-fs-read=/var/lib/posta-intake-coordinator",
+                "--allow-fs-read=/run/credentials/posta-intake-coordinator.service",
+                "--allow-fs-read=/proc/self/fdinfo/23", "--allow-fs-read=/proc/self/fdinfo/24",
+                "--allow-fs-read=/proc/self/fd/25", "--allow-fs-read=/proc/self/fd/20",
+                "--allow-fs-read=/proc/self/fd/21", "--allow-fs-read=/proc/self/fd/22",
+                "--allow-fs-write=/proc/self/fd/3",
+                "--allow-fs-write=/proc/self/fd/4",
+                "--allow-fs-write=/var/lib/posta-intake-coordinator/main.sqlite-wal",
+                "--allow-fs-write=/var/lib/posta-intake-coordinator/main.sqlite-shm",
+                "--allow-fs-write=/var/lib/posta-intake-coordinator/spool.sqlite-wal",
+                "--allow-fs-write=/var/lib/posta-intake-coordinator/spool.sqlite-shm",
+                "--experimental-loader=data:text/javascript;base64," + base64.b64encode(loader).decode("ascii"),
+                "--import=posta:intake-bootstrap", "--input-type=module",
+                "--eval=import 'posta:intake-entry';",
+            ]
+            def hashed(_pid, fd, digest, limit, **_kwargs):
+                self.assertEqual(digest, expected[fd]["sha256"])
+                self.assertEqual(limit, expected[fd]["size"])
+                return expected[fd]["identity"], loader if fd == 21 else b"artifact"
+            mocks = {}
+            for name, kwargs in {
+                "_refresh_release": {},
+                "operation_scope_material": {"return_value": {}},
+                "_proc_stat": {"return_value": (42, 9)},
+                "_proc_status_ids": {"return_value": (21001, 22001)},
+                "_regular_fd": {},
+                "_hashed_fd": {"side_effect": hashed},
+                "_open_proc_exe": {"side_effect": lambda _pid: os.dup(node.fileno())},
+                "_socket_fd": {},
+                "_proc_cmdline": {"return_value": command},
+            }.items():
+                mocks[name] = stack.enter_context(patch.object(verifier, name, **kwargs))
+            stack.enter_context(patch.object(RELEASE.pwd, "getpwnam", return_value=SimpleNamespace(pw_uid=21001)))
+            stack.enter_context(patch.object(RELEASE.grp, "getgrnam", return_value=SimpleNamespace(gr_gid=22001)))
+            yield verifier, mocks, expected
+
+    def test_main_positive_reaches_final_revalidation(self):
+        with self.main_process_fixture() as (verifier, mocks, expected):
+            self.assertTrue(verifier.verify_main_process(43))
+            self.assertEqual(mocks["_refresh_release"].call_count, 2)
+            self.assertEqual(mocks["_proc_stat"].call_count, 2)
+            mocks["_open_proc_exe"].assert_called_once_with(43)
+            self.assertEqual([c.args[1] for c in mocks["_regular_fd"].call_args_list],
+                             [19, 20, 21, 22, 25])
+            for fd, artifact in expected.items():
+                self.assertIn(call(43, fd, expected_identity=artifact["identity"]),
+                              mocks["_regular_fd"].call_args_list)
+
+    def test_main_rejects_executable_not_equal_to_fd19(self):
+        with self.main_process_fixture() as (verifier, mocks, _expected), tempfile.NamedTemporaryFile() as other:
+            mocks["_open_proc_exe"].side_effect = lambda _pid: os.dup(other.fileno())
+            with self.assertRaises(RuntimeError):
+                verifier.verify_main_process(43)
+            mocks["_open_proc_exe"].assert_called_once_with(43)
+            mocks["_proc_cmdline"].assert_not_called()
+
+    def test_main_rejects_each_artifact_fd_identity_after_hashing(self):
+        for bad_fd in (19, 20, 21, 22):
+            with self.subTest(fd=bad_fd), self.main_process_fixture() as (verifier, mocks, expected):
+                original = mocks["_hashed_fd"].side_effect
+                def changed(*args, **kwargs):
+                    value, raw = original(*args, **kwargs)
+                    if args[1] == bad_fd:
+                        value = (value[0], value[1] + 100, *value[2:])
+                    return value, raw
+                mocks["_hashed_fd"].side_effect = changed
+                with self.assertRaises(RuntimeError):
+                    verifier.verify_main_process(43)
+                self.assertEqual(mocks["_hashed_fd"].call_args.args[1], bad_fd)
+                mocks["_open_proc_exe"].assert_not_called()
+
+    def test_main_rejects_anchor_argv_and_final_process_drift(self):
+        for failure in ("anchor", "argv", "pid", "uid", "release"):
+            with self.subTest(failure=failure), self.main_process_fixture() as (verifier, mocks, _expected):
+                if failure == "anchor":
+                    def regular(_pid, fd, **_kwargs):
+                        if fd == 25:
+                            raise RuntimeError("anchor identity drift")
+                    mocks["_regular_fd"].side_effect = regular
+                elif failure == "argv":
+                    mocks["_proc_cmdline"].return_value = ["/proc/self/fd/19", "--eval=unsafe"]
+                elif failure == "pid":
+                    mocks["_proc_stat"].side_effect = [(42, 9), (42, 10)]
+                elif failure == "uid":
+                    mocks["_proc_status_ids"].side_effect = [(21001, 22001), (21002, 22001)]
+                else:
+                    mocks["_refresh_release"].side_effect = [None, RuntimeError("release drift")]
+                with self.assertRaises(RuntimeError):
+                    verifier.verify_main_process(43)
+                if failure == "anchor":
+                    self.assertEqual(mocks["_regular_fd"].call_args.args[1], 25)
+                    mocks["_proc_cmdline"].assert_not_called()
+                else:
+                    mocks["_proc_cmdline"].assert_called_once_with(43)
+
+    @unittest.skipUnless(sys.platform == "linux" and os.geteuid() == 0 and Path("/proc/self").exists(),
+                         "requires root in isolated Linux procfs")
+    def test_linux_proc_reader_and_real_fd_rejections(self):
+        value = RELEASE.ReleaseVerifier.__new__(RELEASE.ReleaseVerifier)
+        self.assertEqual(value._proc_stat(os.getpid())[0], os.getppid())
+        self.assertTrue(value._proc_cmdline(os.getpid()))
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "artifact"
+            path.write_bytes(b"release-fd-proof")
+            os.chmod(path, 0o444)
+            with path.open("rb") as fixture:
+                args = (os.getpid(), fixture.fileno(), hashlib.sha256(b"release-fd-proof").hexdigest(), 1024)
+                observed_identity, observed_raw = value._hashed_fd(*args, mode=0o444)
+                self.assertEqual(observed_raw, b"release-fd-proof")
+                self.assertEqual(observed_identity, RELEASE._identity(os.fstat(fixture.fileno())))
+                with self.assertRaises(RuntimeError):
+                    value._hashed_fd(args[0], args[1], "0" * 64, 1024, mode=0o444)
+                with self.assertRaises(RuntimeError):
+                    value._regular_fd(args[0], args[1], expected_identity=(0,) * 9)
+                os.chmod(path, 0o644)
+                with self.assertRaises(RuntimeError):
+                    value._hashed_fd(*args, mode=0o444)
+                os.chmod(path, 0o444)
+                os.link(path, Path(directory) / "extra-link")
+                with self.assertRaises(RuntimeError):
+                    value._hashed_fd(*args, mode=0o444)
+                (Path(directory) / "extra-link").unlink()
+                os.chown(path, 21001, 22001)
+                with self.assertRaises(RuntimeError):
+                    value._hashed_fd(*args, mode=0o444)
+
+
+if __name__ == "__main__":
+    unittest.main()

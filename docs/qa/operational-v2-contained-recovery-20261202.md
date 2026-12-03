@@ -1,0 +1,11 @@
+# Reconciliação após resposta perdida — 2026-12-02
+
+Resultado do recorte: **PASS**. Evidência e hashes em `operational-v2-contained-recovery-20261202.json`.
+
+`--recovery-operation` (recovery4, exit0) perdeu uma resposta de confirmação depois do CAS remoto. A composição anterior foi contida. O publisher administrativo real publicou pedido root protegido e manifesto de recuperação por último. O novo supervisor e coordenador tinham InvocationIDs distintos, nova conexão FD23 e sessão FD6 restrita. A reconciliação preservou o SHA do dirty original, dispositivo/inode main, head completo, uma auditoria e um epoch. A autoridade continuou CONFIRMED na posição1/versão44. Os totais reserve1 e confirm1 não mudaram; somente observeHead e observe foram acrescentados. A claim exclusiva contém resultado durável reconcile-committed/reconciled. Ao final o supervisor encerrou com sucesso e todos os papéis, dispatcher, guards e sockets ficaram sem processos, inativos ou failed por contenção explícita.
+
+`--recovery-refuses-mutation` (recovery-negative1, exit0) tentou consent-grant na sessão nova de recuperação. O supervisor recusou, encerrou a composição e preservou claim sem resultado de sucesso. Não houve nova reserva, confirmação, auditoria, epoch ou alteração de head. Todos os MainPIDs terminaram em zero.
+
+O bootstrap preserva predecessor e reconciliação existentes. O ledger acrescenta uma cadeia exclusiva e somente de acréscimo, com pin de toda a ancestralidade; resultado não promove a sessão. O publisher não inicia serviços nem apaga registros. A variante administrativa de manifesto é o único seletor do caminho de recuperação; arquivo presente, flags ou ambiente não o selecionam.
+
+Validação Python combinada: 96 PASS em scope, bootstrap, entry, ledger V1, ledger recovery e publisher. Contraprovas independentes adicionais (concorrência de publicadores, falha após publicação, segunda contenção e claim parcial) estão em `recovery-ledger-domain-independent-20261202.md`. O ensaio utiliza systemd, cgroups, UIDs, FDs, mTLS e mediator produtivos; a autoridade é um estado sintético em Docker network-none e o entry recebe a invocação de teste na cópia temporária do builder. Não comprova FD7, AWS, envio, entrega, scheduler ou prontidão de produção. Não houve mutação externa.

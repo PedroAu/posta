@@ -1,0 +1,63 @@
+{
+  "sources": [
+    {
+      "path": "server/password-credential.mjs",
+      "sha256": "5bedd98925660a1ad03a60a11d5c091a2f08a44c42ccaf86096be69362b92e6d",
+      "bytes": 1717
+    },
+    {
+      "path": "server/app-core.mjs",
+      "sha256": "bf56a7de4a8a79cb2c8fc7aaa8703c84edc067ab57298ca4025e461a40bfaf10",
+      "bytes": 77517
+    },
+    {
+      "path": "tests/password-credential.test.mjs",
+      "sha256": "0d46e6b9b94a8a757d1eba3061d09fc2d61f0774d7fb9a3d29a85e4296dda379",
+      "bytes": 2080
+    },
+    {
+      "path": "docs/qa/operational-auth-ingress-inventory-20261202.md",
+      "sha256": "354981e5464fcc49b2a74632ac573bdea01bbdd736b4cc7506672af96fd97052",
+      "bytes": 6424
+    }
+  ],
+  "logs": [
+    {
+      "path": "/tmp/posta-auth-extraction.log",
+      "sha256": "b7d071508566f57b7ebbb49d3d1bd2c21a94654853a94b8ad2f911539d646a8b",
+      "bytes": 5100
+    },
+    {
+      "path": "/tmp/posta-password-credential-final.log",
+      "sha256": "e87e349a9480d381481cf5e7c3afc8694e28a0986a7fd1ce3d674637f6da6476",
+      "bytes": 421
+    },
+    {
+      "path": "/tmp/posta-auth-extraction-lint.log",
+      "sha256": "718c7a68e3042312828e1b56f43fb89e908083b403bbfcab6a0b9786923ebf79",
+      "bytes": 8322
+    },
+    {
+      "path": "/tmp/posta-auth-extraction-typecheck.log",
+      "sha256": "809ef3abe4a6d21938a073d6e19ae7a489347937b99131a3ee1ed12ce36dadb5",
+      "bytes": 81
+    }
+  ],
+  "directed": {
+    "pass": 41,
+    "fail": 0
+  },
+  "credentialFinal": {
+    "pass": 3,
+    "fail": 0
+  },
+  "lint": 0,
+  "typecheck": 0,
+  "full": {
+    "status": "running",
+    "session": 61326,
+    "log": "/tmp/posta-auth-extraction-full.log"
+  },
+  "operationalLoginImplemented": false,
+  "send": false
+}

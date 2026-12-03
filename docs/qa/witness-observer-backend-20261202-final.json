@@ -1,0 +1,98 @@
+{
+  "date": "2026-12-02",
+  "scope": "local observer backend, fixed V2 dialers and isolated Linux TLS transport",
+  "production_ready": false,
+  "send_enabled": false,
+  "ack_enabled": false,
+  "delete_enabled": false,
+  "aws_operations": false,
+  "gates": {
+    "node": {
+      "tests": 1706,
+      "passed": 1688,
+      "skipped": 18,
+      "failed": 0
+    },
+    "python": {
+      "tests": 469,
+      "passed": 463,
+      "skipped": 6,
+      "failed": 0
+    },
+    "lint": "passed; 4 infos",
+    "typecheck": "passed",
+    "build": "passed",
+    "python_compile": "passed"
+  },
+  "linux": {
+    "command": "npm run test:linux:witness-tls",
+    "image": "node:22.23.5-bookworm",
+    "network": "none",
+    "executed_by": [
+      "implementation specialist",
+      "independent QA"
+    ],
+    "tls_sni_ca_scm_http": "real in isolated container",
+    "credentials_plans_envelopes_dialers": "synthetic fixture",
+    "cryptographic_authority_verified": false,
+    "service_main_and_systemd_verified": false,
+    "full_composition_verified": false
+  },
+  "open_findings": [
+    {
+      "priority": "P1",
+      "finding": "Supervisor legacy allowlist/policy rejects new V2 cgroups; RoleProfileV2 not implemented"
+    },
+    {
+      "priority": "P2",
+      "finding": "Simultaneous helpers and complete coordinator under production argv not verified"
+    }
+  ],
+  "other_required_gates": [
+    "V2 allowlist producer and nftables guard",
+    "provisioned endpoints and credentials",
+    "executor/spool/ingress/SQS composition",
+    "AWS containment and recovery"
+  ],
+  "files": {
+    "scripts/posta-witness-observe-service.py": "8310b44a96f27639004cb0bbd5974cf1094859dc05e69fa72663b112fdc7d325",
+    "scripts/posta-witness-egress-dialer.py": "740d03a6285fd0b4c5c8f09c826802769ac484d58e818629ef2c7b477fdb5b57",
+    "scripts/posta-witness-observe-unix.py": "70a77b8e5de8397dc2c77efb90ef7a7d4c530923981eb1f32f8bfa432edef450",
+    "scripts/install-intake-coordinator-release.py": "8be68c1a435480a167951dd6afa76ff34c1a4b4c874a81f7b71c321f63d69e6a",
+    "package.json": "1fab2b1d296dee334518b043bbe23820de36c05b655ea416a542fe2fbb082950",
+    "tests/posta_witness_observe_service_test.py": "a28f2c0f5af2b5f0e98c78d2ec6ba776a21c531c999094fe69143b8033e26339",
+    "tests/posta_witness_egress_dialer_test.py": "ba0dfe97bdc7d7d2d1af8ab64061c03e8bfed462a8b429cfe80a452d66c3871f",
+    "tests/linux/run-witness-observer-tls-fixture.py": "44bad6773d229bb60781ff5ceb39d98f5168144184213eac06fc6ca52775cdc7",
+    "infra/aws/candidates/paired/posta-intake-coordinator.service": "b9ebb6a1938a57399425fbebda124edb07af487931814cf97d4b986034dddcaa",
+    "docs/architecture/decisions/ADR-018-autoridade-externa-frescor.md": "5a5a980ddab207fbefc24ffeb0a4239feb520f6972aeafeadf2ed1235611329d",
+    "docs/qa/witness-observer-backend-20261202.md": "dae24ecf0535ab760f1891f6ea72c05588195111cdc8c89c86d205f96c018785",
+    "infra/aws/candidates/paired/posta-witness-observe.service": "3e168ca712ac89d3a80d17ab6989bb8423e7fb56f6a3811a7687891d99e4da77",
+    "infra/aws/candidates/paired/posta-witness-observe.socket": "6eba9c4ec2a6dc0f9ba4f4a40e6f5ec4798db0fe59c5dcde9214871875f9c9eb",
+    "infra/aws/candidates/paired/posta-witness-egress-main.service": "f769cb30fb868c0995d9e2923602800315d8956c14edc374fce25eb133c83ab0",
+    "infra/aws/candidates/paired/posta-witness-egress-main.socket": "e0004416f525ee608862bbf91cde836b633335b4874fb621d12205a20b4c95b5",
+    "infra/aws/candidates/paired/posta-witness-egress-dlq.service": "fc4493a8ac0eb7fd9cd87c70d4dc46fcb511c17c36aba69b2283429d112082ae",
+    "infra/aws/candidates/paired/posta-witness-egress-dlq.socket": "4c4896883cafa9344978fbc31abdd851313df4137c464d0f74599947a572d8a2"
+  },
+  "logs": {
+    "node": {
+      "path": "/tmp/posta-observer-backend-node-20261202.log",
+      "sha256": "2bb0f0d7214435bc36d1658244eda9e11cc407056a1e8cf9693377761f32fd7a"
+    },
+    "python": {
+      "path": "/tmp/posta-observer-backend-python-final-20261202.log",
+      "sha256": "57bca9586b9a9ed74ad5b5ce15a64e346639c93d7d5d40b15ab023e136811f11"
+    },
+    "lint": {
+      "path": "/tmp/posta-observer-backend-lint-20261202.log",
+      "sha256": "5ccfa09ab833394c205de90b11faf69fe5ab64c295569f245ae13ef53b096333"
+    },
+    "typecheck": {
+      "path": "/tmp/posta-observer-backend-typecheck-20261202.log",
+      "sha256": "809ef3abe4a6d21938a073d6e19ae7a489347937b99131a3ee1ed12ce36dadb5"
+    },
+    "build": {
+      "path": "/tmp/posta-observer-backend-build-20261202.log",
+      "sha256": "0d0001a39014e9e52c5707967877fd950c6d9425b3142a2bc3a001346fe058c9"
+    }
+  }
+}

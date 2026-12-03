@@ -36,6 +36,17 @@ def role_sandbox_properties(unit):
 
 
 class BootstrapTest(unittest.TestCase):
+    def test_recovery_containment_refuses_active_unit_before_claim(self):
+        profile = types.SimpleNamespace(allowed_generation_units=('posta-intake-coordinator.service',),
+            generation_slice_path=bootstrap.GENERATION_SLICE)
+        with patch.object(bootstrap.sys, 'platform', 'linux'), \
+                patch.object(bootstrap.os, 'geteuid', return_value=0), \
+                patch.object(bootstrap, '_load_role_policy'), \
+                patch.object(bootstrap.subprocess, 'run', return_value=types.SimpleNamespace(
+                    stdout='LoadState=loaded\nActiveState=active\nMainPID=42\nControlPID=0\nControlGroup=/system.slice/system-posta.slice/posta-intake-coordinator.service\n')):
+            with self.assertRaisesRegex(RuntimeError, 'recovery containment'):
+                bootstrap.prove_recovery_containment(profile)
+
     def test_allowlisted_slice_rejects_unknown_group_before_role_observation(self):
         identity = ('boot', 'invocation', '7', bootstrap.GROUP)
         directory = types.SimpleNamespace(st_mode=stat.S_IFDIR | 0o755, st_dev=1, st_ino=2)
@@ -349,7 +360,7 @@ class BootstrapTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory, patch.object(bootstrap, '_OWNER', os.getuid()):
             root = Path(directory)
             fragments = {}
-            for unit in bootstrap.ALLOWED_GENERATION_UNITS:
+            for unit in bootstrap.PINNED_UNIT_FRAGMENTS:
                 target = root / 'etc' / 'systemd' / 'system' / unit
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_bytes(('unit:' + unit + '\n').encode())
@@ -358,7 +369,7 @@ class BootstrapTest(unittest.TestCase):
             root_fd = os.open(root, bootstrap._DIR_FLAGS)
             try:
                 self.assertTrue(bootstrap._verify_role_fragments_from(root_fd, fragments))
-                changed = root / 'etc' / 'systemd' / 'system' / bootstrap.ALLOWED_GENERATION_UNITS[-1]
+                changed = root / 'etc' / 'systemd' / 'system' / bootstrap.PINNED_UNIT_FRAGMENTS[-1]
                 changed.write_bytes(b'changed\n')
                 with self.assertRaisesRegex(RuntimeError, 'supervisor unavailable'):
                     bootstrap._verify_role_fragments_from(root_fd, fragments)
@@ -368,7 +379,7 @@ class BootstrapTest(unittest.TestCase):
     def test_supervisor_chain_manifest_pins_interpreter_entry_bootstrap_and_ledger(self):
         with tempfile.TemporaryDirectory() as directory, patch.object(bootstrap, '_OWNER', os.getuid()):
             root = Path(directory)
-            paths = (*bootstrap._SUPERVISOR_SOURCES, '/usr/bin/python3.11')
+            paths = (*bootstrap._SUPERVISOR_SOURCES, *bootstrap._CONTROL_FRAGMENTS, '/usr/bin/python3.11')
             for path in paths:
                 target = root / path[1:]
                 target.parent.mkdir(parents=True, exist_ok=True)
@@ -385,6 +396,10 @@ class BootstrapTest(unittest.TestCase):
                 'sources': {
                     path: hashlib.sha256((root / path[1:]).read_bytes()).hexdigest()
                     for path in bootstrap._SUPERVISOR_SOURCES
+                },
+                'fragments': {
+                    path: hashlib.sha256((root / path[1:]).read_bytes()).hexdigest()
+                    for path in bootstrap._CONTROL_FRAGMENTS
                 },
             }
             manifest_path.write_text(json.dumps(payload), encoding='utf-8')
@@ -407,6 +422,7 @@ class BootstrapTest(unittest.TestCase):
             'version': 1,
             'interpreter': {'path': '/usr/bin/python3.11', 'sha256': 'a' * 64},
             'sources': {path: 'b' * 64 for path in bootstrap._SUPERVISOR_SOURCES},
+            'fragments': {path: 'c' * 64 for path in bootstrap._CONTROL_FRAGMENTS},
         }
         cases = []
         missing = json.loads(json.dumps(payload)); missing['sources'].pop(bootstrap._SUPERVISOR_SOURCES[0]); cases.append(missing)
@@ -521,6 +537,79 @@ class BootstrapTest(unittest.TestCase):
         note.assert_called_once()
         retire.assert_called_once_with(identity)
         pin.close.assert_called_once()
+
+    def test_v2_preflight_rejects_legacy_before_record_or_retire(self):
+        identity = ('boot', 'invocation', '7', bootstrap.GROUP)
+        stop = MagicMock(); stop.is_set.return_value = False
+        profile = MagicMock()
+        with patch.object(bootstrap, 'identity', return_value=identity), \
+                patch.object(bootstrap, 'inspect_allowlisted_generation', side_effect=RuntimeError('supervisor unavailable')) as inspect, \
+                patch.object(bootstrap, 'prepare') as prepare, \
+                patch.object(bootstrap, '_retire_slice_if_present') as retire:
+            with self.assertRaisesRegex(RuntimeError, 'supervisor unavailable'):
+                bootstrap.supervise_allowlisted(stop, MagicMock(), profile=profile)
+        inspect.assert_called_once_with(identity, profile=profile)
+        prepare.assert_not_called()
+        retire.assert_not_called()
+
+    def test_scope_close_failure_still_contains_slice_before_releasing_pin(self):
+        identity = ('boot', 'invocation', '7', bootstrap.GROUP)
+        events = []
+        stop = MagicMock(); stop.is_set.return_value = False; stop.wait.return_value = True
+        pin = MagicMock(); pin.check.return_value = True
+        pin.close.side_effect = lambda: events.append('pin-close')
+        scope = MagicMock()
+        def fail_close():
+            events.append('scope-close')
+            raise RuntimeError('close failed')
+        scope.close.side_effect = fail_close
+        profile = types.SimpleNamespace(operation_scope_server_class=MagicMock(return_value=scope))
+        with patch.object(bootstrap, 'identity', return_value=identity), \
+                patch.object(bootstrap, 'prepare', return_value={'recorded': True, 'admission': False, 'ack': False}), \
+                patch.object(bootstrap, '_pin_generation', return_value=pin), \
+                patch.object(bootstrap, 'inspect_allowlisted_generation', return_value=()), \
+                patch.object(bootstrap, '_retire_slice_if_present', side_effect=lambda _: events.append('retire')):
+            with self.assertRaisesRegex(RuntimeError, 'close failed'):
+                bootstrap.supervise_allowlisted(stop, MagicMock(return_value=True), profile=profile)
+        self.assertEqual(events, ['scope-close', 'retire', 'pin-close'])
+
+    def test_scope_watchdog_checkpoint_requires_inspection_and_never_masks_scope_failure(self):
+        identity = ('boot', 'invocation', '7', bootstrap.GROUP)
+        role = ('posta-intake-coordinator.service', 11, 'a' * 32, '/coordinator')
+        for failed_stage in ('outer-inspection', 'scope-inspection'):
+            with self.subTest(failed_stage=failed_stage):
+                events = []
+                stop = MagicMock(); stop.is_set.return_value = False; stop.wait.return_value = False
+                pin = MagicMock(); pin.check.return_value = True
+                pin.close.side_effect = lambda: events.append('pin-close')
+                scope = MagicMock()
+                def poll(**kwargs):
+                    events.append('scope-poll')
+                    raise RuntimeError('scope inspection failed')
+                scope.poll.side_effect = poll
+                scope.close.side_effect = lambda: events.append('scope-close')
+                profile = types.SimpleNamespace(
+                    operation_scope_server_class=MagicMock(return_value=scope),
+                    allowed_generation_units=(role[0],))
+                scans = [(), (), RuntimeError('outer inspection failed') if failed_stage == 'outer-inspection' else (role,)]
+                def notify(message):
+                    events.append(message)
+                    return True
+                with patch.object(bootstrap, 'identity', return_value=identity), \
+                        patch.object(bootstrap, 'prepare', return_value={'recorded': True, 'admission': False, 'ack': False}), \
+                        patch.object(bootstrap, '_pin_generation', return_value=pin), \
+                        patch.object(bootstrap, 'inspect_allowlisted_generation', side_effect=scans), \
+                        patch.object(bootstrap, '_note_reconciliation', return_value=True) as note, \
+                        patch.object(bootstrap, '_retire_slice_if_present', side_effect=lambda _: events.append('retire')):
+                    with self.assertRaisesRegex(RuntimeError, 'inspection failed'):
+                        bootstrap.supervise_allowlisted(stop, notify, profile=profile)
+                note.assert_called_once()
+                ready = 'READY=1\nSTATUS=authority and application admission remain closed'
+                expected = [ready]
+                if failed_stage == 'scope-inspection':
+                    expected += ['WATCHDOG=1', 'scope-poll']
+                expected += ['scope-close', 'retire', 'pin-close']
+                self.assertEqual(events, expected)
 
     def test_event_read_is_bounded_and_refuses_symlink(self):
         with tempfile.TemporaryDirectory() as directory:

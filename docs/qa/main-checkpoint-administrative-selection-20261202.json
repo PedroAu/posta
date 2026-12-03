@@ -1,0 +1,70 @@
+{
+  "candidateSha256": "f692a43428db3241c299cb17ef473dde1468b4d1b0b03715ae13357d4ef94a8a",
+  "checks": {
+    "authority": {
+      "passed": 17,
+      "skipped": 1,
+      "total": 18
+    },
+    "coordinatorPackager": {
+      "passed": 19,
+      "total": 19
+    },
+    "lint": "PASS (6 infos)",
+    "packagedWorkflow": {
+      "durationSeconds": 24.771,
+      "passed": 8,
+      "total": 8
+    },
+    "sourceSelectionLinux": {
+      "passed": 9,
+      "total": 9
+    },
+    "supervisorHost": {
+      "passed": 118,
+      "skipped": 1,
+      "total": 119
+    },
+    "typecheck": "PASS"
+  },
+  "date": "2026-12-02",
+  "limits": {
+    "awsUsed": false,
+    "fullFixedHostCompositionProved": false,
+    "liveSuccessionPeerImplemented": false,
+    "newSystemdSelectionProof": false,
+    "productionActivation": false,
+    "schemaMigrationPlanV2Integrated": false,
+    "send": false,
+    "systemdContainmentMockedInWorkflow": true
+  },
+  "logs": {
+    "/tmp/posta-admin-select-lint.log": "82d1d19a9ff5f61e90f9d553434d01c119ed965ded33e5f4e4cb26db54c1db23",
+    "/tmp/posta-admin-select-typecheck.log": "809ef3abe4a6d21938a073d6e19ae7a489347937b99131a3ee1ed12ce36dadb5",
+    "/tmp/posta-migration-packaged5.log": "82ded216f0b2df3960ccab6184651660dc0cf73db338e97f5e9aadada80965a4",
+    "/tmp/posta-predecessor-close-final.log": "a336c99c400bd0b1c4e97cc927ed7b7de22df3bc537badf8294ef664659a4ed3",
+    "/tmp/posta-selection-package-host.log": "ba6e647713cb0be3439010df6c1fba1bb4900c782e5054f97d56c08d06dceb15",
+    "/tmp/posta-selection-source-final.log": "15f6dc6580ba907260e8900ada5bd0cb38044dfc7c956968f3af599fcf0ebd12",
+    "/tmp/posta-selection-supervisor-host.log": "7b0ab7b69270eb79a4d05917611eb68076d9f55fb2cd732f8c2953b535b67359"
+  },
+  "protocol": "POSTA_MAIN_CHECKPOINT_ADMINISTRATIVE_SELECTION_LOCAL_EVIDENCE_V1",
+  "sources": {
+    "scripts/install-intake-coordinator-release.py": "b495666207ff6435f06f5f7455e92ce8f270beadef01d2c6c890a383cc2eb2a8",
+    "scripts/install-main-checkpoint-admin.py": "6a662fadbad92b725e3ff6c9c3bf8605834377eb29321d7ad64c96765a485cca",
+    "scripts/main-checkpoint-administrative-authority.mjs": "4f6f0356d531a3a0769cbd93edd6cbc29a364d015e3be67dff0049cf6835df48",
+    "scripts/main-checkpoint-administrative-worker.mjs": "14b823f0eee8c652a7bc2d7e63a2e37c1c63086deb2d39f29f83d4029e964971",
+    "scripts/main-checkpoint-migration-materializer.mjs": "bd3872e65f68670f9c6dd4c8acac6039521a10804111a9eed5cab4088bfe3683",
+    "scripts/package-main-checkpoint-admin.mjs": "887fc279e5231dd9e5a91c30781dac2f5346c6bac1e41cd073e86056bc79c874",
+    "scripts/posta_intake_coordinator_openat.py": "6aa61101289d6d834ff5820c597504008c063b6043cffda54ea889aabc77bbac",
+    "scripts/posta_main_checkpoint_publication.py": "a804804e6b91785f7900ea974277254b9825c20eb31d391a739896642e243c0f",
+    "scripts/posta_supervisor_release_v2.py": "c835c22a9d78cfc84804c048e8ee3cd37f4afa4b21eac13bcff2e7512c52539c",
+    "scripts/publish-main-checkpoint-migration.py": "c1ab7e333cb9d2a9ca9433b2f1c99c1431665fb4ad0a979484139a707a30eada",
+    "server/intake/operational-authority-handover-closed-transaction.mjs": "20f1c3090cc7b39731ea19e052b4813fdfeb68dc0296d43160f302af8c69d434",
+    "tests/helpers/main-checkpoint-administrative-worker-fixture.mjs": "923dc009bdba251e2941cc6d514a865ef1bd2fea6c3a6d3c03c459e39a62cea4",
+    "tests/linux/run-main-checkpoint-administrative-fixture.py": "4edeaea8b7aa28ab1b517b10124ddf9779aee4c025d04ceafc4c9f21d2c6ec4c",
+    "tests/main-checkpoint-administrative-authority.test.mjs": "6272fa1647f5f6c8718872ed0aaf544c3cb72ea9ae954017f4f1d1ae9c7ac8b0",
+    "tests/main_checkpoint_migration_workflow_test.py": "f6fbf1fc5fbf07c65a1e12df8bb5ddb3578dde30e5435b9c351740b71a5e6760",
+    "tests/operational-authority-handover-closed.test.mjs": "a1a4400e12b7a05d4cffdeb904b6002759bc2f686e699a73137a17442f3ffaf9",
+    "tests/posta_checkpoint_v3_source_test.py": "c714c9bcebc21be042c5a7312fbd830e823f41c0e5a8ce200e4b6eed3485745c"
+  }
+}

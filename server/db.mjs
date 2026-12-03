@@ -1,3 +1,4 @@
+import { supportedApplicationSchema } from "./supported-application-schema.mjs";
 import { DatabaseSync } from "node:sqlite";
 import { closeSync, mkdirSync, openSync } from "node:fs";
 import { dirname } from "node:path";
@@ -17,7 +18,7 @@ export function createStore(path, { containStartup = false } = {}) {
   const db = new DatabaseSync(path);
   // Set the busy handler before catalogue reads and schema setup: another
   // process may already be committing when this connection is opened.
-  db.exec("PRAGMA busy_timeout=5000");
+  db.exec("PRAGMA busy_timeout=5000; PRAGMA recursive_triggers=ON");
   const hasMeta = !!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='meta'").get();
   let startupRelease = containStartup && hasMeta ? acquireOperation(db, "startup") : null;
   const mayInitialize = !containStartup || !hasMeta || !!startupRelease;
@@ -54,8 +55,10 @@ async function inspectConnectionForV2(db) {
     db.exec("BEGIN");
     started = true;
     const state = inspectDatabase(db, migrations, {});
-    if (!state.databaseValid || state.schemaVersion !== "0010" || state.migrations.pending.length) throw new Error("Catálogo incompatível.");
+    if (!supportedApplicationSchema(state)) throw new Error("Catálogo incompatível.");
     assertMainOnly(db);
+    // Counter triggers must observe implicit REPLACE deletes on every writer.
+    if (["0012","0013","0014"].includes(state.schemaVersion)) db.exec("PRAGMA recursive_triggers=ON");
     db.exec("COMMIT");
     started = false;
   } catch {
@@ -146,7 +149,7 @@ function storeFromOpenConnection(db, startupRelease) {
       "UPDATE contacts SET status='unsubscribed' WHERE tenant=? AND email=? COLLATE NOCASE",
     ).run(tenant, email);
     db.prepare(
-      "UPDATE jobs SET status='suppressed' WHERE tenant=? AND email=? COLLATE NOCASE AND status='queued'",
+      "UPDATE jobs SET status='suppressed' WHERE tenant=? AND email=? COLLATE NOCASE AND status IN ('queued','staged')",
     ).run(tenant, email);
     db.exec(`RELEASE SAVEPOINT ${savepoint}`);
     } catch (error) {

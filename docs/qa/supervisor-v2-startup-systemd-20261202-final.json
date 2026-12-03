@@ -1,0 +1,319 @@
+{
+  "version": 1,
+  "capturedAt": "2026-12-02T18:21:37.387418+00:00",
+  "stories": [
+    "1.1",
+    "0.2"
+  ],
+  "status": "CANDIDATE_LOCAL_NOT_PRODUCTION",
+  "externalMutations": false,
+  "send": false,
+  "productionReady": false,
+  "runtimes": {
+    "hostNode": "22.23.5",
+    "hostPython": "3.14.6",
+    "systemdImageId": "sha256:2112f316cbc398294094df1850c75d4b70a0c50f4fb9a4b495f7a2c521b42d29"
+  },
+  "gates": {
+    "node": {
+      "total": 1709,
+      "passed": 1691,
+      "skipped": 18,
+      "failed": 0
+    },
+    "python": {
+      "total": 520,
+      "passed": 513,
+      "skipped": 7,
+      "failed": 0
+    },
+    "lint": "PASS_WITH_4_INFOS",
+    "typecheck": "PASS",
+    "build": "PASS",
+    "roleDirected": {
+      "passed": 13
+    },
+    "privateSystemd": {
+      "systemd": true,
+      "privateCgroupWritable": true,
+      "syntheticUnitObserved": true,
+      "postaServicesStarted": false
+    },
+    "loadedUnitProperties": {
+      "differences": {},
+      "effectiveProperties": {
+        "posta-intake-coordinator.service": {
+          "CapabilityBoundingSet": "",
+          "InaccessiblePaths": "-/opt/posta/data -/var/lib/posta-coordinator -/run/credentials/posta-intake-sqs-source.service",
+          "NoNewPrivileges": "yes",
+          "PrivateDevices": "yes",
+          "PrivateNetwork": "yes",
+          "PrivateTmp": "yes",
+          "ProtectControlGroups": "yes",
+          "ProtectHome": "yes",
+          "ProtectSystem": "strict",
+          "ReadWritePaths": "/var/lib/posta-intake-coordinator",
+          "RestrictAddressFamilies": "AF_UNIX",
+          "UMask": "0077"
+        },
+        "posta-witness-egress-dlq.service": {
+          "CapabilityBoundingSet": "",
+          "InaccessiblePaths": "-/opt/posta/data -/var/lib/posta-coordinator -/var/lib/posta-intake-coordinator /run/credentials/posta-intake-coordinator.service",
+          "NoNewPrivileges": "yes",
+          "PrivateDevices": "yes",
+          "PrivateNetwork": "no",
+          "PrivateTmp": "yes",
+          "ProtectControlGroups": "yes",
+          "ProtectHome": "yes",
+          "ProtectSystem": "strict",
+          "ReadWritePaths": "",
+          "RestrictAddressFamilies": "AF_INET AF_INET6 AF_UNIX",
+          "UMask": "0077"
+        },
+        "posta-witness-egress-main.service": {
+          "CapabilityBoundingSet": "",
+          "InaccessiblePaths": "-/opt/posta/data -/var/lib/posta-coordinator -/var/lib/posta-intake-coordinator /run/credentials/posta-intake-coordinator.service",
+          "NoNewPrivileges": "yes",
+          "PrivateDevices": "yes",
+          "PrivateNetwork": "no",
+          "PrivateTmp": "yes",
+          "ProtectControlGroups": "yes",
+          "ProtectHome": "yes",
+          "ProtectSystem": "strict",
+          "ReadWritePaths": "",
+          "RestrictAddressFamilies": "AF_INET AF_INET6 AF_UNIX",
+          "UMask": "0077"
+        },
+        "posta-witness-observe.service": {
+          "CapabilityBoundingSet": "",
+          "InaccessiblePaths": "-/opt/posta/data -/var/lib/posta-coordinator -/var/lib/posta-intake-coordinator /run/credentials/posta-intake-coordinator.service",
+          "NoNewPrivileges": "yes",
+          "PrivateDevices": "yes",
+          "PrivateNetwork": "yes",
+          "PrivateTmp": "yes",
+          "ProtectControlGroups": "yes",
+          "ProtectHome": "yes",
+          "ProtectSystem": "strict",
+          "ReadWritePaths": "",
+          "RestrictAddressFamilies": "AF_UNIX",
+          "UMask": "0077"
+        }
+      },
+      "postaServicesStarted": false,
+      "productionReady": false
+    },
+    "selectedRelease": {
+      "authorityExternalVerified": false,
+      "awsUsed": false,
+      "buildCandidateProductionProtocol": true,
+      "builderCapabilitiesZero": true,
+      "builderIdentitySynthetic": true,
+      "captureChainVerified": true,
+      "containerCleanupVerified": true,
+      "esbuildIntegrityFromLockVerified": true,
+      "esbuildSha256": "90bd269553d258e80b19e3ccab4f98f0831f87442a2f056510ce24fd1b425fc2",
+      "executionImage": "posta-systemd-fixture:20261202",
+      "executionImageId": "sha256:2112f316cbc398294094df1850c75d4b70a0c50f4fb9a4b495f7a2c521b42d29",
+      "installedSelectionProductionProtocol": true,
+      "interpreterAliasMaterializedInFixture": true,
+      "manifestSha256": "ce44b507b26135fd6dae7238848cc13613b7172ed8db45bea540755f38658f4a",
+      "networkDuringSelection": false,
+      "nodeImageId": "sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb",
+      "nodeRuntimeSha256": "bb71f797d1b3d156d012c59b152c413cf7d4940156cafcde28f1731201ceaf1c",
+      "nodeRuntimeTrustSynthetic": true,
+      "nodeVersion": "22.23.5",
+      "productionReady": false,
+      "releaseId": "sha256-ce44b507b26135fd6dae7238848cc13613b7172ed8db45bea540755f38658f4a",
+      "releaseVerifierCapturedAndRefreshed": true,
+      "send": false,
+      "servicesStarted": false,
+      "systemInterpreterLayoutVerified": false,
+      "systemdVerified": false,
+      "v2CapturedFiles": 27
+    }
+  },
+  "awsAccessObservation": {
+    "profile": "rhcursos-email-deployer",
+    "region": "us-east-2",
+    "command": "sts get-caller-identity",
+    "exitCode": 255,
+    "result": "SESSION_EXPIRED",
+    "inventoryPerformed": false
+  },
+  "openGaps": [
+    "Validate system Python alias target without replacing the OS-managed alias; architecture decision recorded, not implemented",
+    "Run actual Posta supervisor and all roles simultaneously under systemd",
+    "Provision external authority and validate database/SES containment",
+    "Integrate durable unsubscribe/events/SQS and validate full recovery before cutover"
+  ],
+  "files": {
+    "docs/architecture/decisions/ADR-018-autoridade-externa-frescor.md": "c190d8741ba9c9f64281ec9b7288bc876e41e27b4fa21f8fde0613ded2b054e2",
+    "docs/estado-do-projeto.md": "52e494a0b5e2c4f4edcb8f014241b6ffa365c5387cb2f7f90fea319c7bc561ac",
+    "docs/implantacao-posta-producao.md": "4941f76666003b99d538446f41221503924e338d6523db1f24c60a157b54817e",
+    "docs/qa/supervisor-v2-startup-systemd-20261202.md": "495c6ae51295d72a5b7bc57a387e2f2c2a5f2c61eecc58a866f0be0babacd56d",
+    "docs/stories/0.2.story.md": "f01f34f987ea70e5458325a8960c5cca43b8a3a13ca144a73959d43581ddd156",
+    "docs/stories/1.1.story.md": "b1d969cad196a243a385a3074f2fd7d0377a59ba7c1cfbd194ebbf29a82acdfc",
+    "docs/stories/README.md": "04aec25ca8c0451afe03a42ce2d5dea43ed68110f70b010f6ad9613ccd5d9367",
+    "package-lock.json": "9bf40c98eeb55202803933dab5e94c5b6a5501ef7773cf79e61276e1bd6fd69a",
+    "package.json": "6ca142eb57f138c2d11d56f5132955c80283ac55fa787383dce50d1755f7aa4f",
+    "scripts/install-intake-coordinator-release.py": "26ee18f554c2a6b1a0383f0f5ef8a46cd021a992d906b45f3652743fe48c11e1",
+    "scripts/package-intake-coordinator-release.py": "0fd52d6c30889d7edac2ac75eb1a1e8cefe31e2cbd5eea9a63221716a3b23acf",
+    "scripts/posta-supervisor-bootstrap.py": "f8b1d8db31ae7ceb47568a71800ba8624d5b2be8d0dd78cac75efbbff15975d3",
+    "scripts/posta-supervisor-operational-v2.py": "a67709348b00f51071a8e2797adedb85f7376b96017f1b7f8d94d4628b5d0e0b",
+    "scripts/posta_intake_coordinator_openat.py": "d61643c5e311275fe06c5ddde473f2a418515d51ae35ebb08a0e6b860a038c7f",
+    "scripts/posta_supervisor_release_v2.py": "6a215a2b61fa1232683f93c81f105699027b0138d97faad52b3fe40b461d4811",
+    "scripts/posta_supervisor_role_profile_v2.py": "3a83a6c8e30c888318b835f972878b219d24557d6b0bd55272265825dab0029a",
+    "scripts/prepare-supervisor-integrity.py": "dc5da5553f741c00cbe8f75939dbefd1137095dddee91ad2b9323ef3464e760f",
+    "tests/linux/probe-private-systemd.sh": "48fd98636b30551716964371b12aba953e17ef7e558696c94bf89d11fd53a3aa",
+    "tests/linux/run-supervisor-v2-integrity-fixture.py": "56ed5ccf2c0313f654806eaff5ed6391f960b18a6a9fb49b35736344f932c464",
+    "tests/linux/run-supervisor-v2-selected-release-fixture.py": "1ed999b1fba05ecdd812fa1707176e4b4b57fcddf79a363f54058d3cb482bc07",
+    "tests/linux/verify-operational-v2-effective-properties.py": "7cec607ae821fda89534a201e5a94eb2e027e48a4efc0a1913eeb526194cfae7",
+    "tests/posta_supervisor_role_profile_v2_test.py": "5a641fc820607a047562af3cc777636200d88dfd1acd5778ad7c201ae4f47c2e"
+  },
+  "logs": {
+    "node": {
+      "path": "/tmp/posta-systemd-transition-node-20261202.log",
+      "sha256": "a554693bc314c5dc7d8c2600012138d476eda0b7996d79046691d0af08a27cd4",
+      "tail": [
+        "  duration_ms: 772.91675",
+        "  type: 'test'",
+        "  ...",
+        "# Subtest: worker send transport refuses non-test environments before opening a descriptor",
+        "ok 1656 - worker send transport refuses non-test environments before opening a descriptor",
+        "  ---",
+        "  duration_ms: 0.580292",
+        "  type: 'test'",
+        "  ...",
+        "1..1656",
+        "# tests 1709",
+        "# suites 0",
+        "# pass 1691",
+        "# fail 0",
+        "# cancelled 0",
+        "# skipped 18",
+        "# todo 0",
+        "# duration_ms 101475.224583"
+      ]
+    },
+    "python": {
+      "path": "/tmp/posta-systemd-transition-python-final-20261202.log",
+      "sha256": "a56e04ecd43611afeb5228429e6c430b5efe272a951b2bda782f5e7099a1cc61",
+      "tail": [
+        "  pid = os.fork()",
+        ".................................s............ss...........s.../Library/Frameworks/Python.framework/Versions/3.14/lib/python3.14/multiprocessing/popen_fork.py:76: DeprecationWarning: This process (pid=36178) is multi-threaded, use of fork() may lead to deadlocks in the child.",
+        "  self.pid = os.fork()",
+        ".............................................reconciliation detail unavailable; generation remains closed",
+        "..reconciliation detail unavailable; generation remains closed",
+        "reconciliation detail unavailable; generation remains closed",
+        ".reconciliation detail unavailable; generation remains closed",
+        ".....reconciliation detail unavailable; generation remains closed",
+        ".......reconciliation detail unavailable; generation remains closed",
+        "...reconciliation detail unavailable; generation remains closed",
+        ".reconciliation detail unavailable; generation remains closed",
+        "..........reconciliation detail unavailable; generation remains closed",
+        "....reconciliation detail unavailable; generation remains closed",
+        ".......................s......................................................................s................................................................",
+        "----------------------------------------------------------------------",
+        "Ran 520 tests in 103.235s",
+        "",
+        "OK (skipped=7)"
+      ]
+    },
+    "lint": {
+      "path": "/tmp/posta-systemd-transition-lint-20261202.log",
+      "sha256": "bea25bba865eee17775a848f22cb5975e06c2c8c62e49bd28d946855a7fac117",
+      "tail": [
+        "  i Avoid redundant double-negation.",
+        "  ",
+        "    26 │     const p = value.payload;",
+        "    27 │     if (p.action === \"create\" && Object.keys(p).sort().join(\",\") === \"action,dueAt,mode,revision\" && typeof p.revision === \"string\" && !!p.revision && typeof p.dueAt === \"string\" && !!p.dueAt && (p.mode === \"ses\" || p.mode === \"smtp\")) return value as PendingOperation;",
+        "  > 28 │     if (p.action === \"cancel\" && Object.keys(p).sort().join(\",\") === \"action,intentId\" && typeof p.intentId === \"string\" && !!p.intentId) return value as PendingOperation;",
+        "       │                                                                                                                             ^^^^^^^^^^^^",
+        "    29 │   } catch { /* Preserve unrecognized or legacy markers. */ }",
+        "    30 │   return null;",
+        "  ",
+        "  i It is not necessary to use double-negation when a value will already be coerced to a boolean.",
+        "  ",
+        "  i Safe fix: Remove redundant double-negation",
+        "  ",
+        "    28 │ ····if·(p.action·===·\"cancel\"·&&·Object.keys(p).sort().join(\",\")·===·\"action,intentId\"·&&·typeof·p.intentId·===·\"string\"·&&·!!p.intentId)·return·value·as·PendingOperation;",
+        "       │                                                                                                                             --                                             ",
+        "",
+        "Checked 625 files in 563ms. No fixes applied.",
+        "Found 4 infos."
+      ]
+    },
+    "typecheck": {
+      "path": "/tmp/posta-systemd-transition-typecheck-20261202.log",
+      "sha256": "809ef3abe4a6d21938a073d6e19ae7a489347937b99131a3ee1ed12ce36dadb5",
+      "tail": [
+        "",
+        "> posta-email-platform@0.1.0 typecheck",
+        "> tsc -p tsconfig.quality.json --noEmit",
+        ""
+      ]
+    },
+    "build": {
+      "path": "/tmp/posta-systemd-transition-build-20261202.log",
+      "sha256": "100526d0e8c82e1808e7360f8d374c2dc0a25b46bb86cbd86cbf14137cafdfa5",
+      "tail": [
+        "dist/assets/manrope-latin-500-normal-BYYD-dBL.woff2        14.04 kB",
+        "dist/assets/dm-sans-latin-600-normal-Aqo67rzb.woff2        14.14 kB",
+        "dist/assets/manrope-latin-600-normal-4f0koTD-.woff2        14.17 kB",
+        "dist/assets/dm-sans-latin-400-normal-CW0RaeGs.woff2        14.20 kB",
+        "dist/assets/manrope-latin-700-normal-BZp_XxE4.woff2        14.21 kB",
+        "dist/assets/dm-sans-latin-500-normal-B9HHJjqV.woff2        14.30 kB",
+        "dist/assets/dm-sans-latin-700-normal-DvUfVpUG.woff2        14.35 kB",
+        "dist/assets/manrope-latin-800-normal-uHUdIJgA.woff         17.91 kB",
+        "dist/assets/manrope-latin-500-normal-DMZssgOp.woff         18.24 kB",
+        "dist/assets/dm-sans-latin-600-normal-BmdmIIQ2.woff         18.32 kB",
+        "dist/assets/dm-sans-latin-400-normal-BwCSEQnW.woff         18.36 kB",
+        "dist/assets/manrope-latin-600-normal-BqgrALkZ.woff         18.38 kB",
+        "dist/assets/manrope-latin-700-normal-DGRFkw-m.woff         18.41 kB",
+        "dist/assets/dm-sans-latin-700-normal-CUSSCpQX.woff         18.50 kB",
+        "dist/assets/dm-sans-latin-500-normal-Dr3UlScf.woff         18.52 kB",
+        "dist/assets/index-DPsqyrW6.css                             74.32 kB │ gzip:  25.03 kB",
+        "dist/assets/index-gfg-akLr.js                             355.63 kB │ gzip: 107.59 kB",
+        "✓ built in 1.33s"
+      ]
+    },
+    "roleDirected": {
+      "path": "/tmp/posta-systemd-transition-families-20261202.log",
+      "sha256": "f1f13abad0113a87f764e7a23cb3bd05ed2b3921bcfde1d822ab688df8c43004",
+      "tail": [
+        ".............",
+        "----------------------------------------------------------------------",
+        "Ran 13 tests in 0.011s",
+        "",
+        "OK"
+      ]
+    },
+    "integrity": {
+      "path": "/tmp/posta-systemd-transition-integrity-20261202.log",
+      "sha256": "f9300b2df1b5b7c58cdc019fa06e82860a05a0ebbd57fead122e3eff1f481963",
+      "tail": [
+        "",
+        "> posta-email-platform@0.1.0 test:linux:supervisor-v2-integrity",
+        "> docker run --rm --network none --pids-limit 128 --mount \"type=bind,src=$PWD,dst=/workspace,readonly\" --workdir /workspace posta-systemd-fixture:20261202 python3 tests/linux/run-supervisor-v2-integrity-fixture.py",
+        "",
+        "{\"capturedSources\": 12, \"capturedUnits\": 13, \"distinctUidGidVerified\": true, \"policyOperational\": false, \"policyShapeAndPinsVerified\": true, \"productionReady\": false, \"realRootOwnership\": true, \"rejected\": [\"modified-source\", \"symlink-source\", \"extra-hardlink\"], \"send\": false, \"servicesStarted\": false}"
+      ]
+    },
+    "privateSystemdAndProperties": {
+      "path": "/tmp/posta-systemd-transition-effective-properties-final-20261202.log",
+      "sha256": "3523dd7b1b4c799f49f5db10ea30d957ee50f22ab1be6717fbe6f81d1c130ff8",
+      "tail": [
+        "Running as unit: synthetic-private-systemd-probe.service",
+        "{\"differences\": {}, \"effectiveProperties\": {\"posta-intake-coordinator.service\": {\"CapabilityBoundingSet\": \"\", \"InaccessiblePaths\": \"-/opt/posta/data -/var/lib/posta-coordinator -/run/credentials/posta-intake-sqs-source.service\", \"NoNewPrivileges\": \"yes\", \"PrivateDevices\": \"yes\", \"PrivateNetwork\": \"yes\", \"PrivateTmp\": \"yes\", \"ProtectControlGroups\": \"yes\", \"ProtectHome\": \"yes\", \"ProtectSystem\": \"strict\", \"ReadWritePaths\": \"/var/lib/posta-intake-coordinator\", \"RestrictAddressFamilies\": \"AF_UNIX\", \"UMask\": \"0077\"}, \"posta-witness-egress-dlq.service\": {\"CapabilityBoundingSet\": \"\", \"InaccessiblePaths\": \"-/opt/posta/data -/var/lib/posta-coordinator -/var/lib/posta-intake-coordinator /run/credentials/posta-intake-coordinator.service\", \"NoNewPrivileges\": \"yes\", \"PrivateDevices\": \"yes\", \"PrivateNetwork\": \"no\", \"PrivateTmp\": \"yes\", \"ProtectControlGroups\": \"yes\", \"ProtectHome\": \"yes\", \"ProtectSystem\": \"strict\", \"ReadWritePaths\": \"\", \"RestrictAddressFamilies\": \"AF_INET AF_INET6 AF_UNIX\", \"UMask\": \"0077\"}, \"posta-witness-egress-main.service\": {\"CapabilityBoundingSet\": \"\", \"InaccessiblePaths\": \"-/opt/posta/data -/var/lib/posta-coordinator -/var/lib/posta-intake-coordinator /run/credentials/posta-intake-coordinator.service\", \"NoNewPrivileges\": \"yes\", \"PrivateDevices\": \"yes\", \"PrivateNetwork\": \"no\", \"PrivateTmp\": \"yes\", \"ProtectControlGroups\": \"yes\", \"ProtectHome\": \"yes\", \"ProtectSystem\": \"strict\", \"ReadWritePaths\": \"\", \"RestrictAddressFamilies\": \"AF_INET AF_INET6 AF_UNIX\", \"UMask\": \"0077\"}, \"posta-witness-observe.service\": {\"CapabilityBoundingSet\": \"\", \"InaccessiblePaths\": \"-/opt/posta/data -/var/lib/posta-coordinator -/var/lib/posta-intake-coordinator /run/credentials/posta-intake-coordinator.service\", \"NoNewPrivileges\": \"yes\", \"PrivateDevices\": \"yes\", \"PrivateNetwork\": \"yes\", \"PrivateTmp\": \"yes\", \"ProtectControlGroups\": \"yes\", \"ProtectHome\": \"yes\", \"ProtectSystem\": \"strict\", \"ReadWritePaths\": \"\", \"RestrictAddressFamilies\": \"AF_UNIX\", \"UMask\": \"0077\"}}, \"postaServicesStarted\": false, \"productionReady\": false}",
+        "{\"systemd\":true,\"privateCgroupWritable\":true,\"syntheticUnitObserved\":true,\"postaServicesStarted\":false}"
+      ]
+    },
+    "selectedRelease": {
+      "path": "/tmp/posta-supervisor-v2-selected-release-final2.log",
+      "sha256": "b7f3efdd6e1676d03ee1862bd692e8af9c892424a660f225f52961eaf2a71f4c",
+      "tail": [
+        "{\"authorityExternalVerified\": false, \"awsUsed\": false, \"buildCandidateProductionProtocol\": true, \"builderCapabilitiesZero\": true, \"builderIdentitySynthetic\": true, \"captureChainVerified\": true, \"containerCleanupVerified\": true, \"esbuildIntegrityFromLockVerified\": true, \"esbuildSha256\": \"90bd269553d258e80b19e3ccab4f98f0831f87442a2f056510ce24fd1b425fc2\", \"executionImage\": \"posta-systemd-fixture:20261202\", \"executionImageId\": \"sha256:2112f316cbc398294094df1850c75d4b70a0c50f4fb9a4b495f7a2c521b42d29\", \"installedSelectionProductionProtocol\": true, \"interpreterAliasMaterializedInFixture\": true, \"manifestSha256\": \"ce44b507b26135fd6dae7238848cc13613b7172ed8db45bea540755f38658f4a\", \"networkDuringSelection\": false, \"nodeImageId\": \"sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb\", \"nodeRuntimeSha256\": \"bb71f797d1b3d156d012c59b152c413cf7d4940156cafcde28f1731201ceaf1c\", \"nodeRuntimeTrustSynthetic\": true, \"nodeVersion\": \"22.23.5\", \"productionReady\": false, \"releaseId\": \"sha256-ce44b507b26135fd6dae7238848cc13613b7172ed8db45bea540755f38658f4a\", \"releaseVerifierCapturedAndRefreshed\": true, \"send\": false, \"servicesStarted\": false, \"systemInterpreterLayoutVerified\": false, \"systemdVerified\": false, \"v2CapturedFiles\": 27}"
+      ]
+    }
+  }
+}

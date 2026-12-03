@@ -4,6 +4,8 @@
 **Fonte de produto:** [PRD](../product/posta-core-parity-prd.md)  
 **Fonte arquitetural:** [Arquitetura](../architecture/posta-core-parity-architecture.md)
 
+**Sprint crítico de 02/12/2026:** Prioridade às Stories 1.1 e 0.2, especialistas em paralelo e envio fechado. O [incremento atual](../qa/dispatch-runtime-integrity-20261202.md) fixou o runtime do dispatcher por hash/FD, âncora V2 e trust store; ampliou o manifesto do supervisor. Testes Linux de integridade e despacho/recuperação com mTLS passaram, assim como lint/typecheck/testes/build. O instalador preserva o alias Python. A composição completa sob systemd ainda está em integração; produção depende da prova integrada e das validações de autoridade, ingressos/SQS, contenção e recuperação AWS. Este incremento não alterou recursos AWS.
+
 ## Limites do tracking
 
 O projeto possui `.aiox-core/core-config.yaml` local com `coderabbit_integration.enabled: false`; o skip notice canônico e revisão manual se aplicam. As stories permanecem a autoridade local de planejamento, sem sincronização ClickUp/PM tool ou uso de Git remoto, branch ou commit nesta atualização. Isso não altera código, produção, gates ou envio.
@@ -20,8 +22,8 @@ Em 05/11/2026, a continuação local incluiu a correção de formatos do one-cli
 | 2 | [0.1](0.1.story.md) | Migrations e preflight CLI | 0.0 | Done — QA CONCERNS |
 | 3 | [1.1](1.1.story.md) | Versão/revisão/aprovação vinculada | 0.1 | InProgress |
 | 3a | [0.3](0.3.story.md) | Ensaio isolado de spool e replay sintéticos | 0.1; independente do runtime da 1.1 | Done — QA CONCERNS, somente sintético |
-| 3a.1 | [0.4](0.4.story.md) | Ensaio sintético de índice HMAC e publicação de gerações | 0.3; independente do runtime da 1.1 | InProgress — somente sintético |
-| 3a.2 | [0.5](0.5.story.md) | Biblioteca privada de spool e replay | 0.3; ADR-011 revisada com ressalvas | InProgress — biblioteca parcial, sem ativação operacional |
+| 3a.1 | [0.4](0.4.story.md) | Ensaio sintético de índice HMAC e publicação de gerações | 0.3; independente do runtime da 1.1 | Done — QA CONCERNS, somente sintético |
+| 3a.2 | [0.5](0.5.story.md) | Biblioteca privada de spool e replay | 0.3; ADR-011 revisada com ressalvas | Done — QA CONCERNS, sem ativação operacional |
 | 3b | [0.2](0.2.story.md) | Ingresso durável de descadastros e feedback durante manutenção | 0.1; contratos de contenção/recuperação da 1.1 estabilizados | Draft — validação PO NO-GO |
 | 4 | [1.2](1.2.story.md) | Agenda real idempotente | 0.1, 1.1 | Draft |
 | 5 | [1.3](1.3.story.md) | Reconciliação e controles | 1.1, 1.2 | Draft |
@@ -59,8 +61,8 @@ No ingresso, a [guarda do coordenador](../qa/story-0.2-async-coordinator-guard-i
 | 0.1 | CLI/version store, snapshot/manifesto sob lock, `down` fail-closed, prontidão operacional, fixture e documentação implementados | **QA CONCERNS**, 90/90 testes; quiescência e restauração em cópia permanecem exigidas para operação | **Done**; nenhuma migration operacional, publicação ou envio autorizado |
 | 0.2 | Draft para ingressos duráveis e reconciliação durante manutenção, derivado da ADR-008 | **NO-GO — 5,8/10**; dependência 1.1 não estabilizada, contratos de dados, segurança, durabilidade e cutover pendentes | **Draft**; não comprova disponibilidade dos endpoints durante manutenção |
 | 0.3 | Harness sintético separado para ensaiar spool e replay entre bancos | **QA CONCERNS**, critérios da fatia sintética cobertos; isolamento sujeito à fronteira documentada | **Done**; não altera nem aprova os requisitos da 0.2 |
-| 0.4 | Índice de tokens, geração e publicação com chaves efêmeras e dados sintéticos em desenvolvimento | **GO histórico — 8,7/10** para implementação isolada após 0.3 Done | **InProgress**; sem receptor, segredo operacional ou aprovação da 0.2 |
-| 0.5 | Biblioteca privada local de spool e replay, derivada da ADR-010 | **GO histórico — 8,2/10**; ADR-011 revisada com CONCERNS e testes mandatórios definidos | **InProgress**; não promove 0.2 e não habilita receptor ou envio |
+| 0.4 | Índice de tokens, geração e publicação com chaves efêmeras e dados sintéticos | **QA Gate CONCERNS** para o escopo sintético concluído | **Done — CONCERNS**; não constitui receptor, segredo operacional ou aprovação da 0.2 |
+| 0.5 | Biblioteca privada local de spool e replay, derivada da ADR-010 | **QA Gate CONCERNS** para a biblioteca e seus limites documentados | **Done — CONCERNS**; não promove 0.2 e não habilita receptor ou envio |
 | 1.1 | Contratos de revisão, aprovação, audiência, concorrência, compatibilidade e janela refinados conforme ADR-002 | **GO formal — 9,2/10** de draft; desenvolvimento e recuperação forward em andamento | **InProgress**; QA final pendente, sem operação externa |
 | 1.2 | Auditoria dos controles e baseline verificável de não bloqueio | **GO local de conteúdo — 8,5/10**; NO-GO anterior superado | Draft; após 0.1 e 1.1 concluídas; lifecycle formal bloqueado |
 | 1.3 | Catálogo de decisões, consistência temporal, privacidade e retenção | **GO local de conteúdo — 8,5/10**; NO-GO anterior superado | Draft; após 0.1–1.2 concluídas; lifecycle formal bloqueado |

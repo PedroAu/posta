@@ -43,6 +43,33 @@ export function buildDlqRootInitialProvision(value) {
   return { TransactItems: [root, e.put(e.keys.generation), e.put(e.keys.session), e.put(e.keys.version)] };
 }
 
+// Observe only the administrative root and its immutable identity ledgers.
+// This does not inspect queue state, reservations, recovery readiness or a
+// physical fence.
+export function buildDlqRootObservation(value) {
+  const v = values(value), e = entries(v);
+  return { TransactItems: [e.keys.root, e.keys.generation, e.keys.session, e.keys.version]
+    .map(key => ({ Get: { TableName: v.table, Key: key } })) };
+}
+
+export function parseDlqRootObservation(value, response) {
+  buildDlqRootObservation(value);
+  if (response?.$metadata?.httpStatusCode !== 200 || !Array.isArray(response.Responses) || response.Responses.length !== 4 || [0, 1, 2, 3].some(index => !Object.hasOwn(response.Responses, index)) || response.Responses.some(row => !row || typeof row !== 'object' || Array.isArray(row) || Object.keys(row).some(key => key !== 'Item'))) throw unavailable();
+  const v = values(value), e = entries(v), rows = response.Responses.map(row => row.Item);
+  function exact(actual, expected) {
+    if (!actual || typeof actual !== 'object' || Array.isArray(actual) || Object.keys(actual).sort().join(',') !== Object.keys(expected).sort().join(',')) return false;
+    return Object.entries(expected).every(([field, wanted]) => {
+      const actualValue = actual[field], type = Object.keys(wanted)[0];
+      return actualValue && typeof actualValue === 'object' && !Array.isArray(actualValue) && Object.keys(actualValue).length === 1 && actualValue[type] === wanted[type];
+    });
+  }
+  const item = key => ({ ...key, ...e.identity });
+  const ledgersMatch = [e.keys.generation, e.keys.session, e.keys.version].every((key, index) => exact(rows[index + 1], item(key)));
+  const phase = ledgersMatch ? ['CLOSED', 'ACTIVE', 'RETIRED'].find(state => exact(rows[0], { ...item(e.keys.root), phase: s(state) })) : undefined;
+  const status = phase ? 'BINDING_VISIBLE' : rows.every(row => row === undefined) ? 'ABSENT' : 'DIVERGED';
+  return Object.freeze({ status, ...(phase ? { phase } : {}), clean: false, admission: false, ack: false });
+}
+
 // Separate administrative identity only. Requires the old identity and an
 // unambiguous forward version; registry entries are never reused or deleted.
 export function buildDlqRootAdvance(previous, next) {

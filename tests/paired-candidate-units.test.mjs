@@ -23,8 +23,12 @@ test("paired candidate keeps supervisor outside and all synthetic roles inside t
 	assert.equal(active(supervisor).includes("Type=notify"), true);
 	assert.equal(active(supervisor).includes("WatchdogSec=3s"), true);
 	assert.equal(active(supervisor).includes("Restart=no"), true);
-	assert.deepEqual(property(supervisor, "Requires"), ["system-posta.slice"]);
-	assert.deepEqual(property(supervisor, "After"), ["system-posta.slice"]);
+	assert.deepEqual(property(supervisor, "Requires"), [
+		"system-posta.slice posta-mediator-preflight.service",
+	]);
+	assert.deepEqual(property(supervisor, "After"), [
+		"system-posta.slice posta-mediator-preflight.service",
+	]);
 	assert.deepEqual(property(supervisor, "ExecStart"), [
 		"/usr/bin/python3 -I -B /opt/posta-supervisor/lib/posta-supervisor-allowlisted.py",
 	]);
@@ -159,8 +163,12 @@ test("root-owned role policy pins every effective service command and hook", () 
 			"2f5bc84be5445ad071ce79b9138edd839b9e249b95997fc1380e3c70d509925f",
 	});
 	assert.deepEqual(policy.fragments, {
+		"posta-coordinator-supervisor.service":
+			"9a0a5a27603848c6604d7015af32add0659c44749b3aaab47185adb5ad09ad5e",
 		"posta-coordinator.service":
 			"93c4a49b1c1683a5c2a130550764997bc1388e0b3b69a31fba47b5e6f9dc3c21",
+		"posta-mediator-preflight.service":
+			"73f11e310f97de0b1c3fdff9d7a643abc5094245280db243df8935971b32ff03",
 		"posta-receiver.service":
 			"b3fd8b2d3ec576140224fbad6cb410e78d37be100da78e897cae3e69af02b1fa",
 		"posta-worker.service":

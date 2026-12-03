@@ -184,7 +184,9 @@ function captureHead(value) {
 		throw unavailable();
 	}
 	counter(head.witnessVersion);
-	return Object.freeze({ ...head });
+	return Object.freeze(
+		Object.fromEntries(headFields.map((field) => [field, head[field]])),
+	);
 }
 
 export function captureAdministrativeWitnessHead(value) {

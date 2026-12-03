@@ -157,13 +157,13 @@ test("contenção real drena chamada sintética incerta antes da correção e re
     const before = capture(db);
     const jobsBefore = db.prepare("SELECT * FROM jobs ORDER BY id").all();
     const ledgerBefore = db.prepare("SELECT * FROM schema_migrations ORDER BY id").all();
-    const correction = { id: "0011", name: "synthetic-forward-audit", description: "Correção sintética de diagnóstico.", reversible: false, checksum: createHash("sha256").update("synthetic-forward-audit-v1").digest("hex"), up(connection) { connection.prepare("UPDATE jobs SET error=? WHERE status='failed'").run("resultado incerto; reconciliação necessária"); }, validateSchema(connection) { base.at(-1).validateSchema(connection); } };
+    const correction = { id: "0014", name: "synthetic-forward-audit", description: "Correção sintética de diagnóstico.", reversible: false, checksum: createHash("sha256").update("synthetic-forward-audit-v1").digest("hex"), up(connection) { connection.prepare("UPDATE jobs SET error=? WHERE status='failed'").run("resultado incerto; reconciliação necessária"); }, validateSchema(connection) { base.at(-1).validateSchema(connection); } };
     const catalog = [...base, correction];
     const result = applyUp({ db, databasePath: path, migrations: catalog, backupDirectory: join(dir, "forward"), env: safeEnv });
-    assert.deepEqual(result.applied, ["0011"]);
+    assert.deepEqual(result.applied, ["0014"]);
     assert.deepEqual(capture(db), before);
     assert.equal(db.prepare("SELECT status FROM jobs").get().status, "failed");
-    assert.deepEqual(db.prepare("SELECT * FROM schema_migrations WHERE id!='0011' ORDER BY id").all(), ledgerBefore);
+    assert.deepEqual(db.prepare("SELECT * FROM schema_migrations WHERE id!='0014' ORDER BY id").all(), ledgerBefore);
     assert.equal(maintenanceStatus(db).drained, true);
     assert.deepEqual(await readAuditWithCatalog(auditArgs, catalog), auditBefore);
     await assert.rejects(readAuditWithCatalog(auditArgs, base), /Schema de auditoria incompatível/);

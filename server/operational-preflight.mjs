@@ -1,3 +1,4 @@
+import { supportedApplicationSchema } from "./supported-application-schema.mjs";
 // Diagnostic only for a quiesced, standalone snapshot; this is not a host
 // authority, a SQLite fencing mechanism, or permission to open the live DB.
 // An immutable SQLite connection deliberately ignores WAL, so any WAL/SHM
@@ -23,13 +24,13 @@ export async function inspectOfflineBootstrapSnapshot(path) {
     db = new DatabaseSync(`${pathToFileURL(path).href}?immutable=1`, { readOnly: true });
     db.exec("PRAGMA query_only=ON; BEGIN");
     const status = inspectDatabase(db, migrations, {});
-    if (!status.databaseValid || status.schemaVersion !== "0010" || status.migrations.pending.length) throw new Error("Catálogo incompatível.");
+    if (!supportedApplicationSchema(status)) throw new Error("Catálogo incompatível.");
     db.exec("COMMIT");
     db.close();
     db = null;
     const after = observedSnapshot(path);
     if (before.some((value, index) => value !== after[index])) throw new Error("Snapshot alterado.");
-    return Object.freeze({ catalogVersion: "0010", catalogVerified: true, operationalReady: false });
+    return Object.freeze({ catalogVersion: status.schemaVersion, catalogVerified: true, operationalReady: false });
   } catch {
     try { db?.close(); } catch {}
     throw new Error("Inspeção de snapshot indisponível.");

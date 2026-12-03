@@ -3,7 +3,7 @@ import { createHash, generateKeyPairSync, sign } from 'node:crypto';
 import { test } from 'node:test';
 import { authorityAnchorSigningBytes } from '../server/intake/signed-authority-anchor.mjs';
 import { dlqMediatorBindingBytes } from '../server/intake/dlq-mediator-composition.mjs';
-import { buildDlqRootActivate, buildDlqRootAdvance, buildDlqRootAdvanceObservation, buildDlqRootInitialProvision, buildDlqRootRecoveryBarrier, buildDlqRootRecoveryBarrierObservation, buildDlqRootRetire, parseDlqRootAdvanceObservation, parseDlqRootRecoveryBarrierObservation, verifyDlqAdminBinding } from '../server/intake/dlq-admin-root-protocol.mjs';
+import { buildDlqRootActivate, buildDlqRootAdvance, buildDlqRootAdvanceObservation, buildDlqRootInitialProvision, buildDlqRootObservation, buildDlqRootRecoveryBarrier, buildDlqRootRecoveryBarrierObservation, buildDlqRootRetire, parseDlqRootAdvanceObservation, parseDlqRootObservation, parseDlqRootRecoveryBarrierObservation, verifyDlqAdminBinding } from '../server/intake/dlq-admin-root-protocol.mjs';
 import { createExperimentalDlqRootAdministrator } from '../server/intake/dlq-admin-root-client.mjs';
 import { singleAttemptRetryStrategy } from '../server/intake/single-attempt-retry.mjs';
 import { DescribeTableCommand, TransactGetItemsCommand, TransactWriteItemsCommand } from '@aws-sdk/client-dynamodb';
@@ -54,6 +54,18 @@ test('administrative root requires verified bindings and preserves generation, s
   assert.throws(() => buildDlqRootAdvance(previous, make('2', 'generation1', bSession)), /unavailable/);
   assert.throws(() => buildDlqRootAdvance(previous, make('2', 'generation2', aSession)), /unavailable/);
   assert.throws(() => buildDlqRootAdvance(previous, make('2', 'generation2', bSession, generateKeyPairSync('ed25519'))), /unavailable/);
+});
+
+test('administrative root observation accepts only the exact four-record identity', () => {
+  const current = make('1', 'generation1', aSession);
+  const items = buildDlqRootInitialProvision(current).TransactItems.map(item => item.Put.Item);
+  const request = buildDlqRootObservation(current);
+  assert.deepEqual(request.TransactItems.map(item => item.Get.Key.sk.S), ['BINDING', 'GEN#generation1', `SESSION#${aSession}`, 'VERSION#1']);
+  const response = values => ({ $metadata: { httpStatusCode: 200 }, Responses: values.map(Item => Item ? { Item } : {}) });
+  assert.deepEqual(parseDlqRootObservation(current, response(items)), { status: 'BINDING_VISIBLE', phase: 'CLOSED', clean: false, admission: false, ack: false });
+  assert.equal(parseDlqRootObservation(current, response([undefined, undefined, undefined, undefined])).status, 'ABSENT');
+  assert.equal(parseDlqRootObservation(current, response([{ ...items[0], phase: { S: 'ACTIVE' } }, ...items.slice(1)])).phase, 'ACTIVE');
+  assert.equal(parseDlqRootObservation(current, response([...items.slice(0, 3), undefined])).status, 'DIVERGED');
 });
 
 test('recovery barrier consumes the pending version and records distinct pending identities', () => {

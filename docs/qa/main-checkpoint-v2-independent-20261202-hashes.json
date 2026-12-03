@@ -1,0 +1,19 @@
+{
+  "server/intake/authenticated-row-multiset-v2.mjs": "ae4f8603d3292fd51dd3c4f74346ea66faf3ba8196f2ad0794d95001ef4bd7bd",
+  "server/intake/main-checkpoint-v2.mjs": "4f8ad0d2fbb916c1e42e8a9239f3bf3b383454bfae0c9b4369d2e91fe589f7e2",
+  "server/intake/main-checkpoint-v2-change-capture.mjs": "556a680316b2440022b52a32f47d8c47ba8024cf10cb362a39144b25405da21d",
+  "server/intake/persistent-row-multiset-v2.mjs": "c071e0497813ebcb18d391ccccc3e4d827a397c4fa6af5c185d14fd9284a8085",
+  "server/intake/main-checkpoint-v2-gateway.mjs": "3be0e23e8dbac0c41925e7e9f6ad3a4ddf2fb47c93de9f0d7befa0a8b23f1743",
+  "server/intake/main-checkpoint-v2-anchor.mjs": "3c4c37a919dfdd0a38515ce7b02d62f454188c3873683939331344117a660294",
+  "server/intake/freshness-journal-verifier.mjs": "e48ee1d7dda59743bab7b120373d6e502dc538830bfad36cc6fe5cbc1e674679",
+  "server/intake/async-commit-executor-engine.mjs": "aaacd93f7c018282cbc2bec39fb41aa7f32cafaa06cd525dee95f487f77d5924",
+  "tests/main-checkpoint-v2.test.mjs": "8d3e190c73b2e167855877016059f002219ab06c92d7c87f5cda0dbd9cbef55a",
+  "tests/main-checkpoint-v2-change-capture.test.mjs": "9bf5fb665898045c667e1b55f1daa079ab395308e3299416162d3ff4deeec007",
+  "tests/main-checkpoint-v2-gateway.test.mjs": "141344d9d904261b37f8d8fdb7248a4fa4a5d91bdd2d375bad2c5c79f65bc2f7",
+  "tests/main-checkpoint-v2-anchor.test.mjs": "e5256023d713c3611d6cbe9c782fa6d81c8e4a8fac43b422c667058f567c34fb",
+  "tests/helpers/main-checkpoint-v2-crash-child.mjs": "4e7c34aa570ff3a8d793d5dcb43c89ce55f7c0a18d3e525ee7b05256f4041a87",
+  "docs/qa/main-checkpoint-v2-inventory-20261202.md": "2b38f78327afa40b02dd8dc98ddbeaea7950385321e3f4810d24f715220b48e1",
+  "docs/qa/main-checkpoint-v2-inventory-20261202.json": "94a007bc08518fd60dce18bfe39c3e14c55d046ad24515a940bf7042c1a1e1ea",
+  "docs/qa/main-checkpoint-v2-primitives-20261202.md": "c8c297d91f6b4aeadcbc4c66ad7fb9d426cb4df2c2595770b1e843cf72bff2ec",
+  "tests/qa-main-checkpoint-v2-integrity.test.mjs": "1fd5bec5865271860dd9e82f30781f173a7107e462fd52c186840d00c9dd1048"
+}

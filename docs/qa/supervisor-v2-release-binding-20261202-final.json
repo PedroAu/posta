@@ -1,0 +1,264 @@
+{
+  "version": 1,
+  "capturedAt": "2026-12-02T18:01:37.129717+00:00",
+  "status": "CANDIDATE_LOCAL_NOT_PRODUCTION",
+  "stories": [
+    "1.1",
+    "0.2"
+  ],
+  "externalMutations": false,
+  "send": false,
+  "productionReady": false,
+  "runtimes": {
+    "hostNode": "22.23.5",
+    "hostNodeWithinDeclaredEngines": true,
+    "hostPython": "3.14.6",
+    "linuxLauncherNode": "22.23.5",
+    "linuxLauncherImage": "node:22.23.5-bookworm",
+    "linuxLauncherImageId": "sha256:7c400d78797d8cbe3f6bb21d2227b86af4cd24b0014cc9f62ff989cc16de988e",
+    "linuxIntegrityImage": "posta-systemd-fixture:20261202",
+    "linuxIntegrityImageId": "sha256:2112f316cbc398294094df1850c75d4b70a0c50f4fb9a4b495f7a2c521b42d29"
+  },
+  "gates": {
+    "node": {
+      "total": 1709,
+      "passed": 1691,
+      "skipped": 18,
+      "failed": 0
+    },
+    "python": {
+      "total": 516,
+      "passed": 509,
+      "skipped": 7,
+      "failed": 0
+    },
+    "lint": "PASS_WITH_4_INFOS",
+    "typecheck": "PASS",
+    "build": "PASS",
+    "procLinux": {
+      "total": 8,
+      "passed": 8
+    },
+    "integrity": "REAL_ROOT_CAPTURE_POLICY_SHAPE_AND_PINS_ONLY",
+    "fullLauncher": {
+      "authorityChannelLoaded": true,
+      "authorityDataPathExercised": false,
+      "authorityRequests": 0,
+      "authoritySynthetic": true,
+      "entryRuntimeLoaded": true,
+      "helperRoles": [
+        "intake-coordinator-authority-v2-channel",
+        "intake-coordinator-witness-observe-channel"
+      ],
+      "helperRollbackAfterCounts": [
+        1,
+        2
+      ],
+      "nodeVersion": "22.23.5",
+      "productionArgvExact": true,
+      "systemdSupervisorVerified": false,
+      "witnessChannelExercised": true,
+      "witnessResponses": 2
+    },
+    "fullLauncherBuild": {
+      "bootstrapSha256": "64a07ae1355203c437c2dc0cab67adbeddde8c5a1e843c15e59c0331e8744cce",
+      "builtins": [
+        "node:crypto",
+        "node:fs",
+        "node:path",
+        "node:sqlite",
+        "node:util"
+      ],
+      "bundleSha256": "da9c10138e58d78c524e68573e7b97b7d10a7c124d23867593481dd3db3c5252",
+      "loaderSha256": "50455a568b1afd7c484b89cc3996dcd5f5bb45cb14ddd8073e3ee8de9c93125f"
+    }
+  },
+  "openGaps": [
+    "Selected release verifier and all roles simultaneously under systemd not yet observed",
+    "Production authority provisioning and FD23 data path not validated by launcher fixture",
+    "AWS current state, database/SES containment, durable ingress/SQS and full recovery remain unproven"
+  ],
+  "files": {
+    "docs/estado-do-projeto.md": "8e056d77ad38535e5b9e652c574efbfdc23c99d4b88c04acd86c4bc90abc411f",
+    "docs/implantacao-posta-producao.md": "45e8632938b70ca4733dcd87f9252c998699fa78e201844b67d080d32fc545b2",
+    "docs/qa/supervisor-v2-release-binding-20261202.md": "d9261cf8b52647ff36477ec970542e541eb452bb98271516d9635d539e946862",
+    "docs/stories/0.2.story.md": "34b91d7356a76f005dbd5cfb9d9d9b41acfb071bc1535509c698d020018c14e6",
+    "docs/stories/1.1.story.md": "40aa3fc03967edfd6ad026cebcf911dbbc97f6a9303c0d99a0233a4369118b23",
+    "docs/stories/README.md": "9f572b3967c02e3471cce4fac661706802723acd284eb403f29bdf8cab97bfbf",
+    "package.json": "d874b03225ddee6b8806a3b2a53088439972dbe46b5312eef26ff3f094540dca",
+    "scripts/posta-intake-coordinator-context.mjs": "8569ba1e255b8731ff080c45536d3b89b01789e5844628287d14e303b292a556",
+    "scripts/posta-supervisor-operational-v2.py": "a67709348b00f51071a8e2797adedb85f7376b96017f1b7f8d94d4628b5d0e0b",
+    "scripts/posta_intake_coordinator_openat.py": "d61643c5e311275fe06c5ddde473f2a418515d51ae35ebb08a0e6b860a038c7f",
+    "scripts/posta_supervisor_release_v2.py": "6a215a2b61fa1232683f93c81f105699027b0138d97faad52b3fe40b461d4811",
+    "scripts/posta_supervisor_role_profile_v2.py": "f2299305f788b0c2c83189706e822472010dfd156848cf224de9e53756ad7320",
+    "scripts/prepare-supervisor-integrity.py": "dc5da5553f741c00cbe8f75939dbefd1137095dddee91ad2b9323ef3464e760f",
+    "server/intake/administrative-witness-admin-command.mjs": "d0d96d921d7dc8e32e4e563fa87867f037a9c200faf9c9c4e2b0ced218f7d723",
+    "server/intake/experimental-signed-witness.mjs": "723e288d2d31b1ccb66c80c70e0b5ce67bd27669128d4bef522ad3ef60490425",
+    "tests/administrative-witness-admin-command.test.mjs": "3ffe201f80b2e192e7c308d5c3e472b40df224a2ccbba71c6a0f6911848d8314",
+    "tests/experimental-signed-witness.test.mjs": "6b319c015f6b6e06d351a03fcbbcd4fb47a41fdf1b8a9c6b7cde1628f72cc7b7",
+    "tests/helpers/operational-v2-full-launcher-backend.mjs": "69d59ef807b7c9da6583f9f47ff7f27d12e83f109345ba04b4cd9bccdc2ea55f",
+    "tests/helpers/sqlite-runtime-stderr.mjs": "de0c842069eb495f13d0b4bf88530e9d0fe5cfbfe5f08836b48bc08d7071a47c",
+    "tests/linux/run-intake-coordinator-full-launcher-fixture.sh": "b5d3353435f7f655c34708c3203c8dc6f4ee5b6c9704d8d9c9614ca1a3d62fae",
+    "tests/linux/run-intake-coordinator-witness-launcher-fixture.py": "543edcc147b0f9bb290c3409ee6a5f943ac37badfa85e3e0fc356a99edf94b8e",
+    "tests/linux/run-supervisor-v2-integrity-fixture.py": "bd71205b3c694183ae2b04d17eeecad9784ec3f7f37e632833537847998e4d5d",
+    "tests/operational-closed-recovery-replay.test.mjs": "1d2694b61f5d3e3cb607d3be27417115301fc46f86b4b30cb10c7e42ed32ce45",
+    "tests/operational-recovery-generation-genesis-cold-loader-v2.test.mjs": "b31475cc12f93eeb14377bc024871ba6389f49fa1be09c644b67178e94076153",
+    "tests/operational-recovery-generation-genesis-cold-systemd.test.mjs": "34961bdba7ac5fc3664dd22f86facfaaa1a155e425b7b67754eee806d16b5b22",
+    "tests/operational-recovery-only.test.mjs": "7dd31bd0d9ab0467039bb2b09c0d4cf03b7866eb4cfd4c3de713bdae2212312c",
+    "tests/operational-recovery-stager-v2.test.mjs": "eb4ba77b8892db2096dfa4e75be913e3b621801ccc531366b73f1bd8f97144fd",
+    "tests/operational-recovery-staging-systemd.test.mjs": "1af0833601518ebd0aedd037820d3f57c6d93cd5b089059d3e7da585d4c83e7d",
+    "tests/posta_supervisor_operational_v2_test.py": "f7ba2b8ee41b9ef59a9d388b83346fe72c9cb1f9a14ca742bc7e35df9d9e3c51",
+    "tests/posta_supervisor_release_v2_test.py": "0be904933747e47e17b880985b54b63f3d3dc9d07edb36d6acb04f383a81abb5",
+    "tests/posta_supervisor_role_profile_v2_test.py": "664bd043c6cd1f9fa5da9c18d9170b683ca888c29f3593a980b24cf45d76ff07",
+    "tests/prepare_supervisor_integrity_test.py": "c0eec7b609a25c3b661228a29c34a29f02ba09d45d3105dafe9b5c1827ec46f8",
+    "tests/sqlite-runtime-stderr.test.mjs": "6c9ed6e6e9ce11cdcdab5654abacc26325ace8ee04a710f8be5a2000b851a252"
+  },
+  "logs": {
+    "node": {
+      "path": "/tmp/posta-release-binding-node22-final-20261202.log",
+      "sha256": "6c6aad04fa4bea4f29e6b0cbf3524b6874a5d061062bbe3e63a167276a10d4a3",
+      "tail": [
+        "  duration_ms: 759.540834",
+        "  type: 'test'",
+        "  ...",
+        "# Subtest: worker send transport refuses non-test environments before opening a descriptor",
+        "ok 1656 - worker send transport refuses non-test environments before opening a descriptor",
+        "  ---",
+        "  duration_ms: 0.557041",
+        "  type: 'test'",
+        "  ...",
+        "1..1656",
+        "# tests 1709",
+        "# suites 0",
+        "# pass 1691",
+        "# fail 0",
+        "# cancelled 0",
+        "# skipped 18",
+        "# todo 0",
+        "# duration_ms 99359.916084"
+      ]
+    },
+    "python": {
+      "path": "/tmp/posta-release-binding-python-final-20261202.log",
+      "sha256": "96bf1f5d85aff071ab42c380bf2e436648c9a4a632537667c2992164fdf63c87",
+      "tail": [
+        "  pid = os.fork()",
+        ".................................s............ss...........s.../Library/Frameworks/Python.framework/Versions/3.14/lib/python3.14/multiprocessing/popen_fork.py:76: DeprecationWarning: This process (pid=9428) is multi-threaded, use of fork() may lead to deadlocks in the child.",
+        "  self.pid = os.fork()",
+        ".............................................reconciliation detail unavailable; generation remains closed",
+        "..reconciliation detail unavailable; generation remains closed",
+        "reconciliation detail unavailable; generation remains closed",
+        ".reconciliation detail unavailable; generation remains closed",
+        ".....reconciliation detail unavailable; generation remains closed",
+        ".......reconciliation detail unavailable; generation remains closed",
+        "...reconciliation detail unavailable; generation remains closed",
+        ".reconciliation detail unavailable; generation remains closed",
+        "..........reconciliation detail unavailable; generation remains closed",
+        "....reconciliation detail unavailable; generation remains closed",
+        ".......................s..................................................................s................................................................",
+        "----------------------------------------------------------------------",
+        "Ran 516 tests in 105.413s",
+        "",
+        "OK (skipped=7)"
+      ]
+    },
+    "lint": {
+      "path": "/tmp/posta-release-binding-lint22-final-20261202.log",
+      "sha256": "0232af3e188dbb356d07231ad8015fba7cc658225e9478659479149a66c41fd2",
+      "tail": [
+        "  i Avoid redundant double-negation.",
+        "  ",
+        "    26 │     const p = value.payload;",
+        "    27 │     if (p.action === \"create\" && Object.keys(p).sort().join(\",\") === \"action,dueAt,mode,revision\" && typeof p.revision === \"string\" && !!p.revision && typeof p.dueAt === \"string\" && !!p.dueAt && (p.mode === \"ses\" || p.mode === \"smtp\")) return value as PendingOperation;",
+        "  > 28 │     if (p.action === \"cancel\" && Object.keys(p).sort().join(\",\") === \"action,intentId\" && typeof p.intentId === \"string\" && !!p.intentId) return value as PendingOperation;",
+        "       │                                                                                                                             ^^^^^^^^^^^^",
+        "    29 │   } catch { /* Preserve unrecognized or legacy markers. */ }",
+        "    30 │   return null;",
+        "  ",
+        "  i It is not necessary to use double-negation when a value will already be coerced to a boolean.",
+        "  ",
+        "  i Safe fix: Remove redundant double-negation",
+        "  ",
+        "    28 │ ····if·(p.action·===·\"cancel\"·&&·Object.keys(p).sort().join(\",\")·===·\"action,intentId\"·&&·typeof·p.intentId·===·\"string\"·&&·!!p.intentId)·return·value·as·PendingOperation;",
+        "       │                                                                                                                             --                                             ",
+        "",
+        "Checked 625 files in 358ms. No fixes applied.",
+        "Found 4 infos."
+      ]
+    },
+    "typecheck": {
+      "path": "/tmp/posta-release-binding-typecheck22-final-20261202.log",
+      "sha256": "809ef3abe4a6d21938a073d6e19ae7a489347937b99131a3ee1ed12ce36dadb5",
+      "tail": [
+        "",
+        "> posta-email-platform@0.1.0 typecheck",
+        "> tsc -p tsconfig.quality.json --noEmit",
+        ""
+      ]
+    },
+    "build": {
+      "path": "/tmp/posta-release-binding-build22-final-20261202.log",
+      "sha256": "49e29376f3a0d823fa8326b89f1b47e76d08bdefbd4eca139e34727389e7f4e4",
+      "tail": [
+        "dist/assets/manrope-latin-500-normal-BYYD-dBL.woff2        14.04 kB",
+        "dist/assets/dm-sans-latin-600-normal-Aqo67rzb.woff2        14.14 kB",
+        "dist/assets/manrope-latin-600-normal-4f0koTD-.woff2        14.17 kB",
+        "dist/assets/dm-sans-latin-400-normal-CW0RaeGs.woff2        14.20 kB",
+        "dist/assets/manrope-latin-700-normal-BZp_XxE4.woff2        14.21 kB",
+        "dist/assets/dm-sans-latin-500-normal-B9HHJjqV.woff2        14.30 kB",
+        "dist/assets/dm-sans-latin-700-normal-DvUfVpUG.woff2        14.35 kB",
+        "dist/assets/manrope-latin-800-normal-uHUdIJgA.woff         17.91 kB",
+        "dist/assets/manrope-latin-500-normal-DMZssgOp.woff         18.24 kB",
+        "dist/assets/dm-sans-latin-600-normal-BmdmIIQ2.woff         18.32 kB",
+        "dist/assets/dm-sans-latin-400-normal-BwCSEQnW.woff         18.36 kB",
+        "dist/assets/manrope-latin-600-normal-BqgrALkZ.woff         18.38 kB",
+        "dist/assets/manrope-latin-700-normal-DGRFkw-m.woff         18.41 kB",
+        "dist/assets/dm-sans-latin-700-normal-CUSSCpQX.woff         18.50 kB",
+        "dist/assets/dm-sans-latin-500-normal-Dr3UlScf.woff         18.52 kB",
+        "dist/assets/index-DPsqyrW6.css                             74.32 kB │ gzip:  25.03 kB",
+        "dist/assets/index-gfg-akLr.js                             355.63 kB │ gzip: 107.59 kB",
+        "✓ built in 1.01s"
+      ]
+    },
+    "integrity": {
+      "path": "/tmp/posta-release-binding-policy-linux-final-20261202.log",
+      "sha256": "6c244284de0a63aada864c82ca8e98bc31e1165677b126742f029317af51ada3",
+      "tail": [
+        "",
+        "> posta-email-platform@0.1.0 test:linux:supervisor-v2-integrity",
+        "> docker run --rm --network none --pids-limit 128 --mount \"type=bind,src=$PWD,dst=/workspace,readonly\" --workdir /workspace posta-systemd-fixture:20261202 python3 tests/linux/run-supervisor-v2-integrity-fixture.py",
+        "",
+        "{\"capturedSources\": 12, \"capturedUnits\": 13, \"policyOperational\": false, \"policyShapeAndPinsVerified\": true, \"productionReady\": false, \"realRootOwnership\": true, \"rejected\": [\"modified-source\", \"symlink-source\", \"extra-hardlink\"], \"send\": false, \"servicesStarted\": false}"
+      ]
+    },
+    "proc": {
+      "path": "/tmp/posta-release-binding-proc-linux-final-20261202.log",
+      "sha256": "e87530a5bed09ee48358a3e6deece2c4a25c2b3e7c7c0509e5c78429e66c62f4",
+      "tail": [
+        "test_captures_existing_selection_and_refreshes_identity (tests.posta_supervisor_release_v2_test.ReleaseVerifierTest.test_captures_existing_selection_and_refreshes_identity) ... ok",
+        "test_helper_contract_checks_distinct_argv_and_python_fd_pin (tests.posta_supervisor_release_v2_test.ReleaseVerifierTest.test_helper_contract_checks_distinct_argv_and_python_fd_pin) ... ok",
+        "test_helper_rejects_python_fd_not_matching_executable_and_final_drift (tests.posta_supervisor_release_v2_test.ReleaseVerifierTest.test_helper_rejects_python_fd_not_matching_executable_and_final_drift) ... ok",
+        "test_linux_proc_reader_and_real_fd_rejections (tests.posta_supervisor_release_v2_test.ReleaseVerifierTest.test_linux_proc_reader_and_real_fd_rejections) ... ok",
+        "test_main_positive_reaches_final_revalidation (tests.posta_supervisor_release_v2_test.ReleaseVerifierTest.test_main_positive_reaches_final_revalidation) ... ok",
+        "test_main_rejects_anchor_argv_and_final_process_drift (tests.posta_supervisor_release_v2_test.ReleaseVerifierTest.test_main_rejects_anchor_argv_and_final_process_drift) ... ok",
+        "test_main_rejects_each_artifact_fd_identity_after_hashing (tests.posta_supervisor_release_v2_test.ReleaseVerifierTest.test_main_rejects_each_artifact_fd_identity_after_hashing) ... ok",
+        "test_main_rejects_executable_not_equal_to_fd19 (tests.posta_supervisor_release_v2_test.ReleaseVerifierTest.test_main_rejects_executable_not_equal_to_fd19) ... ok",
+        "",
+        "----------------------------------------------------------------------",
+        "Ran 8 tests in 0.039s",
+        "",
+        "OK"
+      ]
+    },
+    "fullLauncher": {
+      "path": "/tmp/posta-coordinator-full-launcher-pass-final-20261202.log",
+      "sha256": "63f3116d6440447890eeeb4a77ba6495a61aa9a1034a4d0a8404da6e24497fb1",
+      "tail": [
+        "^D\b\b{\"bootstrapSha256\":\"64a07ae1355203c437c2dc0cab67adbeddde8c5a1e843c15e59c0331e8744cce\",\"builtins\":[\"node:crypto\",\"node:fs\",\"node:path\",\"node:sqlite\",\"node:util\"],\"bundleSha256\":\"da9c10138e58d78c524e68573e7b97b7d10a7c124d23867593481dd3db3c5252\",\"loaderSha256\":\"50455a568b1afd7c484b89cc3996dcd5f5bb45cb14ddd8073e3ee8de9c93125f\"}",
+        "(node:17) ExperimentalWarning: SQLite is an experimental feature and might change at any time",
+        "(Use `node --trace-warnings ...` to show where the warning was created)",
+        "{\"authorityChannelLoaded\":true,\"authorityDataPathExercised\":false,\"authorityRequests\":0,\"authoritySynthetic\":true,\"entryRuntimeLoaded\":true,\"helperRoles\":[\"intake-coordinator-authority-v2-channel\",\"intake-coordinator-witness-observe-channel\"],\"helperRollbackAfterCounts\":[1,2],\"nodeVersion\":\"22.23.5\",\"productionArgvExact\":true,\"systemdSupervisorVerified\":false,\"witnessChannelExercised\":true,\"witnessResponses\":2}"
+      ]
+    }
+  }
+}

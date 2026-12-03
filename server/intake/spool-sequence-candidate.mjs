@@ -19,11 +19,12 @@ const UPDATE_GUARD = "CREATE TRIGGER intake_candidate_receipt_update BEFORE UPDA
 const DELETE_GUARD = "CREATE TRIGGER intake_candidate_receipt_delete BEFORE DELETE ON intake_candidate_receipt_order BEGIN SELECT RAISE(ABORT,'Sequência imutável'); END";
 
 function requireTransaction(db) {
-  if (process.env.NODE_ENV === 'production' || !db || db.isTransaction !== true || db.prepare('PRAGMA foreign_keys').get().foreign_keys !== 1) throw new Error('Sequência indisponível.');
+  if (!db || db.isTransaction !== true || db.prepare('PRAGMA foreign_keys').get().foreign_keys !== 1) throw new Error('Sequência indisponível.');
 }
 
-// A nonempty old spool has no provable receipt order. Never invent it from
-// clocks, random UUIDs or rowid; any transition needs separate reconciliation.
+// Production-safe transition for a fresh managed spool. A nonempty old spool
+// has no provable receipt order: never invent it from clocks, UUIDs or rowid.
+// Existing stores require a separately reconciled migration.
 export function initializeCandidateReceiptOrder(db) {
   requireTransaction(db);
   verifyManagedSpoolSchema(db);

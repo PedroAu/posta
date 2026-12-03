@@ -5,7 +5,9 @@
     "/opt/posta-runtime/roles/posta-intake-peer.py": "2f5bc84be5445ad071ce79b9138edd839b9e249b95997fc1380e3c70d509925f"
   },
   "fragments": {
+    "posta-coordinator-supervisor.service": "9a0a5a27603848c6604d7015af32add0659c44749b3aaab47185adb5ad09ad5e",
     "posta-coordinator.service": "93c4a49b1c1683a5c2a130550764997bc1388e0b3b69a31fba47b5e6f9dc3c21",
+    "posta-mediator-preflight.service": "73f11e310f97de0b1c3fdff9d7a643abc5094245280db243df8935971b32ff03",
     "posta-receiver.service": "b3fd8b2d3ec576140224fbad6cb410e78d37be100da78e897cae3e69af02b1fa",
     "posta-worker.service": "cd75c20882e444909163ef0d4cf68519b8b3fa9a437e8cf2605bcb389cd3a0a8"
   },

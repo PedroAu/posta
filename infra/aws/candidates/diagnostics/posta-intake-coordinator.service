@@ -1,0 +1,82 @@
+# Candidate owner of pinned spool and main databases. It has no receiver/source
+# socket, AWS credentials, SES or permission to acknowledge/delete work.
+[Unit]
+Description=Posta intake coordinator writable context candidate
+Requires=posta-authority-v2-dispatch.socket posta-witness-observe.service
+After=posta-authority-v2-dispatch.socket posta-witness-observe.service
+BindsTo=posta-coordinator-supervisor.service posta-witness-observe.service
+Conflicts=posta-intake-authority-broker.service posta-intake-authority.service
+
+[Service]
+Type=simple
+Slice=system-posta.slice
+User=posta-intake-coordinator
+Group=posta-intake-coordinator
+SupplementaryGroups=posta-domain posta-diagnostics
+RuntimeDirectory=posta-intake-domain posta-intake-diagnostics
+RuntimeDirectoryMode=0750
+Environment=NODE_ENV=production
+Environment=POSTA_INTAKE_ROLE=coordinator
+Environment=POSTA_AUTHORITY_V2_CHANNEL=1
+UnsetEnvironment=AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_PROFILE AWS_DEFAULT_PROFILE AWS_CONFIG_FILE AWS_SHARED_CREDENTIALS_FILE AWS_CONTAINER_CREDENTIALS_RELATIVE_URI AWS_CONTAINER_CREDENTIALS_FULL_URI AWS_CONTAINER_AUTHORIZATION_TOKEN AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE AWS_WEB_IDENTITY_TOKEN_FILE AWS_ROLE_ARN AWS_ROLE_SESSION_NAME SES_CONFIGURATION_SET SES_SNS_TOPIC_ARN SQS_QUEUE_URL SEND_ENABLED TEST_SEND_ENABLED EMAIL_PROVIDER NODE_OPTIONS NODE_PATH LD_PRELOAD LD_LIBRARY_PATH LD_AUDIT LD_DEBUG LD_DEBUG_OUTPUT LD_BIND_NOW LD_BIND_NOT LD_DYNAMIC_WEAK LD_HWCAP_MASK LD_ORIGIN_PATH LD_PROFILE LD_SHOW_AUXV LD_USE_LOAD_BIAS GLIBC_TUNABLES PYTHONPATH PYTHONHOME PYTHONINSPECT PYTHONWARNINGS PYTHONSTARTUP HOME BASH_ENV ENV GCONV_PATH GETCONF_DIR HOSTALIASES LOCALDOMAIN LOCPATH MALLOC_TRACE MALLOC_CHECK_ MALLOC_PERTURB_ NIS_PATH NLSPATH RES_OPTIONS TMPDIR TZDIR
+LoadCredential=posta-intake-coordinator-release-selection:/etc/posta/intake/posta-intake-coordinator-release-selection.json
+LoadCredential=posta-intake-peer-sha256:/etc/posta/intake/posta-intake-peer-sha256
+LoadCredential=posta-diagnostics-peer-sha256:/etc/posta/intake/posta-diagnostics-peer-sha256
+LoadCredential=posta-provider-diagnostics-config:/etc/posta/intake/posta-provider-diagnostics-config.json
+LoadCredential=posta-provider-diagnostics-config-sha256:/etc/posta/intake/posta-provider-diagnostics-config-sha256
+LoadCredential=posta-domain-peer-sha256:/etc/posta/intake/posta-domain-peer-sha256
+LoadCredential=posta-intake-main-anchor:/etc/posta/intake/posta-intake-main-anchor.json
+LoadCredential=posta-intake-main-integrity-key:/etc/posta/intake/posta-intake-main-integrity-key
+LoadCredential=posta-intake-spool-anchor:/etc/posta/intake/posta-intake-spool-anchor.json
+LoadCredential=posta-intake-spool-integrity-key:/etc/posta/intake/posta-intake-spool-integrity-key
+LoadCredential=posta-intake-spool-payload-key:/etc/posta/intake/posta-intake-spool-payload-key
+LoadCredential=posta-intake-spool-reference-key:/etc/posta/intake/posta-intake-spool-reference-key
+LoadCredential=posta-authority-v2-dispatch-unix-config:/etc/posta/intake/posta-authority-v2-dispatch-unix-config.json
+LoadCredential=posta-authority-v2-dispatch-unix-peer-sha256:/etc/posta/intake/posta-authority-v2-dispatch-unix-peer-sha256
+LoadCredential=posta-witness-observe-peer-sha256:/etc/posta/intake/posta-witness-observe-peer-sha256
+LoadCredential=posta-witness-observe-unix-sha256:/etc/posta/intake/posta-witness-observe-unix-sha256
+LoadCredential=posta-witness-observe-unix-config:/etc/posta/intake/posta-witness-observe-unix-config.json
+LoadCredential=posta-authority-v2-anchor.json:/etc/posta/intake/posta-authority-v2-anchor.json
+LoadCredential=posta-authority-v2-handover.json:/etc/posta/intake/posta-authority-v2-handover.json
+LoadCredential=posta-authority-v2-main-plan.json:/etc/posta/intake/posta-authority-v2-main-plan.json
+LoadCredential=posta-authority-v2-dlq-plan.json:/etc/posta/intake/posta-authority-v2-dlq-plan.json
+LoadCredential=posta-authority-v2-main-bundle.json:/etc/posta/intake/posta-authority-v2-main-bundle.json
+LoadCredential=posta-authority-v2-dlq-bundle.json:/etc/posta/intake/posta-authority-v2-dlq-bundle.json
+LoadCredential=posta-authority-v2-administrative-public-key.pem:/etc/posta/intake/posta-authority-v2-administrative-public-key.pem
+LoadCredential=posta-authority-v2-main-witness-public-key.pem:/etc/posta/intake/posta-authority-v2-main-witness-public-key.pem
+LoadCredential=posta-authority-v2-dlq-witness-public-key.pem:/etc/posta/intake/posta-authority-v2-dlq-witness-public-key.pem
+LoadCredential=posta-authority-v2-main-witness-pins.json:/etc/posta/intake/posta-authority-v2-main-witness-pins.json
+LoadCredential=posta-authority-v2-dlq-witness-pins.json:/etc/posta/intake/posta-authority-v2-dlq-witness-pins.json
+ExecStart=/usr/bin/python3 -I -B /opt/posta/libexec/posta-intake-coordinator-openat.py
+UMask=0077
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+ReadOnlyPaths=/opt/posta/releases/operational-intake-coordinator /opt/posta/libexec/posta-authority-v2-dispatch-unix-peer.py
+ReadOnlyPaths=/opt/posta/libexec/posta-intake-coordinator-openat.py
+ReadOnlyPaths=/opt/posta/libexec/posta_provider_diagnostics_peer.py
+ReadOnlyPaths=/opt/posta/libexec/posta-witness-observe-peer.py /opt/posta/libexec/posta-witness-observe-unix.py
+ReadOnlyPaths=/etc/posta/intake/posta-authority-v2-anchor.sha256 /etc/posta/intake/posta-intake-main-anchor.sha256
+ReadOnlyPaths=/etc/systemd/system/posta-intake-coordinator.service
+ReadWritePaths=/var/lib/posta-intake-coordinator
+InaccessiblePaths=-/opt/posta/data -/var/lib/posta-coordinator -/run/credentials/posta-intake-sqs-source.service
+ProtectControlGroups=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+KillMode=control-group
+Restart=no
+TimeoutStartSec=30s
+TimeoutStopSec=10s
+
+# Source/replay coverage and authority are absent, so this manual candidate
+# cannot activate ingress or production admission.

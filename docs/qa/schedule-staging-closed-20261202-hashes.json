@@ -1,0 +1,29 @@
+{
+  "scope": "staging fechado, sem runtime scheduler ou migra\u00e7\u00e3o selecion\u00e1vel",
+  "date": "2026-12-02",
+  "productionReady": false,
+  "automaticSchedulerReady": false,
+  "externalMessagesSent": 0,
+  "directed": {
+    "tests": 3,
+    "pass": 3
+  },
+  "files": {
+    "server/campaign-schedule-staging-schema.mjs": "8d8aab7721ab56e37e0742df8b84660798691e2fc2505e2c1f058bba7cf2d0b0",
+    "server/campaign-schedule-staging.mjs": "b55dea9c58364eaf99b429054e3f94c6ac5a8fd2913577f2b1ce7c116bd5bc78",
+    "server/published-job-visibility.mjs": "fcb741bd0aef81ae2b6c396ac53fba674b3185b33a5195605fe7027a847891dd",
+    "tests/campaign-schedule-staging.test.mjs": "771313bedc5874e48e00227d47f2e1ae6ff7363fbf0d6c37bb967f57bf76d36e"
+  },
+  "gates": {
+    "lint": "PASS, zero errors, six infos",
+    "typecheck": "PASS",
+    "npmTest": {
+      "tests": 1802,
+      "pass": 1784,
+      "skip": 18,
+      "fail": 0
+    },
+    "diffCheck": "PASS"
+  },
+  "independentQA": "pending for this closed staging increment"
+}

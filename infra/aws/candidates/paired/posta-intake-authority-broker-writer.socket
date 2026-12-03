@@ -1,0 +1,17 @@
+# Successor writer socket; coordinator cannot connect directly in this generation.
+[Unit]
+Description=Posta intake authority writer socket for broker generation candidate
+Conflicts=posta-intake-authority.socket posta-intake-authority.service
+
+[Socket]
+ListenStream=/run/posta-intake-authority/fence.sock
+SocketUser=posta-intake-authority-broker
+SocketGroup=posta-intake-authority
+SocketMode=0660
+DirectoryMode=0755
+RemoveOnStop=yes
+Accept=no
+Service=posta-intake-authority-broker-writer.service
+FileDescriptorName=posta-intake-authority
+
+# Intentionally no [Install].
