@@ -1,0 +1,95 @@
+{
+  "version": 1,
+  "story": "1.1.1",
+  "scope": "slice1-codecs-observation-only",
+  "base": "c306fb795ab912f4f7a83f74ea54cdd1eb33c68a",
+  "node": "v26.14.0",
+  "worktree": "/private/tmp/posta-witness-local-pilot-20261203",
+  "files": [
+    {
+      "path": "server/intake/spool-key-continuity-contract.mjs",
+      "sha256": "7a484b490a38b8dddeb572dd1ebaecec4f5b87c6993ad2a375f3cbfbc7879777"
+    },
+    {
+      "path": "server/intake/operational-spool-key-continuity.mjs",
+      "sha256": "e4efb9b12a91191e57170d53a9eee0827ac364dd4eae739d9fd475d8d1a3d67a"
+    },
+    {
+      "path": "tests/spool-key-continuity-contract.test.mjs",
+      "sha256": "52da6be1088dfac142e2fe3720f2f4040f0e8e8b8ba8406d20eb1f4294428d19"
+    },
+    {
+      "path": "tests/operational-spool-key-continuity.test.mjs",
+      "sha256": "9d980c6d419238d3ebff152594925562f9e8e00a9329239f3a102e1e3f7a076a"
+    },
+    {
+      "path": "docs/architecture/contrato-local-continuidade-witness-story-1.1.1.md",
+      "sha256": "b9c273bf3aa0064e623fc4492943c8b31c110fbf319d70d63b7e1456b02108af"
+    }
+  ],
+  "logs": [
+    {
+      "kind": "focused",
+      "path": "/private/tmp/posta-continuity-slice1-focused.log",
+      "sha256": "b9748472c982a32e00e0e54b9351a41bc6058de266361e316f8e8711c8a000d7",
+      "result": "pass"
+    },
+    {
+      "kind": "lint",
+      "path": "/private/tmp/posta-continuity-slice1-lint.log",
+      "sha256": "ed70974e666a8090148841676ec59ac82ccb1307274d9c45cff0281f046e2f4b",
+      "result": "pass"
+    },
+    {
+      "kind": "typecheck",
+      "path": "/private/tmp/posta-continuity-slice1-typecheck.log",
+      "sha256": "809ef3abe4a6d21938a073d6e19ae7a489347937b99131a3ee1ed12ce36dadb5",
+      "result": "pass"
+    },
+    {
+      "kind": "build",
+      "path": "/private/tmp/posta-continuity-slice1-build.log",
+      "sha256": "b1b28d95acaf7335f660041c7f7d935ba80265a5ba3e49b87f87c69aec7a750d",
+      "result": "pass"
+    },
+    {
+      "kind": "test",
+      "path": "/private/tmp/posta-continuity-slice1-test.log",
+      "sha256": "88b3fc4e52232b6007d92f7d8bdbf3380bf4106de2f65c6380f92fc0066d277c",
+      "result": "interrupted"
+    },
+    {
+      "kind": "test-complete",
+      "path": "/private/tmp/posta-continuity-slice1-test-complete.log",
+      "sha256": "eab9304fa1927082bd4b4784b95ac8ffc4e487a152548f1c32a3ecce74c6edd4",
+      "result": "pass"
+    }
+  ],
+  "commands": {
+    "focused": "node --test tests/spool-key-continuity-contract.test.mjs tests/operational-spool-key-continuity.test.mjs tests/operational-spool-key-reservation.test.mjs tests/operational-spool-key-reconciliation.test.mjs tests/operational-spool-key-witness.test.mjs",
+    "lint": "npm run lint",
+    "typecheck": "npm run typecheck",
+    "build": "npm run build",
+    "full": "npm test"
+  },
+  "focused": {
+    "tests": 25,
+    "pass": 25,
+    "fail": 0
+  },
+  "full": {
+    "tests": 2224,
+    "pass": 2130,
+    "fail": 0,
+    "skipped": 94,
+    "durationMs": 254630.763292
+  },
+  "independentQa": false,
+  "engineImplemented": false,
+  "durableAdapterImplemented": false,
+  "processCrashRestoreTested": false,
+  "production": false,
+  "admission": false,
+  "ack": false,
+  "send": false
+}
