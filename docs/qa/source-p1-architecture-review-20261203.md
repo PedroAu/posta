@@ -42,3 +42,20 @@ Patch/qualificação ao autor: manter os comandos da allowlist dentro de um dom�
 3. Só então preparar a aprovação específica de snapshot e, se desejado, reconciliação, com efeitos/limites explícitos, preflight IAM/alvo e readback documental. Não operar AWS para resolver lacunas de teste local.
 
 Nenhum critério de envio/agendamento produtivo ou migração foi aprovado por este parecer. Pacote congelado permanece intacto.
+
+## Adendo — decisão B2 sem subprocessos (03/12/2026)
+
+**GO para implementar o desenho sem subprocessos no P1; não é GO de execução nem aceite do freeze `1b7367f`.** B1 continua independente. Eliminar Docker/systemctl/Popen de todas as fases do P1 remove a família de comandos que escapava ao timeout. O desenho não precisa de CAP_SYS_ADMIN, PID namespace, subreaper ou nova unit.
+
+O runbook §2 atribui a P1 diagnóstico/classificação/restaurabilidade sem exclusividade, e §4 exige identidade local da fonte/cópia. Estado Docker/systemd corrente não é requisito indispensável para essa prova limitada se não houver ação nesses serviços, promoção da fonte, atribuição de writer único ou alegação de gate de envio. Pode permanecer histórico, ligado ao hash/data do P0. O novo candidato deve:
+
+1. Reobservar antes/depois, exclusivamente por APIs no processo, boot, cadeia/FD/identidade/modo/nlink de fonte/sidecars, mounts, staging/espaço livre, paths públicos e runtime Python/SQLite. Preservar verificações contínuas do núcleo. Pins indispensáveis ausentes/divergentes recusam a execução; não selecionar outro arquivo ou tolerar silenciosamente um novo runtime.
+2. Conferir cada processo relevante pinado com PID+startTick/UID/GID/cgroup/namespaces/exe e relações observadas; PID raiz oriundo do P0 não prova identidade Docker atual. Permanecem visibilidade parcial, Node.version desconhecida e ausência de inventário/exclusão completos de writers.
+3. Publicar Docker/systemd correntes como `unknown`/null, com razão explícita. Não emitir `containerIdentityStable:true`, nem afirmar que P0 inteiro foi revalidado. Separar a prova local de identidade dos metadados históricos.
+4. O entry fixa somente timeout→Python; hash do executável passa a ser conferido no Python, antes de claim/SQLite. Isso fixa os bytes observados do processo, não autentica previamente a biblioteca dinâmica ou protege contra root comprometido. Não usar sha256sum/cut ou outro helper como caminho indireto de criação de filhos. Testar sucesso/erro/reconcile e tentativas de spawn por audit hook, além de teste do launcher que confirme ausência de descendentes da aplicação Python.
+5. Qualificar timeout/TERM→KILL para o único processo Python e manter incerteza/claim se morrer o guard, houver syscall não interrompível, reboot ou resposta perdida. Não transformar a morte conjunta do guard/kernel em promessa de encerramento ou autorização de replay. A existência de marker íntegro só permite reconciliação prevista, nunca repetir Backup API.
+6. Preservar `migrationSourceEligible:false`, `authorityAuthenticated:false`, `freshnessUnknown:true`, `pathABAExcluded:false` e `writerExclusionProved:false`; nenhum resultado atende P2.
+
+Há uma atualização documental necessária: a redação antiga da Story1.2, linha1252 do freeze, pede proteção contra ABA/adulteração antes de acessar a fonte real; o runbook §4.1 diz genericamente “revalidar P0”. O autor deve registrar explicitamente o novo escopo **diagnóstico** aprovado nesta decisão, declarar quais observações são locais/atuais e quais históricas, e manter os requisitos de fonte contida/autenticada abertos. Não marcar aquele checklist como integralmente cumprido nem alegar uma exceção implícita. Atualizar runbook/story, protocolo/validators, pacote e hashes antes do novo freeze/QA/aprovação específica.
+
+Essa revisão de escopo preserva o propósito da Story1.2 e o limite P1/P2; não substitui a correção/qualificação Python3.9/SQLite3.40 nem autoriza operação externa. Parecer enviado diretamente ao @data-engineer.
