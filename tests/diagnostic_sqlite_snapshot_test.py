@@ -1,5 +1,6 @@
 import contextlib
 import errno
+import hashlib
 import importlib.util
 import io
 import json
@@ -53,6 +54,10 @@ class SnapshotTest(unittest.TestCase):
         marker = json.loads((self.stage / 'complete.json').read_text())
         self.assertEqual(marker['snapshotSha256'], result['snapshotSha256'])
         self.assertFalse(marker['migrationSourceEligible'])
+        run_bytes = (self.stage / 'run.json').read_bytes()
+        self.assertEqual(marker['runId'], result['runId'])
+        self.assertEqual(marker['runId'], json.loads(run_bytes)['runId'])
+        self.assertEqual(marker['runSha256'], hashlib.sha256(run_bytes).hexdigest())
         self.assertIsNone(result['head'])
         self.assertEqual(result['classification'], 'legacy_schema_unmapped')
         self.assertEqual((self.stage / 'source.sqlite').stat().st_mode & 0o777, 0o444)
@@ -67,11 +72,12 @@ class SnapshotTest(unittest.TestCase):
             copy.close()
 
     def test_timeout_space_and_existing_destination_fail_closed(self):
-        for override in ({'max_seconds': 1e-12}, {'max_bytes': 1}, {'min_free_bytes': 10**30}):
+        for index, override in enumerate(({'max_seconds': 1e-12}, {'max_bytes': 1}, {'min_free_bytes': 10**30})):
+            isolated = self.root / f'budget-{index}'
+            isolated.mkdir(mode=0o700)
             with self.assertRaises(diagnostic.DiagnosticUnavailable):
-                diagnostic.diagnostic_snapshot(self.source, self.stage, **(self.budgets | override))
-            partial = self.stage / 'source.partial'
-            if partial.exists(): partial.unlink()
+                diagnostic.diagnostic_snapshot(self.source, isolated, **(self.budgets | override))
+            self.assertFalse((isolated / 'complete.json').exists())
         (self.stage / 'source.partial').symlink_to(self.source)
         with self.assertRaises(diagnostic.DiagnosticUnavailable):
             diagnostic.diagnostic_snapshot(self.source, self.stage, **self.budgets)
@@ -140,7 +146,7 @@ class SnapshotTest(unittest.TestCase):
     def test_publication_boundaries_never_leave_success_marker(self):
         original_link = diagnostic.os.link
         original_fsync = diagnostic.os.fsync
-        for point in ('snapshot-file-fsync', 'snapshot-seal-fsync', 'snapshot-link', 'snapshot-dir-fsync', 'marker-file-fsync', 'marker-seal-fsync', 'marker-link', 'marker-dir-fsync'):
+        for point in ('run-file-fsync', 'run-dir-fsync', 'snapshot-file-fsync', 'snapshot-seal-fsync', 'snapshot-link', 'snapshot-dir-fsync', 'marker-file-fsync', 'marker-seal-fsync', 'marker-link', 'marker-dir-fsync'):
             with self.subTest(point=point):
                 stage = self.root / point
                 stage.mkdir(mode=0o700)
@@ -152,7 +158,7 @@ class SnapshotTest(unittest.TestCase):
                     return original_link(src, dst, **kwargs)
                 def fsync(fd):
                     syncs.append(fd)
-                    fail_at = {'snapshot-file-fsync': 1, 'snapshot-seal-fsync': 2, 'snapshot-dir-fsync': 3, 'marker-file-fsync': 4, 'marker-seal-fsync': 5, 'marker-dir-fsync': 6}.get(point)
+                    fail_at = {'run-file-fsync': 1, 'run-dir-fsync': 2, 'snapshot-file-fsync': 3, 'snapshot-seal-fsync': 4, 'snapshot-dir-fsync': 5, 'marker-file-fsync': 6, 'marker-seal-fsync': 7, 'marker-dir-fsync': 8}.get(point)
                     if len(syncs) == fail_at:
                         raise OSError(errno.EIO, 'sensitive')
                     return original_fsync(fd)
@@ -162,6 +168,33 @@ class SnapshotTest(unittest.TestCase):
                 self.assertFalse((stage / 'complete.json').exists())
                 if point == 'snapshot-link':
                     self.assertFalse((stage / 'source.sqlite').exists())
+
+    def test_stale_marker_without_snapshot_is_preserved_and_refused(self):
+        old = diagnostic.diagnostic_snapshot(self.source, self.stage, **self.budgets)
+        (self.stage / 'source.sqlite').unlink()
+        previous = {path.name: path.read_bytes() for path in self.stage.iterdir()}
+        with self.assertRaises(diagnostic.DiagnosticUnavailable):
+            diagnostic.diagnostic_snapshot(self.source, self.stage, **self.budgets)
+        self.assertFalse((self.stage / 'source.sqlite').exists())
+        self.assertEqual(previous, {path.name: path.read_bytes() for path in self.stage.iterdir()})
+        self.assertEqual(json.loads(previous['complete.json'])['runId'], old['runId'])
+
+    def test_marker_injected_after_preflight_is_not_current_execution(self):
+        old_stage = self.root / 'old-stage'
+        old_stage.mkdir(mode=0o700)
+        old = diagnostic.diagnostic_snapshot(self.source, old_stage, **self.budgets)
+        stale = (old_stage / 'complete.json').read_bytes()
+        original_link = diagnostic.os.link
+        def inject(src, dst, **kwargs):
+            if dst == 'source.sqlite':
+                (self.stage / 'complete.json').write_bytes(stale)
+            return original_link(src, dst, **kwargs)
+        with mock.patch.object(diagnostic.os, 'link', side_effect=inject):
+            with self.assertRaises(diagnostic.DiagnosticUnavailable):
+                diagnostic.diagnostic_snapshot(self.source, self.stage, **self.budgets)
+        self.assertEqual((self.stage / 'complete.json').read_bytes(), stale)
+        new_run = json.loads((self.stage / 'run.json').read_text())['runId']
+        self.assertNotEqual(new_run, old['runId'])
 
     def test_source_symlink_refused(self):
         link = self.root / 'link.sqlite'

@@ -7,6 +7,7 @@ import hashlib
 import json
 import math
 import os
+import secrets
 import sqlite3
 import stat
 import time
@@ -71,7 +72,7 @@ def diagnostic_snapshot(source, staging, *, max_seconds, max_bytes, min_free_byt
     deadline = time.monotonic() + max_seconds
     source = Path(source)
     staging = Path(staging)
-    parent = source_fd = directory = target_fd = None
+    parent = source_fd = directory = target_fd = run_fd = None
     src = dst = None
     target_name = 'source.partial'
     marker_published = False
@@ -125,9 +126,31 @@ def diagnostic_snapshot(source, staging, *, max_seconds, max_bytes, min_free_byt
                 except FileNotFoundError:
                     if sidecar_pins[suffix] is not None:
                         raise DiagnosticUnavailable('diagnostic unavailable')
+            if run_fd is not None:
+                run_stat = os.fstat(run_fd)
+                named_run = os.stat('run.json', dir_fd=directory, follow_symlinks=False)
+                if (not stat.S_ISREG(named_run.st_mode) or run_stat.st_nlink != 1 or
+                    (run_stat.st_dev, run_stat.st_ino) != (named_run.st_dev, named_run.st_ino) or
+                    os.pread(run_fd, len(run_bytes) + 1, 0) != run_bytes):
+                    raise DiagnosticUnavailable('diagnostic unavailable')
             fs = os.fstatvfs(directory)
             if fs.f_bavail * fs.f_frsize < min_free_bytes:
                 raise DiagnosticUnavailable('diagnostic unavailable')
+        check()
+        # A retry must never reuse a directory or an old completion marker.
+        if os.listdir(directory):
+            raise DiagnosticUnavailable('diagnostic unavailable')
+        run_id = secrets.token_hex(32)
+        run_bytes = json.dumps({'protocol': 'POSTA_P1_DIAGNOSTIC_RUN_V1', 'runId': run_id},
+                               sort_keys=True, separators=(',', ':')).encode('ascii')
+        run_fd = os.open('run.json', os.O_CREAT | os.O_EXCL | os.O_RDWR | os.O_NOFOLLOW, 0o600, dir_fd=directory)
+        if os.write(run_fd, run_bytes) != len(run_bytes):
+            raise DiagnosticUnavailable('diagnostic unavailable')
+        os.fchmod(run_fd, 0o444)
+        os.fsync(run_fd)
+        os.fsync(directory)
+        if set(os.listdir(directory)) != {'run.json'}:
+            raise DiagnosticUnavailable('diagnostic unavailable')
         check()
         target_fd = os.open('source.partial', os.O_CREAT | os.O_EXCL | os.O_RDWR | os.O_NOFOLLOW, 0o600, dir_fd=directory)
         uri = source.as_uri() + '?mode=ro'
@@ -205,6 +228,8 @@ def diagnostic_snapshot(source, staging, *, max_seconds, max_bytes, min_free_byt
             raise DiagnosticUnavailable('diagnostic unavailable')
         # Final name is only exposed after inspection of the sealed partial.
         check()
+        if set(os.listdir(directory)) != {'run.json', 'source.partial'}:
+            raise DiagnosticUnavailable('diagnostic unavailable')
         os.link('source.partial', 'source.sqlite', src_dir_fd=directory, dst_dir_fd=directory, follow_symlinks=False)
         os.unlink('source.partial', dir_fd=directory)
         target_name = 'source.sqlite'
@@ -212,6 +237,7 @@ def diagnostic_snapshot(source, staging, *, max_seconds, max_bytes, min_free_byt
         check()
         marker = json.dumps({'protocol': 'POSTA_P1_DIAGNOSTIC_COMPLETE_V1',
                              'snapshotSha256': digest.hexdigest(),
+                             'runId': run_id, 'runSha256': hashlib.sha256(run_bytes).hexdigest(),
                              'snapshotBytes': os.fstat(target_fd).st_size,
                              'migrationSourceEligible': False}, sort_keys=True, separators=(',', ':')).encode('ascii')
         marker_fd = os.open('complete.partial', os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600, dir_fd=directory)
@@ -224,12 +250,16 @@ def diagnostic_snapshot(source, staging, *, max_seconds, max_bytes, min_free_byt
         finally:
             os.close(marker_fd)
         check()
+        if set(os.listdir(directory)) != {'run.json', 'source.sqlite', 'complete.partial'}:
+            raise DiagnosticUnavailable('diagnostic unavailable')
         os.link('complete.partial', 'complete.json', src_dir_fd=directory, dst_dir_fd=directory, follow_symlinks=False)
         marker_published = True
         os.unlink('complete.partial', dir_fd=directory)
         os.fsync(directory)
         check()
-        return {'classification': classification, 'catalogSha256': catalog.hexdigest(),
+        if set(os.listdir(directory)) != {'run.json', 'source.sqlite', 'complete.json'}:
+            raise DiagnosticUnavailable('diagnostic unavailable')
+        return {'runId': run_id, 'runSha256': hashlib.sha256(run_bytes).hexdigest(), 'classification': classification, 'catalogSha256': catalog.hexdigest(),
                 'snapshotSha256': digest.hexdigest(), 'snapshotBytes': os.fstat(target_fd).st_size,
                 'integrity': 'PASS', 'foreignKeys': 'PASS', 'userVersion': user_version,
                 'applicationId': application_id, 'head': None, 'freshnessUnknown': True,
@@ -245,5 +275,5 @@ def diagnostic_snapshot(source, staging, *, max_seconds, max_bytes, min_free_byt
     finally:
         if dst is not None: dst.close()
         if src is not None: src.close()
-        for fd in (target_fd, directory, source_fd, parent):
+        for fd in (target_fd, run_fd, directory, source_fd, parent):
             if fd is not None: os.close(fd)
