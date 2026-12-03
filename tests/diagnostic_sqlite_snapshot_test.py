@@ -10,14 +10,14 @@ import tempfile
 import unittest
 from unittest import mock
 
-spec = importlib.util.spec_from_file_location('diagnostic', Path(__file__).resolve().parents[2] / 'scripts/diagnostic_sqlite_snapshot.py')
+spec = importlib.util.spec_from_file_location('diagnostic', Path(__file__).resolve().parents[1] / 'scripts/diagnostic_sqlite_snapshot.py')
 diagnostic = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(diagnostic)
 
 
 class SnapshotTest(unittest.TestCase):
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
+        self.tmp = tempfile.TemporaryDirectory(dir=os.path.realpath(tempfile.gettempdir()))
         self.root = Path(self.tmp.name)
         self.source = self.root / 'live.sqlite'
         self.stage = self.root / 'stage'
@@ -50,6 +50,9 @@ class SnapshotTest(unittest.TestCase):
         self.assertNotIn('private-token', json.dumps(result))
         self.assertFalse(result['migrationSourceEligible'])
         self.assertTrue(result['freshnessUnknown'])
+        marker = json.loads((self.stage / 'complete.json').read_text())
+        self.assertEqual(marker['snapshotSha256'], result['snapshotSha256'])
+        self.assertFalse(marker['migrationSourceEligible'])
         self.assertIsNone(result['head'])
         self.assertEqual(result['classification'], 'legacy_schema_unmapped')
         self.assertEqual((self.stage / 'source.sqlite').stat().st_mode & 0o777, 0o444)
@@ -121,6 +124,43 @@ class SnapshotTest(unittest.TestCase):
         with self.assertRaises(diagnostic.DiagnosticUnavailable):
             diagnostic.diagnostic_snapshot(self.source, self.stage, **self.budgets)
         self.assertTrue((self.stage / 'source.sqlite').is_symlink())
+
+    def test_inspection_failure_never_publishes_final(self):
+        original = diagnostic.sqlite3.connect
+        def connect(path, *args, **kwargs):
+            if 'immutable=1' in str(path):
+                raise sqlite3.DatabaseError('sensitive')
+            return original(path, *args, **kwargs)
+        with mock.patch.object(diagnostic.sqlite3, 'connect', side_effect=connect):
+            with self.assertRaises(diagnostic.DiagnosticUnavailable):
+                diagnostic.diagnostic_snapshot(self.source, self.stage, **self.budgets)
+        self.assertFalse((self.stage / 'source.sqlite').exists())
+        self.assertFalse((self.stage / 'complete.json').exists())
+
+    def test_publication_boundaries_never_leave_success_marker(self):
+        original_link = diagnostic.os.link
+        original_fsync = diagnostic.os.fsync
+        for point in ('snapshot-link', 'snapshot-dir-fsync', 'marker-link', 'marker-dir-fsync'):
+            with self.subTest(point=point):
+                stage = self.root / point
+                stage.mkdir(mode=0o700)
+                links, syncs = [], []
+                def link(src, dst, **kwargs):
+                    links.append(dst)
+                    if (point == 'snapshot-link' and dst == 'source.sqlite') or (point == 'marker-link' and dst == 'complete.json'):
+                        raise OSError(errno.EIO, 'sensitive')
+                    return original_link(src, dst, **kwargs)
+                def fsync(fd):
+                    syncs.append(fd)
+                    if (point == 'snapshot-dir-fsync' and len(syncs) == 3) or (point == 'marker-dir-fsync' and len(syncs) == 6):
+                        raise OSError(errno.EIO, 'sensitive')
+                    return original_fsync(fd)
+                with mock.patch.object(diagnostic.os, 'link', side_effect=link), mock.patch.object(diagnostic.os, 'fsync', side_effect=fsync):
+                    with self.assertRaises(diagnostic.DiagnosticUnavailable):
+                        diagnostic.diagnostic_snapshot(self.source, stage, **self.budgets)
+                self.assertFalse((stage / 'complete.json').exists())
+                if point == 'snapshot-link':
+                    self.assertFalse((stage / 'source.sqlite').exists())
 
     def test_source_symlink_refused(self):
         link = self.root / 'link.sqlite'

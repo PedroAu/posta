@@ -4,6 +4,7 @@ The caller must pin and control the source path and supply reviewed budgets. A
 pathname pre/post check detects observed replacement; it is not an ABA fence.
 """
 import hashlib
+import json
 import math
 import os
 import sqlite3
@@ -73,6 +74,7 @@ def diagnostic_snapshot(source, staging, *, max_seconds, max_bytes, min_free_byt
     parent = source_fd = directory = target_fd = None
     src = dst = None
     target_name = 'source.partial'
+    marker_published = False
     try:
         parent, source_fd = _path_fd(source)
         source_id = _regular(source_fd)
@@ -159,10 +161,6 @@ def diagnostic_snapshot(source, staging, *, max_seconds, max_bytes, min_free_byt
         os.fsync(target_fd)
         os.fchmod(target_fd, 0o444)
         os.fsync(target_fd)
-        os.link('source.partial', 'source.sqlite', src_dir_fd=directory, dst_dir_fd=directory, follow_symlinks=False)
-        os.unlink('source.partial', dir_fd=directory)
-        target_name = 'source.sqlite'
-        os.fsync(directory)
         # Classification reads the sealed independent copy only.
         sealed_id = _regular(target_fd)
         digest = hashlib.sha256()
@@ -174,7 +172,7 @@ def diagnostic_snapshot(source, staging, *, max_seconds, max_bytes, min_free_byt
             if not chunk:
                 break
             digest.update(chunk)
-        sealed = sqlite3.connect((staging / 'source.sqlite').as_uri() + '?mode=ro&immutable=1', uri=True)
+        sealed = sqlite3.connect((staging / 'source.partial').as_uri() + '?mode=ro&immutable=1', uri=True)
         try:
             sealed.execute('PRAGMA trusted_schema=OFF')
             sealed.set_progress_handler(lambda: int(time.monotonic() >= deadline), 1000)
@@ -191,7 +189,7 @@ def diagnostic_snapshot(source, staging, *, max_seconds, max_bytes, min_free_byt
         finally:
             sealed.close()
         check()
-        named = os.stat('source.sqlite', dir_fd=directory, follow_symlinks=False)
+        named = os.stat('source.partial', dir_fd=directory, follow_symlinks=False)
         if _regular(target_fd) != sealed_id or (named.st_dev, named.st_ino) != sealed_id:
             raise DiagnosticUnavailable('diagnostic unavailable')
         verify = hashlib.sha256()
@@ -205,12 +203,44 @@ def diagnostic_snapshot(source, staging, *, max_seconds, max_bytes, min_free_byt
             verify.update(chunk)
         if verify.digest() != digest.digest():
             raise DiagnosticUnavailable('diagnostic unavailable')
+        # Final name is only exposed after inspection of the sealed partial.
+        check()
+        os.link('source.partial', 'source.sqlite', src_dir_fd=directory, dst_dir_fd=directory, follow_symlinks=False)
+        os.unlink('source.partial', dir_fd=directory)
+        target_name = 'source.sqlite'
+        os.fsync(directory)
+        check()
+        marker = json.dumps({'protocol': 'POSTA_P1_DIAGNOSTIC_COMPLETE_V1',
+                             'snapshotSha256': digest.hexdigest(),
+                             'snapshotBytes': os.fstat(target_fd).st_size,
+                             'migrationSourceEligible': False}, sort_keys=True, separators=(',', ':')).encode('ascii')
+        marker_fd = os.open('complete.partial', os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600, dir_fd=directory)
+        try:
+            if os.write(marker_fd, marker) != len(marker):
+                raise DiagnosticUnavailable('diagnostic unavailable')
+            os.fsync(marker_fd)
+            os.fchmod(marker_fd, 0o444)
+            os.fsync(marker_fd)
+        finally:
+            os.close(marker_fd)
+        check()
+        os.link('complete.partial', 'complete.json', src_dir_fd=directory, dst_dir_fd=directory, follow_symlinks=False)
+        marker_published = True
+        os.unlink('complete.partial', dir_fd=directory)
+        os.fsync(directory)
+        check()
         return {'classification': classification, 'catalogSha256': catalog.hexdigest(),
                 'snapshotSha256': digest.hexdigest(), 'snapshotBytes': os.fstat(target_fd).st_size,
                 'integrity': 'PASS', 'foreignKeys': 'PASS', 'userVersion': user_version,
                 'applicationId': application_id, 'head': None, 'freshnessUnknown': True,
                 'migrationSourceEligible': False}
     except Exception:
+        if marker_published and directory is not None:
+            try:
+                os.unlink('complete.json', dir_fd=directory)
+                os.fsync(directory)
+            except OSError:
+                pass
         raise DiagnosticUnavailable('diagnostic unavailable') from None
     finally:
         if dst is not None: dst.close()
