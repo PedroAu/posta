@@ -1,0 +1,148 @@
+{
+  "version": 1,
+  "story": "1.1.1",
+  "slice": 3,
+  "base": "6012f08c0999404a226544a2a83b1f556e733a8b",
+  "branch": "codex/witness-local-pilot-20261203",
+  "worktree": "/private/tmp/posta-witness-local-pilot-20261203",
+  "runtime": {
+    "node": "v26.14.0",
+    "sqlite": "3.54.1",
+    "platform": "darwin",
+    "arch": "arm64"
+  },
+  "files": [
+    {
+      "path": "tests/helpers/synthetic-continuity-ledger.mjs",
+      "sha256": "f943b140721ee9ccbc8259791a19d4d2a4266e291ba7880f33003d26174e9199"
+    },
+    {
+      "path": "tests/helpers/synthetic-continuity-process.mjs",
+      "sha256": "08eb4540caff86b291edc72f5441cb91bfa08d2fc19162ea5601fc9807196e44"
+    },
+    {
+      "path": "tests/spool-key-continuity-recovery.test.mjs",
+      "sha256": "99928a07aaa6cfba40a2826f7023b669e7a93c13260e389e4c93294ee9471a7d"
+    },
+    {
+      "path": "server/intake/spool-key-continuity-contract.mjs",
+      "sha256": "0a9a65397ff458f81a5079a2f495cd75a13baf84eaa632265fedefa7c4f5a404"
+    },
+    {
+      "path": "server/intake/spool-key-continuity-engine.mjs",
+      "sha256": "711e264ef698fd227e1330c7f6be4bdf2b392dda22aa08cf2bb3aafa31766581"
+    },
+    {
+      "path": "server/intake/cooperative-global-lock.mjs",
+      "sha256": "f218edebf9f2684678219dc00b20c2a2b8b2fc85b35d7f95e3e7735632f62efb"
+    },
+    {
+      "path": "server/intake/experimental-local-serial-arbiter.mjs",
+      "sha256": "57a985107c62698ed33eafb1c5edbeb107bd1fd86334f9391820b521d2e52452"
+    },
+    {
+      "path": "server/maintenance-fence.mjs",
+      "sha256": "10fcc76f3c8cac090e14f3a539d415163c3978747dd94033ac7a487b54a9d076"
+    },
+    {
+      "path": "scripts/maintenance-fence-lock.py",
+      "sha256": "716c87b6f3db817e40c938952fbe4112c5199a89182b6f25da631a9e52c22d37"
+    },
+    {
+      "path": "docs/architecture/contrato-local-continuidade-witness-story-1.1.1.md",
+      "sha256": "b9c273bf3aa0064e623fc4492943c8b31c110fbf319d70d63b7e1456b02108af"
+    },
+    {
+      "path": "docs/stories/1.1.1.story.md",
+      "sha256": "d49bdd0d14e0e86896158daf13757fa6f1d922e19dbb771f777e8c6472ada42e"
+    },
+    {
+      "path": "docs/qa/continuity-pilot-slice3-20261203.md",
+      "sha256": "ea207f5dbc1ff71435fff8c952b545371fccdf3adc6c41cc3635ff406d4a4629"
+    },
+    {
+      "path": "plan/self-critique-1.1.1-slice3.json",
+      "sha256": "261f5dcbca096ebfb397fc5acffb41e616cc026c7cb2aeb62eb915585884d250"
+    }
+  ],
+  "logs": [
+    {
+      "kind": "regression",
+      "path": "/private/tmp/posta-continuity-slice3-regression.log",
+      "sha256": "a2e1b735bad824c547a72411ec5559f366dcee25ecd896b2c9910b4af5af58bf",
+      "result": "pass"
+    },
+    {
+      "kind": "lint",
+      "path": "/private/tmp/posta-continuity-slice3-lint.log",
+      "sha256": "03f18926e3c8715a57f049fa35c822841a04f9916eb45ce151c9ee76ef36add7",
+      "result": "pass"
+    },
+    {
+      "kind": "typecheck",
+      "path": "/private/tmp/posta-continuity-slice3-typecheck.log",
+      "sha256": "809ef3abe4a6d21938a073d6e19ae7a489347937b99131a3ee1ed12ce36dadb5",
+      "result": "pass"
+    },
+    {
+      "kind": "build",
+      "path": "/private/tmp/posta-continuity-slice3-build.log",
+      "sha256": "3d3cf7ec639ee900a8a0eb5d9c7882a895f3f27b80922965f6673528f170b757",
+      "result": "pass"
+    },
+    {
+      "kind": "test",
+      "path": "/private/tmp/posta-continuity-slice3-test.log",
+      "sha256": "6f184a34e1756f78eb6e63bee9df2ad704c07c76ffab3f30ef82a7e303ef378c",
+      "result": "pass"
+    }
+  ],
+  "commands": {
+    "lint": "npm run lint",
+    "typecheck": "npm run typecheck",
+    "build": "npm run build",
+    "test": "npm test",
+    "regression": "node --test tests/spool-key-continuity-recovery.test.mjs tests/spool-key-continuity-engine.test.mjs tests/spool-key-continuity-contract.test.mjs tests/operational-spool-key-continuity.test.mjs tests/operational-spool-key-reservation.test.mjs tests/operational-spool-key-reconciliation.test.mjs tests/operational-spool-key-witness.test.mjs tests/cooperative-global-lock.test.mjs tests/experimental-local-serial-arbiter.test.mjs"
+  },
+  "durableScenarios": 17,
+  "regression": {
+    "tests": 71,
+    "pass": 71,
+    "fail": 0,
+    "skipped": 0
+  },
+  "full": {
+    "tests": 2256,
+    "pass": 2162,
+    "fail": 0,
+    "skipped": 94,
+    "duration_ms": 305276.915292
+  },
+  "previousFullRun": "interrupted for test harness cleanup correction; not a passing gate",
+  "storage": {
+    "journalMode": "delete",
+    "synchronous": "FULL",
+    "fullfsync": true,
+    "proof": "process crash with preserved files, not power loss"
+  },
+  "crashBoundaries": [
+    "after first insert before reserve commit",
+    "before reserve commit",
+    "after reserve commit",
+    "before confirm commit",
+    "after confirm commit",
+    "after advance reserve commit",
+    "lost response after commit"
+  ],
+  "independentQa": "pending",
+  "pending": [
+    "private source/DO operation under same lock",
+    "authenticated continuity observer emission",
+    "source/DO crash and restore matrix",
+    "Workerd integration",
+    "external custody and incarnation proof"
+  ],
+  "production": false,
+  "ack": false,
+  "send": false
+}
