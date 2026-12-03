@@ -133,21 +133,54 @@ function spki(value) {
     fail();
   return value;
 }
-function canonical(value, depth = 0) {
+function charge(budget, bytes) {
+  budget.remaining -= bytes;
+  if (budget.remaining < 0) fail();
+}
+function chargeString(budget, value) {
+  text(value);
+  // Reject an oversized scalar before making its escaped JSON copy. Escapes
+  // and multibyte UTF-8 still count toward the actual serialized byte budget.
+  if (Buffer.byteLength(value) > budget.remaining) fail();
+  charge(budget, Buffer.byteLength(JSON.stringify(value)));
+  return value;
+}
+function canonical(
+  value,
+  depth = 0,
+  budget = { remaining: CONTINUITY_MAX_BYTES - 1 },
+) {
   if (depth > 16) fail();
-  if (value === null || typeof value === "boolean") return value;
-  if (typeof value === "string") return text(value);
-  if (typeof value === "number") {
-    if (!Number.isSafeInteger(value) || Object.is(value, -0)) fail();
+  if (value === null || typeof value === "boolean") {
+    charge(budget, value === null ? 4 : value ? 4 : 5);
     return value;
   }
-  if (Array.isArray(value))
-    return list(value, (item) => canonical(item, depth + 1));
+  if (typeof value === "string") return chargeString(budget, value);
+  if (typeof value === "number") {
+    if (!Number.isSafeInteger(value) || Object.is(value, -0)) fail();
+    charge(budget, Buffer.byteLength(JSON.stringify(value)));
+    return value;
+  }
+  if (Array.isArray(value)) {
+    charge(budget, 2);
+    let count = 0;
+    return list(value, (item) => {
+      if (count++ > 0) charge(budget, 1);
+      return canonical(item, depth + 1, budget);
+    });
+  }
   const data = capturePlainData(value);
+  charge(budget, 2);
+  let count = 0;
   return Object.fromEntries(
     Object.keys(data)
       .sort(compare)
-      .map((key) => [text(key), canonical(data[key], depth + 1)]),
+      .map((key) => {
+        if (count++ > 0) charge(budget, 1);
+        chargeString(budget, key);
+        charge(budget, 1);
+        return [key, canonical(data[key], depth + 1, budget)];
+      }),
   );
 }
 export function canonicalContinuityBytes(value) {
@@ -587,7 +620,9 @@ export function captureContinuityRecord(value) {
   const row = exact(value, { key: text, value: (value) => value });
   const kind = row.key.split("#")[0];
   if (!Object.hasOwn(recordValidators, kind)) fail();
-  const data = recordValidators[kind](row.value);
+  // The capture API is itself a boundary; callers need not serialize later.
+  // Account for the entire value plus its final LF before validating records.
+  const data = recordValidators[kind](canonical(row.value));
   const suffix = {
     INTENT: data.attemptId,
     COMMAND: data.commandId,

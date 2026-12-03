@@ -1,0 +1,71 @@
+{
+  "version": 1,
+  "story": "1.1.1",
+  "base": "217b8dd023ba40fbcd5e8323e12e8a8609a4fb9d",
+  "finding": "captureContinuityRecord accepted values larger than 8 MiB",
+  "node": "v26.14.0",
+  "files": [
+    {
+      "path": "server/intake/spool-key-continuity-contract.mjs",
+      "sha256": "da5c3b5e247d3f7ba95d069056a8f7eccd29e2fd324f16d404a8189912bafac6"
+    },
+    {
+      "path": "tests/spool-key-continuity-contract.test.mjs",
+      "sha256": "517df5836e0e7af8b63194688c4a2ef04db2e801f2ca0583c74cf2efb3fd9e78"
+    }
+  ],
+  "logs": [
+    {
+      "kind": "focused",
+      "path": "/private/tmp/posta-continuity-budget-focused.log",
+      "sha256": "5527bd3b753cc141e3010d3ffd9134dba4a362e973c406e0b6913a07fd09d771",
+      "result": "pass"
+    },
+    {
+      "kind": "regression",
+      "path": "/private/tmp/posta-continuity-budget-regression.log",
+      "sha256": "24f757f2e88e5fc0fcfcbfa0d9eece45b2ee49ff8d9a3ee88a2fc22680e93caf",
+      "result": "pass"
+    },
+    {
+      "kind": "lint",
+      "path": "/private/tmp/posta-continuity-budget-lint.log",
+      "sha256": "86065dbba525a5a0050fa53daa9a4acbcd1096db5ac9e40ec5a6e4c4cd74ba41",
+      "result": "pass"
+    },
+    {
+      "kind": "typecheck",
+      "path": "/private/tmp/posta-continuity-budget-typecheck.log",
+      "sha256": "809ef3abe4a6d21938a073d6e19ae7a489347937b99131a3ee1ed12ce36dadb5",
+      "result": "pass"
+    },
+    {
+      "kind": "build",
+      "path": "/private/tmp/posta-continuity-budget-build.log",
+      "sha256": "b383aaa2266aea29b1b1580d46ff2afe79f9913c4fb0ac4b86ecebde9129d142",
+      "result": "pass"
+    }
+  ],
+  "focused": {
+    "tests": 15,
+    "pass": 15,
+    "fail": 0
+  },
+  "regression": {
+    "tests": 27,
+    "pass": 27,
+    "fail": 0
+  },
+  "commands": {
+    "focused": "node --test tests/spool-key-continuity-contract.test.mjs tests/operational-spool-key-continuity.test.mjs",
+    "regression": "node --test tests/spool-key-continuity-contract.test.mjs tests/operational-spool-key-continuity.test.mjs tests/operational-spool-key-reservation.test.mjs tests/operational-spool-key-reconciliation.test.mjs tests/operational-spool-key-witness.test.mjs",
+    "lint": "npm run lint",
+    "typecheck": "npm run typecheck",
+    "build": "npm run build"
+  },
+  "fullSuiteRerun": false,
+  "independentQa": "pending",
+  "production": false,
+  "ack": false,
+  "send": false
+}

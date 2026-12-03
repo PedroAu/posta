@@ -18,6 +18,7 @@ import {
   canonicalContinuityObservationBytes as wire,
   parseContinuityObservation as parseWire,
   continuityObservationSigningBytes as signing,
+  CONTINUITY_MAX_BYTES,
 } from "../server/intake/spool-key-continuity-contract.mjs";
 import {
   canonicalOperationalSpoolKeyWitnessBytes,
@@ -274,6 +275,51 @@ test("all nine namespaces round-trip syntactically; parsing is not ledger/audito
     assert.ok(Object.isFrozen(result.value));
     assert.ok(Object.isFrozen(result));
   }
+});
+
+test("capture rejects a syntactically valid 32768-material HEAD above 8 MiB before returning data", () => {
+  const row = records().find((entry) => entry.key === "HEAD");
+  row.value.revision = "1";
+  row.value.phase = "REVOKED";
+  row.value.lastEventDigest = hash;
+  row.value.terminalDirective = {
+    commandId: uuid,
+    target: "REVOKED",
+    intentDigest: hash,
+  };
+  row.value.revokedKeys = Array.from({ length: 32768 }, (_, index) => ({
+    purpose: "payload",
+    keyId: `k${String(index).padStart(5, "0")}${"x".repeat(122)}`,
+    epochId: "e".repeat(128),
+    materialSha256: index.toString(16).padStart(64, "0"),
+    materialCommitment: "b".repeat(64),
+  }));
+  const byteLength = Buffer.byteLength(JSON.stringify(row.value) + "\n");
+  assert.ok(byteLength > CONTINUITY_MAX_BYTES, byteLength);
+  assert.throws(() => capture(row), /continuity contract unavailable/);
+  assert.throws(() => recordBytes(row), /continuity contract unavailable/);
+  assert.throws(() =>
+    parse("HEAD", Buffer.from(JSON.stringify(row.value) + "\n")),
+  );
+  // The same schema and long IDs are valid at a permitted byte size.
+  row.value.revokedKeys = row.value.revokedKeys.slice(0, 100);
+  assert.equal(capture(row).value.revokedKeys.length, 100);
+});
+
+test("canonical budget counts exact UTF-8 bytes, escaping, structural bytes and final LF", () => {
+  assert.equal(
+    C("x".repeat(CONTINUITY_MAX_BYTES - 3)).length,
+    CONTINUITY_MAX_BYTES,
+  );
+  assert.throws(() => C("x".repeat(CONTINUITY_MAX_BYTES - 2)));
+  const repeated = "é".repeat(Math.floor((CONTINUITY_MAX_BYTES - 3) / 2));
+  assert.equal(C(repeated).length, CONTINUITY_MAX_BYTES - 1);
+  assert.throws(() => C(`${repeated}é`));
+  assert.throws(() => C("\u0000".repeat(Math.floor(CONTINUITY_MAX_BYTES / 6))));
+  assert.equal(
+    C({ a: [true, false, null, -3, "é", "\n"] }).length,
+    Buffer.byteLength('{"a":[true,false,null,-3,"é","\\n"]}\n'),
+  );
 });
 
 test("advance artifacts retain existing registry bytes and reject cross-variant/foreign-store data", () => {
