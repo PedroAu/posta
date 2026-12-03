@@ -296,6 +296,8 @@ async function compositionAndServer({
 	simulated,
 	responseMode = "normal",
 	delayMs = 0,
+	responseGate = null,
+	transportTimeoutMs = 500,
 }) {
 	const composition = createOperationalV2MediatorComposition({
 		client: simulated.client,
@@ -305,6 +307,10 @@ async function compositionAndServer({
 		assertDispatchAllowed: () => true,
 	});
 	let requests = 0;
+	let signalRequestStarted;
+	const requestStarted = new Promise((resolve) => {
+		signalRequestStarted = resolve;
+	});
 	const server = createServer(
 		{
 			key: certificate.serverKey,
@@ -315,6 +321,7 @@ async function compositionAndServer({
 		},
 		async (req, res) => {
 			requests += 1;
+			signalRequestStarted();
 			const chunks = [];
 			for await (const chunk of req) chunks.push(chunk);
 			const body = Buffer.concat(chunks).toString("utf8");
@@ -344,6 +351,7 @@ async function compositionAndServer({
 			};
 			const result = await composition.handler(event);
 			if (delayMs) await delay(delayMs);
+			if (responseGate) await responseGate;
 			let output = result.body;
 			if (responseMode === "tamperDigest" && result.statusCode === 200) {
 				const parsed = JSON.parse(output);
@@ -365,7 +373,7 @@ async function compositionAndServer({
 		privateKey: certificate.privateKey,
 		certificatePem: certificate.certificatePem,
 		serverCaPem: certificate.caPem,
-		timeoutMs: 500,
+		timeoutMs: transportTimeoutMs,
 		identity: deriveOperationalV2AuthorityIdentity(fixture),
 	});
 	return {
@@ -373,6 +381,7 @@ async function compositionAndServer({
 		server,
 		transport,
 		requests: () => requests,
+		requestStarted,
 		port,
 	};
 }
@@ -725,12 +734,17 @@ test("closeAndWait drains an active mTLS request without retry", async () => {
 	});
 	const simulated = makeClient(fixture);
 	let context;
+	let releaseResponse;
+	const responseGate = new Promise((resolve) => {
+		releaseResponse = resolve;
+	});
 	try {
 		context = await compositionAndServer({
 			certificate,
 			fixture,
 			simulated,
-			delayMs: 100,
+			responseGate,
+			transportTimeoutMs: 2000,
 		});
 		const base = basePayload(fixture, "transport-close-drain");
 		const body = requestBody(
@@ -746,13 +760,21 @@ test("closeAndWait drains an active mTLS request without retry", async () => {
 			payload: body.payload,
 		});
 		const pending = context.transport.exchange("reserve", json);
-		await delay(10);
+		await Promise.race([
+			context.requestStarted,
+			pending.then(
+				() => { throw new Error("exchange completed before request admission"); },
+				() => { throw new Error("exchange failed before request admission"); },
+			),
+		]);
 		const status = await context.transport.closeAndWait();
+		releaseResponse();
 		await assert.rejects(pending, /unavailable/);
 		assert.equal(status.closed, true);
 		assert.equal(status.uncertain, true);
 		assert.equal(context.requests(), 1);
 	} finally {
+		releaseResponse();
 		await cleanup(context, certificate);
 	}
 });

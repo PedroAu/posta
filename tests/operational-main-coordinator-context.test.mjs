@@ -1234,6 +1234,7 @@ function supervisor(
 		},
 		async exchange(request) {
 			if (request.op !== "mode") frames.push(request);
+			const realtimeNs = String(BigInt(Date.now()) * 1000000n);
 			let response;
 			if (["begin", "mode", "clock"].includes(request.op))
 				response = {
@@ -1246,8 +1247,8 @@ function supervisor(
 							}
                         : request.op === "clock" ? clockReply({ available:true, clock: {
                             source:"linux-adjtimex",bootId:"11111111-1111-4111-8111-111111111111",kernelState:0,kernelStatus:0,
-                            realtimeNs:String(BigInt(Date.now())*1000000n),monotonicNs:String(process.hrtime.bigint()),maxErrorNs:"0",
-                            lowerNs:String(BigInt(Date.now())*1000000n),upperNs:String(BigInt(Date.now())*1000000n),
+                            realtimeNs,monotonicNs:String(process.hrtime.bigint()),maxErrorNs:"0",
+                            lowerNs:realtimeNs,upperNs:realtimeNs,
                         } })
                         : { scopeId: "3".repeat(64), ...(["schedule-stage","schedule-publish"].includes(request.operationKind) ? {clock:clockReply({clock: (()=>{const real=String(BigInt(Date.now())*1000000n);return {source:"linux-adjtimex",bootId:"11111111-1111-4111-8111-111111111111",kernelState:0,kernelStatus:0,realtimeNs:real,monotonicNs:String(process.hrtime.bigint()),maxErrorNs:"1000000",lowerNs:String(BigInt(real)-1000000n),upperNs:String(BigInt(real)+1000000n)};})()}).clock}: {}) }),
 					identity: {
