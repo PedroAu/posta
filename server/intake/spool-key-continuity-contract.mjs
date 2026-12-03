@@ -87,15 +87,12 @@ function list(value, validate, min = 0, maximum = 32768) {
     Object.getPrototypeOf(value) !== Array.prototype
   )
     fail();
-  const descriptors = Object.getOwnPropertyDescriptors(value),
-    length = descriptors.length?.value;
-  if (
-    !Number.isSafeInteger(length) ||
-    length < min ||
-    length > maximum ||
-    Reflect.ownKeys(descriptors).length !== length + 1
-  )
-    fail();
+  // Array length is a non-accessor own property; bound it before allocating
+  // descriptors for every entry of an oversized array.
+  const length = Object.getOwnPropertyDescriptor(value, "length")?.value;
+  if (!Number.isSafeInteger(length) || length < min || length > maximum) fail();
+  const descriptors = Object.getOwnPropertyDescriptors(value);
+  if (Reflect.ownKeys(descriptors).length !== length + 1) fail();
   return Object.freeze(
     Array.from({ length }, (_, i) => {
       const descriptor = descriptors[String(i)];
@@ -138,11 +135,19 @@ function charge(budget, bytes) {
   if (budget.remaining < 0) fail();
 }
 function chargeString(budget, value) {
+  // Compute exact JSON UTF-8 size without allocating an escaped copy. Raw
+  // length is a cheap lower bound, including for hostile control characters.
+  if (value.length > budget.remaining) fail();
   text(value);
-  // Reject an oversized scalar before making its escaped JSON copy. Escapes
-  // and multibyte UTF-8 still count toward the actual serialized byte budget.
-  if (Buffer.byteLength(value) > budget.remaining) fail();
-  charge(budget, Buffer.byteLength(JSON.stringify(value)));
+  let bytes = 2 + Buffer.byteLength(value);
+  if (bytes > budget.remaining) fail();
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    if (code === 34 || code === 92) bytes++;
+    else if (code < 32) bytes += [8, 9, 10, 12, 13].includes(code) ? 1 : 5;
+    if (bytes > budget.remaining) fail();
+  }
+  charge(budget, bytes);
   return value;
 }
 function canonical(
@@ -523,11 +528,14 @@ function head(value) {
   )
     fail();
   if (data.phase === "CURRENT" && data.terminalDirective !== null) fail();
+  const revokedIds = new Set(data.revokedKeys.map((key) => key.keyId)),
+    revokedMaterials = new Set(
+      data.revokedKeys.map((key) => key.materialSha256),
+    );
   if (
-    data.activeKeys.some((a) =>
-      data.revokedKeys.some(
-        (b) => a.keyId === b.keyId || a.materialSha256 === b.materialSha256,
-      ),
+    data.activeKeys.some(
+      (key) =>
+        revokedIds.has(key.keyId) || revokedMaterials.has(key.materialSha256),
     )
   )
     fail();
@@ -751,4 +759,65 @@ export function parseContinuityObservation(bytes) {
   });
   if (!canonicalContinuityObservationBytes(value).equals(bytes)) fail();
   return value;
+}
+
+// These captures only describe data. Signature/history verification belongs to
+// the pure engine, and independently pinned custody belongs to its composition.
+export function captureContinuityReserveIntent(value) {
+  return reserve(canonical(value));
+}
+export function captureContinuityRevokeIntent(value) {
+  return revoke(canonical(value));
+}
+export function captureContinuityAuthorization(value) {
+  return authorization(canonical(value));
+}
+export function captureContinuityConfirmation(value) {
+  return confirmation(canonical(value));
+}
+export function captureContinuityRevokeEvidence(value) {
+  return revokeEvidence(canonical(value));
+}
+export function captureContinuitySourceArtifacts(value) {
+  return sourceArtifacts(canonical(value));
+}
+export function captureContinuityWitnessEvidence(value) {
+  return witness(canonical(value));
+}
+export function captureContinuityConfirmRequest(value) {
+  return exact(canonical(value), {
+    protocol: protocol("CONFIRM"),
+    anchorSha256: hash,
+    attemptId: uuid,
+    intentDigest: hash,
+    expectedHead: captureContinuityHeadRef,
+    evidenceDigest: hash,
+  });
+}
+export function captureContinuitySnapshot(value) {
+  const data = exact(canonical(value), {
+    protocol: protocol("SNAPSHOT"),
+    anchor,
+    head,
+    records: (value) =>
+      ordered(list(value, captureContinuityRecord), (row) => row.key),
+    publicKeys: (value) =>
+      exact(value, {
+        administrativePublicKeySpki: spki,
+        auditorPublicKeySpki: spki,
+        witnessPublicKeySpki: spki,
+        continuityPublicKeySpki: spki,
+      }),
+  });
+  if (data.records.some((row) => row.key === "HEAD" || row.key === "ANCHOR"))
+    fail();
+  for (const role of ["administrative", "auditor", "witness", "continuity"]) {
+    if (
+      continuitySha256(
+        Buffer.from(data.publicKeys[`${role}PublicKeySpki`], "base64url"),
+      ) !== data.anchor.trustKeys[`${role}KeySha256`]
+    )
+      fail();
+  }
+  return data;
 }

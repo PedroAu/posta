@@ -560,3 +560,16 @@ test("architecture vector: exact 868 bytes, request hash, signing domain and Ed2
       false,
     );
 });
+
+test("JSON escaping budgets include every control character and reject expansion overflow", () => {
+  const controls = Array.from({ length: 32 }, (_, index) =>
+    String.fromCharCode(index),
+  ).join("");
+  const value = controls + '\"\\' + "é😀";
+  assert.equal(C(value).toString(), JSON.stringify(value) + "\n");
+  const maximumControls = Math.floor((CONTINUITY_MAX_BYTES - 3) / 6);
+  const nearLimit = "\u0000".repeat(maximumControls);
+  assert.equal(C(nearLimit).length, maximumControls * 6 + 3);
+  assert.throws(() => C(nearLimit + "\u0000"));
+  assert.throws(() => C(Array(0xffffffff)));
+});

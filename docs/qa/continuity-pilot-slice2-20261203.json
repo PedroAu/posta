@@ -1,0 +1,122 @@
+{
+  "version": 1,
+  "story": "1.1.1",
+  "slice": 2,
+  "base": "6f9e85b236c078d680ef9412f5cf13b9a329588b",
+  "worktree": "/private/tmp/posta-witness-local-pilot-20261203",
+  "branch": "codex/witness-local-pilot-20261203",
+  "node": "v26.14.0",
+  "files": [
+    {
+      "path": "server/intake/spool-key-continuity-contract.mjs",
+      "sha256": "0a9a65397ff458f81a5079a2f495cd75a13baf84eaa632265fedefa7c4f5a404"
+    },
+    {
+      "path": "server/intake/spool-key-continuity-engine.mjs",
+      "sha256": "711e264ef698fd227e1330c7f6be4bdf2b392dda22aa08cf2bb3aafa31766581"
+    },
+    {
+      "path": "tests/helpers/spool-key-continuity-engine-fixture.mjs",
+      "sha256": "9de165c3bc029129609e2e2e492ebc6a3419a5f50802be3cd68c27db94d0c3fc"
+    },
+    {
+      "path": "tests/spool-key-continuity-engine.test.mjs",
+      "sha256": "e55a4254e964ceeed44d21a6d339f4b537b864d0ecec4fbd04d79acdeca2be56"
+    },
+    {
+      "path": "tests/spool-key-continuity-contract.test.mjs",
+      "sha256": "29a380c5469e0b3f5370b3bfd09d16f5ee032cb08211d21865196ee9fccbf75f"
+    },
+    {
+      "path": "tests/operational-spool-key-continuity.test.mjs",
+      "sha256": "4874ceb636e842e89843c863cfed55af0f39750a53d4d0ebb824c26aa30d1f75"
+    },
+    {
+      "path": "docs/architecture/contrato-local-continuidade-witness-story-1.1.1.md",
+      "sha256": "b9c273bf3aa0064e623fc4492943c8b31c110fbf319d70d63b7e1456b02108af"
+    },
+    {
+      "path": "docs/stories/1.1.1.story.md",
+      "sha256": "de21c3d5a8b0fb2a792010fd259876ae14ee508aae801460011d1bb2bb81bbc3"
+    },
+    {
+      "path": "docs/qa/continuity-pilot-slice2-20261203.md",
+      "sha256": "e78b53920d0cf9b83c26543a635cfbc08712b9c74c38e3b440095f71db1a8e7e"
+    }
+  ],
+  "logs": [
+    {
+      "kind": "focused",
+      "path": "/private/tmp/posta-continuity-slice2-focused.log",
+      "sha256": "58822a5b5b3453bf8e1ce4a5844037e8748bdd3959e8ca91ded6e23c9e4b63e2",
+      "result": "pass"
+    },
+    {
+      "kind": "lint",
+      "path": "/private/tmp/posta-continuity-slice2-lint.log",
+      "sha256": "15d4600cec1e48729267af5a60898b71dc849c33e31a13e283e14bbbc1120b92",
+      "result": "pass"
+    },
+    {
+      "kind": "typecheck",
+      "path": "/private/tmp/posta-continuity-slice2-typecheck.log",
+      "sha256": "809ef3abe4a6d21938a073d6e19ae7a489347937b99131a3ee1ed12ce36dadb5",
+      "result": "pass"
+    },
+    {
+      "kind": "build",
+      "path": "/private/tmp/posta-continuity-slice2-build.log",
+      "sha256": "713dc9df28d2132aee2f8dfba2d36a2eeea700fc0df8d73ce72b4ca862508e59",
+      "result": "pass"
+    },
+    {
+      "kind": "test",
+      "path": "/private/tmp/posta-continuity-slice2-test.log",
+      "sha256": "f912d5f1b3dcf88ce620f3d6172e35ebc683b2328f4d3d69fc981916fa08ed45",
+      "result": "pass"
+    }
+  ],
+  "commands": {
+    "lint": "npm run lint",
+    "typecheck": "npm run typecheck",
+    "build": "npm run build",
+    "test": "npm run test",
+    "focused": "node --test tests/spool-key-continuity-engine.test.mjs tests/spool-key-continuity-contract.test.mjs tests/operational-spool-key-continuity.test.mjs tests/operational-spool-key-reservation.test.mjs tests/operational-spool-key-reconciliation.test.mjs tests/operational-spool-key-witness.test.mjs"
+  },
+  "focused": {
+    "tests": 40,
+    "pass": 40,
+    "fail": 0,
+    "skipped": 0
+  },
+  "full": {
+    "tests": 2239,
+    "pass": 2145,
+    "fail": 0,
+    "skipped": 94,
+    "duration_ms": 292824.1255
+  },
+  "codeRabbitTriage": [
+    "escaping counted without escaped copy",
+    "array length bound before descriptors",
+    "material cross checks use sets",
+    "TTL counterexample signed with valid Ed25519 and 5000 ms positive control"
+  ],
+  "independentQa": "pending",
+  "proof": "pure snapshot reconstruction and CAS plans; application fixture uses in-memory copies",
+  "pending": [
+    "durable SQLite synthetic adapter",
+    "live owner and common lock composition",
+    "authenticated observer emission",
+    "multiprocess crash/reopen/restore/revocation",
+    "independent custody and current incarnation proof"
+  ],
+  "limits": [
+    "coherent rollback of all inputs remains indistinguishable",
+    "no hostile CPU/memory bound benchmark",
+    "historical validity intervals do not prove current time or fresh reads"
+  ],
+  "production": false,
+  "ack": false,
+  "send": false
+}

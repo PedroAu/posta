@@ -1,6 +1,6 @@
 import test, { after } from "node:test";
 import assert from "node:assert/strict";
-import { generateKeyPairSync, sign } from "node:crypto";
+import { generateKeyPairSync, sign, verify } from "node:crypto";
 import {
   beginContinuityObservation as begin,
   finishContinuityObservation as finish,
@@ -191,16 +191,24 @@ test("clock bounds, TTL, malformed wire and malformed arguments consume handles"
     assert.throws(() => finish(h, f.response(h), interval));
     assert.throws(() => finish(h, f.response(h), f.interval));
   }
-  const h = begin(f.options),
-    p = f.payload(h);
-  p.expiresAt = new Date(Date.parse(p.issuedAt) + 5001).toISOString();
-  assert.throws(() =>
-    finish(
-      h,
-      C({ payload: p, signature: Buffer.alloc(64).toString("base64url") }),
-      f.interval,
-    ),
-  );
+  for (const ttl of [5000, 5001]) {
+    const h = begin(f.options),
+      p = f.payload(h);
+    p.expiresAt = new Date(Date.parse(p.issuedAt) + ttl).toISOString();
+    // Use raw canonical payload: the sender codec also enforces TTL. Prove
+    // this malformed-time envelope has a valid signature at the receiver.
+    const signingBytes = Buffer.concat([
+      Buffer.from("posta/spool-key-continuity/observation/ed25519/v1\n"),
+      C(p),
+    ]);
+    const signature = sign(null, signingBytes, f.keys.privateKey);
+    assert.equal(verify(null, signingBytes, f.keys.publicKey, signature), true);
+    const bytes = C({ payload: p, signature: signature.toString("base64url") });
+    if (ttl === 5000)
+      assert.equal(finish(h, bytes, f.interval).signatureVerified, true);
+    else assert.throws(() => finish(h, bytes, f.interval));
+    assert.throws(() => finish(h, f.response(h), f.interval));
+  }
 });
 
 test("no expiry extension or mutable-pin substitution; captured original pins are retained", async () => {
