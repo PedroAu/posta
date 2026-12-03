@@ -106,6 +106,14 @@
     "rhcursos-sales-reactivation-extension": "9990bf39dd12c6c79824ca0abb186063953f214cfe268eb7ed4e20dd4699f673"
   },
   "protocol": "POSTA_SSM_COMPACT_EXECUTION_JOURNAL_V1",
+  "rawStdoutEvidence": {
+    "bytes": 7026,
+    "capturedAtUtc": "2026-12-03T19:20:40.099532+00:00",
+    "file": "docs/qa/ssm-compact-inspection-execution-20261203-stdout.raw.json",
+    "matchesParsedHost": true,
+    "sha256": "774ecba52da710c440aa829a10e01c64666ee5e7fc7411ce34b2d30cc8465b00",
+    "source": "GetCommandInvocation of existing CommandId only; no new SendCommand"
+  },
   "region": "us-east-2",
   "requestFile": "docs/qa/ssm-compact-inspection-execution-20261203-request.verified.json",
   "requestSha256": "7962a9362638c3cca9aa1d4128686c254b0afbf3cb1268703a5264374f8bc951",
@@ -150,5 +158,5 @@
   "ssmLastPingDateTime": "2026-12-03T16:07:47.271000-03:00",
   "ssmPingStatus": "Online",
   "status": "invocation_terminal",
-  "updatedAtUtc": "2026-12-03T19:16:17.173294+00:00"
+  "updatedAtUtc": "2026-12-03T19:20:40.099532+00:00"
 }

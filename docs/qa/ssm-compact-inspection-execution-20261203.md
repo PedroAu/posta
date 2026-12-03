@@ -10,6 +10,8 @@
 - O request final substituiu apenas `DocumentHash` no template; seu SHA-256 é `7962a9362638c3cca9aa1d4128686c254b0afbf3cb1268703a5264374f8bc951`. A intenção foi persistida antes de uma única chamada `SendCommand`, às 19:15 UTC, com `AWS_MAX_ATTEMPTS=1`.
 - CommandId **`b6190892-b87d-43ba-9865-1c8cc1a49544`**: `Success`, ResponseCode `0`, plugin `inspectMetadata`, stderr vazio. O stdout tem 7.026 bytes e SHA-256 `774ecba52da710c440aa829a10e01c64666ee5e7fc7411ce34b2d30cc8465b00`. Uma segunda leitura do mesmo ID confirmou status e hash; não ocorreu reenvio.
 
+Uma releitura adicional de **somente** `GetCommandInvocation` preservou os [bytes exatos do stdout](ssm-compact-inspection-execution-20261203-stdout.raw.json), incluindo a formatação original. O arquivo bruto tem 7.026 bytes e SHA-256 `774ecba52da710c440aa829a10e01c64666ee5e7fc7411ce34b2d30cc8465b00`. O [JSON do host](ssm-compact-inspection-execution-20261203-host.json) foi formatado e ordenado para revisão: seu conteúdo parseado é igual, mas seu hash de arquivo não deve ser usado para reproduzir o hash do stdout bruto. Nenhum novo `SendCommand` foi chamado.
+
 ## Observações do host
 
 O relatório `POSTA_HOST_METADATA_COMPACT_V2` contém `ready:false`, `overflowSections:[]` e nenhuma mudança detectada entre as duas varreduras de metadados compartilhados. A ausência de overflow indica apenas que as seções projetadas couberam na saída; o próprio relatório mantém `completeHostInventory:false` e `partial_proc_visibility`.
@@ -33,5 +35,6 @@ As políticas novas, o documento novo, as políticas anteriores e o documento da
 - [Journal da execução](ssm-compact-inspection-execution-20261203.json): preflight, hashes, intenção anterior ao envio, mutações, CommandId e releitura.
 - [Request verificado](ssm-compact-inspection-execution-20261203-request.verified.json).
 - [Relatório compacto do host](ssm-compact-inspection-execution-20261203-host.json).
+- [Stdout bruto exato](ssm-compact-inspection-execution-20261203-stdout.raw.json), preservado para reproduzir o comprimento e o SHA-256 registrados.
 
 Este registro é uma observação pontual de 03/12/2026, não monitoramento contínuo.
