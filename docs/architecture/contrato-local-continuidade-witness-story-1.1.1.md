@@ -1,6 +1,6 @@
 # Adendo local à ADR-020 — contrato da Story 1.1.1
 
-Data: 2026-12-03. Responsáveis: @architect / @data-engineer. Base: `9928e27`. Estado: contrato proposto para revisão QA e validação formal PO. A revisão B1 identificou schemas persistentes incompletos em `86d230e`; esta versão os especifica para **nova revisão**, sem declarar B1 encerrado ou implementação liberada. Não altera o status Draft/NO-GO da [Story 1.1.1](../stories/1.1.1.story.md).
+Data: 2026-12-03. Responsáveis: @architect / @data-engineer. Base: `9928e27`. Estado: contrato proposto para revisão QA e validação formal PO. B1 identificou schemas persistentes incompletos em `86d230e` e, após `4ed08d3`, resposta autenticada ainda implícita. Esta versão especifica ambos para **nova revisão**, sem declarar B1 encerrado ou implementação liberada. Não altera o status Draft/NO-GO da [Story 1.1.1](../stories/1.1.1.story.md).
 
 Este adendo fecha decisões de schema, interfaces e ordenação que a [ADR-020](decisions/ADR-020-continuidade-independente-witness.md) deixou para o piloto. Não escolhe conta, região, serviço contratado, custódia, IAM ou protocolo produtivo novo. A implementação futura permanece sujeita ao GO formal PO. As Stories 1.1 e 0.2 conservam seus gates.
 
@@ -99,7 +99,76 @@ Bytes e digests não têm campo calculado implícito: intentDigest=H(intent,inte
 
 `ObserveRequest={protocol:"POSTA_SPOOL_KEY_CONTINUITY_OBSERVE_V1",anchorSha256:Hash,challenge:Hash,attemptId:Uuid|null}`. Desafio novo. Observação pode consultar histórico expirado, sem chamar `planReserve` nem renovar autorização.
 
-`classifyObservation(snapshot,request,sourceEvidence,witnessEvidence)` produz `view=UNPROVISIONED|PENDING|CURRENT_MATCH|TERMINAL|UNKNOWN`, HeadRef/checkpoint atuais quando verificáveis e `attemptStatus=ABSENT|PENDING|CONFIRMED|UNKNOWN`. Só retorna `ABSENT` após leitura completa e consistente do ledger simulado, não após timeout. `CONFIRMED` é inclusão histórica e pode coexistir com view TERMINAL ou UNKNOWN; nunca equivale a permissão atual. A resposta externa candidata é assinada, vincula challenge/anchor e usa begin/finish opaco com prazo monotônico de 5 s como a observação witness existente. O desafio não altera o intento estável.
+`classifyObservation(snapshot,request,sourceEvidence,witnessEvidence)` produz `view=UNPROVISIONED|PENDING|CURRENT_MATCH|TERMINAL|UNKNOWN`, HeadRef/checkpoint atuais quando verificáveis e `attemptStatus=ABSENT|PENDING|CONFIRMED|UNKNOWN`. Só retorna `ABSENT` após leitura completa e consistente do ledger simulado, não após timeout. `CONFIRMED` é inclusão histórica e pode coexistir com view TERMINAL ou UNKNOWN; nunca equivale a permissão atual. Essa classificação é interna. O protocolo abaixo é a especificação distinta da resposta autenticada candidata. O desafio não altera o intento estável.
+
+### Resposta autenticada de continuidade e begin/finish (correção B1 wire)
+
+Esta seção define somente o wire protocol do piloto e seu verificador; não declara endpoint implantado. A chave é **continuityKey**, distinta das chaves administrativa, auditor e witness. Não reutilizar envelope/assinatura do DO para assinar estado do ledger independente.
+
+`ContinuityObservationPins={anchorSha256:Hash,authorityDomainId:Id,continuityIncarnationId:Id,continuityKeySha256:Hash}`. A composição deriva esses quatro valores do anchor pinado, com continuityKeySha256=anchor.trustKeys.continuityKeySha256; nenhuma requisição cliente pode escolhê-los. São dados para o verificador puro, não prova de custódia. Dados falsos são permitidos apenas em vetores isolados de codec declarados como tal.
+
+O pedido é exatamente ObserveRequest da seção anterior. Wire request=`C(ObserveRequest)`, com no máximo 4096 bytes e profundidade 8. O response é exatamente:
+
+```text
+ContinuityObservationEnvelope = {
+  payload: ContinuityObservationPayload,
+  signature: Signature
+}
+ContinuityObservationPayload = {
+  protocol: "POSTA_SPOOL_KEY_CONTINUITY_OBSERVATION_V1",
+  request: "observe",
+  authorityDomainId: Id,
+  continuityIncarnationId: Id,
+  anchorSha256: Hash,
+  challenge: Hash,
+  requestSha256: Hash,
+  attemptId: Uuid | null,
+  view: "UNPROVISIONED" | "PENDING" | "CURRENT_MATCH" | "TERMINAL" | "UNKNOWN",
+  head: HeadRef | null,
+  checkpoint: Checkpoint | null,
+  attemptStatus: "ABSENT" | "PENDING" | "CONFIRMED" | "UNKNOWN",
+  issuedAt: Time,
+  expiresAt: Time
+}
+```
+
+`requestSha256=H(observation-request,ObserveRequest)`, com prefixo literal `posta/spool-key-continuity/observation-request/v1\n`. Os bytes assinados são **prefixo literal `posta/spool-key-continuity/observation/ed25519/v1\n` + C(payload)**. Assinar Ed25519 puro, sem prehash extra e sem incluir signature nos bytes assinados. signature é base64url canônico de 64 bytes. Wire response=`C(envelope)`, UTF-8, ordenação lexicográfica definida e **um LF final**, até 4096 bytes/profundidade 8. Rejeitar BOM, trailing whitespace além desse LF, CRLF, ordem diferente, JSON duplicado, número em vez de U64 string, campo extra e prefixo/protocolo divergente. O parser verifica round-trip byte a byte, inclusive signature. SHA-256 do wire response é diagnóstico sem prefixo adicional; não substitui a assinatura.
+
+Invariantes do payload:
+
+- anchor/domain/incarnation iguais aos pins; challenge e attemptId iguais ao pedido; requestSha256 igual ao digest dos bytes canônicos do pedido completo. Com attemptId=null, attemptStatus deve ser UNKNOWN. Para attemptId não nulo, ABSENT/PENDING/CONFIRMED exigem ledger validado, portanto head/checkpoint não nulos.
+- head e checkpoint são ambos nulos ou ambos não nulos. Somente view=UNKNOWN admite nulos; nesse caso attemptStatus=UNKNOWN. UNKNOWN com ambos presentes significa que o ledger foi validado mas a observação das origens foi insuficiente, e pode informar inclusão histórica confirmada. As demais views exigem ambos presentes; UNPROVISIONED exige head.revision="0". CURRENT_MATCH exige correspondência de origem/witness no classificador, não apenas ausência de pendência.
+- issuedAt/expiresAt são Time estrito; `1 ≤ Date.parse(expiresAt)−Date.parse(issuedAt) ≤ 5000` ms. O assinante fixa esses campos ao produzir a observação, não os copia do pedido. Não existe campo cliente de TTL/expiração no wire request.
+
+O assinante candidato executa captura e classificador dentro da mesma exclusão local, conserva sua posse até assinar e verifica o guard antes de devolver. Só assina o resultado capturado desse ciclo e os vínculos do pedido. Se não puder obter fonte/ledger, pode assinar UNKNOWN com os nulos definidos; se não puder provar posse da própria chave/pins, recusa sem resposta assinada. Assinar uma resposta não conserva a exclusão depois de devolvê-la. O prazo serve para rejeitar resposta atrasada, não é lease de mutação.
+
+Interfaces propostas, sem callbacks/chaves privadas nos parâmetros públicos:
+
+1. `beginContinuityObservation({pins,publicKey,attemptId,expectedHead,timeoutMs})`: pins é o tipo acima; publicKey é KeyObject público Ed25519 cujo SPKI DER tem hash continuityKeySha256; attemptId é Uuid|null; expectedHead é HeadRef|null; timeoutMs é inteiro 1..5000. Gerar challenge interno com 32 bytes aleatórios e iniciar deadline por `process.hrtime.bigint()+timeoutMs*1000000`. Capturar/copiar pins/expectedHead e pedido, guardá-los em WeakMap privado indexado por handle opaco congelado. Só request canônico fica acessível no handle. Não aceitar challenge/deadline/clock fornecidos pelo chamador, nem exportar estado da WeakMap. expectedHead=null permite descobrir a cabeça reportada por raiz já pinada; não inventa um piso contra rollback da própria raiz.
+2. `finishContinuityObservation(handle,responseBytes,validityInterval)`: aceitar somente o handle original pendente, Buffer e Interval. **Consumir/remover o handle antes de validar os demais argumentos**, inclusive quando parsing/assinatura falharem. Capturar bytes e intervalo uma vez, validar wire/schema/invariantes, verificar continuidade key/pins, request inteiro e assinatura. Se expectedHead não for null, exigir igualdade exata de revision e digest com payload.head, não apenas ≥. Exigir `issuedAt ≤ lowerMs ≤ upperMs < expiresAt` e tempo monotônico atual estritamente menor que deadline; igualdade ao limite recusa. Intervalo é evidência simulada capturada pelo wrapper, não é autoridade de relógio criada pelo engine. Nunca recriar handle a partir do JSON, aceitar clone, reutilizar ou estender prazo.
+3. Sucesso de finish retorna exatamente `{payload,responseSha256,signatureVerified:true,challengeMatched:true,monotonicDeadlineMet:true,clockIntervalContained:true,gates}`; payload é cópia congelada do payload validado, responseSha256 é SHA-256 dos bytes originais e gates são os oito falsos definidos neste adendo. UNKNOWN/TERMINAL/PENDING assinados e bem formados podem verificar criptograficamente; permanecem indisponíveis para mutação. Falha lança erro fixo `continuity observation unavailable`, sem retorno parcial nem fallback de verificação.
+
+O codec/assinatura são funções puras propostas em `spool-key-continuity-contract.mjs`; begin/finish e emissão fixture ficam na composição candidata, sem I/O de serviço produtivo. A porta pública da composição não aceita publicKey/pins/intervalo arbitrários: deriva-os dos artefatos e relógio do harness. Os parâmetros acima são a interface interna de verificação, cuja saída continua com gates falsos. A futura fronteira operacional exige fonte real desses pins/relógio e continua fora desta story.
+
+#### Vetor normativo de bytes/assinatura, somente codec
+
+Chave de teste Ed25519 derivada de seed de 32 bytes zero; **não usar em qualquer implantação**. IDs e digests repetidos abaixo são artificiais: o vetor prova serialização/assinatura e não instalação, reconstrução de anchor ou estado CURRENT real. O SPKI público base64url é `MCowBQYDK2VwAyEAO2onvM62pC1io6jQKm8Nc2UyFXcd4kOmOsBIoYtZ2ik`; SHA-256 DER=`339e2ff917630507b6a423b5ce084e285d1fa65d93b3e27a6195d3bbebc9ae23`.
+
+Pedido canônico abaixo, **acrescido de um byte LF final**:
+
+```json
+{"anchorSha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","attemptId":null,"challenge":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","protocol":"POSTA_SPOOL_KEY_CONTINUITY_OBSERVE_V1"}
+```
+
+Resposta canônica abaixo, **acrescida de um byte LF final**:
+
+```json
+{"payload":{"anchorSha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","attemptId":null,"attemptStatus":"UNKNOWN","authorityDomainId":"fixture-domain","challenge":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","checkpoint":{"digest":"dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd","version":"0"},"continuityIncarnationId":"fixture-continuity-1","expiresAt":"2026-12-03T00:00:05.000Z","head":{"digest":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc","revision":"2"},"issuedAt":"2026-12-03T00:00:00.000Z","protocol":"POSTA_SPOOL_KEY_CONTINUITY_OBSERVATION_V1","request":"observe","requestSha256":"4f89168b5976c49385af970b47c8553c3d5423bc6a8b0fc178438370bba3a9aa","view":"CURRENT_MATCH"},"signature":"7eOQtxuunfmx1eNg2UL9vtvYK4cgSxL0_zAsd7d823wd9BbLJQGkgPV1kXlyuqsGHnNGY8GsgaTDz7lLDTk3Bg"}
+```
+
+Oráculos: requestSha256=`4f89168b5976c49385af970b47c8553c3d5423bc6a8b0fc178438370bba3a9aa`; SHA-256 dos bytes assinados=`cd1df2be91a41b9a6e60bba5b02742f34fa8283348e4846f063537d0051b3837`; resposta de **868 bytes**, responseSha256=`8ff3e86879cdb4f4ade0722536e3c8879232a45e7f23d54e69879c503cb7fe52`. Esses valores foram calculados localmente com Node crypto para o documento; nenhum begin/finish produtivo foi implementado ou testado.
+
+Vetores negativos obrigatórios: remover LF, trocar ordem/CRLF, anexar propriedade, alterar challenge/attemptId/head/domain/incarnation ou protocolo sem reassinar, assinar com witnessKey, usar prefixo witness/audit, colocar assinatura DER ou base64 com padding, reapresentar resposta em handle de outro pedido, clone de handle e segundo finish. Nos testes com relógio controlado do harness: upperMs=expiresAt, lowerMs<issuedAt, tempo monotônico=deadline e TTL de 5001 ms recusam; intervalo interno e deadline ainda não atingido permitem somente verificação candidata. Se uma assinatura nova válida cobrir a alteração, ainda devem falhar vínculos de pins/request/expectedHead e invariantes estruturais pertinentes. O harness controla relógio/aleatoriedade para ensaio, sem acrescentar esses overrides à API pública normal.
 
 ### Confirmação
 
@@ -176,6 +245,7 @@ Revogação concorrente espera a operação que detém lock. Se ela terminar con
 | Schema/canonicalização | Campos extras, getters/proxy, overflow, hash/identidade/propósito trocados e limite excedido recusados; vetores de bytes estáveis | 1, 6 |
 | Regressão B1 por registro | Vetor canônico positivo para cada um dos nove namespaces; remover/adicionar/trocar tipo de cada campo; literal protocol incorreto; chave-sufixo divergente; AUTH órfão, MATERIAL/KEY sem par, EVENT de confirmação sem RESULT ou RESULT sem evento; confirmação sem evidência persistida | 1, 2, 6 |
 | Regressão B1 sourceArtifacts | Vetores distintos bootstrap/advance; mistura de campos de variantes recusada; linhas fora da ordem ou com atributo extra; histórico truncado/duplicado; digest de bytes originais diferente de reserialização; recibo usado como WitnessEvidence recusado; hashes dos codecs revalidados | 1, 3, 4 |
+| Regressão B1 wire continuity | Vetor canônico/assinatura de 868 bytes, prefixo/papel/anchor/challenge/requestHash divergentes, bytes não canônicos, handle clone/replay, prazo em ambos os limites e TTL >5 s; resposta assinada UNKNOWN não autoriza mutação | 1, 3, 4, 6 |
 | Evolução e história | Revisão +1 por CAS; checkpoint muda só na confirmação; evento sem ciclo; lacuna/extra divergente e mesma revisão com digest diferente recusados | 1 |
 | Disputa multiprocesso | Dois candidatos sobre HeadRef idêntico: um intento vencedor e um conjunto de índices; perdedor não toca origem | 2 |
 | Idempotência permanente | Mesmo intento após 10 min e depois de expirar só consulta/reconcilia; conteúdo/nonce/material reaproveitado diverge e recusa | 2, 3 |
