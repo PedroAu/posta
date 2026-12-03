@@ -1,0 +1,10 @@
+{
+  "candidateCommit": "1579951f80ed68dbc05252758bae3999ab4621ee",
+  "executionReady": false,
+  "artifacts": {
+    "source-p1-rereview-combined-failure-20261203.log.gz": "fb2c1aa9952b914dfd2847344c28fb3f380ed59a921c51ab78cf41e0a63866bc",
+    "source-p1-rereview-entry-failure-20261203.log.gz": "fb66786cf054eea4f44565d865c7cfcfc1ce1f1ace2bf56e203b9fb0f5d8c27f",
+    "source-p1-rereview-deterministic-pass-20261203.log.gz": "3ff0cdb4a9be4abc71593afb929c9acc3ce9baf46963dee0af810960df141b8a",
+    "source-p1-deterministic-entry-probe-20261203.py": "2614bface1b512887c24fdb412d8ba1f1b35d6a3f49ed2c09a932766def5e510"
+  }
+}
