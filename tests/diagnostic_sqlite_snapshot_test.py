@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import sqlite3
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest import mock
 
@@ -70,6 +71,82 @@ class SnapshotTest(unittest.TestCase):
         finally:
             restored.close()
             copy.close()
+
+    def test_closed_wal_source_may_create_and_remove_sidecars_during_read(self):
+        self.conn.close()
+        self.assertFalse((self.root / 'live.sqlite-wal').exists())
+        self.assertFalse((self.root / 'live.sqlite-shm').exists())
+        result = diagnostic.diagnostic_snapshot(self.source, self.stage, **self.budgets)
+        self.assertFalse(result['migrationSourceEligible'])
+        self.assertEqual(result['classification'], 'legacy_schema_unmapped')
+        self.assertTrue((self.stage / 'complete.json').exists())
+
+    def test_existing_wal_sidecar_replacement_is_refused(self):
+        original_stat = os.stat
+        wal_observations = 0
+
+        def replaced_wal_stat(path, *args, **kwargs):
+            nonlocal wal_observations
+            observed = original_stat(path, *args, **kwargs)
+            if path == 'live.sqlite-wal':
+                wal_observations += 1
+                if wal_observations > 1:
+                    return SimpleNamespace(st_mode=observed.st_mode, st_dev=observed.st_dev,
+                                           st_ino=observed.st_ino + 1)
+            return observed
+
+        with mock.patch.object(diagnostic.os, 'stat', side_effect=replaced_wal_stat):
+            with self.assertRaises(diagnostic.DiagnosticUnavailable):
+                diagnostic.diagnostic_snapshot(self.source, self.stage, **self.budgets)
+        self.assertGreater(wal_observations, 1)
+        self.assertFalse((self.stage / 'complete.json').exists())
+
+    def test_new_sidecar_reappearing_after_reader_closes_is_refused(self):
+        self.conn.close()
+        original_stat = os.stat
+        original_connect = sqlite3.connect
+        observed_wal = None
+        missing_after_read = False
+        reader_closed = False
+
+        class SourceConnection:
+            def __init__(self, connection):
+                self.connection = connection
+
+            def __getattr__(self, name):
+                return getattr(self.connection, name)
+
+            def close(self):
+                nonlocal reader_closed
+                self.connection.close()
+                reader_closed = True
+
+        def tracked_connect(path, *args, **kwargs):
+            connection = original_connect(path, *args, **kwargs)
+            if path == self.source.as_uri() + '?mode=ro':
+                return SourceConnection(connection)
+            return connection
+
+        def reappearing_wal_stat(path, *args, **kwargs):
+            nonlocal observed_wal, missing_after_read
+            if path == 'live.sqlite-wal' and reader_closed and observed_wal is not None:
+                if missing_after_read:
+                    return observed_wal
+                missing_after_read = True
+                raise FileNotFoundError(path)
+            try:
+                observed = original_stat(path, *args, **kwargs)
+            except FileNotFoundError:
+                raise
+            if path == 'live.sqlite-wal':
+                observed_wal = observed
+            return observed
+
+        with mock.patch.object(diagnostic.os, 'stat', side_effect=reappearing_wal_stat), mock.patch.object(diagnostic.sqlite3, 'connect', side_effect=tracked_connect):
+            with self.assertRaises(diagnostic.DiagnosticUnavailable):
+                diagnostic.diagnostic_snapshot(self.source, self.stage, **self.budgets)
+        self.assertTrue(missing_after_read)
+        self.assertFalse((self.stage / 'complete.json').exists())
 
     def test_timeout_space_and_existing_destination_fail_closed(self):
         for index, override in enumerate(({'max_seconds': 1e-12}, {'max_bytes': 1}, {'min_free_bytes': 10**30})):

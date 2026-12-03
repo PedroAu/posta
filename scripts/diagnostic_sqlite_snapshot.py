@@ -82,6 +82,8 @@ def diagnostic_snapshot(source, staging, *, max_seconds, max_bytes, min_free_byt
         directory = _directory_fd(staging)
         dststat = os.fstat(directory)
         sidecar_pins = {}
+        sidecars_appeared_during_read = set()
+        sidecars_removed_after_read = set()
         for suffix in ('-wal', '-shm'):
             try:
                 st = os.stat(source.name + suffix, dir_fd=parent, follow_symlinks=False)
@@ -121,11 +123,28 @@ def diagnostic_snapshot(source, staging, *, max_seconds, max_bytes, min_free_byt
             for suffix in ('-wal', '-shm'):
                 try:
                     sidecar = os.stat(source.name + suffix, dir_fd=parent, follow_symlinks=False)
-                    if not stat.S_ISREG(sidecar.st_mode) or (sidecar.st_dev, sidecar.st_ino) != sidecar_pins[suffix]:
+                    if not stat.S_ISREG(sidecar.st_mode):
+                        raise DiagnosticUnavailable('diagnostic unavailable')
+                    sidecar_id = (sidecar.st_dev, sidecar.st_ino)
+                    if suffix in sidecars_removed_after_read:
+                        raise DiagnosticUnavailable('diagnostic unavailable')
+                    if sidecar_pins[suffix] is None:
+                        # A read-only WAL connection may create missing sidecars in a
+                        # writable source directory. Pin the first observed inode;
+                        # this observation does not identify which process created it.
+                        if src is None:
+                            raise DiagnosticUnavailable('diagnostic unavailable')
+                        sidecar_pins[suffix] = sidecar_id
+                        sidecars_appeared_during_read.add(suffix)
+                    elif sidecar_id != sidecar_pins[suffix]:
                         raise DiagnosticUnavailable('diagnostic unavailable')
                 except FileNotFoundError:
                     if sidecar_pins[suffix] is not None:
-                        raise DiagnosticUnavailable('diagnostic unavailable')
+                        # Sidecars absent at entry may disappear when the last reader
+                        # closes. Existing pinned sidecars must not disappear.
+                        if src is not None or suffix not in sidecars_appeared_during_read:
+                            raise DiagnosticUnavailable('diagnostic unavailable')
+                        sidecars_removed_after_read.add(suffix)
             if run_fd is not None:
                 run_stat = os.fstat(run_fd)
                 named_run = os.stat('run.json', dir_fd=directory, follow_symlinks=False)
