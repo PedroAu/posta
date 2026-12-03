@@ -551,6 +551,209 @@ function confirmTransition(context, request, evidence) {
   plan.assertAbsent = plan.insertRecords.map((row) => row.key);
   return plan;
 }
+// Only new writable plans need capacity admission. Historical reconstruction
+// must not reinterpret an already valid snapshot using this conservative bound.
+function projectedSnapshot(context, plan) {
+  return {
+    protocol: "POSTA_SPOOL_KEY_CONTINUITY_SNAPSHOT_V1",
+    anchor: context.anchor,
+    publicKeys: context.publicKeys,
+    head: plan.nextHead,
+    records: [...context.records.values(), ...plan.insertRecords].sort(
+      keyCompare,
+    ),
+  };
+}
+function completionSource(context, record) {
+  const intent = record.intent;
+  if (intent.action === "bootstrap") {
+    const root = {
+        protocol: "POSTA_SPOOL_KEY_ROOT_V1",
+        authorityDomainId: context.anchor.authorityDomainId,
+        signerSha256: context.anchor.trustKeys.administrativeKeySha256,
+        witnessPinsSha256: sha(
+          operationalSpoolKeyWitnessPinsBytes(sourcePins(context)),
+        ),
+        phase: "ACTIVE",
+      },
+      prefix = `SPOOLKEYGLOBAL#${root.authorityDomainId}`;
+    return {
+      kind: "bootstrap",
+      table: context.anchor.sourceTable,
+      root,
+      registryPublicKeySpki: context.publicKeys.administrativePublicKeySpki,
+      history: {
+        initialGlobalHead: context.anchor.initialCheckpoint,
+        currentGlobalHead: intent.targetCheckpoint,
+        items: [
+          {
+            pk: { S: prefix },
+            sk: { S: "HEAD" },
+            protocol: { N: "1" },
+            authority_domain_id: { S: root.authorityDomainId },
+            version: { N: "0" },
+            digest: { S: intent.targetCheckpoint.digest },
+          },
+          {
+            pk: { S: prefix },
+            sk: { S: "ROOT" },
+            protocol: { S: root.protocol },
+            authority_domain_id: { S: root.authorityDomainId },
+            signer_sha256: { S: root.signerSha256 },
+            witness_pins_sha256: { S: root.witnessPinsSha256 },
+            phase: { S: "ACTIVE" },
+          },
+        ],
+      },
+    };
+  }
+  const previous = [...context.records.values()]
+    .filter((row) => row.key.startsWith("RESULT#"))
+    .sort((a, b) =>
+      BigInt(a.value.confirmationRevision) >
+      BigInt(b.value.confirmationRevision)
+        ? -1
+        : 1,
+    )[0]?.value;
+  if (!previous || !equal(previous.checkpoint, context.head.checkpoint))
+    reject("BLOCKED");
+  const reservation = record.authorizationEvidence.sourceArtifacts;
+  const source = sourceReservation(context, reservation);
+  const rows = new Map(
+    previous.evidence.sourceArtifacts.history.items.map((row) => [
+      `${row.pk.S}\0${row.sk.S}`,
+      row,
+    ]),
+  );
+  for (const row of source.built.expectedItems)
+    rows.set(`${row.pk.S}\0${row.sk.S}`, row);
+  return {
+    kind: "advance",
+    reservation,
+    history: {
+      initialGlobalHead: context.anchor.initialCheckpoint,
+      currentGlobalHead: intent.targetCheckpoint,
+      items: [...rows.values()].sort((a, b) =>
+        Buffer.compare(
+          Buffer.from(`${a.pk.S}\0${a.sk.S}`),
+          Buffer.from(`${b.pk.S}\0${b.sk.S}`),
+        ),
+      ),
+    },
+  };
+}
+function assertCompletionCapacity(context, projected) {
+  const record = projected.records.find(
+    (row) => row.key === `INTENT#${projected.head.pendingAttemptId}`,
+  )?.value;
+  if (!record) reject("BLOCKED");
+  const intent = record.intent,
+    hash = "0".repeat(64),
+    maxRevision = "18446744073709551615";
+  if (BigInt(projected.head.revision) >= BigInt(maxRevision)) reject("BLOCKED");
+  const sourceArtifacts = completionSource(context, record);
+  // This unsigned, never-returned template is ONLY a byte/count upper bound.
+  // It uses schema maxima for unknown signatures, intervals, recovery IDs and
+  // the 4096-byte source witness wire, including its base64url expansion.
+  const evidence = {
+    audit: {
+      payload: {
+        protocol: "POSTA_SPOOL_KEY_CONTINUITY_AUDIT_V1",
+        anchorSha256: context.anchorSha256,
+        attemptId: intent.attemptId,
+        intentDigest: record.intentDigest,
+        sourceCheckpoint: intent.targetCheckpoint,
+        sourceSnapshotSha256: hash,
+        sourceOperationDigest: intent.sourceOperationDigest,
+        witnessResponseSha256: hash,
+        executionFenceSha256: hash,
+      },
+      signature: "A".repeat(86),
+    },
+    witness: {
+      request: {
+        protocol: "POSTA_SPOOL_KEY_WITNESS_V1",
+        ...Object.fromEntries(
+          ["authorityDomainId", "objectId", "witnessId", "observerKeyId"].map(
+            (key) => [key, sourcePins(context)[key]],
+          ),
+        ),
+        challenge: hash,
+        request: "observe",
+      },
+      responseBytes: "A".repeat(Math.ceil((4096 * 4) / 3)),
+      validityInterval: {
+        lowerMs: Number.MAX_SAFE_INTEGER,
+        upperMs: Number.MAX_SAFE_INTEGER,
+      },
+    },
+    sourceArtifacts,
+    executionFence: {
+      fenceDomainId: intent.originFence.fenceDomainId,
+      ownerInstanceId: "x".repeat(128),
+      scopeId: "x".repeat(128),
+      mode: "recovery",
+      predecessorScopeId: "x".repeat(128),
+    },
+  };
+  const event = {
+    key: `EVENT#${maxRevision}`,
+    value: {
+      protocol: "POSTA_SPOOL_KEY_CONTINUITY_EVENT_V1",
+      anchorSha256: context.anchorSha256,
+      revision: maxRevision,
+      previousEventDigest: hash,
+      kind: "CONFIRM",
+      intentDigest: record.intentDigest,
+      previousHead: { revision: maxRevision, digest: hash },
+      targetStateSha256: hash,
+      evidenceDigest: hash,
+    },
+  };
+  const result = {
+    key: `RESULT#${intent.attemptId}`,
+    value: {
+      protocol: "POSTA_SPOOL_KEY_CONTINUITY_RESULT_V1",
+      anchorSha256: context.anchorSha256,
+      attemptId: intent.attemptId,
+      intentDigest: record.intentDigest,
+      checkpoint: intent.targetCheckpoint,
+      confirmationRevision: maxRevision,
+      confirmationEventDigest: hash,
+      evidenceDigest: hash,
+      evidence,
+    },
+  };
+  // Every existing or newly reserved material can appear at most once across
+  // the two key lists. Putting all in one list has at least as many commas.
+  const head = {
+    ...projected.head,
+    revision: maxRevision,
+    phase: "REVOKED",
+    checkpoint: intent.targetCheckpoint,
+    pendingAttemptId: null,
+    lastEventDigest: hash,
+    activeKeys: [],
+    revokedKeys: [
+      ...projected.head.revokedKeys,
+      ...projected.head.activeKeys,
+      ...intent.newMaterials,
+    ],
+  };
+  C({ ...projected, head, records: [...projected.records, event, result] });
+}
+function checkedPlan(context, plan) {
+  try {
+    const projected = captureContinuitySnapshot(
+      projectedSnapshot(context, plan),
+    );
+    if (projected.head.phase.startsWith("PENDING_"))
+      assertCompletionCapacity(context, projected);
+  } catch {
+    reject("BLOCKED");
+  }
+  return plan;
+}
 function applyReconstruction(context, plan) {
   for (const row of plan.insertRecords) context.records.set(row.key, row);
   context.head = plan.nextHead;
@@ -704,7 +907,7 @@ export function planReserve(snapshot, rawIntent, rawEvidence) {
     }
     return outcome(
       "PLAN",
-      reserveTransition(context, intent, evidence),
+      checkedPlan(context, reserveTransition(context, intent, evidence)),
       intent.attemptId,
     );
   });
@@ -734,7 +937,7 @@ export function planRevoke(snapshot, rawIntent, rawEvidence) {
     }
     return outcome(
       "PLAN",
-      revokeTransition(context, intent, evidence),
+      checkedPlan(context, revokeTransition(context, intent, evidence)),
       intent.commandId,
     );
   });
@@ -762,7 +965,7 @@ export function planConfirm(snapshot, rawRequest, rawEvidence) {
     }
     return outcome(
       "PLAN",
-      confirmTransition(context, request, evidence),
+      checkedPlan(context, confirmTransition(context, request, evidence)),
       request.attemptId,
     );
   });

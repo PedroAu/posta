@@ -1,0 +1,44 @@
+{
+  "subtaskId": "1.1.1-capacity",
+  "critiquedAt": "2026-12-03T21:36:04.060982+00:00",
+  "step5_5": {
+    "predictedBugs": [
+      "individual rows fit but projected whole snapshot exceeds cap",
+      "reserve leaves pending with no capacity for RESULT",
+      "pending revoke consumes previously needed completion capacity",
+      "admission margin incorrectly rejects valid historical reconstruction"
+    ],
+    "edgeCases": [
+      "exact 8 MiB and one byte beyond",
+      "40k reserve projection and 28k confirmation projection",
+      "admitted latch must still allow terminal confirmation",
+      "pending needs an available successor revision"
+    ],
+    "errorHandling": true,
+    "securityCheck": true,
+    "passed": true
+  },
+  "step6_5": {
+    "followsPatterns": true,
+    "noHardcoded": true,
+    "testsAdded": true,
+    "docsUpdated": true,
+    "noConsoleLogs": true,
+    "passed": true
+  },
+  "overallVerdict": "PASSED",
+  "skipped": false,
+  "skipWarning": null,
+  "scope": "developer review of capacity fix; full gate and independent QA recorded separately",
+  "recordingLimit": "Formal JSON compiled after focused tests; code review and test planning occurred during implementation. No separately persisted pre-test report claimed.",
+  "fixedConstants": "U64 width, 128-character identifiers, signature lengths and 4096-byte witness wire are existing versioned schema limits, not configurable authorization inputs. Reduced caps exist only in disposable test copies.",
+  "notApplicable": [
+    "No public application endpoint or UI change",
+    "No network/secret deployment or new configuration service"
+  ],
+  "residualLimits": [
+    "conservative margin can block a smaller feasible completion",
+    "old over-budget pending is preserved and remains fail-closed",
+    "no CPU/RAM hostile-input benchmark or external custody proof"
+  ]
+}

@@ -1,0 +1,132 @@
+{
+  "version": 1,
+  "story": "1.1.1",
+  "finding": "major #3 complete projected snapshot and completion capacity",
+  "base": "cf8bdc197e3ca82038e17dc0b4ba01ac4afa810d",
+  "worktree": "/private/tmp/posta-witness-local-pilot-20261203",
+  "branch": "codex/witness-local-pilot-20261203",
+  "node": "v26.14.0",
+  "files": [
+    {
+      "path": "server/intake/spool-key-continuity-engine.mjs",
+      "sha256": "7eaf95895bd56836b078e21b9ef0d9d390e136525701a675b711e6e47aba5ef9"
+    },
+    {
+      "path": "server/intake/spool-key-continuity-contract.mjs",
+      "sha256": "0a9a65397ff458f81a5079a2f495cd75a13baf84eaa632265fedefa7c4f5a404"
+    },
+    {
+      "path": "server/intake/operational-spool-key-witness.mjs",
+      "sha256": "f0712c2b192d5017d44c7380302330bb67350ced47fb7bf8263a59e1253b0062"
+    },
+    {
+      "path": "server/intake/operational-spool-key-reservation.mjs",
+      "sha256": "f0cdc6e66d9a0040d6d8ca46da51e68225e8e3d61f9a5d87c79e5aa2665fc0ac"
+    },
+    {
+      "path": "server/intake/operational-spool-key-index-audit.mjs",
+      "sha256": "e8c2d044ad8fafb09693e07003ee5a3188fa5630c11e02f63cede647dd995a67"
+    },
+    {
+      "path": "tests/spool-key-continuity-capacity.test.mjs",
+      "sha256": "2bd348d2a9ba0d002ec340581305bdd9ce18a035ed883ec1783e345a529454dd"
+    },
+    {
+      "path": "tests/helpers/synthetic-continuity-ledger.mjs",
+      "sha256": "f943b140721ee9ccbc8259791a19d4d2a4266e291ba7880f33003d26174e9199"
+    },
+    {
+      "path": "docs/stories/1.1.1.story.md",
+      "sha256": "8b18ff0cff66fa541404edbb32e1bfe8b4bab8ea63accc4d3493a8b45ffde1c7"
+    },
+    {
+      "path": "docs/qa/continuity-planner-capacity-fix-20261203.md",
+      "sha256": "406ced5785a3635400ca66d3bef45e72c35209e399707e08ebeaf1629130c719"
+    },
+    {
+      "path": "plan/self-critique-1.1.1-capacity.json",
+      "sha256": "17f900951563a8cd2a0230e5d42d7a368178b9ea7d6d98e38263bb3f8e552444"
+    }
+  ],
+  "logs": [
+    {
+      "kind": "regression",
+      "path": "/private/tmp/posta-continuity-projection-regression.log",
+      "sha256": "01938abea32b89614e648096ac6849330fa717e1868a2f40298963f17cc9484d",
+      "result": "pass"
+    },
+    {
+      "kind": "lint",
+      "path": "/private/tmp/posta-continuity-projection-lint.log",
+      "sha256": "5dcee2af1de633e7c3748eaa752b5463a80003a48a220627744b1e3fd7cd5c7c",
+      "result": "pass"
+    },
+    {
+      "kind": "typecheck",
+      "path": "/private/tmp/posta-continuity-projection-typecheck.log",
+      "sha256": "809ef3abe4a6d21938a073d6e19ae7a489347937b99131a3ee1ed12ce36dadb5",
+      "result": "pass"
+    },
+    {
+      "kind": "build",
+      "path": "/private/tmp/posta-continuity-projection-build.log",
+      "sha256": "1892eaeb962609c816de5d1e4de6e896396f2cd622701e2a77f57c086bf0683c",
+      "result": "pass"
+    },
+    {
+      "kind": "test",
+      "path": "/private/tmp/posta-continuity-projection-test.log",
+      "sha256": "b45caa13c670cc3209a13637c81de1d6547ff26a40a5d0de8350d6706695c223",
+      "result": "pass"
+    }
+  ],
+  "commands": {
+    "lint": "npm run lint",
+    "typecheck": "npm run typecheck",
+    "build": "npm run build",
+    "test": "npm test",
+    "regression": "node --test tests/spool-key-continuity-capacity.test.mjs tests/spool-key-continuity-recovery.test.mjs tests/spool-key-continuity-engine.test.mjs tests/spool-key-continuity-contract.test.mjs tests/operational-spool-key-continuity.test.mjs tests/operational-spool-key-reservation.test.mjs tests/operational-spool-key-reconciliation.test.mjs tests/operational-spool-key-witness.test.mjs tests/cooperative-global-lock.test.mjs tests/experimental-local-serial-arbiter.test.mjs"
+  },
+  "regression": {
+    "tests": 74,
+    "pass": 74,
+    "fail": 0,
+    "skipped": 0
+  },
+  "full": {
+    "tests": 2259,
+    "pass": 2165,
+    "fail": 0,
+    "skipped": 94,
+    "duration_ms": 353172.845916
+  },
+  "counterexamples": [
+    {
+      "limit": 40000,
+      "case": "reserve projection exceeds cap",
+      "result": "BLOCKED; plan=null"
+    },
+    {
+      "limit": 28000,
+      "case": "pending fits but RESULT exceeds cap",
+      "result": "reserve BLOCKED before pending; old pending confirm BLOCKED"
+    },
+    {
+      "limit": 8388608,
+      "case": "complete snapshot structural boundary",
+      "result": "exact cap accepted; cap+1 rejected; not a claim of valid history"
+    }
+  ],
+  "admission": "whole projected snapshot captured before exposing PLAN; pending also budgets a conservative completion template including RESULT, EVENT, source history, witness, auditor, recovery fence and final HEAD",
+  "schemaChanged": false,
+  "runtimeBudgetOverride": false,
+  "independentQa": "pending",
+  "limits": [
+    "conservative reservation can reject smaller feasible completion",
+    "old insufficient pending is preserved without reset",
+    "CPU/RAM hostile-input and external custody remain unproven"
+  ],
+  "production": false,
+  "ack": false,
+  "send": false
+}
