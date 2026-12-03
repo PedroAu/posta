@@ -1,0 +1,17 @@
+{
+  "CloudWatchOutputConfig": {
+    "CloudWatchOutputEnabled": false
+  },
+  "Comment": "Posta compact metadata inspection; explicit omissions; no SQLite/credentials/send",
+  "DocumentHash": "97375e5ed276b1b891adfad07e2ca45549b4c523cf1acdb9e0bda27177cc3514",
+  "DocumentHashType": "Sha256",
+  "DocumentName": "PostaHostMetadataCompact-97375e5ed276b1b891adfad07e2ca45549b4c523cf1acdb9e0bda27177cc3514",
+  "DocumentVersion": "1",
+  "InstanceIds": [
+    "i-088289af2e249c75e"
+  ],
+  "MaxConcurrency": "1",
+  "MaxErrors": "0",
+  "Parameters": {},
+  "TimeoutSeconds": 60
+}

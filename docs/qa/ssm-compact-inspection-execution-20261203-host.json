@@ -1,0 +1,685 @@
+{
+  "authenticatedAuthorityHead": {
+    "reason": "authority_not_contacted",
+    "value": null
+  },
+  "backupRestoreVerified": false,
+  "checkedAtUnix": 1796325301,
+  "currentDatabaseHead": {
+    "reason": "database_not_opened",
+    "value": null
+  },
+  "currentDatabaseSchema": {
+    "reason": "database_not_opened",
+    "value": null
+  },
+  "limits": {
+    "containerRows": 8,
+    "processRowsPerDatabase": 12,
+    "publicSelectionBytes": 4200,
+    "selectionIsCurrentHead": false,
+    "stdoutBytes": 20000
+  },
+  "overflowSections": [],
+  "protocol": "POSTA_HOST_METADATA_COMPACT_V2",
+  "ready": false,
+  "sections": {
+    "backupMetadata": {
+      "bytes": 173,
+      "reason": null,
+      "value": {
+        "reason": null,
+        "value": {
+          "ended_monotonic_usec": 4378152637242,
+          "exit_status": 0,
+          "outcome": "reported_success",
+          "started_monotonic_usec": 4378151810278,
+          "systemd_result": "success"
+        }
+      }
+    },
+    "clock": {
+      "bytes": 287,
+      "reason": null,
+      "value": {
+        "reason": null,
+        "value": {
+          "bootId": "e6e758f5-90e9-46b0-a36b-c7289ff20008",
+          "kernelState": 0,
+          "kernelStatus": 0,
+          "lowerNs": "1796325301978983415",
+          "maxErrorNs": "7769041",
+          "monotonicNs": "4425788616423216",
+          "realtimeNs": "1796325301986752456",
+          "source": "linux-adjtimex",
+          "upperNs": "1796325301994521497"
+        }
+      }
+    },
+    "containers": {
+      "bytes": 211,
+      "reason": null,
+      "value": {
+        "columns": [
+          "id",
+          "pid",
+          "restart_policy"
+        ],
+        "observedCount": 2,
+        "omittedCount": 0,
+        "rows": [
+          [
+            "62798bb93b3d",
+            1004378,
+            "unless-stopped"
+          ],
+          [
+            "066ba8c65740",
+            5483,
+            "unless-stopped"
+          ]
+        ],
+        "unavailableCount": 0,
+        "visibilityReason": null
+      }
+    },
+    "databaseFiles": {
+      "bytes": 829,
+      "reason": null,
+      "value": {
+        "/opt/posta/data/posta.sqlite": {
+          "bootIdentity": {
+            "reason": null,
+            "value": "e6e758f5-90e9-46b0-a36b-c7289ff20008"
+          },
+          "files": {
+            "database": {
+              "reason": null,
+              "value": {
+                "device": 66305,
+                "inode": 16781474,
+                "mode": "0o600",
+                "uid": 1000
+              }
+            },
+            "shm": {
+              "reason": null,
+              "value": {
+                "device": 66305,
+                "inode": 16829096,
+                "mode": "0o600",
+                "uid": 1000
+              }
+            },
+            "wal": {
+              "reason": null,
+              "value": {
+                "device": 66305,
+                "inode": 16829095,
+                "mode": "0o600",
+                "uid": 1000
+              }
+            }
+          },
+          "mount": {
+            "reason": null,
+            "value": {
+              "filesystem": "xfs",
+              "read_only": false
+            }
+          }
+        },
+        "/var/lib/posta-intake-coordinator/main.sqlite": {
+          "bootIdentity": {
+            "reason": null,
+            "value": "e6e758f5-90e9-46b0-a36b-c7289ff20008"
+          },
+          "files": {
+            "database": {
+              "reason": "ancestor_not_observed",
+              "value": null
+            },
+            "shm": {
+              "reason": "ancestor_not_observed",
+              "value": null
+            },
+            "wal": {
+              "reason": "ancestor_not_observed",
+              "value": null
+            }
+          },
+          "mount": {
+            "reason": "ancestor_not_observed",
+            "value": null
+          }
+        }
+      }
+    },
+    "ports": {
+      "bytes": 56,
+      "reason": null,
+      "value": {
+        "reason": null,
+        "value": {
+          "tcp": [
+            80,
+            443
+          ],
+          "tcp6": [
+            80,
+            443
+          ]
+        }
+      }
+    },
+    "processes": {
+      "/opt/posta/data/posta.sqlite": {
+        "bytes": 989,
+        "reason": null,
+        "value": {
+          "columns": [
+            "pid",
+            "start_tick",
+            "ppid",
+            "uid",
+            "gid",
+            "executable_class",
+            "network_namespace",
+            "database_fds",
+            "wal_fds",
+            "shm_fds"
+          ],
+          "completeHostInventory": false,
+          "notListedUnrelatedRecords": 133,
+          "observedClassCounts": {
+            "caddy": 1,
+            "containerd": 1,
+            "docker": 0,
+            "dockerd": 1,
+            "node": 1,
+            "other": 32,
+            "python3": 0
+          },
+          "observedRecords": 139,
+          "observedRelevantRecords": 6,
+          "observedUnknownClassCount": 103,
+          "omittedDatabaseMatchProcesses": 0,
+          "omittedRelevantRecords": 0,
+          "rows": [
+            [
+              1004410,
+              "70429705",
+              1004378,
+              1000,
+              1000,
+              "node",
+              "4026532489",
+              1,
+              1,
+              1
+            ],
+            [
+              2014,
+              "544",
+              1,
+              0,
+              0,
+              "dockerd",
+              "4026531833",
+              0,
+              0,
+              0
+            ],
+            [
+              2042,
+              "567",
+              1,
+              995,
+              995,
+              "other",
+              "4026531833",
+              0,
+              0,
+              0
+            ],
+            [
+              5483,
+              "176671",
+              5456,
+              0,
+              0,
+              "caddy",
+              "4026532562",
+              0,
+              0,
+              0
+            ],
+            [
+              1004378,
+              "70429687",
+              1004348,
+              1000,
+              1000,
+              "other",
+              "4026532489",
+              0,
+              0,
+              0
+            ],
+            [
+              1852,
+              "318",
+              1,
+              0,
+              0,
+              "containerd",
+              "4026531833",
+              0,
+              0,
+              0
+            ]
+          ],
+          "unavailableByKind": {
+            "descriptor": 0,
+            "descriptor_limit": 0,
+            "executable": 103,
+            "network_namespace": 0,
+            "process_identity": 0,
+            "process_metadata": 0
+          },
+          "unavailableObservations": 103,
+          "visibilityReason": "partial_proc_visibility"
+        }
+      },
+      "/var/lib/posta-intake-coordinator/main.sqlite": {
+        "bytes": 989,
+        "reason": null,
+        "value": {
+          "columns": [
+            "pid",
+            "start_tick",
+            "ppid",
+            "uid",
+            "gid",
+            "executable_class",
+            "network_namespace",
+            "database_fds",
+            "wal_fds",
+            "shm_fds"
+          ],
+          "completeHostInventory": false,
+          "notListedUnrelatedRecords": 134,
+          "observedClassCounts": {
+            "caddy": 1,
+            "containerd": 1,
+            "docker": 0,
+            "dockerd": 1,
+            "node": 1,
+            "other": 32,
+            "python3": 0
+          },
+          "observedRecords": 140,
+          "observedRelevantRecords": 6,
+          "observedUnknownClassCount": 104,
+          "omittedDatabaseMatchProcesses": 0,
+          "omittedRelevantRecords": 0,
+          "rows": [
+            [
+              2014,
+              "544",
+              1,
+              0,
+              0,
+              "dockerd",
+              "4026531833",
+              0,
+              0,
+              0
+            ],
+            [
+              2042,
+              "567",
+              1,
+              995,
+              995,
+              "other",
+              "4026531833",
+              0,
+              0,
+              0
+            ],
+            [
+              5483,
+              "176671",
+              5456,
+              0,
+              0,
+              "caddy",
+              "4026532562",
+              0,
+              0,
+              0
+            ],
+            [
+              1004378,
+              "70429687",
+              1004348,
+              1000,
+              1000,
+              "other",
+              "4026532489",
+              0,
+              0,
+              0
+            ],
+            [
+              1852,
+              "318",
+              1,
+              0,
+              0,
+              "containerd",
+              "4026531833",
+              0,
+              0,
+              0
+            ],
+            [
+              1004410,
+              "70429705",
+              1004378,
+              1000,
+              1000,
+              "node",
+              "4026532489",
+              0,
+              0,
+              0
+            ]
+          ],
+          "unavailableByKind": {
+            "descriptor": 0,
+            "descriptor_limit": 0,
+            "executable": 104,
+            "network_namespace": 0,
+            "process_identity": 0,
+            "process_metadata": 0
+          },
+          "unavailableObservations": 104,
+          "visibilityReason": "partial_proc_visibility"
+        }
+      }
+    },
+    "publicSelectionClaims": {
+      "bytes": 181,
+      "reason": null,
+      "value": {
+        "migration-plan.json": {
+          "reason": "not_observed",
+          "value": null
+        },
+        "rebuild-evidence.json": {
+          "reason": "not_observed",
+          "value": null
+        },
+        "selection.json": {
+          "reason": "not_observed",
+          "value": null
+        }
+      }
+    },
+    "units": {
+      "bytes": 1991,
+      "reason": null,
+      "value": {
+        "columns": [
+          "load",
+          "installed",
+          "active",
+          "sub",
+          "unit_file",
+          "main_pid",
+          "cgroup_reported"
+        ],
+        "items": {
+          "chronyd.service": {
+            "reason": null,
+            "row": [
+              "loaded",
+              true,
+              "active",
+              "running",
+              "enabled",
+              2042,
+              true
+            ]
+          },
+          "docker.service": {
+            "reason": null,
+            "row": [
+              "loaded",
+              true,
+              "active",
+              "running",
+              "enabled",
+              2014,
+              true
+            ]
+          },
+          "posta-application.service": {
+            "reason": null,
+            "row": [
+              "not-found",
+              false,
+              "inactive",
+              "dead",
+              null,
+              0,
+              false
+            ]
+          },
+          "posta-backup.service": {
+            "reason": null,
+            "row": [
+              "loaded",
+              true,
+              "inactive",
+              "dead",
+              "static",
+              0,
+              false
+            ]
+          },
+          "posta-backup.timer": {
+            "reason": null,
+            "row": [
+              "loaded",
+              true,
+              "active",
+              "waiting",
+              "enabled",
+              null,
+              null
+            ]
+          },
+          "posta-coordinator-supervisor.service": {
+            "reason": null,
+            "row": [
+              "not-found",
+              false,
+              "inactive",
+              "dead",
+              null,
+              0,
+              false
+            ]
+          },
+          "posta-coordinator.service": {
+            "reason": null,
+            "row": [
+              "not-found",
+              false,
+              "inactive",
+              "dead",
+              null,
+              0,
+              false
+            ]
+          },
+          "posta-intake-coordinator.service": {
+            "reason": null,
+            "row": [
+              "not-found",
+              false,
+              "inactive",
+              "dead",
+              null,
+              0,
+              false
+            ]
+          },
+          "posta-provider-diagnostics.service": {
+            "reason": null,
+            "row": [
+              "not-found",
+              false,
+              "inactive",
+              "dead",
+              null,
+              0,
+              false
+            ]
+          },
+          "posta-receiver.service": {
+            "reason": null,
+            "row": [
+              "not-found",
+              false,
+              "inactive",
+              "dead",
+              null,
+              0,
+              false
+            ]
+          },
+          "posta-receiver.socket": {
+            "reason": null,
+            "row": [
+              "not-found",
+              false,
+              "inactive",
+              "dead",
+              null,
+              null,
+              null
+            ]
+          },
+          "posta-sns-certificate.service": {
+            "reason": null,
+            "row": [
+              "not-found",
+              false,
+              "inactive",
+              "dead",
+              null,
+              0,
+              false
+            ]
+          },
+          "posta-witness-egress-dlq.service": {
+            "reason": null,
+            "row": [
+              "not-found",
+              false,
+              "inactive",
+              "dead",
+              null,
+              0,
+              false
+            ]
+          },
+          "posta-witness-egress-main.service": {
+            "reason": null,
+            "row": [
+              "not-found",
+              false,
+              "inactive",
+              "dead",
+              null,
+              0,
+              false
+            ]
+          },
+          "posta-witness-observe.service": {
+            "reason": null,
+            "row": [
+              "not-found",
+              false,
+              "inactive",
+              "dead",
+              null,
+              0,
+              false
+            ]
+          },
+          "posta-worker.service": {
+            "reason": null,
+            "row": [
+              "not-found",
+              false,
+              "inactive",
+              "dead",
+              null,
+              0,
+              false
+            ]
+          },
+          "posta.service": {
+            "reason": null,
+            "row": [
+              "loaded",
+              true,
+              "active",
+              "exited",
+              "enabled",
+              0,
+              false
+            ]
+          },
+          "system-posta.slice": {
+            "reason": "incomplete_response",
+            "row": null
+          },
+          "systemd-timesyncd.service": {
+            "reason": null,
+            "row": [
+              "loaded",
+              true,
+              "inactive",
+              "dead",
+              "disabled",
+              0,
+              false
+            ]
+          }
+        }
+      }
+    }
+  },
+  "sharedMetadataChangedBetweenScans": [],
+  "unprojectedBytes": 47768,
+  "unprojectedSectionBytes": {
+    "/opt/posta/data/posta.sqlite": {
+      "containers": 184,
+      "files": 276,
+      "processes": 18713,
+      "units": 3282
+    },
+    "/var/lib/posta-intake-coordinator/main.sqlite": {
+      "containers": 184,
+      "files": 168,
+      "processes": 18769,
+      "units": 3282
+    }
+  }
+}

@@ -1,0 +1,154 @@
+{
+  "account": "620444453976",
+  "approval": "user approved exact compact package 97375e5e, two inline policies, one invocation on i-088289af2e249c75e in us-east-2; no cleanup",
+  "awsDocument": {
+    "attachmentsCount": 0,
+    "contentExactMatch": true,
+    "contentSha256": "97375e5ed276b1b891adfad07e2ca45549b4c523cf1acdb9e0bda27177cc3514",
+    "hash": "97375e5ed276b1b891adfad07e2ca45549b4c523cf1acdb9e0bda27177cc3514",
+    "hashType": "Sha256",
+    "owner": "620444453976",
+    "parametersCount": 0,
+    "status": "Active",
+    "version": "1",
+    "versionName": "v1-97375e5ed276b1b891adfad07e2ca45549b4c523cf1acdb9e0bda27177cc3514"
+  },
+  "callerArn": "arn:aws:sts::620444453976:assumed-role/rhcursos-email-deployer/botocore-session-1796324122",
+  "commandId": "b6190892-b87d-43ba-9865-1c8cc1a49544",
+  "documentName": "PostaHostMetadataCompact-97375e5ed276b1b891adfad07e2ca45549b4c523cf1acdb9e0bda27177cc3514",
+  "documentSha256": "97375e5ed276b1b891adfad07e2ca45549b4c523cf1acdb9e0bda27177cc3514",
+  "independentReadback": {
+    "atUtc": "2026-12-03T19:16:17.173294+00:00",
+    "commandId": "b6190892-b87d-43ba-9865-1c8cc1a49544",
+    "documentActiveExact": true,
+    "newPoliciesExact": true,
+    "responseCode": 0,
+    "rolePoliciesUnchanged": true,
+    "status": "Success",
+    "stderrBytes": 0,
+    "stdoutSha256": "774ecba52da710c440aa829a10e01c64666ee5e7fc7411ce34b2d30cc8465b00"
+  },
+  "instanceId": "i-088289af2e249c75e",
+  "instanceState": "running",
+  "mutations": [
+    {
+      "action": "PutRolePolicy",
+      "cliReturnCode": 0,
+      "cliStderrTail": "",
+      "confirmedAtUtc": "2026-12-03T19:12:39.565805+00:00",
+      "fileSha256": "51dd9c99b0b5264bd956a86f55d2ab1d6ed83f78d78dfaa4e725f523383681ab",
+      "intentAtUtc": "2026-12-03T19:12:37.621622+00:00",
+      "name": "PostaHostCompactPublisher97375e5e",
+      "state": "confirmed_exact"
+    },
+    {
+      "action": "PutRolePolicy",
+      "cliReturnCode": 0,
+      "cliStderrTail": "",
+      "confirmedAtUtc": "2026-12-03T19:13:00.466677+00:00",
+      "fileSha256": "d8dd8a064dab16ccfa503979a9edf0d75490532702b48a5c616369067111498c",
+      "intentAtUtc": "2026-12-03T19:12:58.521048+00:00",
+      "name": "PostaHostCompactRunner97375e5e",
+      "state": "confirmed_exact"
+    },
+    {
+      "action": "CreateDocument",
+      "cliReturnCode": 0,
+      "cliStderrTail": "",
+      "confirmedAtUtc": "2026-12-03T19:14:05.561291+00:00",
+      "createResponse": {
+        "CreatedDate": "2026-12-03T16:13:39.365000-03:00",
+        "DocumentVersion": "1",
+        "Hash": "97375e5ed276b1b891adfad07e2ca45549b4c523cf1acdb9e0bda27177cc3514",
+        "HashType": "Sha256",
+        "Name": "PostaHostMetadataCompact-97375e5ed276b1b891adfad07e2ca45549b4c523cf1acdb9e0bda27177cc3514",
+        "Owner": "620444453976",
+        "Status": "Creating",
+        "VersionName": "v1-97375e5ed276b1b891adfad07e2ca45549b4c523cf1acdb9e0bda27177cc3514"
+      },
+      "fileSha256": "25670f9e58b49fdfc7e3c23c90da41588fb69b7f21864da2024324673219368c",
+      "intentAtUtc": "2026-12-03T19:13:38.352798+00:00",
+      "name": "PostaHostMetadataCompact-97375e5ed276b1b891adfad07e2ca45549b4c523cf1acdb9e0bda27177cc3514",
+      "state": "confirmed_exact"
+    }
+  ],
+  "packageFileHashes": {
+    "docs/qa/ssm-compact-inspection-plan-20261203.md": "5c244c4150e9cc88dcbfe061a65d58f4dfcdc065b062716e50c0a642fe1b1f5d",
+    "infra/aws/candidates/access/posta-host-inspection-compact-publisher-policy.json": "da971fd2443a85690209ac2b5b273a5ce33275124a1b3687f714395b4b21c267",
+    "infra/aws/candidates/access/posta-host-inspection-compact-runner-policy.json": "67083e14ad69c964eba19957116b895e07b31f132ea11635dc29ec2400550d46",
+    "infra/aws/candidates/inspection/host-metadata-compact.py": "f25c007aeb2ef805138ccb781db3c992d14fb8174bb23057beb540faaf7e2cab",
+    "infra/aws/candidates/inspection/host-metadata.py": "8024443468cafb19039ba9a1b65d2b9dd00d49ba4f87240bd01c807e1aeb61b9",
+    "infra/aws/candidates/inspection/ssm-host-metadata-compact-create.json": "25670f9e58b49fdfc7e3c23c90da41588fb69b7f21864da2024324673219368c",
+    "infra/aws/candidates/inspection/ssm-host-metadata-compact-document.json": "97375e5ed276b1b891adfad07e2ca45549b4c523cf1acdb9e0bda27177cc3514",
+    "infra/aws/candidates/inspection/ssm-host-metadata-compact-put-publisher.json": "51dd9c99b0b5264bd956a86f55d2ab1d6ed83f78d78dfaa4e725f523383681ab",
+    "infra/aws/candidates/inspection/ssm-host-metadata-compact-put-runner.json": "d8dd8a064dab16ccfa503979a9edf0d75490532702b48a5c616369067111498c",
+    "infra/aws/candidates/inspection/ssm-host-metadata-compact-request.template.json": "f5995fbbc0d70731bae76d4445ed32139f5c1c28a02389377190ab8b9cab4ede",
+    "tests/host_metadata_compact_test.py": "1c1b93400716f7b62f2ae4fe8c3c419f5f3febcc79870eb2de008ed9c3cbf974"
+  },
+  "polls": [
+    {
+      "atUtc": "2026-12-03T19:15:35.429539+00:00",
+      "responseCode": 0,
+      "status": "Success"
+    }
+  ],
+  "preexistingDocument": {
+    "hash": "716d356c108bab78f2fe582473849da59d9f02b7eb22a79be6c58ddf74452b34",
+    "name": "PostaHostMetadata-716d356c108bab78f2fe582473849da59d9f02b7eb22a79be6c58ddf74452b34",
+    "status": "Active",
+    "version": "1"
+  },
+  "preexistingRolePolicyHashes": {
+    "PostaCutoverReadMetadata": "12625e14e224d180ee66b863314e919825cd3a272d9e7aa31f200d64007eeca9",
+    "PostaHostMetadataPublisher716d356c": "e10a0a1d3bd7da1bc1fc98ad917309f1298dce66cedcb164963b988fa31b9726",
+    "PostaHostMetadataRunner716d356c": "6c6606108d2c4bc2857138f3b91f9f1f1b8f9c8bd024e8214aea95a2f4ffbaca",
+    "rhcursos-email-deploy": "87000c0e5cdd01ba9c104befec68605f77e48640f21ffe5e2477fe7e0dc7138c",
+    "rhcursos-sales-reactivation-extension": "9990bf39dd12c6c79824ca0abb186063953f214cfe268eb7ed4e20dd4699f673"
+  },
+  "protocol": "POSTA_SSM_COMPACT_EXECUTION_JOURNAL_V1",
+  "region": "us-east-2",
+  "requestFile": "docs/qa/ssm-compact-inspection-execution-20261203-request.verified.json",
+  "requestSha256": "7962a9362638c3cca9aa1d4128686c254b0afbf3cb1268703a5264374f8bc951",
+  "result": {
+    "complete": null,
+    "error": null,
+    "executionElapsedTime": "PT0.698S",
+    "executionEndDateTime": "2026-12-03T19:15:01.305Z",
+    "executionStartDateTime": "2026-12-03T19:15:01.305Z",
+    "overflowSections": [],
+    "ready": false,
+    "reportFile": "docs/qa/ssm-compact-inspection-execution-20261203-host.json",
+    "reportProtocol": "POSTA_HOST_METADATA_COMPACT_V2",
+    "responseCode": 0,
+    "status": "Success",
+    "statusDetails": "Success",
+    "stderrBytes": 0,
+    "stderrNonempty": false,
+    "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "stdoutBytes": 7026,
+    "stdoutSha256": "774ecba52da710c440aa829a10e01c64666ee5e7fc7411ce34b2d30cc8465b00"
+  },
+  "sendCommandAttempted": true,
+  "sendCommandCliReturnCode": 0,
+  "sendCommandCliStderrTail": "",
+  "sendCommandIntentAtUtc": "2026-12-03T19:15:00.211441+00:00",
+  "sendCommandResponse": {
+    "CommandId": "b6190892-b87d-43ba-9865-1c8cc1a49544",
+    "DocumentName": "PostaHostMetadataCompact-97375e5ed276b1b891adfad07e2ca45549b4c523cf1acdb9e0bda27177cc3514",
+    "DocumentVersion": "1",
+    "InstanceIds": [
+      "i-088289af2e249c75e"
+    ],
+    "MaxConcurrency": "1",
+    "MaxErrors": "0",
+    "RequestedDateTime": "2026-12-03T16:15:01.052000-03:00",
+    "Status": "Pending",
+    "TimeoutSeconds": 60
+  },
+  "sourceBundleSha256": "7cf351540b8c0abfb6c8a9e540f5e9f02cf65ab8fb1b3ed826a5b41b416aa873",
+  "sourceCommit": "4062720b9bbde1e9daa85abfc0427ccebc51a5b6",
+  "ssmLastPingDateTime": "2026-12-03T16:07:47.271000-03:00",
+  "ssmPingStatus": "Online",
+  "status": "invocation_terminal",
+  "updatedAtUtc": "2026-12-03T19:16:17.173294+00:00"
+}
