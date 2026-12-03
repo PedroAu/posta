@@ -1,6 +1,6 @@
 # Inspeção SSM compacta — novo pacote, ainda não aprovado
 
-**Somente preparação local.** A [execução anterior](ssm-inspection-execution-20261203.md) permanece terminal e inconclusiva. Não se executou novo SendCommand, não se alterou o documento publicado e não se removeram políticas/recursos. O candidato compacto anterior de hash `252dd638…` foi substituído localmente após revisão independente; jamais foi publicado. Esta proposta tem novo nome/hash e exige nova aprovação.
+**Somente preparação local.** A [execução anterior](ssm-inspection-execution-20261203.md) permanece terminal e inconclusiva. Não se executou novo SendCommand, não se alterou o documento publicado e não se removeram políticas/recursos. Os candidatos compactos de hashes `252dd638…` e `2217c0ef…` foram substituídos localmente após revisões independentes; nenhum foi publicado. Esta proposta tem novo nome/hash e exige nova aprovação.
 
 ## Diagnóstico reproduzido localmente
 
@@ -8,15 +8,15 @@ O coletor original lista todos os processos observáveis, inclusive sem vínculo
 
 | Processos sintéticos por candidato | JSON original | Projeção compacta | Limite de saída |
 |---|---:|---:|---:|
-| 64 | 29.498 bytes | 9.287 bytes | 20.000 bytes |
-| 500 | 151.542 bytes | 9.315 bytes | 20.000 bytes |
-| 4.096 | 1.164.650 bytes | 9.343 bytes | 20.000 bytes |
+| 64 | 30.616 bytes | 9.615 bytes | 20.000 bytes |
+| 500 | 152.666 bytes | 9.646 bytes | 20.000 bytes |
+| 4.096 | 1.165.780 bytes | 9.677 bytes | 20.000 bytes |
 
-No caso sintético de 64 processos, cada seção de processos ocupa 9.030 bytes: juntas 18.060 bytes do total de 29.498. A fixture inclui as 16 unidades fixas do coletor, incluindo `posta-intake-coordinator.service`, e os três materiais públicos selecionados (`selection.json`, `rebuild-evidence.json`, `migration-plan.json`). Os campos declarados sintéticos exercitam hashes, identidade e gênese, sem afirmar valores do host. Há um processo Node com descritor correspondente ao banco e demais processos não relacionados. São medidas da fixture, não contagem/tamanho inferidos do servidor. Os resultados completos estão no [JSON de medições e hashes](ssm-compact-inspection-plan-20261203.json).
+No caso sintético de 64 processos, cada seção de processos ocupa 9.030 bytes: juntas 18.060 bytes do total de 30.616. A fixture inclui as 19 unidades fixas do coletor, incluindo `posta-intake-coordinator.service` e as três unidades witness do RoleProfileV2, e os três materiais públicos selecionados (`selection.json`, `rebuild-evidence.json`, `migration-plan.json`). Os campos declarados sintéticos exercitam hashes, identidade e gênese, sem afirmar valores do host. Há um processo Node com descritor correspondente ao banco e demais processos não relacionados. São medidas da fixture, não contagem/tamanho inferidos do servidor. Os resultados completos estão no [JSON de medições e hashes](ssm-compact-inspection-plan-20261203.json).
 
 ## Mudança da saída, preservando informações decisivas
 
-O [projetor puro](../../infra/aws/candidates/inspection/host-metadata-compact.py) recebe o resultado do mesmo coletor aprovado em RAM. Não abre arquivo, banco, processo, rede ou credencial adicional. As duas fontes originais (`posta_host_inventory.py` e `posta_supervisor_clock.py`) permanecem byte a byte iguais. O complemento do coletor foi alterado para incluir `posta-intake-coordinator.service` na lista fixa e na atribuição de PIDs por unidade. A projeção usa protocolo `POSTA_HOST_METADATA_COMPACT_V2` e nunca altera `ready:false`.
+O [projetor puro](../../infra/aws/candidates/inspection/host-metadata-compact.py) recebe o resultado do mesmo coletor aprovado em RAM. Não abre arquivo, banco, processo, rede ou credencial adicional. As duas fontes originais (`posta_host_inventory.py` e `posta_supervisor_clock.py`) permanecem byte a byte iguais. O complemento do coletor foi alterado para incluir `posta-intake-coordinator.service`, `posta-witness-observe.service`, `posta-witness-egress-main.service` e `posta-witness-egress-dlq.service` na lista fixa e na atribuição de PIDs por unidade. A fixture confere a inclusão de `RoleProfileV2.UNITS`. A projeção usa protocolo `POSTA_HOST_METADATA_COMPACT_V2` e nunca altera `ready:false`.
 
 | Seção | Preservado | Limite explícito |
 |---|---|---|
@@ -37,21 +37,21 @@ O limite por seção retorna `section_output_budget`, tamanho observado e `compl
 
 ## Novo documento e aprovação necessária
 
-Documento candidato [JSON](../../infra/aws/candidates/inspection/ssm-host-metadata-compact-document.json), 16.886 bytes, SHA-256:
+Documento candidato [JSON](../../infra/aws/candidates/inspection/ssm-host-metadata-compact-document.json), 16.922 bytes, SHA-256:
 
-`2217c0ef6c76935d3aa39cc0d10e655eb93d78f2431ed639ee53f8ade40ad83b`.
+`97375e5ed276b1b891adfad07e2ca45549b4c523cf1acdb9e0bda27177cc3514`.
 
-Nome fixo: `PostaHostMetadataCompact-2217c0ef6c76935d3aa39cc0d10e655eb93d78f2431ed639ee53f8ade40ad83b`. Não usa o nome anterior nem UpdateDocument. Versão1, Command, Linux, sem parâmetros, um passo `inspectMetadata`, prazo240s. O novo bundle contém as três fontes anteriores e o projetor puro, todos verificados por hash antes do uso em RAM.
+Nome fixo: `PostaHostMetadataCompact-97375e5ed276b1b891adfad07e2ca45549b4c523cf1acdb9e0bda27177cc3514`. Não usa o nome anterior nem UpdateDocument. Versão1, Command, Linux, sem parâmetros, um passo `inspectMetadata`, prazo240s. O novo bundle contém as três fontes anteriores e o projetor puro, todos verificados por hash antes do uso em RAM.
 
 Arquivos para revisão:
 
 - [CreateDocument](../../infra/aws/candidates/inspection/ssm-host-metadata-compact-create.json).
 - [Request de execução ainda sem hash AWS](../../infra/aws/candidates/inspection/ssm-host-metadata-compact-request.template.json). O hash AWS só poderá substituir o placeholder após publicação e Get/Describe/Content exatamente conferidos, como no procedimento anterior.
-- [Policy publisher](../../infra/aws/candidates/access/posta-host-inspection-compact-publisher-policy.json), nome inline proposto `PostaHostCompactPublisher2217c0ef`, e [Put correspondente](../../infra/aws/candidates/inspection/ssm-host-metadata-compact-put-publisher.json).
-- [Policy runner](../../infra/aws/candidates/access/posta-host-inspection-compact-runner-policy.json), nome inline proposto `PostaHostCompactRunner2217c0ef`, e [Put correspondente](../../infra/aws/candidates/inspection/ssm-host-metadata-compact-put-runner.json).
+- [Policy publisher](../../infra/aws/candidates/access/posta-host-inspection-compact-publisher-policy.json), nome inline proposto `PostaHostCompactPublisher97375e5e`, e [Put correspondente](../../infra/aws/candidates/inspection/ssm-host-metadata-compact-put-publisher.json).
+- [Policy runner](../../infra/aws/candidates/access/posta-host-inspection-compact-runner-policy.json), nome inline proposto `PostaHostCompactRunner97375e5e`, e [Put correspondente](../../infra/aws/candidates/inspection/ssm-host-metadata-compact-put-runner.json).
 
 Os escopos permanecem documento exato+instância `i-088289af2e249c75e`, perfil `rhcursos-email-deployer`, Ohio. A concessão de leitura de resultado continua regional e os riscos administrativos já descritos no [pacote de aprovação anterior](ssm-inspection-approval-package-20261203.md) permanecem. As políticas anteriores não autorizam o novo ARN; nenhuma delas foi ampliada. Publicação, duas concessões exatas e execução única precisam de autorização deste novo pacote. Resposta perdida não permite reenvio; não há cleanup implícito.
 
 ## Validação local
 
-Sete contraprovas PASS: excesso de processos não relacionados preservando seleção/units/clock/backup; excesso de correspondências com contadores de omissão; overflow isolado sem descartar outras seções; visibilidade parcial/troca entre varreduras; campos extras de processo excluídos da saída. JSON/AST e hashes do bundle/documento/requests foram verificados, preservando as duas fontes originais. A fixture cobre os três materiais públicos e as 16 unidades fixas, com saídas compactas de 9.287, 9.315 e 9.343 bytes para 64, 500 e 4.096 processos por candidato. O complemento anterior foi corrigido; o documento anterior permanece separado e não foi alterado. Nenhuma chamada AWS nem teste em host remoto ocorreu nesta preparação. Os testes27+5 dos módulos originais são os do pacote anterior; não comprovam a nova projeção no host.
+Sete contraprovas PASS: excesso de processos não relacionados preservando seleção/units/clock/backup; excesso de correspondências com contadores de omissão; overflow isolado sem descartar outras seções; visibilidade parcial/troca entre varreduras; campos extras de processo excluídos da saída. JSON/AST e hashes do bundle/documento/requests foram verificados, preservando as duas fontes originais. A fixture cobre os três materiais públicos e as 19 unidades fixas, incluindo `RoleProfileV2.UNITS`, com saídas compactas de 9.615, 9.646 e 9.677 bytes para 64, 500 e 4.096 processos por candidato. O complemento anterior foi corrigido; o documento anterior permanece separado e não foi alterado. Nenhuma chamada AWS nem teste em host remoto ocorreu nesta preparação. Os testes27+5 dos módulos originais são os do pacote anterior; não comprovam a nova projeção no host.

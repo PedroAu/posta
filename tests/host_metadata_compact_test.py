@@ -13,12 +13,17 @@ spec.loader.exec_module(M)
 collector_spec = importlib.util.spec_from_file_location('host_metadata_collector', ROOT/'infra/aws/candidates/inspection/host-metadata.py')
 COLLECTOR = importlib.util.module_from_spec(collector_spec)
 collector_spec.loader.exec_module(COLLECTOR)
+profile_spec = importlib.util.spec_from_file_location('role_profile_v2', ROOT/'scripts/posta_supervisor_role_profile_v2.py')
+ROLE_PROFILE = importlib.util.module_from_spec(profile_spec)
+profile_spec.loader.exec_module(ROLE_PROFILE)
 
 REAL_UNITS = ('posta.service', 'posta-backup.service', 'posta-backup.timer',
               'docker.service', 'posta-coordinator-supervisor.service',
               'posta-coordinator.service', 'posta-receiver.service',
               'posta-worker.service', 'posta-receiver.socket', 'system-posta.slice',
-              'posta-intake-coordinator.service', 'posta-application.service',
+              'posta-intake-coordinator.service', 'posta-witness-observe.service',
+              'posta-witness-egress-main.service', 'posta-witness-egress-dlq.service',
+              'posta-application.service',
               'posta-provider-diagnostics.service', 'posta-sns-certificate.service',
               'chronyd.service', 'systemd-timesyncd.service')
 PUBLIC_MATERIALS = ('selection.json', 'rebuild-evidence.json', 'migration-plan.json')
@@ -68,11 +73,13 @@ class CompactTest(unittest.TestCase):
                 self.assertEqual(out['limits']['publicSelectionBytes'], 4200)
 
     def test_collector_includes_role_profile_units_and_three_public_materials(self):
+        self.assertEqual(len(REAL_UNITS), 19)
         inventory = SimpleNamespace(UNITS=REAL_UNITS[:10], inventory=lambda path: fixture(1)['reports'][path])
         clock = SimpleNamespace(KernelClock=lambda: SimpleNamespace(sample=lambda: {'kernelState':0}))
         with patch.object(COLLECTOR, 'public_material', side_effect=lambda name: {'value':name,'reason':None}):
             raw = COLLECTOR.collect(inventory, clock)
         self.assertEqual(inventory.UNITS, REAL_UNITS)
+        self.assertTrue(set(ROLE_PROFILE.UNITS).issubset(inventory.UNITS))
         self.assertIn('posta-intake-coordinator.service', inventory.PROCESS_UNITS)
         self.assertEqual(tuple(raw['publicMaterials']), PUBLIC_MATERIALS)
 

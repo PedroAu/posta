@@ -10,7 +10,7 @@
   "CloudWatchOutputConfig": {
     "CloudWatchOutputEnabled": false
   },
-  "DocumentName": "PostaHostMetadataCompact-2217c0ef6c76935d3aa39cc0d10e655eb93d78f2431ed639ee53f8ade40ad83b",
+  "DocumentName": "PostaHostMetadataCompact-97375e5ed276b1b891adfad07e2ca45549b4c523cf1acdb9e0bda27177cc3514",
   "DocumentHash": "REQUIRES_VERIFIED_AWS_SHA256_AFTER_PUBLICATION",
   "DocumentHashType": "Sha256",
   "Parameters": {}

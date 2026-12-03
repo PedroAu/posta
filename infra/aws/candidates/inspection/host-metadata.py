@@ -93,7 +93,9 @@ def public_material(name):
 
 
 def collect(inventory_module, clock_module):
-    additional = ('posta-intake-coordinator.service', 'posta-application.service', 'posta-provider-diagnostics.service',
+    additional = ('posta-intake-coordinator.service', 'posta-witness-observe.service',
+                  'posta-witness-egress-main.service', 'posta-witness-egress-dlq.service',
+                  'posta-application.service', 'posta-provider-diagnostics.service',
                   'posta-sns-certificate.service', 'chronyd.service',
                   'systemd-timesyncd.service')
     inventory_module.UNITS = tuple(dict.fromkeys(inventory_module.UNITS + additional))

@@ -9,7 +9,7 @@
         "ssm:GetDocument",
         "ssm:DescribeDocument"
       ],
-      "Resource": "arn:aws:ssm:us-east-2:620444453976:document/PostaHostMetadataCompact-2217c0ef6c76935d3aa39cc0d10e655eb93d78f2431ed639ee53f8ade40ad83b"
+      "Resource": "arn:aws:ssm:us-east-2:620444453976:document/PostaHostMetadataCompact-97375e5ed276b1b891adfad07e2ca45549b4c523cf1acdb9e0bda27177cc3514"
     }
   ]
 }

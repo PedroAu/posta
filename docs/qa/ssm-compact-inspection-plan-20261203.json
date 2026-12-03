@@ -1,24 +1,24 @@
 {
   "status": "prepared-not-approved-not-executed",
-  "documentName": "PostaHostMetadataCompact-2217c0ef6c76935d3aa39cc0d10e655eb93d78f2431ed639ee53f8ade40ad83b",
-  "documentArn": "arn:aws:ssm:us-east-2:620444453976:document/PostaHostMetadataCompact-2217c0ef6c76935d3aa39cc0d10e655eb93d78f2431ed639ee53f8ade40ad83b",
-  "documentSha256": "2217c0ef6c76935d3aa39cc0d10e655eb93d78f2431ed639ee53f8ade40ad83b",
-  "documentBytes": 16886,
-  "sourceBundleSha256": "cf1d17fa9c0d8231627e56c72eff93e805159f4f1eb3baa5a9ae1dcc63de9e6c",
+  "documentName": "PostaHostMetadataCompact-97375e5ed276b1b891adfad07e2ca45549b4c523cf1acdb9e0bda27177cc3514",
+  "documentArn": "arn:aws:ssm:us-east-2:620444453976:document/PostaHostMetadataCompact-97375e5ed276b1b891adfad07e2ca45549b4c523cf1acdb9e0bda27177cc3514",
+  "documentSha256": "97375e5ed276b1b891adfad07e2ca45549b4c523cf1acdb9e0bda27177cc3514",
+  "documentBytes": 16922,
+  "sourceBundleSha256": "7cf351540b8c0abfb6c8a9e540f5e9f02cf65ab8fb1b3ed826a5b41b416aa873",
   "sources": {
     "scripts/posta_host_inventory.py": "99efe0eef08202b090b32da5367ef7a8d4859a7eec28d41377f395060f2e0b01",
     "scripts/posta_supervisor_clock.py": "b467b5abd51c4f2ea3355b273bf8863efa469d580a38b0d6a9971d15bae755be",
-    "infra/aws/candidates/inspection/host-metadata.py": "7236b9a86cf5872b0a00b5ff39034b49777907d5881813daaaf0f56a546296fe",
+    "infra/aws/candidates/inspection/host-metadata.py": "8024443468cafb19039ba9a1b65d2b9dd00d49ba4f87240bd01c807e1aeb61b9",
     "infra/aws/candidates/inspection/host-metadata-compact.py": "f25c007aeb2ef805138ccb781db3c992d14fb8174bb23057beb540faaf7e2cab"
   },
   "policies": [
     {
-      "name": "PostaHostCompactPublisher2217c0ef",
+      "name": "PostaHostCompactPublisher97375e5e",
       "policyFile": "infra/aws/candidates/access/posta-host-inspection-compact-publisher-policy.json",
       "putFile": "infra/aws/candidates/inspection/ssm-host-metadata-compact-put-publisher.json"
     },
     {
-      "name": "PostaHostCompactRunner2217c0ef",
+      "name": "PostaHostCompactRunner97375e5e",
       "policyFile": "infra/aws/candidates/access/posta-host-inspection-compact-runner-policy.json",
       "putFile": "infra/aws/candidates/inspection/ssm-host-metadata-compact-put-runner.json"
     }
@@ -31,20 +31,20 @@
         "rebuild-evidence.json",
         "migration-plan.json"
       ],
-      "syntheticUnitCount": 16,
-      "originalBytes": 29498,
-      "compactBytes": 9287,
+      "syntheticUnitCount": 19,
+      "originalBytes": 30616,
+      "compactBytes": 9615,
       "publicSelectionBytes": 3949,
       "originalSectionBytes": {
         "/opt/posta/data/posta.sqlite": {
           "processes": 9030,
-          "units": 2848,
+          "units": 3407,
           "containers": 112,
           "files": 183
         },
         "/var/lib/posta-intake-coordinator/main.sqlite": {
           "processes": 9030,
-          "units": 2848,
+          "units": 3407,
           "containers": 112,
           "files": 183
         }
@@ -58,20 +58,20 @@
         "rebuild-evidence.json",
         "migration-plan.json"
       ],
-      "syntheticUnitCount": 16,
-      "originalBytes": 151542,
-      "compactBytes": 9315,
+      "syntheticUnitCount": 19,
+      "originalBytes": 152666,
+      "compactBytes": 9646,
       "publicSelectionBytes": 3949,
       "originalSectionBytes": {
         "/opt/posta/data/posta.sqlite": {
           "processes": 70035,
-          "units": 2864,
+          "units": 3426,
           "containers": 113,
           "files": 183
         },
         "/var/lib/posta-intake-coordinator/main.sqlite": {
           "processes": 70035,
-          "units": 2864,
+          "units": 3426,
           "containers": 113,
           "files": 183
         }
@@ -85,20 +85,20 @@
         "rebuild-evidence.json",
         "migration-plan.json"
       ],
-      "syntheticUnitCount": 16,
-      "originalBytes": 1164650,
-      "compactBytes": 9343,
+      "syntheticUnitCount": 19,
+      "originalBytes": 1165780,
+      "compactBytes": 9677,
       "publicSelectionBytes": 3949,
       "originalSectionBytes": {
         "/opt/posta/data/posta.sqlite": {
           "processes": 576572,
-          "units": 2880,
+          "units": 3445,
           "containers": 114,
           "files": 183
         },
         "/var/lib/posta-intake-coordinator/main.sqlite": {
           "processes": 576572,
-          "units": 2880,
+          "units": 3445,
           "containers": 114,
           "files": 183
         }
@@ -109,17 +109,17 @@
   "awsCalls": false,
   "previousExecutionPreserved": "9c14e86b-a8ef-4475-8156-013418f605ad",
   "files": {
-    "infra/aws/candidates/inspection/ssm-host-metadata-compact-document.json": "2217c0ef6c76935d3aa39cc0d10e655eb93d78f2431ed639ee53f8ade40ad83b",
-    "infra/aws/candidates/inspection/ssm-host-metadata-compact-create.json": "3d2f6f20a304c285771ffee7cbeb6ee72ca097ec3c72a4585046d3f66a6bc0d4",
-    "infra/aws/candidates/inspection/ssm-host-metadata-compact-request.template.json": "6efd564cbfbfe2b17262c03518d839cc0a013aef9b2dda1e998c3944a36c3bbe",
-    "infra/aws/candidates/inspection/ssm-host-metadata-compact-put-publisher.json": "7c7541f6d46b81278a56a8b83fb5dedb896f68e4376a8d03658f2dd6873890ae",
-    "infra/aws/candidates/inspection/ssm-host-metadata-compact-put-runner.json": "3903cac933ea56d1b545a3b5021c2661d53002fb450804ac65b0ca195e970253",
-    "infra/aws/candidates/access/posta-host-inspection-compact-publisher-policy.json": "bcd0c4e0dcb5cdf9e3979d6d9c6a06c059b638fc52f9a80e45a28f23e10e0c0e",
-    "infra/aws/candidates/access/posta-host-inspection-compact-runner-policy.json": "cf7c3ffd8c14f2ece2b944870d3bc04ee76f29d35394f25ea18c779f04128277",
+    "infra/aws/candidates/inspection/ssm-host-metadata-compact-document.json": "97375e5ed276b1b891adfad07e2ca45549b4c523cf1acdb9e0bda27177cc3514",
+    "infra/aws/candidates/inspection/ssm-host-metadata-compact-create.json": "25670f9e58b49fdfc7e3c23c90da41588fb69b7f21864da2024324673219368c",
+    "infra/aws/candidates/inspection/ssm-host-metadata-compact-request.template.json": "f5995fbbc0d70731bae76d4445ed32139f5c1c28a02389377190ab8b9cab4ede",
+    "infra/aws/candidates/inspection/ssm-host-metadata-compact-put-publisher.json": "51dd9c99b0b5264bd956a86f55d2ab1d6ed83f78d78dfaa4e725f523383681ab",
+    "infra/aws/candidates/inspection/ssm-host-metadata-compact-put-runner.json": "d8dd8a064dab16ccfa503979a9edf0d75490532702b48a5c616369067111498c",
+    "infra/aws/candidates/access/posta-host-inspection-compact-publisher-policy.json": "da971fd2443a85690209ac2b5b273a5ce33275124a1b3687f714395b4b21c267",
+    "infra/aws/candidates/access/posta-host-inspection-compact-runner-policy.json": "67083e14ad69c964eba19957116b895e07b31f132ea11635dc29ec2400550d46",
     "infra/aws/candidates/inspection/host-metadata-compact.py": "f25c007aeb2ef805138ccb781db3c992d14fb8174bb23057beb540faaf7e2cab",
-    "tests/host_metadata_compact_test.py": "4155956d659339f7cb5ef0de3e273a9addfa0ed956662c9bf56af49ad99c6505",
-    "docs/qa/ssm-compact-inspection-plan-20261203.md": "ca3161c565f169947bc3e60383a62ec18fb5832b4881154d6a09a360db53b4ff",
-    "infra/aws/candidates/inspection/host-metadata.py": "7236b9a86cf5872b0a00b5ff39034b49777907d5881813daaaf0f56a546296fe"
+    "tests/host_metadata_compact_test.py": "1c1b93400716f7b62f2ae4fe8c3c419f5f3febcc79870eb2de008ed9c3cbf974",
+    "docs/qa/ssm-compact-inspection-plan-20261203.md": "5c244c4150e9cc88dcbfe061a65d58f4dfcdc065b062716e50c0a642fe1b1f5d",
+    "infra/aws/candidates/inspection/host-metadata.py": "8024443468cafb19039ba9a1b65d2b9dd00d49ba4f87240bd01c807e1aeb61b9"
   },
   "validation": {
     "projectionTests": 7,
