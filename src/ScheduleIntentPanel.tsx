@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
-import { api } from "./api";
+import { api, number } from "./api";
 import { Field } from "./components";
 import type { ApprovalInspection } from "./types";
 
@@ -83,6 +83,13 @@ function explicitInstant(local: string, offset: string) {
     throw new Error("Informe data, horário e offset explícito, como -03:00 ou Z.");
   }
   return `${local}:00${offset}`;
+}
+
+function previewUtc(local: string, offset: string): string | null {
+  try {
+    const instant = Date.parse(explicitInstant(local, offset.trim().toUpperCase()));
+    return Number.isFinite(instant) ? new Date(instant).toISOString() : null;
+  } catch { return null; }
 }
 
 const statusLabel: Record<ScheduleIntent["status"], string> = {
@@ -234,6 +241,7 @@ export default function ScheduleIntentPanel({ tenant, campaignId, approval, dirt
   const disabled = busy || working;
   const actionsDisabled = disabled || checking || !verified || uncertain || !!items?.some((item) => item.status === "audit_inconsistent");
   const attemptRecorded = !!items?.some((item) => item.campaignAttemptState === "recorded");
+  const dueUtc = previewUtc(due, offset);
   return (
     <section className="approval-panel" aria-labelledby="schedule-intent-title">
       <h3 id="schedule-intent-title">Agendamento real</h3>
@@ -241,6 +249,11 @@ export default function ScheduleIntentPanel({ tenant, campaignId, approval, dirt
       {verified && attemptRecorded && <p role="status">Existe uma tentativa anterior registrada para esta campanha. A criação de outra fila está bloqueada até reconciliação, mesmo que a intenção tenha sido cancelada. Verifique também o estado da fila existente.</p>}
       {verified && items?.some((item) => item.campaignAttemptState === "unavailable") && <p role="status">Não foi possível verificar o histórico de tentativas desta campanha.</p>}
       {!canCreate && <p role="status">Salve e aprove uma revisão vigente antes de registrar uma intenção.</p>}
+      {canCreate && approval && <dl className="details">
+        <dt>Revisão vinculada</dt><dd><code>{approval.id}</code></dd>
+        <dt>Público elegível na revisão</dt><dd>{number(approval.counts.eligible)}</dd>
+        <dt>Janela aprovada em UTC</dt><dd>{approval.window.windowStart} até {approval.window.windowEnd} (fim exclusivo)</dd>
+      </dl>}
       <form onSubmit={(event: FormEvent<HTMLFormElement>) => {
         event.preventDefault();
         if (!canCreate || !approval || actionsDisabled) return;
@@ -253,6 +266,7 @@ export default function ScheduleIntentPanel({ tenant, campaignId, approval, dirt
           <Field label="Data e horário do envio pretendido"><input type="datetime-local" value={due} onChange={(event) => setDue(event.target.value)} required disabled={actionsDisabled || !canCreate} /></Field>
           <Field label="Offset do envio pretendido" hint="Informe, por exemplo, -03:00 ou Z para UTC."><input value={offset} onChange={(event) => setOffset(event.target.value)} placeholder="-03:00" required disabled={actionsDisabled || !canCreate} autoComplete="off" /></Field>
         </div>
+        {dueUtc && <p role="status">Horário pretendido em UTC: {dueUtc}. Prévia local; o servidor valida a janela e os gates ao registrar a intenção.</p>}
         <Field label="Provedor pretendido"><select value={mode} onChange={(event) => setMode(event.target.value as "ses" | "smtp")} disabled={actionsDisabled || !canCreate}><option value="ses">Amazon SES</option><option value="smtp">SMTP</option></select></Field>
         <button className="btn" type="submit" disabled={actionsDisabled || !canCreate}>Registrar intenção de agendamento</button>
       </form>
