@@ -1,6 +1,6 @@
 # P0 de origem MAIN — pacote candidato para revisão
 
-**Estado: preparado localmente, sem autorização de publicação ou execução.** Integração local sobre `ca73ff9`; primeira preparação sobre `9928e27`; contrato de escopo versionado em [`926578e`](../architecture/pacote-prova-origem-main-20261203.md). O coletor e envelope executável P0 ainda aguardam QA independente. Nenhuma chamada AWS, SSM ou ao host do Posta e nenhuma leitura de SQLite ocorreram nesta preparação. A evidência SSM anterior continua apenas histórica: [`stdout bruto`](ssm-compact-inspection-execution-20261203-stdout.raw.json), 7.026 bytes, SHA-256 `774ecba52da710c440aa829a10e01c64666ee5e7fc7411ce34b2d30cc8465b00`.
+**Estado: preparado localmente, sem autorização de publicação ou execução.** Integração local sobre `c306fb7`; primeira preparação sobre `9928e27`; contrato de escopo versionado em [`926578e`](../architecture/pacote-prova-origem-main-20261203.md). O coletor e envelope executável P0 ainda aguardam QA independente. Nenhuma chamada AWS, SSM ou ao host do Posta e nenhuma leitura de SQLite ocorreram nesta preparação. A evidência SSM anterior continua apenas histórica: [`stdout bruto`](ssm-compact-inspection-execution-20261203-stdout.raw.json), 7.026 bytes, SHA-256 `774ecba52da710c440aa829a10e01c64666ee5e7fc7411ce34b2d30cc8465b00`.
 
 ## Conteúdo exato e escopo
 

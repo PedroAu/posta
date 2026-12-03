@@ -3,7 +3,7 @@
   "status": "prepared-not-approved-not-executed",
   "executionReady": false,
   "authorizedAwsCalls": false,
-  "preparedAgainstCommit": "ca73ff9",
+  "preparedAgainstCommit": "c306fb7",
   "contractSnapshot": "926578e",
   "target": {
     "accountId": "620444453976",
@@ -85,7 +85,7 @@
     "scripts/posta_host_inventory.py": "99efe0eef08202b090b32da5367ef7a8d4859a7eec28d41377f395060f2e0b01",
     "scripts/build-source-p0-package.py": "96de5b61c60364da412e0212fe845c9082af475a3901f25fd36c071ff782f614",
     "tests/source_p0_metadata_test.py": "06b4a55fc824bf465dfb73ad1f659d862048eee07d85a828229f1910f1a1f0e8",
-    "docs/qa/source-p0-approval-package-20261203.md": "eb9476096832666bf32d56eb2b9141484e554e299f27683ee35ec75179332fa0",
+    "docs/qa/source-p0-approval-package-20261203.md": "ce9fbab3cb07a86d8abba972844ea01e2b72872c54d1a553bece044c6c4f8c8d",
     "docs/stories/1.2.story.md": "4bb00f75d74eedbc00907e7631ba4605a4c12cd6f6518f5920a7d4635073e439"
   },
   "originalCandidateBase": "9928e27"
