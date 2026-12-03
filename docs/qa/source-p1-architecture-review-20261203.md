@@ -1,0 +1,44 @@
+# Revisão arquitetural P1 — BLOCK, 03/12/2026
+
+Objeto congelado: `1b7367fbff9089e99fafbfe5d5101ca55ee0ca6c`, worktree `/private/tmp/posta-source-p1-envelope-20261203`. Parecer registrado em worktree separada `codex/source-p1-architecture-review-20261203`. Somente leitura de código/artefatos e documentação pública; nenhum comando AWS, SQLite real, serviço, envio ou modificação do pacote. Não executei os testes do autor. Verifiquei localmente os 15 hashes de fontes/arquivos declarados no manifesto e a soma IAM.
+
+**Decisão: BLOCK para aceite de QA e apresentação como pacote executável à aprovação específica.** A revisão/contraprovas de QA podem prosseguir; `executionReady:false` deve permanecer. Há uma incompatibilidade concreta com o runtime pinado e uma lacuna no encerramento de subprocessos. P0 não autoriza as mutações P1, e este parecer não concede execução.
+
+## B1 — compatibilidade com Python 3.9.25 (bloqueador)
+
+`scripts/diagnostic_sqlite_snapshot.py:185` usa `sqlite3.SQLITE_BUSY` e `sqlite3.SQLITE_LOCKED` em todo callback de progresso. O módulo upstream CPython 3.9.25 não exporta essas constantes: a tabela de constantes em [Modules/_sqlite/module.c](https://raw.githubusercontent.com/python/cpython/v3.9.25/Modules/_sqlite/module.c), linhas 251–305, não as contém; [Lib/sqlite3/dbapi2.py](https://raw.githubusercontent.com/python/cpython/v3.9.25/Lib/sqlite3/dbapi2.py) apenas importa os símbolos da extensão. O P0 fixa Python 3.9.25/SQLite 3.40.0, enquanto os testes apresentados usam Python 3.12.
+
+Nesse runtime upstream, o primeiro callback levanta `AttributeError`, inclusive quando o status é sucesso. O intento exclusivo já foi criado e a fonte já foi aberta: a tentativa fica consumida/incompleta sem diagnóstico concluído. Não há evidência de backport específico que torne o binário observado compatível; versão/hash não comprovam essa superfície de API. Não usar a execução real como teste de compatibilidade.
+
+Patch ao autor: usar códigos estáveis SQLite BUSY=5 e LOCKED=6 por constantes locais explicitamente documentadas, ou helper de compatibilidade equivalente, mantendo a recusa imediata. Qualificar núcleo e envelope com Python 3.9 e SQLite 3.40, incluindo WAL-only, sucesso, BUSY/LOCKED, restore e segunda execução recusada. Regenerar bundle, documentos, requests, manifestos e hashes. Não trocar o runtime do host nem remover a guarda para contornar a falha.
+
+## B2 — timeout externo não fecha a família de subprocessos (bloqueador de qualificação)
+
+O entry em `scripts/build-source-p1-package.py:68` limita Python com GNU `timeout` a 240 s, TERM e KILL após 5 s. Porém `scripts/posta_host_inventory.py:62–64` inicia cada comando de metadados com `start_new_session=True`. Isso cria uma sessão/grupo separado ([documentação Python 3.9](https://docs.python.org/3.9/library/subprocess.html)); o timeout externo não controla automaticamente esse novo grupo. O `killpg` local, linhas 94–107, só ocorre se o Python executar `finally`; morte por sinal/limite duro não garante isso. O hard/soft RLIMIT_CPU é 120/120.
+
+Portanto uma consulta bloqueada de Docker/systemctl pode sobreviver ao Python e à invocação. É leitura de metadados, não continuação de Backup API, mas o prazo global e ausência de processos após terminal não estão provados. Limites de CPU/AS herdados não encerram um processo ocioso bloqueado. Não presumir comportamento adicional do agente SSM/cgroup sem evidência. Não executei contraprova de processos nesta revisão; esta conclusão decorre do isolamento explícito de sessão e da limpeza condicionada ao pai vivo.
+
+Patch/qualificação ao autor: manter os comandos da allowlist dentro de um domínio de encerramento controlado durante toda a execução, incluindo falha do Python, ou prover mecanismo de morte parental verificável com cobertura dos descendentes. Preservar o timeout individual e o reap; simplesmente remover `start_new_session` mantendo `killpg(process.pid)` não basta. Testar entry/launcher real em Linux sintético com child bloqueado, término do pai, TERM→KILL e ausência de child/descendente ao encerrar. Não ampliar permissões ou alterar serviços do host para esconder essa lacuna. Uma solução que introduza novo papel/unit exige revisar os efeitos do pacote.
+
+## Demais fronteiras examinadas
+
+| Tema | Parecer e limite |
+| --- | --- |
+| Identidade/TOCTOU/ABA | Revalidação de boot, containers, mounts, runtime, processos observados e inodes antes/depois é coerente com P1. Core revalida FD/path/sidecars durante a cópia. Aberturas SQLite por pathname não eliminam troca entre observações/ABA; isso está declarado. Aceitável somente como diagnóstico não autenticado, nunca fonte P2. Não há exclusividade de writers nem inventário completo de `/proc`. |
+| WAL/Backup API | Fonte `mode=ro`, sem `immutable`, usa uma Backup API com passos de 128 páginas, sem cp live/checkpoint/VACUUM. Fechamento da origem precede inspeção da cópia. A leitura pode coordenar WAL/SHM e competir com a aplicação; deve integrar a autorização específica. B1 impede qualificar a execução atual. |
+| Restore | Uma cópia byte-idêntica do snapshot selado, hash/tamanho antes/depois, integridade/FK no restore readonly/immutable; não faz segunda leitura live. Prova restauração dessa cópia local, não backup externo/S3, frescor ou autoridade. |
+| Staging/replay | Claim exclusivo 0700 e arquivos 0600→0444 com fsync, marker final e sem cleanup implícito. Reexecução com claim existente recusa; sucesso perdido pode ser reconciliado por leitura de manifesto/bytes. Root/same-UID continua fora da proteção criptográfica. Remoção futura deve preservar tombstone externo do packageId. |
+| Recursos | 16 MiB lógico por snapshot/restore e fonte observada; 32 MiB FSIZE por arquivo cobre margem proposta de até 128×64 KiB. AS 512 MiB, NOFILE 128, mínimo observado de 1 GiB livre e limites cooperativos são razoáveis como budgets diagnósticos. **Não são quota física agregada ou reserva de espaço.** Temporários SQLite e writers alheios mantêm risco residual; diretório tmp privado e recusa de restos são corretos, mas não tornam consumo agregado limitado a 32 MiB. O prazo de família permanece bloqueado por B2. |
+| Privacidade | `render/validate_report` admite vocabulário fixo, digests/contagens e classificação conservadora, sem linhas/schema bruto/emails/segredos. Exceções são sanitizadas no entry; subprocessos têm stderr descartado/saída limitada. Cobertura estática positiva; o shell/entry completo ainda precisa testes dinâmicos de sucesso/falha, timeout e limites. |
+| SSM/hash | Dois documentos sem parâmetros livres, versão literal 1, conta/região/instância/ARN exatos e conteúdo local pinado. DocumentHash precisa corresponder ao hash do documento criado no serviço, conforme [SendCommand](https://docs.aws.amazon.com/systems-manager/latest/APIReference/API_SendCommand.html); readback deve bloquear divergência, nunca ajustar silenciosamente os hashes. TimeoutSeconds=60 do request é prazo de início, não duração da execução. Nenhuma publicação/readback AWS foi realizada. |
+| IAM | Soma recalculada: **963** caracteres adicionais; histórico 8.583→9.546, folga **694** diante de 10.240 agregados por role, excluindo whitespace ([quota IAM](https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_iam-quotas.html)). Cabe na fotografia histórica, não comprova quota atual. Recontar todas as inline policies e nomes antes de aplicar; não remover anteriores. Resource `*` dos leitores SSM não está limitado a CommandId; região e disciplina de filtros não equivalem a isolamento por invocação. |
+| Resposta perdida | Uma chamada sem retry automático e journal local anterior; CommandId conhecido usa polling exato; desconhecido exige busca paginada única por alvo/documento/versão/comment/janela. Ausência/multiplicidade/AccessDenied permanece incerto. Reconcile é documento e autorização separados, só após término e ausência de processo, sem retomar snapshot. B2 precisa ser resolvido para essa condição ser demonstrável. |
+| Autoridade/schema | Classificação `legacy_schema_unmapped`/`UNKNOWN_REQUIRES_VERIFICATION`, head null, freshnessUnknown e migrationSourceEligible=false são conservadores. Snapshot íntegro não autentica V1/V2. P2 exige nova cópia contida e prova própria; nenhum bootstrap, journal ou head deve ser inventado. |
+
+## Saída para o próximo freeze
+
+1. Corrigir B1, fechar B2 e testar a cadeia executável no runtime compatível, com evidências de processo e saída sanitizada.
+2. Gerar novos bytes/hashes e revisão independente de QA; cotejar as dependências com o main atual sem alterar silenciosamente a fonte congelada.
+3. Só então preparar a aprovação específica de snapshot e, se desejado, reconciliação, com efeitos/limites explícitos, preflight IAM/alvo e readback documental. Não operar AWS para resolver lacunas de teste local.
+
+Nenhum critério de envio/agendamento produtivo ou migração foi aprovado por este parecer. Pacote congelado permanece intacto.
