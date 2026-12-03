@@ -21,6 +21,7 @@ Em 05/11/2026, a continuação local incluiu a correção de formatos do one-cli
 | 1 | [0.0](0.0.story.md) | Gates locais separados de lint, typecheck, testes e build | — | Done |
 | 2 | [0.1](0.1.story.md) | Migrations e preflight CLI | 0.0 | Done — QA CONCERNS |
 | 3 | [1.1](1.1.story.md) | Versão/revisão/aprovação vinculada | 0.1 | InProgress |
+| 3.1 | [1.1.1](1.1.1.story.md) | Piloto local de continuidade do witness spool; prova operacional separada | ADR-020 revisada/integrada, contrato e validação PO da filha; não requer concluir toda a 1.1 | Draft — início NO-GO até validação; sem recursos externos |
 | 3a | [0.3](0.3.story.md) | Ensaio isolado de spool e replay sintéticos | 0.1; independente do runtime da 1.1 | Done — QA CONCERNS, somente sintético |
 | 3a.1 | [0.4](0.4.story.md) | Ensaio sintético de índice HMAC e publicação de gerações | 0.3; independente do runtime da 1.1 | Done — QA CONCERNS, somente sintético |
 | 3a.2 | [0.5](0.5.story.md) | Biblioteca privada de spool e replay | 0.3; ADR-011 revisada com ressalvas | Done — QA CONCERNS, sem ativação operacional |
