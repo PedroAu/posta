@@ -1,0 +1,271 @@
+{
+  "story": "1.1.1",
+  "date": "2026-12-03",
+  "base_commit": "9928e27bdb53cad8f13490a7b23507f3049c7ac4",
+  "validator": "@po",
+  "author_conflict_disclosure": "Validator authored draft; formal PO validation is not independent QA. Coordination reported prior documentary QA without versioned standalone report.",
+  "mode": "sequential manual workflow, ADR-001 fallback; comprehensive brownfield/noUI checklist",
+  "verdict": "NO-GO",
+  "status_before": "Draft",
+  "status_after": "Draft",
+  "confidence_in_verdict": "High",
+  "confidence_in_implementation_readiness": "Low until B1/B2 resolved",
+  "score": {
+    "scale": "1-10",
+    "method": "Ten equally weighted readiness dimensions, 1 point only when complete; remaining technical gaps score0. No overall GO when a critical finding remains.",
+    "dimensions": {
+      "traceability": 1,
+      "local_scope_and_operational_separation": 1,
+      "ownership_after_fix": 1,
+      "template_after_fix": 1,
+      "test_strategy": 1,
+      "risk_and_compatibility": 1,
+      "exact_schema_and_encoding": 0,
+      "concrete_protocol_interfaces": 0,
+      "fence_composition": 0,
+      "reviewed_executable_contract": 0
+    },
+    "total": 6,
+    "percent": 60
+  },
+  "inputs": [
+    {
+      "path": "docs/stories/1.1.1.story.md",
+      "source": "9928e27",
+      "sha256": "798fbe4ea06e05e10adde1196b49f40c9fb693252108dfb2c52334264bb01b0e"
+    },
+    {
+      "path": "docs/stories/1.1.story.md",
+      "source": "9928e27",
+      "sha256": "c83c9e4fcfe5e1bf94f2e810dc7e5202483b70e7c5332ae17b3578d3bc49b9c7"
+    },
+    {
+      "path": "docs/stories/0.2.story.md",
+      "source": "9928e27",
+      "sha256": "2ff1b2350a74ea95148ddf69fe55a05bf2ce5b7a4eeb2c0ac24dacd9a5930b73"
+    },
+    {
+      "path": "docs/product/posta-core-parity-prd.md",
+      "source": "9928e27",
+      "sha256": "b95a12c950b8e9fe3e1113fc6e71b5bcdc70a8270769314db6d9ea4ceefac9c9"
+    },
+    {
+      "path": "docs/architecture/posta-core-parity-architecture.md",
+      "source": "9928e27",
+      "sha256": "d6ccaad25a1efbcc3c4fdd7e53a494ef626162e95cd7dfc51f80c0c6a972a2b6"
+    },
+    {
+      "path": "docs/architecture/decisions/ADR-001-aiox-story-lifecycle-validation.md",
+      "source": "9928e27",
+      "sha256": "4ad13fcb588d14539bde08ed0fca62c34fdaddc4f7457040d7a23d84dfcfc90d"
+    },
+    {
+      "path": "docs/architecture/decisions/ADR-018-autoridade-externa-frescor.md",
+      "source": "9928e27",
+      "sha256": "613a8f09ca9379b2c613df8bc9f83cca22170fb6e9b803260dad6cf192d9fb55"
+    },
+    {
+      "path": "docs/architecture/decisions/ADR-020-continuidade-independente-witness.md",
+      "source": "9928e27",
+      "sha256": "1317bf1a17544a7f7136465c663dd311a425bb6636a7b9e1d586dfa46a6af4e9"
+    },
+    {
+      "path": "docs/architecture/nota-continuidade-testemunha-projecao-revisoes.md",
+      "source": "9928e27",
+      "sha256": "92acac49f4ee7928b79fc5c54969a3f1bf5719995cfac50b224c8634698d302a"
+    },
+    {
+      "path": "docs/architecture/revisao-spool-key-witness-do-20261203.md",
+      "source": "9928e27",
+      "sha256": "e5b213b0afa2e4e71289d541111654458e0b5579fda5a37e0ea7ccf62a720f2f"
+    },
+    {
+      "path": "docs/desenvolvimento.md",
+      "source": "9928e27",
+      "sha256": "e339492c79de8a042434e23c46c81b5182faaa2c43eb5205c5e85dfd5319d5e7"
+    },
+    {
+      "path": "server/intake/operational-spool-key-reservation.mjs",
+      "source": "9928e27",
+      "sha256": "f0cdc6e66d9a0040d6d8ca46da51e68225e8e3d61f9a5d87c79e5aa2665fc0ac"
+    },
+    {
+      "path": "server/intake/operational-spool-key-reconciliation.mjs",
+      "source": "9928e27",
+      "sha256": "fa6eae6d484b50f00bc4e488843edc66b1a5ab536486eefeb7954f83dbe0c2d6"
+    },
+    {
+      "path": "infra/cloudflare/spool-key-witness/README.md",
+      "source": "9928e27",
+      "sha256": "efb0f1ad5c6f37ed18c119ca9b6953d6edcdecf9b59d60932ded2551b439d3bd"
+    },
+    {
+      "path": "/Users/pedroaugusto/Documents/Pedro/Emails/.codex/skills/aiox-po/SKILL.md",
+      "source": "installed local framework; not present in isolated worktree",
+      "sha256": "7e4b06e70fd44658f3a9abb7b20ec0e8a31a2cb41ccddc0ec784c56cb41acff4"
+    },
+    {
+      "path": "/Users/pedroaugusto/Documents/Pedro/Emails/.aiox-core/development/agents/po.md",
+      "source": "installed local framework; not present in isolated worktree",
+      "sha256": "f0090329fd2c2871d3b46d0b2ea1bb9ff3fe48c589fc25ed3d90cf2032621cfd"
+    },
+    {
+      "path": "/Users/pedroaugusto/Documents/Pedro/Emails/.aiox-core/constitution.md",
+      "source": "installed local framework; not present in isolated worktree",
+      "sha256": "1a866487cbe49bf480e79d466a685981be1fda57ef91beda7d77963f23de5df1"
+    },
+    {
+      "path": "/Users/pedroaugusto/Documents/Pedro/Emails/.aiox-core/core-config.yaml",
+      "source": "installed local framework; not present in isolated worktree",
+      "sha256": "fa3ac1f57fe4a8f21182ac8f150759b5144fb6c92ea8826e826fae3f71fadb4c"
+    },
+    {
+      "path": "/Users/pedroaugusto/Documents/Pedro/Emails/.aiox-core/development/tasks/validate-next-story.md",
+      "source": "installed local framework; not present in isolated worktree",
+      "sha256": "277faba94cba30ac3773159d641fc2b8a345efd70dcfef6bae15f8a6280128ea"
+    },
+    {
+      "path": "/Users/pedroaugusto/Documents/Pedro/Emails/.aiox-core/product/checklists/po-master-checklist.md",
+      "source": "installed local framework; not present in isolated worktree",
+      "sha256": "506a3032f461c7ae96c338600208575be4f4823d2fe7c92fe304a4ff07cc5390"
+    },
+    {
+      "path": "/Users/pedroaugusto/Documents/Pedro/Emails/.aiox-core/product/templates/story-tmpl.yaml",
+      "source": "installed local framework; not present in isolated worktree",
+      "sha256": "0b64b49e5332cbce7d36da1ff40495628cb6ce650855b752dc82372706d41e13"
+    }
+  ],
+  "story_after_adjustments_sha256": "4e7da6b75e7265f9d02998612cc02ad4eafeea26fd898d4b84346729bd234521",
+  "workflow_steps": [
+    {
+      "step": "0",
+      "status": "PASS",
+      "evidence": "Core config loaded from installed framework; unsharded PRD, architecture, parent1.1 and0.2 loaded; base9928e27 pinned."
+    },
+    {
+      "step": "1",
+      "status": "FIXED",
+      "evidence": "Added Testing, Dev Agent Record/subsections, QA Results, canonical CodeRabbit skip; no template placeholders."
+    },
+    {
+      "step": "1.1",
+      "status": "FIXED",
+      "evidence": "quality_gate @qa outside allowed workflow set; changed to @architect, executor @dev; independent @qa retained as supporting reviewer."
+    },
+    {
+      "step": "2",
+      "status": "PASS",
+      "evidence": "Existing reuse paths verified; proposed new modules clearly distinguished from existing files; no runtime additions."
+    },
+    {
+      "step": "3",
+      "status": "NA",
+      "evidence": "Backend local pilot only; no UI."
+    },
+    {
+      "step": "4",
+      "status": "PARTIAL",
+      "evidence": "Seven ACs map to tasks and adverse outcomes; exact schemas and fence oracle missing (B1/B2)."
+    },
+    {
+      "step": "5",
+      "status": "PARTIAL",
+      "evidence": "Process restart, Workerd, restore and negative scenarios specified; exact harness and boundary definitions depend on B1/B2."
+    },
+    {
+      "step": "6",
+      "status": "PARTIAL",
+      "evidence": "Closed gates/minimization/identity constraints explicit; interface and authority bindings require B1."
+    },
+    {
+      "step": "7",
+      "status": "PARTIAL",
+      "evidence": "Architecture review precedes development; no circular dependency requiring completion of mother1.1. Model before integration; unresolved contract blocks first implementation."
+    },
+    {
+      "step": "8",
+      "status": "PASS",
+      "evidence": "CodeRabbit disabled in config; canonical skip and manual independent review preserved, no CodeRabbit checkboxes."
+    },
+    {
+      "step": "8.1",
+      "status": "NA",
+      "evidence": "isCodeIntelAvailable returned false; manual existing-contract reuse check performed."
+    },
+    {
+      "step": "9",
+      "status": "PASS",
+      "evidence": "PRD/ADRs traceable; no operational independence claimed. Epic accumulator called with no session state returned empty; direct PRD/architecture/story context used."
+    },
+    {
+      "step": "10",
+      "status": "FAIL",
+      "evidence": "B1/B2 prevent implementation without architectural assumptions. No account/custody/budget gate imposed on local pilot."
+    },
+    {
+      "step": "11",
+      "status": "PASS",
+      "evidence": "Structured JSON and readable report produced with input hashes and rubric."
+    },
+    {
+      "step": "12",
+      "status": "PASS",
+      "evidence": "Draft preserved; 0.1.2 changelog records NO-GO; no handoff to implementation."
+    }
+  ],
+  "critical_findings": [
+    {
+      "id": "B1",
+      "severity": "critical",
+      "status": "open",
+      "title": "Contrato executavel local incompleto",
+      "evidence": [
+        "ADR-020 Estado e protocolo minimos; contrato futuro sem schema canonico fechado",
+        "Story1.1.1 AC1/2/3/6 e Dev Notes reconhecem schema/interfaces pendentes"
+      ],
+      "required_action": "@architect/@data-engineer definir campos/tipos/limites/codificacao e dominios de assinatura/digest, transicoes/precondicoes/CAS e recibos/status, identidades/pins sinteticos e interfaces de reserva/reconciliacao/auditor; vincular versao, vetores e paths. Submeter contrato a QA e revalidacao PO. Nao contratar conta para resolver o modelo local."
+    },
+    {
+      "id": "B2",
+      "severity": "critical",
+      "status": "open",
+      "title": "Composicao da tentativa com fence sem protocolo verificavel",
+      "evidence": [
+        "ADR-020 item6 da secao protocolo mantem composicao exata como gate",
+        "Story1.1.1 AC5 e Dev Notes exigem mesmo arbitro sem escolher interface e ciclo de vida"
+      ],
+      "required_action": "@architect definir reuso do arbitro/fence candidato, ownership/escopo e ordem reserva-origem-confirmacao-retirada; perdas de processo/FD/fence e recuperacao da mesma tentativa; indicar pontos de injecao e evidencias de exclusao no harness. QA revisar interleavings antes Ready; callback permissivo nao satisfaz."
+    }
+  ],
+  "fixed_findings": [
+    "Invalid quality_gate metadata",
+    "Missing Testing/Dev Agent Record/QA Results sections",
+    "Noncanonical CodeRabbit skip notice",
+    "Historical ADR integration dependency stated as current"
+  ],
+  "should_fix": [
+    "Define exact new test paths and runtime/harness versions together with B1/B2; do not infer external service availability."
+  ],
+  "nice_to_have": [
+    "Separate implementation subtasks further when contract is frozen, preserving scope and avoiding duplicate authority."
+  ],
+  "framework_limitations": [
+    "Legacy validation-engine.js and run-validation.js absent; ADR-001 permits equivalent sequential manual validation.",
+    "Checklist located in product/checklists, not development/checklists; read actual file.",
+    "No .aiox-core in isolated worktree; installed framework read from original workspace, hashes recorded.",
+    "Tool reference .aiox-core/tools unavailable; local git/rg/path checks substitute read-only validation.",
+    "No session state for epic accumulator; no fabricated prior completed-story metadata."
+  ],
+  "checks": {
+    "external_actions": false,
+    "implementation_tests": "Not executed; draft validation only, ADR-001 separates readiness from completion gates.",
+    "code_changed": false,
+    "functional_ac_verified": false,
+    "independent_qa_required": true
+  },
+  "operational_decisions_pending": [
+    "account/custodian and recovery powers",
+    "regional budget/ceiling and explicit resource authorization"
+  ],
+  "operational_decisions_block_local_pilot": false
+}
