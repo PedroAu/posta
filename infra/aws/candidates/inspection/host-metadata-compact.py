@@ -84,7 +84,7 @@ def project(raw):
     shared = ('units', 'containers', 'backup_execution', 'ports', 'boot_identity')
     changed = [k for k in shared if any(report.get(k) != primary.get(k) for report in reports.values())]
     sections = {
-        'publicSelectionClaims': section(raw['publicMaterials'], 3200),
+        'publicSelectionClaims': section(raw['publicMaterials'], 4200),
         'units': section({'columns': UNIT_COLUMNS, 'items': units}, 3200),
         'databaseFiles': section({path: {'files': report['files'], 'mount': report['mount'],
                                        'bootIdentity': report['boot_identity']} for path, report in reports.items()}, 2500),
@@ -104,6 +104,7 @@ def project(raw):
               'authenticatedAuthorityHead': raw['authenticatedAuthorityHead'],
               'backupRestoreVerified': False,
               'limits': {'processRowsPerDatabase': PROCESS_LIMIT, 'containerRows': CONTAINER_LIMIT,
+                         'publicSelectionBytes': 4200,
                          'stdoutBytes': 20000, 'selectionIsCurrentHead': False}}
     result['overflowSections'] = [k for k, v in sections.items() if k != 'processes' and v.get('reason')]
     result['overflowSections'] += ['processes:'+p for p, v in sections['processes'].items() if v.get('reason')]

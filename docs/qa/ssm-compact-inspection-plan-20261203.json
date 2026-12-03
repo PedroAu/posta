@@ -1,24 +1,24 @@
 {
   "status": "prepared-not-approved-not-executed",
-  "documentName": "PostaHostMetadataCompact-252dd6381dab7da495bd184a413237df36e9df56bd885e9f03cdededd099a7bc",
-  "documentArn": "arn:aws:ssm:us-east-2:620444453976:document/PostaHostMetadataCompact-252dd6381dab7da495bd184a413237df36e9df56bd885e9f03cdededd099a7bc",
-  "documentSha256": "252dd6381dab7da495bd184a413237df36e9df56bd885e9f03cdededd099a7bc",
-  "documentBytes": 16774,
-  "sourceBundleSha256": "76e3b6efadb7cd5777fe6a5e2e24d47a5ef4f1960eba514e9381aeb6876497ae",
+  "documentName": "PostaHostMetadataCompact-2217c0ef6c76935d3aa39cc0d10e655eb93d78f2431ed639ee53f8ade40ad83b",
+  "documentArn": "arn:aws:ssm:us-east-2:620444453976:document/PostaHostMetadataCompact-2217c0ef6c76935d3aa39cc0d10e655eb93d78f2431ed639ee53f8ade40ad83b",
+  "documentSha256": "2217c0ef6c76935d3aa39cc0d10e655eb93d78f2431ed639ee53f8ade40ad83b",
+  "documentBytes": 16886,
+  "sourceBundleSha256": "cf1d17fa9c0d8231627e56c72eff93e805159f4f1eb3baa5a9ae1dcc63de9e6c",
   "sources": {
     "scripts/posta_host_inventory.py": "99efe0eef08202b090b32da5367ef7a8d4859a7eec28d41377f395060f2e0b01",
     "scripts/posta_supervisor_clock.py": "b467b5abd51c4f2ea3355b273bf8863efa469d580a38b0d6a9971d15bae755be",
-    "infra/aws/candidates/inspection/host-metadata.py": "80d1c2408a581df5a35a2d9912b7d5e7813975800244d92951325256301fd8e8",
-    "infra/aws/candidates/inspection/host-metadata-compact.py": "aa7b19ec92848dabf9ee10d55f08b7445eb55810d1e0214ee46d5248e0e4e289"
+    "infra/aws/candidates/inspection/host-metadata.py": "7236b9a86cf5872b0a00b5ff39034b49777907d5881813daaaf0f56a546296fe",
+    "infra/aws/candidates/inspection/host-metadata-compact.py": "f25c007aeb2ef805138ccb781db3c992d14fb8174bb23057beb540faaf7e2cab"
   },
   "policies": [
     {
-      "name": "PostaHostCompactPublisher252dd638",
+      "name": "PostaHostCompactPublisher2217c0ef",
       "policyFile": "infra/aws/candidates/access/posta-host-inspection-compact-publisher-policy.json",
       "putFile": "infra/aws/candidates/inspection/ssm-host-metadata-compact-put-publisher.json"
     },
     {
-      "name": "PostaHostCompactRunner252dd638",
+      "name": "PostaHostCompactRunner2217c0ef",
       "policyFile": "infra/aws/candidates/access/posta-host-inspection-compact-runner-policy.json",
       "putFile": "infra/aws/candidates/inspection/ssm-host-metadata-compact-put-runner.json"
     }
@@ -26,18 +26,25 @@
   "measurements": [
     {
       "syntheticObservedProcessesPerDatabase": 64,
-      "originalBytes": 20288,
-      "compactBytes": 3878,
+      "syntheticPublicMaterials": [
+        "selection.json",
+        "rebuild-evidence.json",
+        "migration-plan.json"
+      ],
+      "syntheticUnitCount": 16,
+      "originalBytes": 29498,
+      "compactBytes": 9287,
+      "publicSelectionBytes": 3949,
       "originalSectionBytes": {
         "/opt/posta/data/posta.sqlite": {
           "processes": 9030,
-          "units": 169,
+          "units": 2848,
           "containers": 112,
           "files": 183
         },
         "/var/lib/posta-intake-coordinator/main.sqlite": {
           "processes": 9030,
-          "units": 169,
+          "units": 2848,
           "containers": 112,
           "files": 183
         }
@@ -46,18 +53,25 @@
     },
     {
       "syntheticObservedProcessesPerDatabase": 500,
-      "originalBytes": 142302,
-      "compactBytes": 3891,
+      "syntheticPublicMaterials": [
+        "selection.json",
+        "rebuild-evidence.json",
+        "migration-plan.json"
+      ],
+      "syntheticUnitCount": 16,
+      "originalBytes": 151542,
+      "compactBytes": 9315,
+      "publicSelectionBytes": 3949,
       "originalSectionBytes": {
         "/opt/posta/data/posta.sqlite": {
           "processes": 70035,
-          "units": 170,
+          "units": 2864,
           "containers": 113,
           "files": 183
         },
         "/var/lib/posta-intake-coordinator/main.sqlite": {
           "processes": 70035,
-          "units": 170,
+          "units": 2864,
           "containers": 113,
           "files": 183
         }
@@ -66,18 +80,25 @@
     },
     {
       "syntheticObservedProcessesPerDatabase": 4096,
-      "originalBytes": 1155380,
-      "compactBytes": 3904,
+      "syntheticPublicMaterials": [
+        "selection.json",
+        "rebuild-evidence.json",
+        "migration-plan.json"
+      ],
+      "syntheticUnitCount": 16,
+      "originalBytes": 1164650,
+      "compactBytes": 9343,
+      "publicSelectionBytes": 3949,
       "originalSectionBytes": {
         "/opt/posta/data/posta.sqlite": {
           "processes": 576572,
-          "units": 171,
+          "units": 2880,
           "containers": 114,
           "files": 183
         },
         "/var/lib/posta-intake-coordinator/main.sqlite": {
           "processes": 576572,
-          "units": 171,
+          "units": 2880,
           "containers": 114,
           "files": 183
         }
@@ -88,19 +109,20 @@
   "awsCalls": false,
   "previousExecutionPreserved": "9c14e86b-a8ef-4475-8156-013418f605ad",
   "files": {
-    "infra/aws/candidates/inspection/ssm-host-metadata-compact-document.json": "252dd6381dab7da495bd184a413237df36e9df56bd885e9f03cdededd099a7bc",
-    "infra/aws/candidates/inspection/ssm-host-metadata-compact-create.json": "5f01d9ab68816260284224c8ac519d033a3f463ba9ac9530e8050fcda0f0dec5",
-    "infra/aws/candidates/inspection/ssm-host-metadata-compact-request.template.json": "0fca86f9ace835f1e31da3572fa30dc103b5d3566620efd0d1f58101070fc98d",
-    "infra/aws/candidates/inspection/ssm-host-metadata-compact-put-publisher.json": "718aa334783d92bfef4d0d4dc0dfc2d94bec54c99864f359e03475bc3f826405",
-    "infra/aws/candidates/inspection/ssm-host-metadata-compact-put-runner.json": "0e049afd81872baaab489d56092b3109bf58b6b62fde95bcf8bcdf9f318d8bcc",
-    "infra/aws/candidates/access/posta-host-inspection-compact-publisher-policy.json": "826e1197ca1f05a0eac90bb812d1555af79c4b321f01688a30f8124be56500b4",
-    "infra/aws/candidates/access/posta-host-inspection-compact-runner-policy.json": "6a720ee9e0d091f53b3b8a9a9e2d088fd5e80e8d2d3cb59ab506659e9a6d8928",
-    "infra/aws/candidates/inspection/host-metadata-compact.py": "aa7b19ec92848dabf9ee10d55f08b7445eb55810d1e0214ee46d5248e0e4e289",
-    "tests/host_metadata_compact_test.py": "9461802165dbc3feaf439fc8f353e866fe1f28738783f9be1ee5d0e0a964a448",
-    "docs/qa/ssm-compact-inspection-plan-20261203.md": "6969ebc458d1cbd4d04396e2c35e8e1640abd046b0aa674cc15c8f43daa3d56d"
+    "infra/aws/candidates/inspection/ssm-host-metadata-compact-document.json": "2217c0ef6c76935d3aa39cc0d10e655eb93d78f2431ed639ee53f8ade40ad83b",
+    "infra/aws/candidates/inspection/ssm-host-metadata-compact-create.json": "3d2f6f20a304c285771ffee7cbeb6ee72ca097ec3c72a4585046d3f66a6bc0d4",
+    "infra/aws/candidates/inspection/ssm-host-metadata-compact-request.template.json": "6efd564cbfbfe2b17262c03518d839cc0a013aef9b2dda1e998c3944a36c3bbe",
+    "infra/aws/candidates/inspection/ssm-host-metadata-compact-put-publisher.json": "7c7541f6d46b81278a56a8b83fb5dedb896f68e4376a8d03658f2dd6873890ae",
+    "infra/aws/candidates/inspection/ssm-host-metadata-compact-put-runner.json": "3903cac933ea56d1b545a3b5021c2661d53002fb450804ac65b0ca195e970253",
+    "infra/aws/candidates/access/posta-host-inspection-compact-publisher-policy.json": "bcd0c4e0dcb5cdf9e3979d6d9c6a06c059b638fc52f9a80e45a28f23e10e0c0e",
+    "infra/aws/candidates/access/posta-host-inspection-compact-runner-policy.json": "cf7c3ffd8c14f2ece2b944870d3bc04ee76f29d35394f25ea18c779f04128277",
+    "infra/aws/candidates/inspection/host-metadata-compact.py": "f25c007aeb2ef805138ccb781db3c992d14fb8174bb23057beb540faaf7e2cab",
+    "tests/host_metadata_compact_test.py": "4155956d659339f7cb5ef0de3e273a9addfa0ed956662c9bf56af49ad99c6505",
+    "docs/qa/ssm-compact-inspection-plan-20261203.md": "ca3161c565f169947bc3e60383a62ec18fb5832b4881154d6a09a360db53b4ff",
+    "infra/aws/candidates/inspection/host-metadata.py": "7236b9a86cf5872b0a00b5ff39034b49777907d5881813daaaf0f56a546296fe"
   },
   "validation": {
-    "projectionTests": 5,
+    "projectionTests": 7,
     "status": "PASS",
     "bundleAstAndHash": "PASS",
     "originalSourcesUnchanged": true,

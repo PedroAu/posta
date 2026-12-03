@@ -6,7 +6,7 @@
       "Effect": "Allow",
       "Action": "ssm:SendCommand",
       "Resource": [
-        "arn:aws:ssm:us-east-2:620444453976:document/PostaHostMetadataCompact-252dd6381dab7da495bd184a413237df36e9df56bd885e9f03cdededd099a7bc",
+        "arn:aws:ssm:us-east-2:620444453976:document/PostaHostMetadataCompact-2217c0ef6c76935d3aa39cc0d10e655eb93d78f2431ed639ee53f8ade40ad83b",
         "arn:aws:ec2:us-east-2:620444453976:instance/i-088289af2e249c75e"
       ]
     },
@@ -17,7 +17,7 @@
         "ssm:GetDocument",
         "ssm:DescribeDocument"
       ],
-      "Resource": "arn:aws:ssm:us-east-2:620444453976:document/PostaHostMetadataCompact-252dd6381dab7da495bd184a413237df36e9df56bd885e9f03cdededd099a7bc"
+      "Resource": "arn:aws:ssm:us-east-2:620444453976:document/PostaHostMetadataCompact-2217c0ef6c76935d3aa39cc0d10e655eb93d78f2431ed639ee53f8ade40ad83b"
     },
     {
       "Sid": "ReadInspectionInvocationInOhio",

@@ -1,5 +1,5 @@
 {
   "RoleName": "rhcursos-email-deployer",
-  "PolicyName": "PostaHostCompactPublisher252dd638",
-  "PolicyDocument": "{\n  \"Version\": \"2012-10-17\",\n  \"Statement\": [\n    {\n      \"Sid\": \"PublishOnlyThisInspectionDocument\",\n      \"Effect\": \"Allow\",\n      \"Action\": [\n        \"ssm:CreateDocument\",\n        \"ssm:GetDocument\",\n        \"ssm:DescribeDocument\"\n      ],\n      \"Resource\": \"arn:aws:ssm:us-east-2:620444453976:document/PostaHostMetadataCompact-252dd6381dab7da495bd184a413237df36e9df56bd885e9f03cdededd099a7bc\"\n    }\n  ]\n}\n"
+  "PolicyName": "PostaHostCompactPublisher2217c0ef",
+  "PolicyDocument": "{\n  \"Version\": \"2012-10-17\",\n  \"Statement\": [\n    {\n      \"Sid\": \"PublishOnlyThisInspectionDocument\",\n      \"Effect\": \"Allow\",\n      \"Action\": [\n        \"ssm:CreateDocument\",\n        \"ssm:GetDocument\",\n        \"ssm:DescribeDocument\"\n      ],\n      \"Resource\": \"arn:aws:ssm:us-east-2:620444453976:document/PostaHostMetadataCompact-2217c0ef6c76935d3aa39cc0d10e655eb93d78f2431ed639ee53f8ade40ad83b\"\n    }\n  ]\n}\n"
 }

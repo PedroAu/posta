@@ -2,19 +2,34 @@ import copy
 import importlib.util
 import json
 from pathlib import Path
+from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location('compact_inspection', ROOT/'infra/aws/candidates/inspection/host-metadata-compact.py')
 M = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(M)
+collector_spec = importlib.util.spec_from_file_location('host_metadata_collector', ROOT/'infra/aws/candidates/inspection/host-metadata.py')
+COLLECTOR = importlib.util.module_from_spec(collector_spec)
+collector_spec.loader.exec_module(COLLECTOR)
+
+REAL_UNITS = ('posta.service', 'posta-backup.service', 'posta-backup.timer',
+              'docker.service', 'posta-coordinator-supervisor.service',
+              'posta-coordinator.service', 'posta-receiver.service',
+              'posta-worker.service', 'posta-receiver.socket', 'system-posta.slice',
+              'posta-intake-coordinator.service', 'posta-application.service',
+              'posta-provider-diagnostics.service', 'posta-sns-certificate.service',
+              'chronyd.service', 'systemd-timesyncd.service')
+PUBLIC_MATERIALS = ('selection.json', 'rebuild-evidence.json', 'migration-plan.json')
 
 
 def fixture(count=500):
     rows = [{'pid':n+1, 'start_tick':'123456789', 'ppid':1, 'uid':0, 'gid':0,
              'executable_class':'other', 'network_namespace':'4026531993', 'matching_fds':[]} for n in range(count)]
     rows[-1].update(executable_class='node', matching_fds=[{'fd':7,'resource':'database'}])
-    report = {'units': {'posta.service': {'value':{'load':'loaded','installed':True,'active':'active','sub':'running','unit_file':'enabled','main_pid':count,'cgroup_reported':True},'reason':None}},
+    report = {'units': {name: {'value':{'load':'loaded','installed':True,'active':'active','sub':'running','unit_file':'enabled','main_pid':count+n,'cgroup_reported':True},'reason':None}
+                        for n,name in enumerate(REAL_UNITS)},
               'containers': {'value':[{'id':'a'*12,'pid':count,'restart_policy':'unless-stopped'}],'reason':None,'unavailable_count':0},
               'processes': {'value':rows,'reason':'partial_proc_visibility','unavailable_observations':2,'unavailable_by_kind':{'descriptor':2}},
               'files': {k:{'value':{'dev':1,'ino':2,'size':100},'reason':None} for k in ('database','wal','shm')},
@@ -24,7 +39,16 @@ def fixture(count=500):
               'boot_identity': {'value':'b'*36,'reason':None}}
     return {'protocol':'POSTA_HOST_METADATA_REVIEW_V1','checkedAtUnix':1,'ready':False,
             'reports':{'/opt/posta/data/posta.sqlite':report,'/var/lib/posta-intake-coordinator/main.sqlite':copy.deepcopy(report)},
-            'publicMaterials':{'selection.json':{'value':{'declared':{'selectionGenesisOnly':{'position':'0'}}},'reason':None}},
+            'publicMaterials':{name:{'value':{'sha256':str(n)*64,'dev':'123','ino':'456','size':4096,
+                'declared':{'protocol':'POSTA_PUBLIC_V1','selectionId':'selection-1',
+                'sourceSchemaVersion':'1','targetSchemaVersion':'2',
+                'mainAnchorSha256':'a'*64,'supervisorManifestSha256':'b'*64,
+                'releaseSelectionSha256':'c'*64,'targetSchemaHash':'d'*64,
+                'targetIndexCatalogHash':'e'*64,'targetGenesisRoot':'f'*64,
+                'migrationPlanSha256':'1'*64,'planSha256':'2'*64,
+                'declaredIdentity':{'installationId':'installation','storeId':'store','generationId':'generation','epochId':'epoch'},
+                'selectionGenesisOnly':{'position':'0','version':'0','commitment':'3'*64,'snapshot':'4'*64}}},'reason':None}
+                for n,name in enumerate(PUBLIC_MATERIALS)},
             'clock':{'value':{'source':'linux-adjtimex','kernelState':0},'reason':None},
             'currentDatabaseHead':{'value':None,'reason':'database_not_opened'},
             'currentDatabaseSchema':{'value':None,'reason':'database_not_opened'},
@@ -32,6 +56,26 @@ def fixture(count=500):
 
 
 class CompactTest(unittest.TestCase):
+    def test_complete_selected_sections_fit_stdout_at_scale(self):
+        for count in (64, 500, 4096):
+            with self.subTest(observed_processes_per_database=count):
+                raw = fixture(count)
+                out = M.project(raw)
+                self.assertLessEqual(M.byte_size(out), 20000)
+                self.assertEqual(out['overflowSections'], [])
+                self.assertEqual(tuple(out['sections']['publicSelectionClaims']['value']), PUBLIC_MATERIALS)
+                self.assertEqual(tuple(out['sections']['units']['value']['items']), REAL_UNITS)
+                self.assertEqual(out['limits']['publicSelectionBytes'], 4200)
+
+    def test_collector_includes_role_profile_units_and_three_public_materials(self):
+        inventory = SimpleNamespace(UNITS=REAL_UNITS[:10], inventory=lambda path: fixture(1)['reports'][path])
+        clock = SimpleNamespace(KernelClock=lambda: SimpleNamespace(sample=lambda: {'kernelState':0}))
+        with patch.object(COLLECTOR, 'public_material', side_effect=lambda name: {'value':name,'reason':None}):
+            raw = COLLECTOR.collect(inventory, clock)
+        self.assertEqual(inventory.UNITS, REAL_UNITS)
+        self.assertIn('posta-intake-coordinator.service', inventory.PROCESS_UNITS)
+        self.assertEqual(tuple(raw['publicMaterials']), PUBLIC_MATERIALS)
+
     def test_large_unrelated_process_lists_preserve_decisive_metadata(self):
         raw=fixture(); self.assertGreater(M.byte_size(raw),20000)
         out=M.project(raw);self.assertLess(M.byte_size(out),20000);self.assertFalse(out['ready'])
@@ -43,6 +87,8 @@ class CompactTest(unittest.TestCase):
         self.assertEqual(out['sections']['clock']['value'],raw['clock'])
         self.assertEqual(out['sections']['backupMetadata']['value'],raw['reports']['/opt/posta/data/posta.sqlite']['backup_execution'])
         self.assertEqual(out['currentDatabaseHead']['reason'],'database_not_opened')
+        self.assertEqual(tuple(out['sections']['units']['value']['items']), REAL_UNITS)
+        self.assertEqual(tuple(out['sections']['publicSelectionClaims']['value']), PUBLIC_MATERIALS)
 
     def test_relevant_overflow_has_explicit_omission_counts(self):
         raw=fixture(60)
@@ -54,7 +100,7 @@ class CompactTest(unittest.TestCase):
             self.assertEqual(v['omittedDatabaseMatchProcesses'],48);self.assertFalse(v['completeHostInventory'])
 
     def test_one_section_overflow_does_not_discard_others(self):
-        raw=fixture();raw['publicMaterials']={'synthetic':'x'*4000};out=M.project(raw)
+        raw=fixture();raw['publicMaterials']={'synthetic':'x'*5000};out=M.project(raw)
         self.assertIn('publicSelectionClaims',out['overflowSections'])
         self.assertIsNone(out['sections']['publicSelectionClaims']['value'])
         self.assertIsNotNone(out['sections']['units']['value']);self.assertIsNotNone(out['sections']['clock']['value'])
