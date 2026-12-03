@@ -140,7 +140,7 @@ class SnapshotTest(unittest.TestCase):
     def test_publication_boundaries_never_leave_success_marker(self):
         original_link = diagnostic.os.link
         original_fsync = diagnostic.os.fsync
-        for point in ('snapshot-link', 'snapshot-dir-fsync', 'marker-link', 'marker-dir-fsync'):
+        for point in ('snapshot-file-fsync', 'snapshot-seal-fsync', 'snapshot-link', 'snapshot-dir-fsync', 'marker-file-fsync', 'marker-seal-fsync', 'marker-link', 'marker-dir-fsync'):
             with self.subTest(point=point):
                 stage = self.root / point
                 stage.mkdir(mode=0o700)
@@ -152,7 +152,8 @@ class SnapshotTest(unittest.TestCase):
                     return original_link(src, dst, **kwargs)
                 def fsync(fd):
                     syncs.append(fd)
-                    if (point == 'snapshot-dir-fsync' and len(syncs) == 3) or (point == 'marker-dir-fsync' and len(syncs) == 6):
+                    fail_at = {'snapshot-file-fsync': 1, 'snapshot-seal-fsync': 2, 'snapshot-dir-fsync': 3, 'marker-file-fsync': 4, 'marker-seal-fsync': 5, 'marker-dir-fsync': 6}.get(point)
+                    if len(syncs) == fail_at:
                         raise OSError(errno.EIO, 'sensitive')
                     return original_fsync(fd)
                 with mock.patch.object(diagnostic.os, 'link', side_effect=link), mock.patch.object(diagnostic.os, 'fsync', side_effect=fsync):
