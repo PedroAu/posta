@@ -6,7 +6,7 @@
   "preparedAgainstCommit": "9f83533",
   "observedCurrentMainAtDelivery": "fb7493a",
   "evidence": {
-    "worktree": "/private/tmp/posta-ssm-execution-20261203",
+    "repositoryReference": "main_at_fb7493a",
     "integratedEvidenceCommit": "9cfed57",
     "report": "docs/qa/ssm-compact-inspection-execution-20261203.md",
     "rawOutputFile": "docs/qa/ssm-compact-inspection-execution-20261203-stdout.raw.json",
