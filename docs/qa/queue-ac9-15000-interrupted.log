@@ -1,0 +1,4 @@
+TAP version 13
+# (node:13) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# {"audience":1,"first":{"ms":2342,"bytes":443},"replay":{"ms":2393,"bytes":443},"report":{"ms":308,"bytes":1422}}

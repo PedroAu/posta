@@ -34,7 +34,7 @@ import {loadOperationalMainCoordinatorContextFixture,executeOperationalMainOpera
 import {runOperationalCoordinatorRecovery} from '../../server/intake/operational-coordinator-recovery.mjs';
 import {createOperationalSupervisorSessionFixture,closeOperationalSupervisorSession} from '../../server/intake/operational-supervisor-scope.mjs';
 const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
-export async function createMainV3Fixture({finalized=true,holdConfirmation=false,staging=false,compact=false,contacts=3,planned=false,auth=false,beforeObserveHead,sessionView=false,runtimeStatus=false,scheduleOperationId,reviewedBatchSchema=false,queueControls=false,queueLocal=false,probeCampaigns=false,revisionIdentity=false}={}) {
+export async function createMainV3Fixture({finalized=true,holdConfirmation=false,staging=false,compact=false,contacts=3,planned=false,auth=false,beforeObserveHead,sessionView=false,runtimeStatus=false,scheduleOperationId,reviewedBatchSchema=false,queueControls=false,queueLocal=false,probeCampaigns=false,revisionIdentity=false,benchmarkAudience=0}={}) {
  if(reviewedBatchSchema&&(!runtimeStatus||auth||planned))throw new Error('reviewed batch requires complete 0016 fixture');
  if(revisionIdentity&&(!reviewedBatchSchema||!queueControls))throw new Error('revision identity requires complete 0018 fixture');
  if(probeCampaigns&&!queueControls)throw new Error('Control probes require schema0017.');
@@ -73,6 +73,7 @@ export async function createMainV3Fixture({finalized=true,holdConfirmation=false
  if(queueControls){if(!runtimeStatus||planned)throw new Error('queue fixture requires runtime schema');if(!revisionIdentity)db.exec(CAMPAIGN_QUEUE_CONTROLS_SQL);
   if(probeCampaigns)seedScheduleControlProbes(db);
   if(queueLocal)db.prepare("UPDATE entities SET data=json_set(data,'$.status','paused','$.sendMode','local') WHERE tenant='tenant' AND id='campaign'").run();
+  if(benchmarkAudience){const row=db.prepare("SELECT data FROM entities WHERE tenant='tenant' AND id='campaign'").get();const data=JSON.parse(row.data);data.audienceEmails=Array.from({length:benchmarkAudience},(_,i)=>`person${i}@example.invalid`);db.prepare("UPDATE entities SET data=? WHERE tenant='tenant' AND id='campaign'").run(JSON.stringify(data));}
  }
  if(auth){db.exec(AUTH_SESSION_SCHEMA_SQL+AUTH_FINGERPRINT_SCHEMA_SQL);db.prepare('UPDATE users SET password=? WHERE id=?').run(hashPasswordCredential('senha-sintetica-de-teste'),'actor');}
  if(sessionView){
