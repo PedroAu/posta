@@ -16,6 +16,8 @@ const unavailable = () =>
 export class PostaOperationalAdministrativeWitnessV2 extends DurableObject {
 	constructor(ctx, env) {
 		super(ctx, env);
+		this.ctx = ctx;
+		this.env = env;
 		try {
 			this.runtime = createOperationalV2WitnessDurableObject(ctx, env);
 		} catch {
@@ -24,6 +26,13 @@ export class PostaOperationalAdministrativeWitnessV2 extends DurableObject {
 	}
 
 	fetch(request) {
+		if (!this.runtime) {
+			try {
+				this.runtime = createOperationalV2WitnessDurableObject(this.ctx, this.env);
+			} catch {
+				return unavailable();
+			}
+		}
 		return this.runtime ? this.runtime.fetch(request) : unavailable();
 	}
 }
