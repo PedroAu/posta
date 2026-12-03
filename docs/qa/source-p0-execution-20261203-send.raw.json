@@ -1,0 +1,42 @@
+{
+    "Command": {
+        "CommandId": "57511392-ec1f-4f38-89da-81499633e482",
+        "DocumentName": "PostaSourceP0-44cacac7c1c6e0542f8418073175cbc2e2ce1db932a4590f77cbdbbf6b3d2904",
+        "DocumentVersion": "1",
+        "Comment": "Posta source P0 metadata only; no SQLite, env, service change or send",
+        "ExpiresAfter": "2026-12-03T17:45:19.257000-03:00",
+        "Parameters": {},
+        "InstanceIds": [
+            "i-088289af2e249c75e"
+        ],
+        "Targets": [],
+        "RequestedDateTime": "2026-12-03T17:40:19.257000-03:00",
+        "Status": "Pending",
+        "StatusDetails": "Pending",
+        "OutputS3Region": "us-east-2",
+        "OutputS3BucketName": "",
+        "OutputS3KeyPrefix": "",
+        "MaxConcurrency": "1",
+        "MaxErrors": "0",
+        "TargetCount": 1,
+        "CompletedCount": 0,
+        "ErrorCount": 0,
+        "DeliveryTimedOutCount": 0,
+        "ServiceRole": "",
+        "NotificationConfig": {
+            "NotificationArn": "",
+            "NotificationEvents": [],
+            "NotificationType": ""
+        },
+        "CloudWatchOutputConfig": {
+            "CloudWatchLogGroupName": "",
+            "CloudWatchOutputEnabled": false
+        },
+        "TimeoutSeconds": 60,
+        "AlarmConfiguration": {
+            "IgnorePollAlarmFailure": false,
+            "Alarms": []
+        },
+        "TriggeredAlarms": []
+    }
+}

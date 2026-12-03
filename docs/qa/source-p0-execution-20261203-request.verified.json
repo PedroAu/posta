@@ -1,0 +1,17 @@
+{
+  "DocumentVersion": "1",
+  "InstanceIds": [
+    "i-088289af2e249c75e"
+  ],
+  "Comment": "Posta source P0 metadata only; no SQLite, env, service change or send",
+  "TimeoutSeconds": 60,
+  "MaxConcurrency": "1",
+  "MaxErrors": "0",
+  "CloudWatchOutputConfig": {
+    "CloudWatchOutputEnabled": false
+  },
+  "DocumentName": "PostaSourceP0-44cacac7c1c6e0542f8418073175cbc2e2ce1db932a4590f77cbdbbf6b3d2904",
+  "DocumentHash": "44cacac7c1c6e0542f8418073175cbc2e2ce1db932a4590f77cbdbbf6b3d2904",
+  "DocumentHashType": "Sha256",
+  "Parameters": {}
+}

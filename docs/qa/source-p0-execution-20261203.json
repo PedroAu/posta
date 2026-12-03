@@ -1,0 +1,142 @@
+{
+  "accountId": "620444453976",
+  "approval": "specific user approval for exact P0 metadata document, two inline policies, one SendCommand on fixed Ohio instance; no cleanup/SQLite/services/emails",
+  "awsDocument": {
+    "contentExactMatch": true,
+    "defaultVersion": "1",
+    "format": "JSON",
+    "hash": "44cacac7c1c6e0542f8418073175cbc2e2ce1db932a4590f77cbdbbf6b3d2904",
+    "hashType": "Sha256",
+    "latestVersion": "1",
+    "name": "PostaSourceP0-44cacac7c1c6e0542f8418073175cbc2e2ce1db932a4590f77cbdbbf6b3d2904",
+    "owner": "620444453976",
+    "status": "Active",
+    "type": "Command",
+    "version": "1",
+    "versionName": "v1-44cacac7c1c6e0542f8418073175cbc2e2ce1db932a4590f77cbdbbf6b3d2904"
+  },
+  "callerArn": "arn:aws:sts::620444453976:assumed-role/rhcursos-email-deployer/botocore-session-1796330148",
+  "cleanupPerformed": false,
+  "emailSent": false,
+  "instanceId": "i-088289af2e249c75e",
+  "manifestSha256": "11d50250309178be95dc1a3456347f862fc3930a5b44f82140ac8814d4268e9c",
+  "mutations": [
+    {
+      "action": "PutRolePolicy",
+      "cliReturnCode": 0,
+      "fileSha256": "0fd4c4b6cf34bbb5ef59244e56fa350d6a3461e5460478bfec68187777424ba9",
+      "name": "PostaSourceP0Publisher44cacac7",
+      "readbackExact": true
+    },
+    {
+      "action": "PutRolePolicy",
+      "cliReturnCode": 0,
+      "fileSha256": "7807105b592ab4a0a3292f5c29e9fabd92932821f77f956c3249afd1e8f05b20",
+      "name": "PostaSourceP0Runner44cacac7",
+      "readbackExact": true
+    },
+    {
+      "action": "CreateDocument",
+      "cliReturnCode": 0,
+      "fileSha256": "99a44d6275bc045c0a29880d24876989f631fac10de13c55ef4f6aa9340e2da3",
+      "name": "PostaSourceP0-44cacac7c1c6e0542f8418073175cbc2e2ce1db932a4590f77cbdbbf6b3d2904",
+      "readbackExact": true
+    },
+    {
+      "action": "SendCommand",
+      "attempts": 1,
+      "cliReturnCode": 0,
+      "maxAwsAttempts": 1,
+      "name": "PostaSourceP0-44cacac7c1c6e0542f8418073175cbc2e2ce1db932a4590f77cbdbbf6b3d2904",
+      "responseCommandId": "57511392-ec1f-4f38-89da-81499633e482"
+    }
+  ],
+  "observations": {
+    "completeHostInventory": false,
+    "containerIdentityStable": true,
+    "identityStableDuringObservation": true,
+    "processUnavailableObservations": 104,
+    "processVisibilityReason": "partial_proc_visibility",
+    "publicSelectionPathsReason": "ancestor_not_observed",
+    "runningNodeVersionReason": "not_observed_without_extra_process_execution",
+    "unitsCount": 19
+  },
+  "output": {
+    "migrationSourceEligible": false,
+    "p1ScopeClosed": false,
+    "parsedEqualRaw": true,
+    "parsedHostFile": "docs/qa/source-p0-execution-20261203-host.json",
+    "protocol": "POSTA_SOURCE_P0_METADATA_V1",
+    "rawBytes": 13411,
+    "rawFile": "docs/qa/source-p0-execution-20261203-stdout.raw.json",
+    "rawSha256": "71c36edf9547b6bbd44e4cc91945519917a53dc694547e461c371c9d3317b2f2",
+    "ready": false,
+    "stderrBytes": 0
+  },
+  "packageFileHashes": {
+    "docs/qa/source-p0-approval-package-20261203.md": "ada88dba28b0053e2a70cd66c3e4263b5ba716ddd5920bf6c1a84d09f974cfa1",
+    "docs/stories/1.2.story.md": "9efc2a4caf74eba8ec50edc5df54bca44826dc2759491e826458915b44535789",
+    "infra/aws/candidates/source-p0/collector.py": "dc8dfbbc9c5f12eaa50cbab98b706296ff13aed7d8a2938d1f181370fd4ca173",
+    "infra/aws/candidates/source-p0/create.json": "99a44d6275bc045c0a29880d24876989f631fac10de13c55ef4f6aa9340e2da3",
+    "infra/aws/candidates/source-p0/discovery-requests.json": "ff81cddd95cb6318d32bf4e83d77c7799e29417cbc935ba886e47a1865e4675f",
+    "infra/aws/candidates/source-p0/document.json": "44cacac7c1c6e0542f8418073175cbc2e2ce1db932a4590f77cbdbbf6b3d2904",
+    "infra/aws/candidates/source-p0/publisher-policy.json": "e3c8969a47651f80493f2fac1ab943ccb82f0b5fd2912d5a918de3557972d1a4",
+    "infra/aws/candidates/source-p0/put-publisher.json": "0fd4c4b6cf34bbb5ef59244e56fa350d6a3461e5460478bfec68187777424ba9",
+    "infra/aws/candidates/source-p0/put-runner.json": "7807105b592ab4a0a3292f5c29e9fabd92932821f77f956c3249afd1e8f05b20",
+    "infra/aws/candidates/source-p0/request.template.json": "fbe2ee8162deda76867dab7ece9e02430fe0e688de146bab23277eeab66f1177",
+    "infra/aws/candidates/source-p0/runner-policy.json": "e44e5122b9110d813e3ed2693c474f2bf759c09741b0f544120a7453ad946b12",
+    "scripts/build-source-p0-package.py": "96de5b61c60364da412e0212fe845c9082af475a3901f25fd36c071ff782f614",
+    "scripts/posta_host_inventory.py": "99efe0eef08202b090b32da5367ef7a8d4859a7eec28d41377f395060f2e0b01",
+    "tests/source_p0_metadata_test.py": "06b4a55fc824bf465dfb73ad1f659d862048eee07d85a828229f1910f1a1f0e8"
+  },
+  "preexistingRolePolicyHashesUnchanged": {
+    "PostaCutoverReadMetadata": "0d5461d61b623a8d198dd22faedfb60d0b1714a74e41a320d9ef8d6c142a5937",
+    "PostaHostCompactPublisher97375e5e": "614ae956ec32a56b090bb6610d99babc51c3d81219253d654ee7bce4ee82306e",
+    "PostaHostCompactRunner97375e5e": "0b74dc2e73a7809ea2b3fb9d853fa7fae2689e6ccb85d141c74f97ea477a8ab8",
+    "PostaHostMetadataPublisher716d356c": "261328beba9ce53a860abbb65cbf1dc33a1eaa70abd994db1507713ae4af29f8",
+    "PostaHostMetadataRunner716d356c": "98be2907fdcc4d044e102136e8827372375f6517bec9468a80b04895c3d0636b",
+    "rhcursos-email-deploy": "4eefec85c906e0a2f6b3020694a31a26615042ff72b05015c3f434ad35ac3396",
+    "rhcursos-sales-reactivation-extension": "cb1db23ed9bcced0910fce7bbf64da6221dc5650ce3ed63e2c04e7332508ad99"
+  },
+  "preflight": {
+    "candidateInlinePolicyNonWhitespaceCharacters": 1278,
+    "candidatePolicyNamesAbsentBefore": true,
+    "documentAfterPublisherBeforeCreate": "InvalidDocument_verified_absent",
+    "documentBeforePublisher": "AccessDenied_unknown_presence",
+    "ec2State": "running",
+    "existingInlinePolicyCount": 7,
+    "existingInlinePolicyNonWhitespaceCharacters": 7305,
+    "inlineRoleQuotaCharacters": 10240,
+    "projectedInlinePolicyNonWhitespaceCharacters": 8583,
+    "remainingInlineRoleCharacters": 1657,
+    "ssmPingStatus": "Online",
+    "ssmPlatformType": "Linux"
+  },
+  "profile": "rhcursos-email-deployer",
+  "protocol": "POSTA_SOURCE_P0_EXECUTION_JOURNAL_V1",
+  "qaIndependent": "pending",
+  "rawAwsResponseHashes": {
+    "invocation": "a682654cd3b25bf50b4ac7929042bb256f585c134a9ff26f5dd62234dda88d8c",
+    "listInvocations": "331f0f601c5ce2bab682a48db4a1ae45949baede8edefed5be784a175794c63f",
+    "send": "328f7c4cb6973ee22508b7f63fef94dcf646832cc1275ad5b8063523aae8c6d4"
+  },
+  "region": "us-east-2",
+  "send": {
+    "commandId": "57511392-ec1f-4f38-89da-81499633e482",
+    "documentHashFromAws": "44cacac7c1c6e0542f8418073175cbc2e2ce1db932a4590f77cbdbbf6b3d2904",
+    "initialStatus": "Pending",
+    "intentRecordedAtUtc": "2026-12-03T20:40:11.852611+00:00",
+    "noResend": true,
+    "pluginName": "inspectSourceScope",
+    "reconciledInvocationCount": 1,
+    "requestFile": "docs/qa/source-p0-execution-20261203-request.verified.json",
+    "requestSha256": "f09dd9666fecd273c729a602aabe8415a39da4386e1cce54579a507e0046fdc2",
+    "responseCode": 0,
+    "secondReadbackSameStdout": true,
+    "terminalStatus": "Success"
+  },
+  "servicesChanged": false,
+  "sourceCommit": "5bf16644928d7396fe523a5868241367f3f2717f",
+  "sqliteOpened": false,
+  "status": "invocation_terminal_qa_pending"
+}

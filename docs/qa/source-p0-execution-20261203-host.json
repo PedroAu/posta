@@ -1,0 +1,903 @@
+{
+  "bootIdentity": {
+    "reason": null,
+    "value": "e6e758f5-90e9-46b0-a36b-c7289ff20008"
+  },
+  "checkedAtUnix": 1796330420,
+  "containerIdentityStable": true,
+  "containers": {
+    "app": {
+      "reason": null,
+      "value": {
+        "databaseMounts": [
+          {
+            "destination": "/app/data",
+            "rw": true,
+            "source": "/opt/posta/data",
+            "type": "bind"
+          }
+        ],
+        "id": "62798bb93b3d2f268514ad2495c488e125d5d0fd1e0f3547c44bc661c5cc3fc9",
+        "imageId": "sha256:f5f2284d4438cecba1f134a807ad1fa174a970337fda6779949d0ebecdca5c54",
+        "imageRef": "aws-app",
+        "pid": 1004378,
+        "restart": "unless-stopped",
+        "startedAt": "2026-10-21T17:30:10.422654004Z",
+        "status": "running"
+      }
+    },
+    "caddy": {
+      "reason": null,
+      "value": {
+        "databaseMounts": [],
+        "id": "066ba8c65740bbc1cf3aa614f7cf059510497c461233284764212239df354381",
+        "imageId": "sha256:f6a2207268b0f0914df9d3569e1824d6adcfa7b59fbffe0f3cbc5d2d60423f71",
+        "imageRef": "caddy:2-alpine",
+        "pid": 5483,
+        "restart": "unless-stopped",
+        "startedAt": "2026-10-13T14:21:20.210108293Z",
+        "status": "running"
+      }
+    }
+  },
+  "dockerVersion": {
+    "reason": null,
+    "value": {
+      "client": "25.0.14",
+      "server": "25.0.16"
+    }
+  },
+  "identityStableDuringObservation": true,
+  "limits": {
+    "environmentRead": false,
+    "processRows": 24,
+    "processScanSeconds": 15,
+    "serviceChanged": false,
+    "sourceFilesRead": false,
+    "sqliteOpened": false,
+    "stdoutBytes": 20000
+  },
+  "migrationSourceEligible": false,
+  "mount": {
+    "reason": null,
+    "value": {
+      "device": "259:1",
+      "filesystem": "xfs",
+      "mountId": 70,
+      "mountPoint": "/",
+      "parentId": 1,
+      "readOnly": false
+    }
+  },
+  "p1ScopeClosed": false,
+  "processes": {
+    "completeHostInventory": false,
+    "observedRecords": 141,
+    "observedRelevantRecords": 3,
+    "omittedDatabaseMatchRecords": 0,
+    "omittedRelevantRecords": 0,
+    "rows": [
+      {
+        "class": "node",
+        "containerDescendant": true,
+        "databaseFdCounts": {
+          "database": 1,
+          "shm": 1,
+          "wal": 1
+        },
+        "gid": 1000,
+        "networkNamespace": "4026532489",
+        "pid": 1004410,
+        "ppid": 1004378,
+        "procMetadata": {
+          "reason": null,
+          "value": {
+            "cgroupSha256": "3f21bbcddae6c09d28b03d52445689170087474845aeafbee7cea665e828d8e5",
+            "executableObservation": "observed",
+            "namespaceIds": {
+              "mnt": "4026532484",
+              "net": "4026532489",
+              "pid": "4026532487"
+            }
+          }
+        },
+        "startTick": "70429705",
+        "uid": 1000
+      },
+      {
+        "class": "caddy",
+        "containerDescendant": true,
+        "databaseFdCounts": {
+          "database": 0,
+          "shm": 0,
+          "wal": 0
+        },
+        "gid": 0,
+        "networkNamespace": "4026532562",
+        "pid": 5483,
+        "ppid": 5456,
+        "procMetadata": {
+          "reason": null,
+          "value": {
+            "cgroupSha256": "0a9a6e5c749f7a33dd91f4f657217b8d0599b0b73c428d1f4fab36fc44c2c5b1",
+            "executableObservation": "observed",
+            "namespaceIds": {
+              "mnt": "4026532476",
+              "net": "4026532562",
+              "pid": "4026532560"
+            }
+          }
+        },
+        "startTick": "176671",
+        "uid": 0
+      },
+      {
+        "class": "other",
+        "containerDescendant": true,
+        "databaseFdCounts": {
+          "database": 0,
+          "shm": 0,
+          "wal": 0
+        },
+        "gid": 1000,
+        "networkNamespace": "4026532489",
+        "pid": 1004378,
+        "ppid": 1004348,
+        "procMetadata": {
+          "reason": null,
+          "value": {
+            "cgroupSha256": "3f21bbcddae6c09d28b03d52445689170087474845aeafbee7cea665e828d8e5",
+            "executableObservation": "observed",
+            "namespaceIds": {
+              "mnt": "4026532484",
+              "net": "4026532489",
+              "pid": "4026532487"
+            }
+          }
+        },
+        "startTick": "70429687",
+        "uid": 1000
+      }
+    ],
+    "unavailableByKind": {
+      "descriptor": 0,
+      "descriptor_limit": 0,
+      "executable": 104,
+      "network_namespace": 0,
+      "process_identity": 0,
+      "process_metadata": 0
+    },
+    "unavailableObservations": 104,
+    "visibilityReason": "partial_proc_visibility"
+  },
+  "protocol": "POSTA_SOURCE_P0_METADATA_V1",
+  "publicSelectionPaths": {
+    "reason": "ancestor_not_observed",
+    "value": null
+  },
+  "ready": false,
+  "runtimes": {
+    "node": {
+      "executableSha256": {
+        "reason": null,
+        "value": "d09e299258c24f7cdf6f5d5ec185e3a56512b27a697113735dac909f1cac7b8d"
+      },
+      "version": {
+        "reason": "not_observed_without_extra_process_execution",
+        "value": null
+      }
+    },
+    "python": {
+      "executableSha256": {
+        "reason": null,
+        "value": "6b19b130747eebf62a68fa45077bc6e2106a5e03636138ddae2490b0e709a53f"
+      },
+      "sqliteLibraryVersion": {
+        "reason": null,
+        "value": "3.40.0"
+      },
+      "sqliteModuleSha256": {
+        "reason": null,
+        "value": "19080d5afd0f4d82785dded00b19b77f239de64d03fcfbd64d41454a1f3daf9a"
+      },
+      "version": "3.9.25"
+    }
+  },
+  "sourcePaths": {
+    "reason": null,
+    "value": {
+      "chain": {
+        "/": {
+          "ctimeNs": 1791343213087609796,
+          "dev": 66305,
+          "gid": 0,
+          "ino": 1024,
+          "mode": "0o555",
+          "mtimeNs": 1791343020118421538,
+          "nlink": 18,
+          "size": 237,
+          "uid": 0
+        },
+        "/opt": {
+          "ctimeNs": 1791898877110004228,
+          "dev": 66305,
+          "gid": 0,
+          "ino": 3078,
+          "mode": "0o755",
+          "mtimeNs": 1791898877110004228,
+          "nlink": 5,
+          "size": 48,
+          "uid": 0
+        },
+        "/opt/posta": {
+          "ctimeNs": 1792458268454783179,
+          "dev": 66305,
+          "gid": 0,
+          "ino": 682637,
+          "mode": "0o755",
+          "mtimeNs": 1792458268454783179,
+          "nlink": 6,
+          "size": 62,
+          "uid": 0
+        },
+        "/opt/posta/data": {
+          "ctimeNs": 1792603810869800961,
+          "dev": 66305,
+          "gid": 1000,
+          "ino": 16781464,
+          "mode": "0o700",
+          "mtimeNs": 1792603810869800961,
+          "nlink": 2,
+          "size": 74,
+          "uid": 1000
+        }
+      },
+      "files": {
+        "database": {
+          "reason": null,
+          "value": {
+            "ctimeNs": 1792605410361041693,
+            "dev": 66305,
+            "gid": 1000,
+            "ino": 16781474,
+            "mode": "0o600",
+            "mtimeNs": 1792605410361041693,
+            "nlink": 1,
+            "size": 2625536,
+            "uid": 1000
+          }
+        },
+        "shm": {
+          "reason": null,
+          "value": {
+            "ctimeNs": 1796277665204879652,
+            "dev": 66305,
+            "gid": 1000,
+            "ino": 16829096,
+            "mode": "0o600",
+            "mtimeNs": 1794609684785392712,
+            "nlink": 1,
+            "size": 32768,
+            "uid": 1000
+          }
+        },
+        "wal": {
+          "reason": null,
+          "value": {
+            "ctimeNs": 1796277665204879652,
+            "dev": 66305,
+            "gid": 1000,
+            "ino": 16829095,
+            "mode": "0o600",
+            "mtimeNs": 1794609684785392712,
+            "nlink": 1,
+            "size": 4124152,
+            "uid": 1000
+          }
+        }
+      },
+      "filesystemReadOnly": false,
+      "freeBytes": 17517928448
+    }
+  },
+  "stagingMount": {
+    "reason": null,
+    "value": {
+      "device": "259:1",
+      "filesystem": "xfs",
+      "mountId": 70,
+      "mountPoint": "/",
+      "parentId": 1,
+      "readOnly": false
+    }
+  },
+  "stagingParent": {
+    "reason": null,
+    "value": {
+      "filesystemReadOnly": false,
+      "freeBytes": 17517928448,
+      "parent": {
+        "ctimeNs": 1791899515589999996,
+        "dev": 66305,
+        "gid": 0,
+        "ino": 1034,
+        "mode": "0o755",
+        "mtimeNs": 1791898816711571760,
+        "nlink": 28,
+        "size": 16384,
+        "uid": 0
+      },
+      "proposedRoot": {
+        "reason": "not_observed",
+        "value": null
+      }
+    }
+  },
+  "units": {
+    "chronyd.service": {
+      "reason": null,
+      "value": {
+        "active": "active",
+        "cgroup": "/system.slice/chronyd.service",
+        "dependencies": {
+          "After": [
+            "systemd-tmpfiles-setup.service",
+            "ntpdate.service",
+            "-.mount",
+            "sysinit.target",
+            "basic.target",
+            "sntp.service",
+            "system.slice",
+            "chrony-config.service",
+            "systemd-journald.socket",
+            "tmp.mount",
+            "ntpd.service"
+          ],
+          "BindsTo": [],
+          "OnFailure": [],
+          "OnSuccess": [],
+          "Requires": [
+            "system.slice",
+            "sysinit.target",
+            "-.mount"
+          ],
+          "Requisite": [],
+          "TriggeredBy": [],
+          "Upholds": [],
+          "Wants": [
+            "chrony-config.service",
+            "tmp.mount"
+          ]
+        },
+        "dropInPaths": [
+          "/usr/lib/systemd/system/chronyd.service.d/default-sources.conf"
+        ],
+        "fragmentPath": "/usr/lib/systemd/system/chronyd.service",
+        "load": "loaded",
+        "needDaemonReload": "no",
+        "pid": 2042,
+        "restart": "no",
+        "sub": "running"
+      }
+    },
+    "docker.service": {
+      "reason": null,
+      "value": {
+        "active": "active",
+        "cgroup": "/system.slice/docker.service",
+        "dependencies": {
+          "After": [
+            "time-set.target",
+            "system.slice",
+            "basic.target",
+            "firewalld.service",
+            "docker.socket",
+            "sysinit.target",
+            "network-online.target",
+            "systemd-journald.socket",
+            "containerd.service"
+          ],
+          "BindsTo": [],
+          "OnFailure": [],
+          "OnSuccess": [],
+          "Requires": [
+            "system.slice",
+            "docker.socket",
+            "sysinit.target"
+          ],
+          "Requisite": [],
+          "TriggeredBy": [
+            "docker.socket"
+          ],
+          "Upholds": [],
+          "Wants": [
+            "containerd.service",
+            "network-online.target"
+          ]
+        },
+        "dropInPaths": [],
+        "fragmentPath": "/usr/lib/systemd/system/docker.service",
+        "load": "loaded",
+        "needDaemonReload": "no",
+        "pid": 2014,
+        "restart": "always",
+        "sub": "running"
+      }
+    },
+    "posta-application.service": {
+      "reason": null,
+      "value": {
+        "active": "inactive",
+        "cgroup": "",
+        "dependencies": {
+          "After": [],
+          "BindsTo": [],
+          "OnFailure": [],
+          "OnSuccess": [],
+          "Requires": [],
+          "Requisite": [],
+          "TriggeredBy": [],
+          "Upholds": [],
+          "Wants": []
+        },
+        "dropInPaths": [],
+        "fragmentPath": "",
+        "load": "not-found",
+        "needDaemonReload": "no",
+        "pid": 0,
+        "restart": "no",
+        "sub": "dead"
+      }
+    },
+    "posta-backup.service": {
+      "reason": null,
+      "value": {
+        "active": "inactive",
+        "cgroup": "",
+        "dependencies": {
+          "After": [
+            "basic.target",
+            "sysinit.target",
+            "posta-backup.timer",
+            "system.slice",
+            "systemd-journald.socket"
+          ],
+          "BindsTo": [],
+          "OnFailure": [],
+          "OnSuccess": [],
+          "Requires": [
+            "system.slice",
+            "sysinit.target"
+          ],
+          "Requisite": [],
+          "TriggeredBy": [
+            "posta-backup.timer"
+          ],
+          "Upholds": [],
+          "Wants": []
+        },
+        "dropInPaths": [],
+        "fragmentPath": "/etc/systemd/system/posta-backup.service",
+        "load": "loaded",
+        "needDaemonReload": "no",
+        "pid": 0,
+        "restart": "no",
+        "sub": "dead"
+      }
+    },
+    "posta-backup.timer": {
+      "reason": null,
+      "value": {
+        "active": "active",
+        "cgroup": null,
+        "dependencies": {
+          "After": [
+            "time-sync.target",
+            "-.mount",
+            "sysinit.target",
+            "time-set.target"
+          ],
+          "BindsTo": [],
+          "OnFailure": [],
+          "OnSuccess": [],
+          "Requires": [
+            "-.mount",
+            "sysinit.target"
+          ],
+          "Requisite": [],
+          "TriggeredBy": [],
+          "Upholds": [],
+          "Wants": []
+        },
+        "dropInPaths": [],
+        "fragmentPath": "/etc/systemd/system/posta-backup.timer",
+        "load": "loaded",
+        "needDaemonReload": "no",
+        "pid": null,
+        "restart": null,
+        "sub": "waiting"
+      }
+    },
+    "posta-coordinator-supervisor.service": {
+      "reason": null,
+      "value": {
+        "active": "inactive",
+        "cgroup": "",
+        "dependencies": {
+          "After": [],
+          "BindsTo": [],
+          "OnFailure": [],
+          "OnSuccess": [],
+          "Requires": [],
+          "Requisite": [],
+          "TriggeredBy": [],
+          "Upholds": [],
+          "Wants": []
+        },
+        "dropInPaths": [],
+        "fragmentPath": "",
+        "load": "not-found",
+        "needDaemonReload": "no",
+        "pid": 0,
+        "restart": "no",
+        "sub": "dead"
+      }
+    },
+    "posta-coordinator.service": {
+      "reason": null,
+      "value": {
+        "active": "inactive",
+        "cgroup": "",
+        "dependencies": {
+          "After": [],
+          "BindsTo": [],
+          "OnFailure": [],
+          "OnSuccess": [],
+          "Requires": [],
+          "Requisite": [],
+          "TriggeredBy": [],
+          "Upholds": [],
+          "Wants": []
+        },
+        "dropInPaths": [],
+        "fragmentPath": "",
+        "load": "not-found",
+        "needDaemonReload": "no",
+        "pid": 0,
+        "restart": "no",
+        "sub": "dead"
+      }
+    },
+    "posta-intake-coordinator.service": {
+      "reason": null,
+      "value": {
+        "active": "inactive",
+        "cgroup": "",
+        "dependencies": {
+          "After": [],
+          "BindsTo": [],
+          "OnFailure": [],
+          "OnSuccess": [],
+          "Requires": [],
+          "Requisite": [],
+          "TriggeredBy": [],
+          "Upholds": [],
+          "Wants": []
+        },
+        "dropInPaths": [],
+        "fragmentPath": "",
+        "load": "not-found",
+        "needDaemonReload": "no",
+        "pid": 0,
+        "restart": "no",
+        "sub": "dead"
+      }
+    },
+    "posta-provider-diagnostics.service": {
+      "reason": null,
+      "value": {
+        "active": "inactive",
+        "cgroup": "",
+        "dependencies": {
+          "After": [],
+          "BindsTo": [],
+          "OnFailure": [],
+          "OnSuccess": [],
+          "Requires": [],
+          "Requisite": [],
+          "TriggeredBy": [],
+          "Upholds": [],
+          "Wants": []
+        },
+        "dropInPaths": [],
+        "fragmentPath": "",
+        "load": "not-found",
+        "needDaemonReload": "no",
+        "pid": 0,
+        "restart": "no",
+        "sub": "dead"
+      }
+    },
+    "posta-receiver.service": {
+      "reason": null,
+      "value": {
+        "active": "inactive",
+        "cgroup": "",
+        "dependencies": {
+          "After": [],
+          "BindsTo": [],
+          "OnFailure": [],
+          "OnSuccess": [],
+          "Requires": [],
+          "Requisite": [],
+          "TriggeredBy": [],
+          "Upholds": [],
+          "Wants": []
+        },
+        "dropInPaths": [],
+        "fragmentPath": "",
+        "load": "not-found",
+        "needDaemonReload": "no",
+        "pid": 0,
+        "restart": "no",
+        "sub": "dead"
+      }
+    },
+    "posta-receiver.socket": {
+      "reason": null,
+      "value": {
+        "active": "inactive",
+        "cgroup": null,
+        "dependencies": {
+          "After": [],
+          "BindsTo": [],
+          "OnFailure": [],
+          "OnSuccess": [],
+          "Requires": [],
+          "Requisite": [],
+          "TriggeredBy": [],
+          "Upholds": [],
+          "Wants": []
+        },
+        "dropInPaths": [],
+        "fragmentPath": "",
+        "load": "not-found",
+        "needDaemonReload": "no",
+        "pid": null,
+        "restart": null,
+        "sub": "dead"
+      }
+    },
+    "posta-sns-certificate.service": {
+      "reason": null,
+      "value": {
+        "active": "inactive",
+        "cgroup": "",
+        "dependencies": {
+          "After": [],
+          "BindsTo": [],
+          "OnFailure": [],
+          "OnSuccess": [],
+          "Requires": [],
+          "Requisite": [],
+          "TriggeredBy": [],
+          "Upholds": [],
+          "Wants": []
+        },
+        "dropInPaths": [],
+        "fragmentPath": "",
+        "load": "not-found",
+        "needDaemonReload": "no",
+        "pid": 0,
+        "restart": "no",
+        "sub": "dead"
+      }
+    },
+    "posta-witness-egress-dlq.service": {
+      "reason": null,
+      "value": {
+        "active": "inactive",
+        "cgroup": "",
+        "dependencies": {
+          "After": [],
+          "BindsTo": [],
+          "OnFailure": [],
+          "OnSuccess": [],
+          "Requires": [],
+          "Requisite": [],
+          "TriggeredBy": [],
+          "Upholds": [],
+          "Wants": []
+        },
+        "dropInPaths": [],
+        "fragmentPath": "",
+        "load": "not-found",
+        "needDaemonReload": "no",
+        "pid": 0,
+        "restart": "no",
+        "sub": "dead"
+      }
+    },
+    "posta-witness-egress-main.service": {
+      "reason": null,
+      "value": {
+        "active": "inactive",
+        "cgroup": "",
+        "dependencies": {
+          "After": [],
+          "BindsTo": [],
+          "OnFailure": [],
+          "OnSuccess": [],
+          "Requires": [],
+          "Requisite": [],
+          "TriggeredBy": [],
+          "Upholds": [],
+          "Wants": []
+        },
+        "dropInPaths": [],
+        "fragmentPath": "",
+        "load": "not-found",
+        "needDaemonReload": "no",
+        "pid": 0,
+        "restart": "no",
+        "sub": "dead"
+      }
+    },
+    "posta-witness-observe.service": {
+      "reason": null,
+      "value": {
+        "active": "inactive",
+        "cgroup": "",
+        "dependencies": {
+          "After": [],
+          "BindsTo": [],
+          "OnFailure": [],
+          "OnSuccess": [],
+          "Requires": [],
+          "Requisite": [],
+          "TriggeredBy": [],
+          "Upholds": [],
+          "Wants": []
+        },
+        "dropInPaths": [],
+        "fragmentPath": "",
+        "load": "not-found",
+        "needDaemonReload": "no",
+        "pid": 0,
+        "restart": "no",
+        "sub": "dead"
+      }
+    },
+    "posta-worker.service": {
+      "reason": null,
+      "value": {
+        "active": "inactive",
+        "cgroup": "",
+        "dependencies": {
+          "After": [],
+          "BindsTo": [],
+          "OnFailure": [],
+          "OnSuccess": [],
+          "Requires": [],
+          "Requisite": [],
+          "TriggeredBy": [],
+          "Upholds": [],
+          "Wants": []
+        },
+        "dropInPaths": [],
+        "fragmentPath": "",
+        "load": "not-found",
+        "needDaemonReload": "no",
+        "pid": 0,
+        "restart": "no",
+        "sub": "dead"
+      }
+    },
+    "posta.service": {
+      "reason": null,
+      "value": {
+        "active": "active",
+        "cgroup": "",
+        "dependencies": {
+          "After": [
+            "sysinit.target",
+            "system.slice",
+            "network-online.target",
+            "docker.service",
+            "basic.target",
+            "systemd-journald.socket",
+            "-.mount"
+          ],
+          "BindsTo": [],
+          "OnFailure": [],
+          "OnSuccess": [],
+          "Requires": [
+            "-.mount",
+            "docker.service",
+            "system.slice",
+            "sysinit.target"
+          ],
+          "Requisite": [],
+          "TriggeredBy": [],
+          "Upholds": [],
+          "Wants": []
+        },
+        "dropInPaths": [],
+        "fragmentPath": "/etc/systemd/system/posta.service",
+        "load": "loaded",
+        "needDaemonReload": "no",
+        "pid": 0,
+        "restart": "no",
+        "sub": "exited"
+      }
+    },
+    "system-posta.slice": {
+      "reason": null,
+      "value": {
+        "active": "inactive",
+        "cgroup": null,
+        "dependencies": {
+          "After": [
+            "system.slice"
+          ],
+          "BindsTo": [],
+          "OnFailure": [],
+          "OnSuccess": [],
+          "Requires": [
+            "system.slice"
+          ],
+          "Requisite": [],
+          "TriggeredBy": [],
+          "Upholds": [],
+          "Wants": []
+        },
+        "dropInPaths": [],
+        "fragmentPath": "",
+        "load": "loaded",
+        "needDaemonReload": "no",
+        "pid": null,
+        "restart": null,
+        "sub": "dead"
+      }
+    },
+    "systemd-timesyncd.service": {
+      "reason": null,
+      "value": {
+        "active": "inactive",
+        "cgroup": "",
+        "dependencies": {
+          "After": [
+            "system.slice",
+            "systemd-journald.socket",
+            "systemd-tmpfiles-setup.service",
+            "systemd-sysusers.service",
+            "-.mount",
+            "tmp.mount",
+            "systemd-remount-fs.service"
+          ],
+          "BindsTo": [],
+          "OnFailure": [],
+          "OnSuccess": [],
+          "Requires": [
+            "system.slice",
+            "-.mount"
+          ],
+          "Requisite": [],
+          "TriggeredBy": [],
+          "Upholds": [],
+          "Wants": [
+            "time-set.target",
+            "tmp.mount"
+          ]
+        },
+        "dropInPaths": [],
+        "fragmentPath": "/usr/lib/systemd/system/systemd-timesyncd.service",
+        "load": "loaded",
+        "needDaemonReload": "no",
+        "pid": 0,
+        "restart": "always",
+        "sub": "dead"
+      }
+    }
+  }
+}

@@ -1,0 +1,43 @@
+{
+    "CommandInvocations": [
+        {
+            "CommandId": "57511392-ec1f-4f38-89da-81499633e482",
+            "InstanceId": "i-088289af2e249c75e",
+            "InstanceName": "ip-172-31-0-178.us-east-2.compute.internal",
+            "Comment": "Posta source P0 metadata only; no SQLite, env, service change or send",
+            "DocumentName": "PostaSourceP0-44cacac7c1c6e0542f8418073175cbc2e2ce1db932a4590f77cbdbbf6b3d2904",
+            "DocumentVersion": "1",
+            "RequestedDateTime": "2026-12-03T17:40:19.376000-03:00",
+            "Status": "Success",
+            "StatusDetails": "Success",
+            "StandardOutputUrl": "",
+            "StandardErrorUrl": "",
+            "CommandPlugins": [
+                {
+                    "Name": "inspectSourceScope",
+                    "Status": "Success",
+                    "StatusDetails": "Success",
+                    "ResponseCode": 0,
+                    "ResponseStartDateTime": "2026-12-03T17:40:19.533000-03:00",
+                    "ResponseFinishDateTime": "2026-12-03T17:40:20.404000-03:00",
+                    "Output": "{\"protocol\":\"POSTA_SOURCE_P0_METADATA_V1\",\"checkedAtUnix\":1796330420,\"ready\":false,\"p1ScopeClosed\":false,\"migrationSourceEligible\":false,\"identityStableDuringObservation\":true,\"containerIdentityStable\":true,\"bootIdentity\":{\"value\":\"e6e758f5-90e9-46b0-a36b-c7289ff20008\",\"reason\":null},\"sourcePaths\":{\"value\":{\"chain\":{\"/\":{\"dev\":66305,\"ino\":1024,\"uid\":0,\"gid\":0,\"mode\":\"0o555\",\"nlink\":18,\"size\":237,\"mtimeNs\":1791343020118421538,\"ctimeNs\":1791343213087609796},\"/opt\":{\"dev\":66305,\"ino\":3078,\"uid\":0,\"gid\":0,\"mode\":\"0o755\",\"nlink\":5,\"size\":48,\"mtimeNs\":1791898877110004228,\"ctimeNs\":1791898877110004228},\"/opt/posta\":{\"dev\":66305,\"ino\":682637,\"uid\":0,\"gid\":0,\"mode\":\"0o755\",\"nlink\":6,\"size\":62,\"mtimeNs\":1792458268454783179,\"ctimeNs\":1792458268454783179},\"/opt/posta/data\":{\"dev\":66305,\"ino\":16781464,\"uid\":1000,\"gid\":1000,\"mode\":\"0o700\",\"nlink\":2,\"size\":74,\"mtimeNs\":1792603810869800961,\"ctimeNs\":1792603810869800961}},\"files\":{\"database\":{\"value\":{\"dev\":66305,\"ino\":16781474,\"uid\":1000,\"gid\":1000,\"mode\":\"0o600\",\"nlink\":1,\"size\":2625536,\"mtimeNs\":1792605410361041693,\"ctimeNs\":1792605410361041693},\"reason\":null},\"wal\":{\"value\":{\"dev\":66305,\"ino\":16829095,\"uid\":1000,\"gid\":1000,\"mode\":\"0o600\",\"nlink\":1,\"size\":4124152,\"mtimeNs\":1794609684785392712,\"ctimeNs\":1796277665204879652},\"reason\":null},\"shm\":{\"value\":{\"dev\":66305,\"ino\":16829096,\"uid\":1000,\"gid\":1000,\"mode\":\"0o600\",\"nlink\":1,\"size\":32768,\"mtimeNs\":1794609684785392712,\"ctimeNs\":1796277665204879652},\"reason\":null}},\"freeBytes\":17517928448,\"filesystemReadOnly\":false},\"reason\":null},\"publicSelectionPaths\":{\"value\":null,\"reason\":\"ancestor_not_observed\"},\"mount\":{\"value\":{\"mountId\":70,\"parentId\":1,\"device\":\"259:1\",\"mountPoint\":\"/\",\"filesystem\":\"xfs\",\"readOnly\":false},\"reason\":null},\"stagingParent\":{\"value\":{\"parent\":{\"dev\":66305,\"ino\":1034,\"uid\":0,\"gid\":0,\"mode\":\"0o755\",\"nlink\":28,\"size\":16384,\"mtimeNs\":1791898816711571760,\"ctimeNs\":1791899515589999996},\"freeBytes\":17517928448,\"filesystemReadOnly\":false,\"proposedRoot\":{\"value\":null,\"reason\":\"not_observed\"}},\"reason\":null},\"stagingMount\":{\"value\":{\"mountId\":70,\"parentId\":1,\"device\":\"259:1\",\"mountPoint\":\"/\",\"filesystem\":\"xfs\",\"readOnly\":false},\"reason\":null},\"containers\":{\"app\":{\"value\":{\"id\":\"62798bb93b3d2f268514ad2495c488e125d5d0fd1e0f3547c44bc661c5cc3fc9\",\"imageId\":\"sha256:f5f2284d4438cecba1f134a807ad1fa174a970337fda6779949d0ebecdca5c54\",\"imageRef\":\"aws-app\",\"pid\":1004378,\"startedAt\":\"2026-10-21T17:30:10.422654004Z\",\"status\":\"running\",\"restart\":\"unles\n---Output truncated---",
+                    "StandardOutputUrl": "",
+                    "StandardErrorUrl": "",
+                    "OutputS3Region": "us-east-2",
+                    "OutputS3BucketName": "",
+                    "OutputS3KeyPrefix": ""
+                }
+            ],
+            "ServiceRole": "",
+            "NotificationConfig": {
+                "NotificationArn": "",
+                "NotificationEvents": [],
+                "NotificationType": ""
+            },
+            "CloudWatchOutputConfig": {
+                "CloudWatchLogGroupName": "",
+                "CloudWatchOutputEnabled": false
+            }
+        }
+    ]
+}
