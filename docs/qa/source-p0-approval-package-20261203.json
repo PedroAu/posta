@@ -43,7 +43,20 @@
     "builderCheck": "PASS",
     "hostCalls": 0,
     "awsCalls": 0,
-    "qaIndependent": "pending",
+    "qaIndependent": "PASS-local-approval-presentation",
+    "currentCombinedLocalGates": {
+      "commit": "7136658",
+      "provenance": "reported_by_coordination_not_reexecuted_by_p0_qa_no_versioned_logs",
+      "lint": "PASS",
+      "typecheck": "PASS",
+      "build": "PASS",
+      "nodePass": 2132,
+      "nodeFail": 0,
+      "nodeSkip": 94,
+      "pythonTotal": 777,
+      "pythonFail": 0,
+      "pythonSkip": 82
+    },
     "npmTestHistoricalBase": {
       "pass": 2117,
       "skip": 94,
@@ -85,8 +98,8 @@
     "scripts/posta_host_inventory.py": "99efe0eef08202b090b32da5367ef7a8d4859a7eec28d41377f395060f2e0b01",
     "scripts/build-source-p0-package.py": "96de5b61c60364da412e0212fe845c9082af475a3901f25fd36c071ff782f614",
     "tests/source_p0_metadata_test.py": "06b4a55fc824bf465dfb73ad1f659d862048eee07d85a828229f1910f1a1f0e8",
-    "docs/qa/source-p0-approval-package-20261203.md": "ce9fbab3cb07a86d8abba972844ea01e2b72872c54d1a553bece044c6c4f8c8d",
-    "docs/stories/1.2.story.md": "4bb00f75d74eedbc00907e7631ba4605a4c12cd6f6518f5920a7d4635073e439"
+    "docs/qa/source-p0-approval-package-20261203.md": "ada88dba28b0053e2a70cd66c3e4263b5ba716ddd5920bf6c1a84d09f974cfa1",
+    "docs/stories/1.2.story.md": "9efc2a4caf74eba8ec50edc5df54bca44826dc2759491e826458915b44535789"
   },
   "originalCandidateBase": "9928e27"
 }
