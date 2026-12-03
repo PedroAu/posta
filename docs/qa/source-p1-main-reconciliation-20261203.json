@@ -1,0 +1,38 @@
+[
+  {
+    "path": "scripts/diagnostic_sqlite_snapshot.py",
+    "baseSha256": "d4d260b229756584166205c73f91eb5df77649f8aa4fe4f50cc0046ba4cee6d4",
+    "main7407304Sha256": "d4d260b229756584166205c73f91eb5df77649f8aa4fe4f50cc0046ba4cee6d4",
+    "equal": true
+  },
+  {
+    "path": "scripts/posta_host_inventory.py",
+    "baseSha256": "99efe0eef08202b090b32da5367ef7a8d4859a7eec28d41377f395060f2e0b01",
+    "main7407304Sha256": "99efe0eef08202b090b32da5367ef7a8d4859a7eec28d41377f395060f2e0b01",
+    "equal": true
+  },
+  {
+    "path": "infra/aws/candidates/source-p0/collector.py",
+    "baseSha256": "dc8dfbbc9c5f12eaa50cbab98b706296ff13aed7d8a2938d1f181370fd4ca173",
+    "main7407304Sha256": "dc8dfbbc9c5f12eaa50cbab98b706296ff13aed7d8a2938d1f181370fd4ca173",
+    "equal": true
+  },
+  {
+    "path": "docs/qa/source-p0-execution-20261203-host.json",
+    "baseSha256": "d8660e13f239bf7c07b08bc9ba61a683dc3838a8e15f177bb99cb7c77670ecf7",
+    "main7407304Sha256": "d8660e13f239bf7c07b08bc9ba61a683dc3838a8e15f177bb99cb7c77670ecf7",
+    "equal": true
+  },
+  {
+    "path": "docs/qa/source-p0-execution-20261203-stdout.raw.json",
+    "baseSha256": "71c36edf9547b6bbd44e4cc91945519917a53dc694547e461c371c9d3317b2f2",
+    "main7407304Sha256": "71c36edf9547b6bbd44e4cc91945519917a53dc694547e461c371c9d3317b2f2",
+    "equal": true
+  },
+  {
+    "path": "docs/architecture/pacote-prova-origem-main-20261203.md",
+    "baseSha256": "e78f7c8414a1a569f3b23b944cee5890cac6017944bb4cfdef625282018762c5",
+    "main7407304Sha256": "e78f7c8414a1a569f3b23b944cee5890cac6017944bb4cfdef625282018762c5",
+    "equal": true
+  }
+]

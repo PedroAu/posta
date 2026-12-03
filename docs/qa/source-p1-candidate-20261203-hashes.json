@@ -1,0 +1,19 @@
+{
+  "scripts/build-source-p1-package.py": "5b9661c998fc21cd60ee417902eca24cbf765fc0456b9e736847d4124d61f71c",
+  "scripts/posta_source_p1_envelope.py": "2f281f62fffbcd60504fc510d8e93fb5ede2f9c3831fc398c30f842ff154ec44",
+  "tests/source_p1_envelope_test.py": "3db32dcccae9135b889f921e40e5d36132f56e0a7cd7faabebda0fe3a9ebcc9c",
+  "docs/qa/source-p1-candidate-20261203.md": "5547b55ac726c0b704897195341f2d4ae3324a434461ef87de78203a2702572a",
+  "docs/qa/source-p1-main-reconciliation-20261203.json": "b71a07c97d11590b79ff7e0db451c413654e4578abdf368064afe5287764939c",
+  "infra/aws/candidates/source-p1/config.json": "ff3bcc3b853dc5ac268ed2ddac9b5b21ba1dd4847a4759563b32ac79ebc7f516",
+  "infra/aws/candidates/source-p1/manifest.json": "6c83304b0a64c078dc2f7e98523f8406d5885e3aea508b794abcfccc06cac2c5",
+  "infra/aws/candidates/source-p1/publisher-policy.json": "385572eac0d35d283a9c274dac870c38428e7e103889ecdf28964975028363e3",
+  "infra/aws/candidates/source-p1/put-publisher.json": "6477545c7fb4210876fe5daa1c3dd26897c11466caa294551d45459eebf1689c",
+  "infra/aws/candidates/source-p1/put-runner.json": "a1fd8bbc87b9dcdb680fa9b481874db0a381e9cbeed6bbbf51c5eca71da18da3",
+  "infra/aws/candidates/source-p1/reconcile.create.json": "36c9a009e07c5552aa50752f29362ec340a1111bb285e001159e7e6a337c075f",
+  "infra/aws/candidates/source-p1/reconcile.document.json": "8baa69d5d31f63a04ce9404289b84d5698d25efa4bcef836ec03c0bbcb165fcf",
+  "infra/aws/candidates/source-p1/reconcile.request.candidate.json": "d9787c7f9fa42c8333ac455f8c2ac1d41a468179dcc718f3f5139d9598d40227",
+  "infra/aws/candidates/source-p1/runner-policy.json": "2ca630906f7f98b32c3b4f6f7542d5dae8558ae1029e8b8d7374be9bfe48f5c6",
+  "infra/aws/candidates/source-p1/snapshot.create.json": "f576a21008d104d49bc00d66a13f04efe1ea89727eddf55b1d9ef225913d8abc",
+  "infra/aws/candidates/source-p1/snapshot.document.json": "33501fe099564acb3b859ebdd644be3f6793101917d0f58362a26170ab24594e",
+  "infra/aws/candidates/source-p1/snapshot.request.candidate.json": "575eab80a0f45dbf171fe2d6bed812e448bb0afad290b1ca2eb515f1d70c8074"
+}

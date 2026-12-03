@@ -1,0 +1,5 @@
+{
+  "RoleName": "rhcursos-email-deployer",
+  "PolicyName": "PostaSourceP1Publisher88a6e867",
+  "PolicyDocument": "{\n  \"Version\": \"2012-10-17\",\n  \"Statement\": [\n    {\n      \"Effect\": \"Allow\",\n      \"Action\": [\n        \"ssm:CreateDocument\",\n        \"ssm:GetDocument\",\n        \"ssm:DescribeDocument\"\n      ],\n      \"Resource\": [\n        \"arn:aws:ssm:us-east-2:620444453976:document/PostaSourceP1Snapshot-33501fe099564acb\",\n        \"arn:aws:ssm:us-east-2:620444453976:document/PostaSourceP1Reconcile-8baa69d5d31f63a0\"\n      ],\n      \"Condition\": {\n        \"StringEquals\": {\n          \"aws:RequestedRegion\": \"us-east-2\"\n        }\n      }\n    }\n  ]\n}\n"
+}

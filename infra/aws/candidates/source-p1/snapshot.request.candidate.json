@@ -1,0 +1,17 @@
+{
+  "DocumentName": "PostaSourceP1Snapshot-33501fe099564acb",
+  "DocumentVersion": "1",
+  "DocumentHash": "33501fe099564acb3b859ebdd644be3f6793101917d0f58362a26170ab24594e",
+  "DocumentHashType": "Sha256",
+  "InstanceIds": [
+    "i-088289af2e249c75e"
+  ],
+  "Comment": "P1 snapshot p1-main-20261203-906846c-r1; diagnostic only",
+  "Parameters": {},
+  "TimeoutSeconds": 60,
+  "MaxConcurrency": "1",
+  "MaxErrors": "0",
+  "CloudWatchOutputConfig": {
+    "CloudWatchOutputEnabled": false
+  }
+}

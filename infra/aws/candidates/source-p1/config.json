@@ -1,0 +1,12 @@
+{
+  "packageId": "p1-main-20261203-906846c-r1",
+  "source": "/opt/posta/data/posta.sqlite",
+  "stagingParent": "/var/lib/posta-source-proof",
+  "p0Sha256": "71c36edf9547b6bbd44e4cc91945519917a53dc694547e461c371c9d3317b2f2",
+  "sourceMaxBytes": 16777216,
+  "shmMaxBytes": 1048576,
+  "snapshotMaxBytes": 16777216,
+  "minFreeBytes": 1073741824,
+  "snapshotSeconds": 90,
+  "restoreSeconds": 30
+}

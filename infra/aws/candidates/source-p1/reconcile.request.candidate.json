@@ -1,0 +1,17 @@
+{
+  "DocumentName": "PostaSourceP1Reconcile-8baa69d5d31f63a0",
+  "DocumentVersion": "1",
+  "DocumentHash": "8baa69d5d31f63a04ce9404289b84d5698d25efa4bcef836ec03c0bbcb165fcf",
+  "DocumentHashType": "Sha256",
+  "InstanceIds": [
+    "i-088289af2e249c75e"
+  ],
+  "Comment": "P1 reconcile p1-main-20261203-906846c-r1; diagnostic only",
+  "Parameters": {},
+  "TimeoutSeconds": 60,
+  "MaxConcurrency": "1",
+  "MaxErrors": "0",
+  "CloudWatchOutputConfig": {
+    "CloudWatchOutputEnabled": false
+  }
+}

@@ -1,0 +1,88 @@
+{
+  "protocol": "POSTA_SOURCE_P1_CANDIDATE_V1",
+  "executionReady": false,
+  "baseCommit": "906846c60382af7ec6c8896481eb8594434c9e0d",
+  "p0EvidenceCommit": "68c0f46",
+  "p0RawSha256": "71c36edf9547b6bbd44e4cc91945519917a53dc694547e461c371c9d3317b2f2",
+  "accountId": "620444453976",
+  "region": "us-east-2",
+  "instanceId": "i-088289af2e249c75e",
+  "roleName": "rhcursos-email-deployer",
+  "bundleSha256": "88a6e8671a819bd886055cd8b2e2953011df77f873cb6bf9a453d81c1ed21c84",
+  "sources": {
+    "scripts/posta_host_inventory.py": "99efe0eef08202b090b32da5367ef7a8d4859a7eec28d41377f395060f2e0b01",
+    "infra/aws/candidates/source-p0/collector.py": "dc8dfbbc9c5f12eaa50cbab98b706296ff13aed7d8a2938d1f181370fd4ca173",
+    "scripts/diagnostic_sqlite_snapshot.py": "d4d260b229756584166205c73f91eb5df77649f8aa4fe4f50cc0046ba4cee6d4",
+    "scripts/posta_source_p1_envelope.py": "2f281f62fffbcd60504fc510d8e93fb5ede2f9c3831fc398c30f842ff154ec44"
+  },
+  "documents": {
+    "snapshot": {
+      "name": "PostaSourceP1Snapshot-33501fe099564acb",
+      "arn": "arn:aws:ssm:us-east-2:620444453976:document/PostaSourceP1Snapshot-33501fe099564acb",
+      "version": "1",
+      "documentSha256": "33501fe099564acb3b859ebdd644be3f6793101917d0f58362a26170ab24594e",
+      "documentBytes": 32286,
+      "plugin": "sourceP1Snapshot"
+    },
+    "reconcile": {
+      "name": "PostaSourceP1Reconcile-8baa69d5d31f63a0",
+      "arn": "arn:aws:ssm:us-east-2:620444453976:document/PostaSourceP1Reconcile-8baa69d5d31f63a0",
+      "version": "1",
+      "documentSha256": "8baa69d5d31f63a04ce9404289b84d5698d25efa4bcef836ec03c0bbcb165fcf",
+      "documentBytes": 32249,
+      "plugin": "sourceP1Reconcile"
+    }
+  },
+  "fileHashes": {
+    "infra/aws/candidates/source-p1/config.json": "ff3bcc3b853dc5ac268ed2ddac9b5b21ba1dd4847a4759563b32ac79ebc7f516",
+    "infra/aws/candidates/source-p1/snapshot.document.json": "33501fe099564acb3b859ebdd644be3f6793101917d0f58362a26170ab24594e",
+    "infra/aws/candidates/source-p1/snapshot.create.json": "f576a21008d104d49bc00d66a13f04efe1ea89727eddf55b1d9ef225913d8abc",
+    "infra/aws/candidates/source-p1/snapshot.request.candidate.json": "575eab80a0f45dbf171fe2d6bed812e448bb0afad290b1ca2eb515f1d70c8074",
+    "infra/aws/candidates/source-p1/reconcile.document.json": "8baa69d5d31f63a04ce9404289b84d5698d25efa4bcef836ec03c0bbcb165fcf",
+    "infra/aws/candidates/source-p1/reconcile.create.json": "36c9a009e07c5552aa50752f29362ec340a1111bb285e001159e7e6a337c075f",
+    "infra/aws/candidates/source-p1/reconcile.request.candidate.json": "d9787c7f9fa42c8333ac455f8c2ac1d41a468179dcc718f3f5139d9598d40227",
+    "infra/aws/candidates/source-p1/publisher-policy.json": "385572eac0d35d283a9c274dac870c38428e7e103889ecdf28964975028363e3",
+    "infra/aws/candidates/source-p1/put-publisher.json": "6477545c7fb4210876fe5daa1c3dd26897c11466caa294551d45459eebf1689c",
+    "infra/aws/candidates/source-p1/runner-policy.json": "2ca630906f7f98b32c3b4f6f7542d5dae8558ae1029e8b8d7374be9bfe48f5c6",
+    "infra/aws/candidates/source-p1/put-runner.json": "a1fd8bbc87b9dcdb680fa9b481874db0a381e9cbeed6bbbf51c5eca71da18da3"
+  },
+  "observedP0Bytes": {
+    "database": 2625536,
+    "wal": 4124152,
+    "shm": 32768,
+    "free": 17517928448
+  },
+  "budgets": {
+    "softSnapshotBytes": 16777216,
+    "perFileRlimitBytes": 33554432,
+    "minimumFreeBytes": 1073741824,
+    "addressSpaceBytes": 536870912,
+    "cpuSeconds": 120,
+    "externalDeadlineSeconds": 240,
+    "externalKillGraceSeconds": 5,
+    "ssmPluginSeconds": 270,
+    "stdoutBytes": 20000,
+    "physicalAggregateQuotaQualified": false
+  },
+  "iamHistoricalProjection": {
+    "p0InstalledCharacters": 8583,
+    "candidateAdditionalCharacters": 963,
+    "projectedTotalCharacters": 9546,
+    "inlineLimit": 10240,
+    "historicalProjectionFits": true,
+    "mustReinventoryBeforePublication": true
+  },
+  "requires": [
+    "architect_review",
+    "qa_review",
+    "specific_execution_approval",
+    "fresh_target_and_iam_preflight",
+    "AWS_document_byte_hash_readback_matches_candidate",
+    "durable_local_intent_before_one_SendCommand",
+    "host_limit_review"
+  ],
+  "migrationSourceEligible": false,
+  "cleanupIncluded": false,
+  "externalBackupIncluded": false,
+  "authorityReadIncluded": false
+}
