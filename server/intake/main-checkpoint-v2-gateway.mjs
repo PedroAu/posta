@@ -21,6 +21,7 @@ import { assertCompactWriteSchemaV2 } from "./compact-write-schema-v2.mjs";
 import { assertCompactCapturedChangesV2 } from "./compact-revision-validation.mjs";
 import { types } from "node:util";
 import { capturePlainData } from "../plain-data.mjs";
+import { proveOperationalQueueResultInBatch } from "./operational-queue-result-readset.mjs";
 
 const states = new WeakMap(), hashPattern = /^[0-9a-f]{64}$/;
 const readRootReceipts = new WeakMap();
@@ -110,6 +111,35 @@ export function withMainReadBatch(capability, receipt, input) {
     if (after.root !== current.root || after.schema !== current.schema || changeCounter(state) !== batch.changes || dataVersion(state) !== batch.dataVersion) fail();
     stateFor(capability); return result;
   } finally { batch.active = false; state.readBatch = null; }
+}
+// Queue chunks have a separate fixed synchronous dispatch. Its snapshot lives
+// only inside this call: no batch or reusable reader crosses an await.
+// Each row/index proof and fence remains active; both boundaries rebuild roots.
+export function withMainQueueResultReadBatch(capability, input) {
+  const state = stateFor(capability);
+  const request = capturePlainData(input, ["expectedRoot", "anchor", "request", "now", "assertFence"]);
+  if (state.readBatch || state.scope || state.compact) fail();
+  const current = snapshot(state.options);
+  if (current.root !== request.expectedRoot || current.schema !== state.schema) fail();
+  const token = Object.freeze({ protocol: "POSTA_QUEUE_RESULT_READ_BATCH_V1" });
+  const batch = { kind: "queue-result", active: true, snapshot: current, changes: changeCounter(state), dataVersion: dataVersion(state), checks: 0 };
+  readBatches.set(token, batch); state.readBatch = batch;
+  try {
+    const result = proveOperationalQueueResultInBatch(state.options.db, capability, request.expectedRoot, request.anchor, request.request, request.now, request.assertFence, token);
+    if (types.isPromise(result)) { try { Promise.prototype.then.call(result, undefined, () => {}); } catch {} fail(); }
+    // undefined is exclusively the fixed handler's known historical catalogue
+    // fallback. Failed/missing proofs throw; they never select that fallback.
+    if (result !== undefined && (!result || typeof result !== "object" || "then" in result)) fail();
+    checkReadBatch(state);
+    const after = snapshot(state.options);
+    if (after.root !== current.root || after.schema !== current.schema || changeCounter(state) !== batch.changes || dataVersion(state) !== batch.dataVersion) fail();
+    stateFor(capability); return result;
+  } finally { batch.active = false; state.readBatch = null; }
+}
+export function assertMainQueueResultReadBatch(capability, token) {
+  const state = stateFor(capability), batch = readBatches.get(token);
+  if (!batch || batch !== state.readBatch || batch.kind !== "queue-result" || !batch.active) fail();
+  checkReadBatch(state); return true;
 }
 export function assertMainCheckpointV2GatewayDatabase(capability, db) {
   const state = stateFor(capability); if (state.options.db !== db) fail(); return true;

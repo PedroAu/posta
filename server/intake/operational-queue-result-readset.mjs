@@ -1,7 +1,7 @@
 // Fixed read-only queue.result proof. No cache, write, provider or cleanup.
 import {checkpointBusinessCatalogueHashV2} from './stage-revision-identity-schema-v2.mjs';
 import {REVISION_IDENTITY_SCHEMA_PINS} from '../campaign-revision-identity-schema-compiled.mjs';
-import {assertMainCheckpointV2GatewayDatabase,captureMainCheckpointV2ReadRoots,describeMainCheckpointV2ReadRoots,pageMainCheckpointV2ReadSet} from './main-checkpoint-v2-gateway.mjs';
+import {assertMainCheckpointV2GatewayDatabase,assertMainQueueResultReadBatch,withMainQueueResultReadBatch,captureMainCheckpointV2ReadRoots,describeMainCheckpointV2ReadRoots,pageMainCheckpointV2ReadSet} from './main-checkpoint-v2-gateway.mjs';
 import {inspectOperationalSessionReadSet} from './operational-session-readset.mjs';
 import {inspectCompletedQueueResult} from './operational-queue-controls.mjs';
 import {mergeCampaignRuntimeStatus} from '../campaign-runtime-status.mjs';
@@ -24,7 +24,13 @@ function decode(item){
  return row;
 }
 export function proveOperationalQueueResult(db,gateway,expectedRoot,anchor,request,now,assertFence){
- const fence=()=>{requireSynchronousGuard(assertFence(),'Queue result unavailable.');assertMainCheckpointV2GatewayDatabase(gateway,db);if(db.isTransaction!==true)fail();};
+ requireSynchronousGuard(assertFence(),'Queue result unavailable.');assertMainCheckpointV2GatewayDatabase(gateway,db);
+ return withMainQueueResultReadBatch(gateway,{expectedRoot,anchor,request,now,assertFence});
+}
+// Only the gateway's original active queue batch can call this handler. The
+// outer proof remains one-shot and is independently rebuilt after observation.
+export function proveOperationalQueueResultInBatch(db,gateway,expectedRoot,anchor,request,now,assertFence,batchToken){
+ const fence=()=>{requireSynchronousGuard(assertFence(),'Queue result unavailable.');assertMainCheckpointV2GatewayDatabase(gateway,db);assertMainQueueResultReadBatch(gateway,batchToken);if(db.isTransaction!==true)fail();};
  fence();if(request.operation!=='queue.result')fail();
  const schema=checkpointBusinessCatalogueHashV2(db);
  if(schema===REVISION_IDENTITY_SCHEMA_PINS.source)return undefined;
