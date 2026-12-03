@@ -1,3 +1,5 @@
+> Histórico do freeze `1b7367f`, posteriormente BLOCK por arquitetura. Para os novos bytes e correções B1/B2, consultar `source-p1-remediation-20261203.md`; os resultados abaixo não aprovam o candidato revisto.
+
 # P1 MAIN — candidato exato, ainda não autorizado
 
 Preparação @data-engineer, Story1.2, em `/private/tmp/posta-source-p1-envelope-20261203`, branch `codex/source-p1-envelope-20261203`, base `906846c60382af7ec6c8896481eb8594434c9e0d`. Deriva do [runbook de origem](../architecture/pacote-prova-origem-main-20261203.md) e do [P0 observado](source-p0-execution-20261203.md), integrado em `68c0f46`. A comparação somente por leitura com main `7407304` confirmou os mesmos bytes de núcleo, inventário, coletor P0, evidências de host/stdout e runbook; ver `source-p1-main-reconciliation-20261203.json`. Não houve rebase nem alteração de payload por esse cotejo.

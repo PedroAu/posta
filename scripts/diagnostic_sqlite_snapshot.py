@@ -14,6 +14,12 @@ import time
 from pathlib import Path
 
 
+# Stable primary result codes from the SQLite C API. CPython 3.9 does not
+# export sqlite3.SQLITE_BUSY/SQLITE_LOCKED, including during successful backup.
+SQLITE_BUSY_CODE = 5
+SQLITE_LOCKED_CODE = 6
+
+
 class DiagnosticUnavailable(RuntimeError):
     pass
 
@@ -182,7 +188,7 @@ def diagnostic_snapshot(source, staging, *, max_seconds, max_bytes, min_free_byt
         dst = sqlite3.connect(str(staging / 'source.partial'), timeout=0)
         def progress(status, remaining, total):
             check()
-            if status in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
+            if status in (SQLITE_BUSY_CODE, SQLITE_LOCKED_CODE):
                 raise DiagnosticUnavailable('diagnostic unavailable')
             if total * page_size > max_bytes:
                 raise DiagnosticUnavailable('diagnostic unavailable')

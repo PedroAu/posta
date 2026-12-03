@@ -52,6 +52,11 @@ def build():
             f" raw=zlib.decompress(base64.b64decode('{compressed}'))",
             f" assert hashlib.sha256(raw).hexdigest()=='{payload_sha}'",
             ' data=json.loads(raw); mods=[]',
+            " with open(sys.executable,'rb') as executable: executable_bytes=executable.read(33554433)",
+            " assert len(executable_bytes)<=33554432 and hashlib.sha256(executable_bytes).hexdigest()==data['expected']['runtimes']['python']['executableSha256']['value']",
+            " def deny_process(event,args):",
+            "  if event.startswith('subprocess.') or event in {'os.system','os.fork','os.forkpty','os.exec','os.posix_spawn','os.spawn','pty.spawn'}: raise RuntimeError('process_launch_not_permitted')",
+            ' sys.addaudithook(deny_process)',
             " for item in data['modules']:",
             "  source=item['source'].encode(); assert hashlib.sha256(source).hexdigest()==item['sha256']",
             "  module=types.ModuleType('posta_p1_reviewed_'+str(len(mods)))",
@@ -61,11 +66,8 @@ def build():
             'except BaseException:',
             ' sys.exit(1)',
         ])
-        pyhash=expected['runtimes']['python']['executableSha256']['value']
         command=("#!/bin/sh\nset -eu\numask 077\nexport LC_ALL=C\n"
-            +f"if [ \"$(/usr/bin/sha256sum /usr/bin/python3 | /usr/bin/cut -d ' ' -f 1)\" != '{pyhash}' ]; then\n"
-            +" printf '%s\\n' '{\"ready\":false,\"migrationSourceEligible\":false,\"error\":\"runtime_pin_mismatch\"}'\n exit 1\nfi\n"
-            +"if /usr/bin/timeout --signal=TERM --kill-after=5s 240s /usr/bin/python3 -I -B - <<'POSTA_SOURCE_P1_FIXED'\n"
+            +"if /usr/bin/timeout --foreground --signal=TERM --kill-after=5s 240s /usr/bin/python3 -I -B - <<'POSTA_SOURCE_P1_FIXED'\n"
             +code+"\nPOSTA_SOURCE_P1_FIXED\nthen\n exit 0\nelse\n"
             +" printf '%s\\n' '{\"protocol\":\"POSTA_SOURCE_P1_DIAGNOSTIC_V1\",\"diagnosticComplete\":false,\"ready\":false,\"migrationSourceEligible\":false,\"error\":\"diagnostic_unavailable_or_uncertain\"}'\n exit 1\nfi\n")
         document={'schemaVersion':'2.2','description':f'Fixed Posta P1 {mode}; diagnostic only, no migration/send/cleanup; no parameters.',

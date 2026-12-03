@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import sqlite3
 import stat
+import sys
 import time
 
 
@@ -30,9 +31,13 @@ def require(condition):
 
 
 def validate_scope(current, expected, config):
-    require(current['identityStableDuringObservation'] is True and current['containerIdentityStable'] is True)
+    require(current['identityStableDuringObservation'] is True)
+    require(current['containerIdentityStable'] is None)
     for name in ('bootIdentity', 'containers', 'mount', 'stagingMount', 'runtimes', 'publicSelectionPaths'):
-        require(current[name] == expected[name])
+        if name=='containers':
+            require(current[name] == {'value':None,'reason':'not_reobserved_in_p1'})
+        else:
+            require(current[name] == expected[name])
     require(current['sourcePaths']['reason'] is None and current['stagingParent']['reason'] is None)
     source, old = current['sourcePaths']['value'], expected['sourcePaths']['value']
     require(not source['filesystemReadOnly'] and source['freeBytes'] >= config['minFreeBytes'])
@@ -51,6 +56,34 @@ def validate_scope(current, expected, config):
     require(current['processes']['visibilityReason'] == 'partial_proc_visibility')
     require(current['processes']['rows'] == expected['processes']['rows'])
     return sha(canonical(current))
+
+
+def collect_local_metadata(collector, inventory, expected):
+    # Historical process roots identify records to compare; they are not fresh
+    # Docker identities. No subprocess exists in either observation phase.
+    source, identities = collector.safe_source_paths()
+    boot = inventory.boot_identity('/proc')
+    roots = {item['value']['pid'] for item in expected['containers'].values()}
+    processes = collector.selected_processes(inventory,inventory.process_inventory('/proc',identities),roots)
+    after, _ = collector.safe_source_paths()
+    finalboot = inventory.boot_identity('/proc')
+    return {'identityStableDuringObservation':collector._same_source(source,after) and boot==finalboot,
+      'containerIdentityStable':None,'containers':{'value':None,'reason':'not_reobserved_in_p1'},
+      'bootIdentity':finalboot,'sourcePaths':after,'stagingParent':collector.safe_staging_parent(),
+      'mount':collector.mount_identity(inventory),'stagingMount':collector.mount_identity(inventory,collector.STAGING_PARENT),
+      'runtimes':collector.runtime_versions(processes,inventory),'processes':processes,
+      'publicSelectionPaths':collector.safe_public_paths()}
+
+
+def no_process_launch(event, _args):
+    if event.startswith('subprocess.') or event in {'os.system','os.fork','os.forkpty','os.exec','os.posix_spawn','os.spawn','pty.spawn'}:
+        raise Unavailable('process_launch_not_permitted')
+
+
+def install_no_process_launch():
+    # Defense in depth over reviewed pure-Python call paths, not a sandbox
+    # against native/root-controlled code. Install before importing the bundle.
+    sys.addaudithook(no_process_launch)
 
 
 def directory(path, create=False):
@@ -166,7 +199,7 @@ def restore_copy(core, stage, result, config):
 
 def execute(core, collector, inventory, expected, config):
     require(os.geteuid() == 0)
-    before = collector.collect(inventory)
+    before = collect_local_metadata(collector,inventory,expected)
     before_hash = validate_scope(before, expected, config)
     parent = directory(config['stagingParent'], create=True)
     stage = Path(config['stagingParent']) / config['packageId']
@@ -191,13 +224,13 @@ def execute(core, collector, inventory, expected, config):
         create_record(fd,'01-snapshot.json',result)
         restored = restore_copy(core,stage,result,config)
         create_record(fd,'02-restore.json',restored)
-        after = collector.collect(inventory)
+        after = collect_local_metadata(collector,inventory,expected)
         after_hash = validate_scope(after, expected, config)
         report = {'protocol':'POSTA_SOURCE_P1_DIAGNOSTIC_V1','packageId':config['packageId'],'configSha256':sha(canonical(config)), 'p0Sha256':config['p0Sha256'],
           'diagnosticComplete':True,'ready':False,'migrationSourceEligible':False,'authorityAuthenticated':False,'authenticatedAuthorityHead':None,
           'snapshot':result,'restore':restored,'beforeMetadataSha256':before_hash,'afterMetadataSha256':after_hash,
           'liveSourceAdvanced':before['sourcePaths']['value']['files'] != after['sourcePaths']['value']['files'],'freshnessUnknown':True,
-          'limits':{'procVisibility':'partial_proc_visibility','nodeVersion':None,'publicSelection':'ancestor_not_observed','pathABAExcluded':False,'writerExclusionProved':False,'physicalAggregateQuotaQualified':False,'externalBackupVerified':False,'sourceReadMayCoordinateWalShm':True},
+          'limits':{'procVisibility':'partial_proc_visibility','nodeVersion':None,'publicSelection':'ancestor_not_observed','pathABAExcluded':False,'writerExclusionProved':False,'physicalAggregateQuotaQualified':False,'externalBackupVerified':False,'sourceReadMayCoordinateWalShm':True,'dockerCurrent':None,'systemdCurrent':None,'containerIdentityStable':None,'subprocessesLaunched':0,'timeoutKernelFailureCleanupProved':False},
           'activationPermitted':False,'ack':False,'emailSent':False,'cleanupPerformed':False}
         create_record(fd,'03-complete.json',report)
         return reconcile(config)
@@ -270,7 +303,7 @@ def validate_report(report):
     for key in ('ready','migrationSourceEligible','authorityAuthenticated','activationPermitted','ack','emailSent','cleanupPerformed'):
         require(report[key] is False)
     require(report['diagnosticComplete'] is True and report['freshnessUnknown'] is True and report['authenticatedAuthorityHead'] is None and type(report['liveSourceAdvanced']) is bool)
-    require(report['limits'] == {'procVisibility':'partial_proc_visibility','nodeVersion':None,'publicSelection':'ancestor_not_observed','pathABAExcluded':False,'writerExclusionProved':False,'physicalAggregateQuotaQualified':False,'externalBackupVerified':False,'sourceReadMayCoordinateWalShm':True})
+    require(report['limits'] == {'procVisibility':'partial_proc_visibility','nodeVersion':None,'publicSelection':'ancestor_not_observed','pathABAExcluded':False,'writerExclusionProved':False,'physicalAggregateQuotaQualified':False,'externalBackupVerified':False,'sourceReadMayCoordinateWalShm':True,'dockerCurrent':None,'systemdCurrent':None,'containerIdentityStable':None,'subprocessesLaunched':0,'timeoutKernelFailureCleanupProved':False})
     snap = report['snapshot']
     require(set(snap) == {'runId','runSha256','classification','catalogSha256','snapshotSha256','snapshotBytes','integrity','foreignKeys','userVersion','applicationId','head','freshnessUnknown','migrationSourceEligible'})
     for key in ('runId','runSha256','catalogSha256','snapshotSha256'):

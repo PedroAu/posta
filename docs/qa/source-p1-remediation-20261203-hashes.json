@@ -1,0 +1,31 @@
+{
+  "executionReady": false,
+  "migrationSourceEligible": false,
+  "previousFreeze": "1b7367fbff9089e99fafbfe5d5101ca55ee0ca6c",
+  "historicalBlock": "618aefe",
+  "files": {
+    "docs/architecture/pacote-prova-origem-main-20261203.md": "c9e7652d416d990d945cecef44c4ddb83748ad2d19d9ec846ab1fbe9e3fd79e1",
+    "docs/qa/source-p1-remediation-20261203.md": "bf2fd684f1308180e324aa2d23edbeb63005642c44feb112688abf702830cbed",
+    "docs/stories/1.2.story.md": "ad7632c823583563466a85090ef1ee59d338ba81a246ae3febb4570cab744fd6",
+    "infra/aws/candidates/source-p0/collector.py": "dc8dfbbc9c5f12eaa50cbab98b706296ff13aed7d8a2938d1f181370fd4ca173",
+    "infra/aws/candidates/source-p1/config.json": "ff3bcc3b853dc5ac268ed2ddac9b5b21ba1dd4847a4759563b32ac79ebc7f516",
+    "infra/aws/candidates/source-p1/manifest.json": "2f507511ae819708747af026d54b26d859e6437b11c92b9eacaaa7c54bb33de9",
+    "infra/aws/candidates/source-p1/publisher-policy.json": "0c3bbb2dfce45bcf728b31b97f50f56e5245123f088d65a011666d9d4677669b",
+    "infra/aws/candidates/source-p1/put-publisher.json": "d28e4f2d9534e69a6fa87871147c2870d99743579cf201549749595716b6a279",
+    "infra/aws/candidates/source-p1/put-runner.json": "cdb85841cc79fd8f05f2d333cc8aad5fa27c767464df7e8d1bbf01fd4239210d",
+    "infra/aws/candidates/source-p1/reconcile.create.json": "b4ca8df621c037cdb3712badf2e29515ce5409a945c655bcd589c720fc21a0ac",
+    "infra/aws/candidates/source-p1/reconcile.document.json": "fee1e6b326c8c423ca35bb25f62f1df356c21e877126ebd46f51a7e74252576c",
+    "infra/aws/candidates/source-p1/reconcile.request.candidate.json": "a22fd26232d705111e4000b85db883eed4833062b9b96e21a99d3ca06d9dc042",
+    "infra/aws/candidates/source-p1/runner-policy.json": "29b110c9e4b072f2d47366323464cf6095597a97a0cbb03b1309031e42b4c491",
+    "infra/aws/candidates/source-p1/snapshot.create.json": "b6e2baa3f2d2ae3d191d607410b8fea0b656038c9a0fcb5f277def9d66ad82db",
+    "infra/aws/candidates/source-p1/snapshot.document.json": "9bec6eb8e2263ff77d00be9bbb438cd5143f8ca2e4e174a5a1e073e2699ceabd",
+    "infra/aws/candidates/source-p1/snapshot.request.candidate.json": "0280342f9e6584170512d5c746e2daae818e0e06a9c6bc72651fa4b400e6ecb9",
+    "scripts/build-source-p1-package.py": "3b3f49c2c3622b28b739c2117b67f4ca7f250bb1fc9c2bf85a22e9eea71b0466",
+    "scripts/diagnostic_sqlite_snapshot.py": "42ea44422353b61a20ad22c738004cb93397395ade042c66885f1000c376e58b",
+    "scripts/posta_host_inventory.py": "99efe0eef08202b090b32da5367ef7a8d4859a7eec28d41377f395060f2e0b01",
+    "scripts/posta_source_p1_envelope.py": "8c29f47b62c250916b172d2bc7c846e71a5fa7468958fdf7efa26cd31f062c1a",
+    "tests/runtime/Dockerfile.p1-python39": "28de23ae18bd701bf2ac059396977fc28d988ca04efa6b003756caf06ebff733",
+    "tests/source_p1_entry_test.py": "aa61836850bb0d023be63bf4ac550e6893cb1ef36d76d1fb18087cc1a1aa0757",
+    "tests/source_p1_envelope_test.py": "340197e328e6bfca25b9f129475874faf18aebcce6f1399e8f980897cea2231f"
+  }
+}

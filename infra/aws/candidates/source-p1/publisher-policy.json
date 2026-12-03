@@ -9,8 +9,8 @@
         "ssm:DescribeDocument"
       ],
       "Resource": [
-        "arn:aws:ssm:us-east-2:620444453976:document/PostaSourceP1Snapshot-33501fe099564acb",
-        "arn:aws:ssm:us-east-2:620444453976:document/PostaSourceP1Reconcile-8baa69d5d31f63a0"
+        "arn:aws:ssm:us-east-2:620444453976:document/PostaSourceP1Snapshot-9bec6eb8e2263ff7",
+        "arn:aws:ssm:us-east-2:620444453976:document/PostaSourceP1Reconcile-fee1e6b326c8c423"
       ],
       "Condition": {
         "StringEquals": {

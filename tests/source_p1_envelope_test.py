@@ -20,6 +20,8 @@ M=load('envelope','scripts/posta_source_p1_envelope.py')
 CORE=load('core','scripts/diagnostic_sqlite_snapshot.py')
 BUILD=load('builder','scripts/build-source-p1-package.py')
 EXPECTED=json.loads((ROOT/BUILD.P0).read_bytes())
+LOCAL=copy.deepcopy(EXPECTED)
+LOCAL.update(containerIdentityStable=None,containers={'value':None,'reason':'not_reobserved_in_p1'})
 
 class PackageTest(unittest.TestCase):
     def test_deterministic_package_pins_and_requests(self):
@@ -49,7 +51,7 @@ class PackageTest(unittest.TestCase):
 
     def test_scope_preserves_explicit_unknowns_and_rejects_drift(self):
         config=json.loads(BUILD.build()[BUILD.OUT+'config.json'])
-        self.assertEqual(len(M.validate_scope(EXPECTED,EXPECTED,config)),64)
+        self.assertEqual(len(M.validate_scope(LOCAL,EXPECTED,config)),64)
         for mutate in (
             lambda x:x['bootIdentity'].update(value='changed'),
             lambda x:x['sourcePaths']['value']['files']['database']['value'].update(ino=0),
@@ -58,9 +60,9 @@ class PackageTest(unittest.TestCase):
             lambda x:x['sourcePaths']['value'].update(freeBytes=1024),
             lambda x:x['mount']['value'].update(mountId=0),
         ):
-            changed=copy.deepcopy(EXPECTED);mutate(changed)
+            changed=copy.deepcopy(LOCAL);mutate(changed)
             with self.assertRaises(M.Unavailable):M.validate_scope(changed,EXPECTED,config)
-        changed=copy.deepcopy(EXPECTED);changed['sourcePaths']['value']['files']['wal']['value']['mtimeNs']+=1
+        changed=copy.deepcopy(LOCAL);changed['sourcePaths']['value']['files']['wal']['value']['mtimeNs']+=1
         self.assertEqual(len(M.validate_scope(changed,EXPECTED,config)),64)
 
 @unittest.skipUnless(os.geteuid()==0,'private root-owned envelope tested in isolated Linux container')
@@ -73,11 +75,15 @@ class EnvelopeTest(unittest.TestCase):
         self.config=json.loads(BUILD.build()[BUILD.OUT+'config.json'])
         self.config.update(source=str(self.source),stagingParent=str(self.path/'private-stage'),minFreeBytes=0)
         self.collector=SimpleNamespace(collect=lambda _:copy.deepcopy(EXPECTED))
+        self.inventory=SimpleNamespace(query=None)
+        self.post=copy.deepcopy(LOCAL)
+        self.post_patch=mock.patch.object(M,'collect_local_metadata',return_value=self.post)
+        self.post_mock=self.post_patch.start()
         self.core=SimpleNamespace(diagnostic_snapshot=mock.Mock(wraps=CORE.diagnostic_snapshot))
     def tearDown(self):
-        self.conn.close();self.tmp.cleanup()
+        self.post_patch.stop();self.conn.close();self.tmp.cleanup()
     def run_candidate(self):
-        return M.execute(self.core,self.collector,None,EXPECTED,self.config)
+        return M.execute(self.core,self.collector,self.inventory,EXPECTED,self.config)
     def test_wal_only_once_restore_reconcile_and_sanitized_output(self):
         immutable=sqlite3.connect(self.source.as_uri()+'?immutable=1',uri=True)
         try:
@@ -130,8 +136,8 @@ class EnvelopeTest(unittest.TestCase):
         with self.assertRaises(FileExistsError):self.run_candidate()
         self.assertEqual(self.core.diagnostic_snapshot.call_count,1)
     def test_postflight_change_does_not_publish_envelope_completion(self):
-        changed=copy.deepcopy(EXPECTED);changed['bootIdentity']['value']='changed'
-        self.collector.collect=mock.Mock(side_effect=[copy.deepcopy(EXPECTED),changed])
+        changed=copy.deepcopy(self.post);changed['bootIdentity']['value']='changed'
+        self.post_mock.side_effect=[copy.deepcopy(LOCAL),changed]
         with self.assertRaises(M.Unavailable):self.run_candidate()
         self.assertFalse((Path(self.config['stagingParent'])/self.config['packageId']/'03-complete.json').exists())
         with self.assertRaises(M.Unavailable):M.reconcile(self.config)

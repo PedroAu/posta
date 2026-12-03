@@ -8,43 +8,43 @@
   "region": "us-east-2",
   "instanceId": "i-088289af2e249c75e",
   "roleName": "rhcursos-email-deployer",
-  "bundleSha256": "88a6e8671a819bd886055cd8b2e2953011df77f873cb6bf9a453d81c1ed21c84",
+  "bundleSha256": "6b5e2e0848f687920935d940538944dec9f7dddb5aafbd4a9edfc05e0115ba3a",
   "sources": {
     "scripts/posta_host_inventory.py": "99efe0eef08202b090b32da5367ef7a8d4859a7eec28d41377f395060f2e0b01",
     "infra/aws/candidates/source-p0/collector.py": "dc8dfbbc9c5f12eaa50cbab98b706296ff13aed7d8a2938d1f181370fd4ca173",
-    "scripts/diagnostic_sqlite_snapshot.py": "d4d260b229756584166205c73f91eb5df77649f8aa4fe4f50cc0046ba4cee6d4",
-    "scripts/posta_source_p1_envelope.py": "2f281f62fffbcd60504fc510d8e93fb5ede2f9c3831fc398c30f842ff154ec44"
+    "scripts/diagnostic_sqlite_snapshot.py": "42ea44422353b61a20ad22c738004cb93397395ade042c66885f1000c376e58b",
+    "scripts/posta_source_p1_envelope.py": "8c29f47b62c250916b172d2bc7c846e71a5fa7468958fdf7efa26cd31f062c1a"
   },
   "documents": {
     "snapshot": {
-      "name": "PostaSourceP1Snapshot-33501fe099564acb",
-      "arn": "arn:aws:ssm:us-east-2:620444453976:document/PostaSourceP1Snapshot-33501fe099564acb",
+      "name": "PostaSourceP1Snapshot-9bec6eb8e2263ff7",
+      "arn": "arn:aws:ssm:us-east-2:620444453976:document/PostaSourceP1Snapshot-9bec6eb8e2263ff7",
       "version": "1",
-      "documentSha256": "33501fe099564acb3b859ebdd644be3f6793101917d0f58362a26170ab24594e",
-      "documentBytes": 32286,
+      "documentSha256": "9bec6eb8e2263ff77d00be9bbb438cd5143f8ca2e4e174a5a1e073e2699ceabd",
+      "documentBytes": 33350,
       "plugin": "sourceP1Snapshot"
     },
     "reconcile": {
-      "name": "PostaSourceP1Reconcile-8baa69d5d31f63a0",
-      "arn": "arn:aws:ssm:us-east-2:620444453976:document/PostaSourceP1Reconcile-8baa69d5d31f63a0",
+      "name": "PostaSourceP1Reconcile-fee1e6b326c8c423",
+      "arn": "arn:aws:ssm:us-east-2:620444453976:document/PostaSourceP1Reconcile-fee1e6b326c8c423",
       "version": "1",
-      "documentSha256": "8baa69d5d31f63a04ce9404289b84d5698d25efa4bcef836ec03c0bbcb165fcf",
-      "documentBytes": 32249,
+      "documentSha256": "fee1e6b326c8c423ca35bb25f62f1df356c21e877126ebd46f51a7e74252576c",
+      "documentBytes": 33313,
       "plugin": "sourceP1Reconcile"
     }
   },
   "fileHashes": {
     "infra/aws/candidates/source-p1/config.json": "ff3bcc3b853dc5ac268ed2ddac9b5b21ba1dd4847a4759563b32ac79ebc7f516",
-    "infra/aws/candidates/source-p1/snapshot.document.json": "33501fe099564acb3b859ebdd644be3f6793101917d0f58362a26170ab24594e",
-    "infra/aws/candidates/source-p1/snapshot.create.json": "f576a21008d104d49bc00d66a13f04efe1ea89727eddf55b1d9ef225913d8abc",
-    "infra/aws/candidates/source-p1/snapshot.request.candidate.json": "575eab80a0f45dbf171fe2d6bed812e448bb0afad290b1ca2eb515f1d70c8074",
-    "infra/aws/candidates/source-p1/reconcile.document.json": "8baa69d5d31f63a04ce9404289b84d5698d25efa4bcef836ec03c0bbcb165fcf",
-    "infra/aws/candidates/source-p1/reconcile.create.json": "36c9a009e07c5552aa50752f29362ec340a1111bb285e001159e7e6a337c075f",
-    "infra/aws/candidates/source-p1/reconcile.request.candidate.json": "d9787c7f9fa42c8333ac455f8c2ac1d41a468179dcc718f3f5139d9598d40227",
-    "infra/aws/candidates/source-p1/publisher-policy.json": "385572eac0d35d283a9c274dac870c38428e7e103889ecdf28964975028363e3",
-    "infra/aws/candidates/source-p1/put-publisher.json": "6477545c7fb4210876fe5daa1c3dd26897c11466caa294551d45459eebf1689c",
-    "infra/aws/candidates/source-p1/runner-policy.json": "2ca630906f7f98b32c3b4f6f7542d5dae8558ae1029e8b8d7374be9bfe48f5c6",
-    "infra/aws/candidates/source-p1/put-runner.json": "a1fd8bbc87b9dcdb680fa9b481874db0a381e9cbeed6bbbf51c5eca71da18da3"
+    "infra/aws/candidates/source-p1/snapshot.document.json": "9bec6eb8e2263ff77d00be9bbb438cd5143f8ca2e4e174a5a1e073e2699ceabd",
+    "infra/aws/candidates/source-p1/snapshot.create.json": "b6e2baa3f2d2ae3d191d607410b8fea0b656038c9a0fcb5f277def9d66ad82db",
+    "infra/aws/candidates/source-p1/snapshot.request.candidate.json": "0280342f9e6584170512d5c746e2daae818e0e06a9c6bc72651fa4b400e6ecb9",
+    "infra/aws/candidates/source-p1/reconcile.document.json": "fee1e6b326c8c423ca35bb25f62f1df356c21e877126ebd46f51a7e74252576c",
+    "infra/aws/candidates/source-p1/reconcile.create.json": "b4ca8df621c037cdb3712badf2e29515ce5409a945c655bcd589c720fc21a0ac",
+    "infra/aws/candidates/source-p1/reconcile.request.candidate.json": "a22fd26232d705111e4000b85db883eed4833062b9b96e21a99d3ca06d9dc042",
+    "infra/aws/candidates/source-p1/publisher-policy.json": "0c3bbb2dfce45bcf728b31b97f50f56e5245123f088d65a011666d9d4677669b",
+    "infra/aws/candidates/source-p1/put-publisher.json": "d28e4f2d9534e69a6fa87871147c2870d99743579cf201549749595716b6a279",
+    "infra/aws/candidates/source-p1/runner-policy.json": "29b110c9e4b072f2d47366323464cf6095597a97a0cbb03b1309031e42b4c491",
+    "infra/aws/candidates/source-p1/put-runner.json": "cdb85841cc79fd8f05f2d333cc8aad5fa27c767464df7e8d1bbf01fd4239210d"
   },
   "observedP0Bytes": {
     "database": 2625536,
