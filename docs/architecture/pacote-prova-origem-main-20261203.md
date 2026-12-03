@@ -2,7 +2,7 @@
 
 Estado: **proposta revisável, não autorizada para execução**. Responsável: @architect, 03/12/2026. Stories 1.1, 0.2 e 1.2. Nenhuma abertura de SQLite, chamada AWS, operação no host ou alteração no main foi realizada ao preparar este documento.
 
-Worktree de preparação: `/private/tmp/posta-prova-origem-20261203`, branch `codex/posta-prova-origem-20261203`, base histórica `9f83533`. O coordenador informou main `4062720` e evidência SSM em `48a3bbb`; integrar por revisão posterior, sem substituir o main pela base desta proposta. A conferência final do hash bruto SSM ainda está sob QA e deve anteceder o manifesto executável.
+Worktree de preparação: `/private/tmp/posta-prova-origem-20261203`, branch `codex/posta-prova-origem-20261203`, base histórica `9f83533`. Na entrega, main observado `fb7493a`, com evidência SSM integrada em `9cfed57`; integrar por revisão posterior, sem substituir o main pela base desta proposta. O stdout bruto em `docs/qa/ssm-compact-inspection-execution-20261203-stdout.raw.json` foi conferido localmente: 7.026bytes, SHA-256 `774ecba52da710c440aa829a10e01c64666ee5e7fc7411ce34b2d30cc8465b00`, conteúdo parseado igual ao JSON formatado. Essa leitura de artefato não repetiu SSM.
 
 ## 1. Decisão e origem da necessidade
 
@@ -131,7 +131,7 @@ Riscos concretos: leitura/backups consomem I/O/CPU/espaço e podem competir com 
 
 Artefatos públicos permitidos: manifesto de hashes de ferramentas, fingerprint do alvo, resultado compacto de schema reconhecido, integridade/FKs, classificação, status de journal/autoridade, digest/tamanho do snapshot e backup versionado, limites/omissões e motivos. Artefatos sensíveis permanecem no staging root-owned; retenção e cleanup têm ação separada explicitamente aprovada, sem `rm -rf` genérico em finally. Logs de exceções devem ser sanitizados, sem SQL/linhas/parâmetros/chaves.
 
-- [ ] QA concluiu hash bruto e bytes da evidência SSM `48a3bbb`; manifesto aponta fonte final.
+- [x] Evidência SSM integrada em `9cfed57`; hash bruto, tamanho e igualdade parseada conferidos localmente no main `fb7493a`. Piná-la no manifesto executável futuro.
 - [ ] IDs completos, mounts, versões, paths e limites P0 fechados; nada depende de PID antigo ou prefixo do container.
 - [ ] Collector P1 implementado/revisado com orçamento, path pinning, saída sem PII e snapshot com commit apenas em WAL exercitado em fixture.
 - [ ] Contraprovas: fonte substituída, WAL muda, BUSY, timeout, disco cheio, arquivo/symlink preexistente, schema inesperado, integridade/FK falha, bytes extras sensíveis, overflow, resposta SSM perdida, segunda execução recusada.

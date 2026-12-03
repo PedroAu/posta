@@ -4,14 +4,18 @@
   "authorization": "preparation_only",
   "implementationStatus": "collector_and_exact_execution_envelope_pending",
   "preparedAgainstCommit": "9f83533",
-  "coordinatorReportedCurrentMain": "4062720",
+  "observedCurrentMainAtDelivery": "fb7493a",
   "evidence": {
     "worktree": "/private/tmp/posta-ssm-execution-20261203",
-    "coordinatorReportedCommit": "48a3bbb",
+    "integratedEvidenceCommit": "9cfed57",
     "report": "docs/qa/ssm-compact-inspection-execution-20261203.md",
+    "rawOutputFile": "docs/qa/ssm-compact-inspection-execution-20261203-stdout.raw.json",
     "commandId": "b6190892-b87d-43ba-9865-1c8cc1a49544",
-    "rawOutputDigestFinalized": false,
-    "reason": "independent_QA_correction_pending_at_preparation"
+    "rawOutputDigestFinalized": true,
+    "rawOutputBytes": 7026,
+    "rawOutputSha256": "774ecba52da710c440aa829a10e01c64666ee5e7fc7411ce34b2d30cc8465b00",
+    "rawOutputMatchesFormattedHostJson": true,
+    "verification": "local_file_read_only_on_main_fb7493a_no_SSM_call"
   },
   "target": {
     "accountId": "620444453976",
