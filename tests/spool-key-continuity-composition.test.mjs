@@ -1,0 +1,583 @@
+import test, { after } from "node:test";
+import assert from "node:assert/strict";
+import { DatabaseSync } from "node:sqlite";
+import { fork } from "node:child_process";
+import {
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  provisionSyntheticContinuityComposition as provision,
+  openSyntheticContinuityComposition as open,
+} from "./helpers/synthetic-continuity-ledger.mjs";
+import { createContinuityEngineFixture as fixture } from "./helpers/spool-key-continuity-engine-fixture.mjs";
+import {
+  beginContinuityObservation as begin,
+  finishContinuityObservation as finish,
+} from "../server/intake/operational-spool-key-continuity.mjs";
+import { buildOperationalSpoolKeyReservation } from "../server/intake/operational-spool-key-reservation.mjs";
+import { continuityDigest as H } from "../server/intake/spool-key-continuity-contract.mjs";
+const old = Object.fromEntries(
+  ["NODE_ENV", "POSTA_TEST_SLICE", "AWS_LAMBDA_FUNCTION_NAME"].map((k) => [
+    k,
+    process.env[k],
+  ]),
+);
+process.env.NODE_ENV = "test";
+process.env.POSTA_TEST_SLICE = "1";
+delete process.env.AWS_LAMBDA_FUNCTION_NAME;
+after(() => {
+  for (const [k, v] of Object.entries(old)) {
+    if (v === undefined) delete process.env[k];
+    else process.env[k] = v;
+  }
+});
+const cleanups = new WeakMap();
+function setup(t) {
+  const parentDirectory = mkdtempSync(
+      join(realpathSync(tmpdir()), "posta-continuity-pipeline-"),
+    ),
+    f = fixture(),
+    closers = [];
+  cleanups.set(t, closers);
+  t.after(async () => {
+    for (const close of closers) await close();
+    rmSync(parentDirectory, { recursive: true, force: true });
+  });
+  const config = provision({
+    parentDirectory,
+    snapshot: f.snapshot,
+    initialSource: f.initialSource,
+    signingKeys: Object.fromEntries(
+      ["auditor", "witness", "continuity"].map((role) => [
+        role,
+        f.keys[role].privateKey,
+      ]),
+    ),
+    fenceDomainId: "pipeline-fence",
+  });
+  const reopen = (fault = null) => {
+    const value = open({ ...config, fault });
+    closers.push(() => value.close());
+    return value;
+  };
+  return { f, config, reopen, parentDirectory };
+}
+function command(f, attempt, scope) {
+  const now = Date.now();
+  attempt.intent = {
+    ...attempt.intent,
+    originFence: scope,
+    issuedAt: new Date(now - 1000).toISOString(),
+    expiresAt: new Date(now + 60000).toISOString(),
+  };
+  attempt.authorization = f.authorize(
+    attempt.intent,
+    attempt.authorization.sourceArtifacts,
+  );
+  return attempt;
+}
+async function bootstrap(f, api) {
+  const b = command(f, f.bootstrap(), api.scope);
+  assert.equal(
+    (await api.execute(b.intent, b.authorization)).outcome,
+    "COMMITTED",
+  );
+  return (await api.inspect()).snapshot;
+}
+function observe(f, api, attemptId, expectedHead = null) {
+  const a = f.snapshot.anchor,
+    pins = {
+      anchorSha256: H("anchor", a),
+      authorityDomainId: a.authorityDomainId,
+      continuityIncarnationId: a.continuityIncarnationId,
+      continuityKeySha256: a.trustKeys.continuityKeySha256,
+    };
+  const handle = begin({
+    pins,
+    publicKey: f.keys.continuity.publicKey,
+    attemptId,
+    expectedHead,
+    timeoutMs: 5000,
+  });
+  return api.observe(handle.request).then((bytes) => {
+    const now = Date.now();
+    return {
+      verified: finish(handle, bytes, { lowerMs: now, upperMs: now }),
+      handle,
+      bytes,
+    };
+  });
+}
+function effectCounts(config) {
+  const source = new DatabaseSync(join(config.directory, "source.sqlite"), {
+    readOnly: true,
+  });
+  const witness = new DatabaseSync(join(config.directory, "witness.sqlite"), {
+    readOnly: true,
+  });
+  try {
+    const history = JSON.parse(
+      Buffer.from(
+        source.prepare("SELECT bytes FROM synthetic_continuity_source").get()
+          .bytes,
+      ),
+    );
+    return {
+      source: history.items.filter((row) => row.sk.S.startsWith("OP#")).length,
+      witness: witness
+        .prepare("SELECT count(*) AS n FROM spool_key_witness_commands")
+        .get().n,
+    };
+  } finally {
+    source.close();
+    witness.close();
+  }
+}
+
+function worker(t, config, fault) {
+  const child = fork(
+    new URL(
+      "./helpers/synthetic-continuity-composition-process.mjs",
+      import.meta.url,
+    ),
+    [config.directory, config.compositionSha256, fault ?? "none"],
+    { stdio: ["ignore", "ignore", "pipe", "ipc"], env: { ...process.env } },
+  );
+  let ended = false,
+    waiting = null,
+    stderr = "";
+  const messages = [];
+  child.stderr.on("data", (chunk) => {
+    stderr = (stderr + chunk).slice(-1000);
+  });
+  child.on("message", (value) => {
+    if (waiting) {
+      const send = waiting;
+      waiting = null;
+      send(value);
+    } else messages.push(value);
+  });
+  const exited = new Promise((resolve) =>
+    child.once("exit", (code, signal) => {
+      ended = true;
+      resolve({ code, signal });
+    }),
+  );
+  const waitExit = () =>
+    new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        child.kill("SIGKILL");
+        reject(Error("child exit timeout"));
+      }, 10000);
+      exited.then((value) => {
+        clearTimeout(timer);
+        resolve(value);
+      });
+    });
+  cleanups.get(t).push(async () => {
+    if (!ended) child.kill("SIGKILL");
+    await waitExit();
+  });
+  const next = () =>
+    messages.length
+      ? Promise.resolve(messages.shift())
+      : new Promise((resolve, reject) => {
+          const timer = setTimeout(() => {
+            waiting = null;
+            reject(Error("child timeout " + stderr));
+          }, 10000);
+          waiting = (value) => {
+            clearTimeout(timer);
+            resolve(value);
+          };
+        });
+  return {
+    send: (value) => child.send(value),
+    next,
+    waitExit,
+    async request(message) {
+      child.send(message);
+      const answer = await next();
+      assert.equal(answer.phase, "result");
+      return answer.result;
+    },
+  };
+}
+
+test("private pipeline reserves then updates source/DO and signs a fresh continuity observation under the lock", async (t) => {
+  const { f, config, reopen } = setup(t),
+    api = reopen(),
+    current = await bootstrap(f, api);
+  assert.deepEqual(Object.keys(api).sort(), [
+    "close",
+    "execute",
+    "inspect",
+    "observe",
+    "reconcile",
+    "revoke",
+    "scope",
+  ]);
+  assert.equal(
+    readdirSync(config.directory).some((name) =>
+      name.includes("administrative"),
+    ),
+    false,
+  );
+  const a = command(f, f.advance(current), api.scope);
+  assert.equal(
+    (await api.execute(a.intent, a.authorization)).outcome,
+    "COMMITTED",
+  );
+  const state = await api.inspect();
+  assert.equal(state.snapshot.head.revision, "4");
+  assert.deepEqual(state.sourceHead, state.snapshot.head.checkpoint);
+  assert.deepEqual(state.witnessHead, state.sourceHead);
+  const observed = await observe(f, api, a.intent.attemptId);
+  assert.equal(observed.verified.payload.view, "CURRENT_MATCH");
+  assert.equal(observed.verified.payload.attemptStatus, "CONFIRMED");
+  assert.deepEqual(
+    Object.values(observed.verified.gates),
+    Array(8).fill(false),
+  );
+  const now = Date.now();
+  assert.throws(() =>
+    finish(observed.handle, observed.bytes, { lowerMs: now, upperMs: now }),
+  );
+  assert.equal(
+    (await api.execute(a.intent, a.authorization)).classification,
+    "EXACT_REPLAY",
+  );
+  assert.equal((await api.inspect()).snapshot.head.revision, "4");
+});
+
+for (const fault of [
+  "after-reserve",
+  "before-source",
+  "before-source-commit",
+  "after-source",
+  "before-do",
+  "before-do-commit",
+  "after-do",
+  "before-confirm",
+  "after-confirm",
+])
+  test(`pipeline SIGKILL ${fault}: new process reconciles the same attempt without duplicate effects`, async (t) => {
+    const { f, config, reopen } = setup(t),
+      api = reopen(),
+      current = await bootstrap(f, api);
+    await api.close();
+    const child = worker(t, config, fault),
+      ready = await child.next(),
+      a = command(f, f.advance(current), ready.scope);
+    child.send({
+      method: "execute",
+      intent: a.intent,
+      authorization: a.authorization,
+    });
+    assert.deepEqual(await child.waitExit(), { code: null, signal: "SIGKILL" });
+    const cold = reopen(),
+      before = await cold.inspect();
+    assert.equal(
+      before.snapshot.head.phase,
+      fault === "after-confirm" ? "CURRENT" : "PENDING_ADVANCE",
+    );
+    const result = await cold.reconcile(a.intent.attemptId);
+    assert.ok(["COMMITTED", "NOT_SUBMITTED"].includes(result.outcome));
+    const end = await cold.inspect();
+    assert.equal(end.snapshot.head.revision, "4");
+    assert.equal(end.sourceHead.version, "1");
+    assert.deepEqual(end.witnessHead, end.sourceHead);
+    assert.equal(
+      end.snapshot.records.filter(
+        (row) => row.key === `RESULT#${a.intent.attemptId}`,
+      ).length,
+      1,
+    );
+    assert.equal(
+      (await cold.reconcile(a.intent.attemptId)).classification,
+      "EXACT_REPLAY",
+    );
+    assert.equal(
+      (await observe(f, cold, a.intent.attemptId)).verified.payload.view,
+      "CURRENT_MATCH",
+    );
+  });
+
+for (const files of [
+  ["source.sqlite"],
+  ["witness.sqlite"],
+  ["source.sqlite", "witness.sqlite"],
+])
+  test(`cold restore of ${files.join("+")} with current ledger yields UNKNOWN and cannot reserve`, async (t) => {
+    const { f, config, reopen } = setup(t),
+      api = reopen(),
+      current = await bootstrap(f, api),
+      backups = Object.fromEntries(
+        files.map((name) => [name, readFileSync(join(config.directory, name))]),
+      );
+    const a = command(f, f.advance(current), api.scope);
+    assert.equal(
+      (await api.execute(a.intent, a.authorization)).outcome,
+      "COMMITTED",
+    );
+    const prior = (await api.inspect()).snapshot;
+    await api.close();
+    for (const [name, bytes] of Object.entries(backups))
+      writeFileSync(join(config.directory, name), bytes);
+    const cold = reopen(),
+      observation = await observe(f, cold, a.intent.attemptId);
+    assert.equal(observation.verified.payload.view, "UNKNOWN");
+    assert.equal(observation.verified.payload.attemptStatus, "CONFIRMED");
+    const next = command(f, f.advance(prior, 3, a), cold.scope);
+    assert.equal(
+      (await cold.execute(next.intent, next.authorization)).outcome,
+      "UNKNOWN",
+    );
+    const inspector = reopen();
+    assert.equal((await inspector.inspect()).snapshot.head.revision, "4");
+  });
+
+test("revocation in another process waits across source/DO await and cannot use a stale head or old observation", async (t) => {
+  const { f, config, reopen } = setup(t),
+    api = reopen(),
+    current = await bootstrap(f, api),
+    cached = await observe(f, api, null);
+  await api.close();
+  const child = worker(t, config, "hold-after-source"),
+    ready = await child.next(),
+    a = command(f, f.advance(current), ready.scope);
+  child.send({
+    method: "execute",
+    intent: a.intent,
+    authorization: a.authorization,
+  });
+  assert.equal((await child.next()).phase, "held-source");
+  const revoker = reopen(),
+    revocation = command(
+      f,
+      {
+        ...f.revoke(current),
+        authorization: f.authorize(f.revoke(current).intent),
+      },
+      revoker.scope,
+    );
+  let resolved = false;
+  const response = revoker
+    .revoke(revocation.intent, revocation.authorization)
+    .then((value) => {
+      resolved = true;
+      return value;
+    });
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  assert.equal(resolved, false);
+  child.send("release-composition-hold");
+  assert.equal((await child.next()).result.outcome, "COMMITTED");
+  assert.equal((await response).classification, "CONFLICT");
+  const latest = (await revoker.inspect()).snapshot,
+    r = command(
+      f,
+      {
+        ...f.revoke(latest, 60),
+        authorization: f.authorize(f.revoke(latest, 60).intent),
+      },
+      revoker.scope,
+    );
+  assert.equal(
+    (await revoker.revoke(r.intent, r.authorization)).outcome,
+    "COMMITTED",
+  );
+  assert.equal(
+    (await observe(f, revoker, null)).verified.payload.view,
+    "TERMINAL",
+  );
+  const next = command(f, f.advance(latest, 3, a), revoker.scope);
+  assert.equal(
+    (await revoker.execute(next.intent, next.authorization)).classification,
+    "BLOCKED",
+  );
+  assert.equal(cached.verified.payload.view, "CURRENT_MATCH");
+  assert.equal((await revoker.inspect()).snapshot.head.phase, "REVOKED");
+});
+
+test("runtime uses its own laboratory time, cannot accept client confirmation, and never provisions missing stores or signer", async (t) => {
+  const { f, config, reopen } = setup(t),
+    api = reopen();
+  const expired = command(f, f.bootstrap(), api.scope);
+  expired.intent = {
+    ...expired.intent,
+    issuedAt: "2020-01-01T00:00:00.000Z",
+    expiresAt: "2020-01-01T00:00:01.000Z",
+  };
+  expired.authorization = f.authorize(expired.intent, null, {
+    lowerMs: 1577836800000,
+    upperMs: 1577836800001,
+  });
+  assert.equal(
+    (await api.execute(expired.intent, expired.authorization)).classification,
+    "INVALID",
+  );
+  assert.equal((await api.inspect()).snapshot.head.revision, "0");
+  assert.equal(typeof api.confirm, "undefined");
+  assert.equal((await api.execute(() => true, {})).outcome, "UNKNOWN");
+  await api.close();
+  for (const name of [
+    "source.sqlite",
+    "witness.sqlite",
+    "synthetic-continuity.pk8",
+  ]) {
+    const path = join(config.directory, name),
+      original = readFileSync(path);
+    unlinkSync(path);
+    assert.throws(() => reopen());
+    assert.equal(readdirSync(config.directory).includes(name), false);
+    writeFileSync(path, original, { flag: "wx", mode: 0o600 });
+  }
+  process.env.AWS_LAMBDA_FUNCTION_NAME = "";
+  try {
+    assert.throws(() => open({ ...config, fault: null }));
+  } finally {
+    delete process.env.AWS_LAMBDA_FUNCTION_NAME;
+  }
+  const previous = process.env.NODE_ENV;
+  process.env.NODE_ENV = "production";
+  try {
+    assert.throws(() => open({ ...config, fault: null }));
+  } finally {
+    process.env.NODE_ENV = previous;
+  }
+});
+
+test("close while source is committed retains exclusion and prevents DO until a new recovery composition", async (t) => {
+  const { f, config, reopen } = setup(t),
+    api = reopen(),
+    current = await bootstrap(f, api);
+  await api.close();
+  const child = worker(t, config, "hold-after-source"),
+    ready = await child.next(),
+    a = command(f, f.advance(current), ready.scope);
+  child.send({
+    method: "execute",
+    intent: a.intent,
+    authorization: a.authorization,
+  });
+  assert.equal((await child.next()).phase, "held-source");
+  child.send("close-now");
+  const cold = reopen();
+  let obtained = false;
+  const observing = cold.inspect().then((value) => {
+    obtained = true;
+    return value;
+  });
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  assert.equal(obtained, false);
+  child.send("release-composition-hold");
+  const messages = [await child.next(), await child.next()];
+  assert.equal(
+    messages.find((m) => m.phase === "result").result.outcome,
+    "UNKNOWN",
+  );
+  assert.ok(messages.some((m) => m.phase === "closed"));
+  const state = await observing;
+  assert.equal(state.snapshot.head.phase, "PENDING_ADVANCE");
+  assert.deepEqual(effectCounts(config), { source: 1, witness: 1 });
+  assert.equal((await cold.reconcile(a.intent.attemptId)).outcome, "COMMITTED");
+  assert.deepEqual(effectCounts(config), { source: 1, witness: 2 });
+});
+
+test("pending revocation after source crash reconciles directly to terminal without another origin effect", async (t) => {
+  const { f, config, reopen } = setup(t),
+    api = reopen(),
+    current = await bootstrap(f, api);
+  await api.close();
+  const child = worker(t, config, "after-source"),
+    ready = await child.next(),
+    a = command(f, f.advance(current), ready.scope);
+  child.send({
+    method: "execute",
+    intent: a.intent,
+    authorization: a.authorization,
+  });
+  assert.deepEqual(await child.waitExit(), { code: null, signal: "SIGKILL" });
+  const cold = reopen(),
+    pending = (await cold.inspect()).snapshot;
+  assert.equal(
+    (await observe(f, cold, a.intent.attemptId)).verified.payload.view,
+    "PENDING",
+  );
+  const r = command(
+    f,
+    {
+      ...f.revoke(pending),
+      authorization: f.authorize(f.revoke(pending).intent),
+    },
+    cold.scope,
+  );
+  assert.equal(
+    (await cold.revoke(r.intent, r.authorization)).outcome,
+    "COMMITTED",
+  );
+  assert.equal((await cold.inspect()).snapshot.head.phase, "PENDING_ADVANCE");
+  assert.equal((await cold.reconcile(a.intent.attemptId)).outcome, "COMMITTED");
+  const final = (await cold.inspect()).snapshot;
+  assert.equal(final.head.phase, "REVOKED");
+  assert.equal(final.head.revision, "5");
+  assert.deepEqual(effectCounts(config), { source: 1, witness: 2 });
+  assert.equal(
+    (await observe(f, cold, a.intent.attemptId)).verified.payload.view,
+    "TERMINAL",
+  );
+});
+
+test("source transaction refuses reuse of an existing operationId in an otherwise intact origin", async (t) => {
+  const { f, config, reopen } = setup(t),
+    api = reopen(),
+    initial = await bootstrap(f, api);
+  const a = command(f, f.advance(initial), api.scope);
+  assert.equal(
+    (await api.execute(a.intent, a.authorization)).outcome,
+    "COMMITTED",
+  );
+  const current = (await api.inspect()).snapshot,
+    next = f.advance(current, 3, a);
+  next.options.operationId = a.intent.sourceOperationId;
+  const built = buildOperationalSpoolKeyReservation({
+    ...next.options,
+    administrativePublicKey: f.keys.administrative.publicKey,
+  });
+  next.authorization.sourceArtifacts.reservationOptions.operationId =
+    a.intent.sourceOperationId;
+  next.intent = {
+    ...next.intent,
+    sourceOperationId: a.intent.sourceOperationId,
+    sourceOperationDigest: built.operationDigest,
+    targetCheckpoint: built.nextGlobalHead,
+  };
+  const signed = command(f, next, api.scope);
+  const originalSource = readFileSync(join(config.directory, "source.sqlite")),
+    originalDo = readFileSync(join(config.directory, "witness.sqlite"));
+  assert.equal(
+    (await api.execute(signed.intent, signed.authorization)).outcome,
+    "UNKNOWN",
+  );
+  assert.deepEqual(
+    readFileSync(join(config.directory, "source.sqlite")),
+    originalSource,
+  );
+  assert.deepEqual(
+    readFileSync(join(config.directory, "witness.sqlite")),
+    originalDo,
+  );
+  const cold = reopen(),
+    state = await cold.inspect();
+  assert.equal(state.snapshot.head.phase, "PENDING_ADVANCE");
+  assert.equal(state.snapshot.head.pendingAttemptId, signed.intent.attemptId);
+  assert.deepEqual(effectCounts(config), { source: 1, witness: 2 });
+});
