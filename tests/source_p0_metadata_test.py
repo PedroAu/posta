@@ -3,6 +3,9 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import shlex
+import subprocess
+import sys
 import tempfile
 from unittest import TestCase
 from unittest.mock import patch
@@ -82,6 +85,35 @@ class FakeInventory:
 
 
 class P0Test(TestCase):
+    def test_stdout_budget_includes_lf_and_shell_exits_nonzero(self):
+        document=json.loads((ROOT/'infra/aws/candidates/source-p0/document.json').read_text())
+        shell=document['mainSteps'][0]['inputs']['runCommand'][0]
+        fixed='if /usr/bin/timeout --signal=TERM --kill-after=5s 220s /usr/bin/python3 -I -B -'
+        self.assertIn(fixed,shell)
+        shell=shell.replace(fixed,'if '+shlex.quote(sys.executable)+' -I -B -')
+        self.assertIn('result=mods[1].collect(mods[0])',shell)
+        empty_size=len(M.render_stdout({'pad':''}).encode())
+        for total in (19999,20000,20001):
+            with self.subTest(stdout_bytes_with_lf=total):
+                length=total-empty_size
+                self.assertGreaterEqual(length,0)
+                if total<=M.MAX_STDOUT:
+                    self.assertEqual(len(M.render_stdout({'pad':'x'*length}).encode()),total)
+                else:
+                    with self.assertRaisesRegex(ValueError,'report_exceeds_ssm_budget'):
+                        M.render_stdout({'pad':'x'*length})
+                candidate=shell.replace('result=mods[1].collect(mods[0])',
+                                        "result={'pad':'x'*"+str(length)+'}')
+                run=subprocess.run(['/bin/sh'],input=candidate.encode(),capture_output=True,check=False)
+                if total<=M.MAX_STDOUT:
+                    self.assertEqual(run.returncode,0,run.stderr.decode())
+                    self.assertEqual(len(run.stdout),total)
+                    self.assertTrue(run.stdout.endswith(b'\n'))
+                else:
+                    self.assertNotEqual(run.returncode,0)
+                    self.assertIn(b'"ready":false',run.stdout)
+                    self.assertIn(b'"error":"report_exceeds_ssm_budget"',run.stdout)
+
     def test_nofollow_source_path_fixture_reads_metadata_only(self):
         with tempfile.TemporaryDirectory(dir=ROOT) as temporary:
             directory=Path(temporary)/'data'

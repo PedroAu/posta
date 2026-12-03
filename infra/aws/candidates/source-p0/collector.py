@@ -62,6 +62,14 @@ def unknown(reason):
     return {'value': None, 'reason': reason}
 
 
+def render_stdout(result):
+    """Include the final line feed in the exact SSM stdout byte budget."""
+    output = json.dumps(result, separators=(',', ':'), ensure_ascii=True) + '\n'
+    if len(output.encode()) > MAX_STDOUT:
+        raise ValueError('report_exceeds_ssm_budget')
+    return output
+
+
 def _file_stat(value):
     return {'dev': value.st_dev, 'ino': value.st_ino, 'uid': value.st_uid,
             'gid': value.st_gid, 'mode': oct(stat.S_IMODE(value.st_mode)),
@@ -525,6 +533,5 @@ def collect(inventory):
                          'processScanSeconds': inventory.PROCESS_SCAN_SECONDS,
                          'sourceFilesRead': False, 'sqliteOpened': False,
                          'environmentRead': False, 'serviceChanged': False}}
-    if len(json.dumps(result, separators=(',', ':'), ensure_ascii=True).encode()) > MAX_STDOUT:
-        raise ValueError('report_exceeds_ssm_budget')
+    render_stdout(result)
     return result

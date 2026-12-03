@@ -15,14 +15,14 @@
     "currentProxyContainerId": null
   },
   "document": {
-    "name": "PostaSourceP0-3e922a58e8403fa19e55c8e6aa897994e97a00385d09d950970f50c1081ce86e",
-    "sha256": "3e922a58e8403fa19e55c8e6aa897994e97a00385d09d950970f50c1081ce86e",
-    "bytes": 19257,
+    "name": "PostaSourceP0-44cacac7c1c6e0542f8418073175cbc2e2ce1db932a4590f77cbdbbf6b3d2904",
+    "sha256": "44cacac7c1c6e0542f8418073175cbc2e2ce1db932a4590f77cbdbbf6b3d2904",
+    "bytes": 19287,
     "version": "1",
     "awsDocumentHash": null,
     "requestHashPlaceholder": "REQUIRES_VERIFIED_AWS_SHA256_AFTER_PUBLICATION"
   },
-  "sourceBundleSha256": "90197d70608812655579e4a71e61c25e6ea3a25c76ce0f0ba5e114f75655ea17",
+  "sourceBundleSha256": "021869b2b2b0d8a06e31424ec10a53b021fdc73c7978cbd2917ae1096d8c7e08",
   "pinnedHostRuntimeSha256": null,
   "policyCompactNonWhitespaceCharacters": {
     "publisher": 506,
@@ -38,7 +38,7 @@
     "historicalOnly": true
   },
   "validation": {
-    "syntheticTests": 6,
+    "syntheticTests": 7,
     "status": "PASS",
     "builderCheck": "PASS",
     "hostCalls": 0,
@@ -73,20 +73,20 @@
     "published_AWS_document_hash"
   ],
   "files": {
-    "infra/aws/candidates/source-p0/collector.py": "70cca08938702a1a79cf5a7d3d4a4c9f4ad89c308cfcca0ea632b97016a332a5",
-    "infra/aws/candidates/source-p0/document.json": "3e922a58e8403fa19e55c8e6aa897994e97a00385d09d950970f50c1081ce86e",
-    "infra/aws/candidates/source-p0/create.json": "b4eb94bf400a235c937ce4b4de1e93c09fe1a8684daeedd5ac06ba95ee2d235d",
-    "infra/aws/candidates/source-p0/request.template.json": "55cebc06bafaf5210371196146afee47475ee7e079fd7e863b8f2a596195d19a",
-    "infra/aws/candidates/source-p0/publisher-policy.json": "79f029013d97327567d2349e43673b47929472b4e740f50cbb3eacedbaa1a95c",
-    "infra/aws/candidates/source-p0/runner-policy.json": "60606b717e95b4f1b4c5b7a569a66e3c3e38595b065e3dac9b5c04e96fbeb3f5",
-    "infra/aws/candidates/source-p0/put-publisher.json": "3d3c3045e1d49098bcb7905b0ed514db0ac17433d156b0ff3b7930eb45e7307b",
-    "infra/aws/candidates/source-p0/put-runner.json": "680eb065bf0b1e6252858fc4b17f12b65f94fb576b0270cdb93f4a4302ac3071",
+    "infra/aws/candidates/source-p0/collector.py": "dc8dfbbc9c5f12eaa50cbab98b706296ff13aed7d8a2938d1f181370fd4ca173",
+    "infra/aws/candidates/source-p0/document.json": "44cacac7c1c6e0542f8418073175cbc2e2ce1db932a4590f77cbdbbf6b3d2904",
+    "infra/aws/candidates/source-p0/create.json": "99a44d6275bc045c0a29880d24876989f631fac10de13c55ef4f6aa9340e2da3",
+    "infra/aws/candidates/source-p0/request.template.json": "fbe2ee8162deda76867dab7ece9e02430fe0e688de146bab23277eeab66f1177",
+    "infra/aws/candidates/source-p0/publisher-policy.json": "e3c8969a47651f80493f2fac1ab943ccb82f0b5fd2912d5a918de3557972d1a4",
+    "infra/aws/candidates/source-p0/runner-policy.json": "e44e5122b9110d813e3ed2693c474f2bf759c09741b0f544120a7453ad946b12",
+    "infra/aws/candidates/source-p0/put-publisher.json": "0fd4c4b6cf34bbb5ef59244e56fa350d6a3461e5460478bfec68187777424ba9",
+    "infra/aws/candidates/source-p0/put-runner.json": "7807105b592ab4a0a3292f5c29e9fabd92932821f77f956c3249afd1e8f05b20",
     "infra/aws/candidates/source-p0/discovery-requests.json": "ff81cddd95cb6318d32bf4e83d77c7799e29417cbc935ba886e47a1865e4675f",
     "scripts/posta_host_inventory.py": "99efe0eef08202b090b32da5367ef7a8d4859a7eec28d41377f395060f2e0b01",
-    "scripts/build-source-p0-package.py": "16d2acb09f0d089d68ac444e6b157e10411c3990a204658c241f8e11363c1244",
-    "tests/source_p0_metadata_test.py": "2b840d7565bfdc9c6130394eced74b1ca55be444b0fba8fbc753694d08b42be1",
-    "docs/qa/source-p0-approval-package-20261203.md": "23874e140dfe56ce350470b8a0e9220b9d85fdcf137a5b43902125498c2f2446",
-    "docs/stories/1.2.story.md": "668e73ebac66ca48eb0a7faf7175b25211765726256f3baf9dfc8adb59191e50"
+    "scripts/build-source-p0-package.py": "96de5b61c60364da412e0212fe845c9082af475a3901f25fd36c071ff782f614",
+    "tests/source_p0_metadata_test.py": "06b4a55fc824bf465dfb73ad1f659d862048eee07d85a828229f1910f1a1f0e8",
+    "docs/qa/source-p0-approval-package-20261203.md": "eb9476096832666bf32d56eb2b9141484e554e299f27683ee35ec75179332fa0",
+    "docs/stories/1.2.story.md": "4bb00f75d74eedbc00907e7631ba4605a4c12cd6f6518f5920a7d4635073e439"
   },
   "originalCandidateBase": "9928e27"
 }

@@ -45,9 +45,8 @@ def build():
         "  exec(compile(source,item['path'],'exec'),module.__dict__)",
         '  mods.append(module)',
         ' result=mods[1].collect(mods[0])',
-        " output=json.dumps(result,separators=(',',':'),ensure_ascii=True)",
-        ' assert len(output.encode())<=20000',
-        ' print(output)',
+        ' output=mods[1].render_stdout(result)',
+        ' sys.stdout.write(output)',
         'except Exception as error:',
         " sys.exit(2 if str(error)=='report_exceeds_ssm_budget' else 1)",
     ))
