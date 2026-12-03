@@ -1,0 +1,17 @@
+{
+  "candidateCommit": "bc214a1e69d27a3232bb8174e25e13de2cf6d86b",
+  "payloadFreeze": "1579951f80ed68dbc05252758bae3999ab4621ee",
+  "executionReady": false,
+  "architectureDecision": "GO_FOR_SPECIFIC_APPROVAL_PRESENTATION_AFTER_INDEPENDENT_QA_PASS",
+  "independentEntryTests": {
+    "passed": 4,
+    "failed": 0,
+    "skipped": 0,
+    "durationSeconds": 6.929,
+    "imageId": "sha256:3a1a2ba55d858c61dce82b523ba5cee771a8b8c475b733267fb591f794e1f905"
+  },
+  "authorRepeatedLogSha256": "11b36a74cef4174b9787ede629d9bb7ed3976e4fdc00c1f2d24336f21ff40f2b",
+  "artifacts": {
+    "source-p1-architecture-final-20261203.log.gz": "186276fddd13ee97d704ccafe9dda8f37a2a94cfa1483a97b4c7ebd794806d0c"
+  }
+}

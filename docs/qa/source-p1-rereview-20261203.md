@@ -23,3 +23,13 @@ Runner preservado em `docs/qa/source-p1-deterministic-entry-probe-20261203.py`; 
 ## Próxima ação
 
 O @data-engineer recebeu o runner/log e deve incorporar a sincronização determinística ao teste, manter os payloads/document hashes, repetir a suíte e congelar novo commit de harness/evidência. QA independente confere esse novo freeze antes de apresentar aprovação específica. Se só testes/docs mudarem, não regenerar nem alterar documentos sem necessidade. Não repetir operações externas para qualificar uma fixture. Este parecer não solicita nem concede execução P1.
+
+## Fechamento sobre bc214a1 — GO arquitetural condicionado ao PASS de QA
+
+Reavaliado o freeze `bc214a1e69d27a3232bb8174e25e13de2cf6d86b`, com worktree do autor limpa. O diff contra1579951 altera somente harness e documentação/evidência. Conferi byte a byte as fontes produtivas, gerador, bundle/documentos/requests/policies/manifesto; os hashes snapshot `9bec6eb8e2263ff77d00be9bbb438cd5143f8ca2e4e174a5a1e073e2699ceabd` e reconcile `fee1e6b326c8c423ca35bb25f62f1df356c21e877126ebd46f51a7e74252576c` permanecem idênticos. IAM permanece963 caracteres adicionais e folga histórica694, sem implicar quota atual.
+
+O teste agora exige READY, claim durável incompleto, handler TERM-ignore instalado, PPID/executável timeout e ausência de descendentes antes de SIGALRM. Startup tem prazo separado; self-SIGKILL não sofre o limite de0,2s. Conferi o hash e os nove grupos no log do autor:3×(15+9+4)=84PASS. Repeti independentemente os quatro testes de entry corrigidos na imagem pinada Python3.9.25/SQLite3.40.0, rede desligada e candidato readonly: **4/4 PASS, zero skips,6,929s**. Log e manifesto próprios: `source-p1-architecture-final-20261203.log.gz` e `source-p1-architecture-final-20261203-hashes.json`.
+
+**B1/B2 encerrados no escopo arquitetural deste freeze. GO para apresentar o P1 à autorização específica se QA independente também emitir PASS**, preservando os demais gates aplicáveis. O bloqueio histórico dos freezes anteriores não é apagado; foi resolvido pelo código1579951 e harnessbc214a1. Não foi encontrado bloqueador arquitetural adicional.
+
+`executionReady:false`, `migrationSourceEligible:false`, autoridade não autenticada e frescor/ABA/writers/Docker/systemd atuais desconhecidos continuam obrigatórios. Autorização específica, preflight atual de alvo/IAM/espaço/runtime e readback dos documentos continuam futuros. Este GO não é execução P1, não autoriza replay, não promove a fonte a P2 e não habilita envio/agendamento produtivo. Nenhuma chamada AWS, banco real ou alteração de main ocorreu nesta revalidação.
