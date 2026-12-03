@@ -2,15 +2,16 @@
 
 Bundle source bytes/hashes stay exact. Fixture inputs substitute historical host
 metadata and executable pin; interpreter path/deadline differ for compatibility
-and short timeout probes. This does not execute the actual host candidate.
+and synchronized interruption probes. This does not execute the actual host candidate.
 """
-import copy
 import importlib.util
 import hashlib
 import json
 import os
 from pathlib import Path
 import sqlite3
+import signal
+import time
 import subprocess
 import sys
 import tempfile
@@ -46,10 +47,14 @@ class EntryTest(unittest.TestCase):
             extra+=" import subprocess\n subprocess.Popen(['/bin/true'])\n"
         if scenario in ('timeout','kill'):
             extra+=" def held(*args,**kwargs):\n  open("+repr(str(self.path/'pid'))+",'w').write(str(os.getpid()))\n  assert not open('/proc/self/task/'+str(os.getpid())+'/children').read().strip()\n"
-            if scenario=='kill':extra+="  os.kill(os.getpid(),signal.SIGKILL)\n"
-            else:extra+="  signal.signal(signal.SIGTERM,signal.SIG_IGN)\n  while True: time.sleep(0.05)\n"
+            extra+="  assert os.path.isfile("+repr(str(self.path/'stage'/self.config['packageId']/'00-intent.json'))+")\n"
+            if scenario=='kill':
+                extra+="  open("+repr(str(self.path/'ready'))+",'w').write('ready')\n  os.kill(os.getpid(),signal.SIGKILL)\n"
+            else:
+                extra+="  signal.signal(signal.SIGTERM,signal.SIG_IGN)\n  open("+repr(str(self.path/'ready'))+",'w').write('ready')\n  while True: time.sleep(0.05)\n"
             extra+=" mods[2].diagnostic_snapshot=held\n"
-            command=command.replace('--kill-after=5s 240s','--kill-after=0.2s 0.2s')
+            if scenario=='timeout':
+                command=command.replace('--kill-after=5s 240s','--kill-after=0.2s 240s')
         # Run the real local-observation function under the hook on a safe
         # nonexistent source in this container: no Docker/systemctl subprocess.
         if scenario=='observation_error':
@@ -57,9 +62,45 @@ class EntryTest(unittest.TestCase):
         command=command.replace(line,extra+line)
         return command
     def run_entry(self,mode='snapshot',scenario='normal'):
-        result=subprocess.run(['/bin/sh','-c',self.command(mode,scenario)],capture_output=True,text=True,timeout=15)
+        if scenario=='timeout':
+            result=self.run_ready_timeout(mode,scenario)
+        else:
+            result=subprocess.run(['/bin/sh','-c',self.command(mode,scenario)],capture_output=True,text=True,timeout=15)
         self.assertNotIn('SECRET',result.stdout+result.stderr);self.assertNotIn('private@example.invalid',result.stdout+result.stderr)
         return result
+    def run_ready_timeout(self,mode,scenario):
+        # This parent is test instrumentation, not part of P1. Startup has an
+        # independent budget; expiration before READY is a failed test, never
+        # credited as a successful interruption of the claimed snapshot.
+        process=subprocess.Popen(['/bin/sh','-c',self.command(mode,scenario)],
+            stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,start_new_session=True)
+        try:
+            deadline=time.monotonic()+15
+            while not (self.path/'ready').is_file():
+                self.assertIsNone(process.poll(),'entry exited before READY')
+                self.assertLess(time.monotonic(),deadline,'startup failed to reach READY')
+                time.sleep(.01)
+            claim=self.path/'stage'/self.config['packageId']
+            self.assertTrue((claim/'00-intent.json').is_file())
+            self.assertFalse((claim/'03-complete.json').exists())
+            python_pid=int((self.path/'pid').read_text())
+            fields=Path('/proc/'+str(python_pid)+'/stat').read_text().rsplit(')',1)[1].split()
+            timeout_pid=int(fields[1])
+            self.assertEqual(Path('/proc/'+str(timeout_pid)+'/exe').resolve(),Path('/usr/bin/timeout').resolve())
+            self.assertFalse(Path('/proc/'+str(python_pid)+'/task/'+str(python_pid)+'/children').read_text().strip())
+            # Exercise the actual GNU timeout alarm handler only after the
+            # durable intent and ignored TERM handler have both been observed.
+            os.kill(timeout_pid,signal.SIGALRM)
+            out,err=process.communicate(timeout=5)
+            self.assertFalse(Path('/proc/'+str(python_pid)).exists())
+            self.assertFalse(Path('/proc/'+str(timeout_pid)).exists())
+            return subprocess.CompletedProcess(process.args,process.returncode,out,err)
+        finally:
+            if process.poll() is None:
+                # Cleanup belongs only to the synthetic driver on assertion
+                # failure. The shipped P1 has no process group or cleanup code.
+                os.killpg(process.pid,signal.SIGKILL)
+                process.communicate()
     def test_generated_bundle_snapshot_restore_reconcile_with_no_python_children(self):
         result=self.run_entry();self.assertEqual(result.returncode,0,result.stderr)
         report=json.loads(result.stdout);self.assertTrue(report['diagnosticComplete']);self.assertEqual(report['limits']['subprocessesLaunched'],0)
@@ -79,5 +120,7 @@ class EntryTest(unittest.TestCase):
         self.assertNotEqual(self.run_entry('reconcile').returncode,0)
     def test_python_sigkill_leaves_claim_and_no_subprocess_to_outlive_it(self):
         result=self.run_entry(scenario='kill');self.assertNotEqual(result.returncode,0)
+        self.assertEqual((self.path/'ready').read_text(),'ready')
+        self.assertTrue((self.path/'stage'/self.config['packageId']/'00-intent.json').is_file())
         pid=int((self.path/'pid').read_text());self.assertFalse(Path('/proc/'+str(pid)).exists())
         self.assertFalse(json.loads(result.stdout)['diagnosticComplete']);self.assertNotEqual(self.run_entry().returncode,0)

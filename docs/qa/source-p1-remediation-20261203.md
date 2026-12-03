@@ -1,3 +1,5 @@
+> Revisão independente encontrou flakiness nas duas provas de interrupção deste freeze: o prazo de0,2s podia expirar antes do claim/READY. Os PASS abaixo são históricos, não reproduzibilidade comprovada. Correção somente de harness e repetições: `source-p1-ready-sync-20261203.md`. Payload produtivo e hashes SSM permanecem iguais.
+
 # P1 diagnóstico — correções B1/B2, 03/12/2026
 
 **Estado: candidato; `executionReady:false`, `migrationSourceEligible:false`. Não executado em AWS ou na fonte real.**
