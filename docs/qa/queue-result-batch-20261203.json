@@ -1,0 +1,649 @@
+{
+  "protocol": "POSTA_QUEUE_RESULT_BATCH_EXPERIMENT_V1",
+  "baseCommit": "7136658af6f2999d2a3b3b5313436fe6ada4fa7b",
+  "candidate": true,
+  "ac9Accepted": false,
+  "productionAdmitted": false,
+  "environment": {
+    "image": "node:22.23.5-bookworm",
+    "imageId": "sha256:7c400d78797d8cbe3f6bb21d2227b86af4cd24b0014cc9f62ff989cc16de988e",
+    "platform": "linux/arm64",
+    "uid": 0,
+    "network": "none",
+    "cpus": 2,
+    "memory": "3g",
+    "pidsLimit": 128,
+    "v8Profiler": true,
+    "authority": "fixture",
+    "contacts": 1,
+    "editorialAudienceEntries": 1000,
+    "physicalHostIsolation": false
+  },
+  "order": [
+    "a1",
+    "b1",
+    "b2",
+    "a2",
+    "a3"
+  ],
+  "runs": [
+    {
+      "id": "a1",
+      "mode": "baseline",
+      "metrics": {
+        "audience": 1000,
+        "first": {
+          "ms": 16452,
+          "bytes": 28307
+        },
+        "replay": {
+          "ms": 16156,
+          "bytes": 28307
+        },
+        "report": {
+          "ms": 302,
+          "bytes": 1422
+        }
+      },
+      "log": "queue-result-batch-a1-20261203.log",
+      "concurrentLocalSuites": true,
+      "sha256": "67bf25766b014c8d97f108830278216eebdc83061ffa5df47dd8a2b227715ffa"
+    },
+    {
+      "id": "b1",
+      "mode": "candidate",
+      "metrics": {
+        "audience": 1000,
+        "first": {
+          "ms": 5796,
+          "bytes": 28307
+        },
+        "replay": {
+          "ms": 5406,
+          "bytes": 28307
+        },
+        "report": {
+          "ms": 305,
+          "bytes": 1422
+        }
+      },
+      "log": "queue-result-batch-b1-20261203.log",
+      "concurrentLocalSuites": true,
+      "sha256": "d81bda88abf24026442399d05557b859b37b240c1983c4cf406a9b2cc1c5a25d"
+    },
+    {
+      "id": "b2",
+      "mode": "candidate",
+      "metrics": {
+        "audience": 1000,
+        "first": {
+          "ms": 5480,
+          "bytes": 28307
+        },
+        "replay": {
+          "ms": 5212,
+          "bytes": 28307
+        },
+        "report": {
+          "ms": 268,
+          "bytes": 1422
+        }
+      },
+      "log": "queue-result-batch-b2-20261203.log",
+      "concurrentLocalSuites": true,
+      "sha256": "889230873069100b31ecd75a77738dca8c8cc74522f418cbb1b8d0cf10141b6f"
+    },
+    {
+      "id": "a2",
+      "mode": "baseline",
+      "metrics": {
+        "audience": 1000,
+        "first": {
+          "ms": 20933,
+          "bytes": 28307
+        },
+        "replay": {
+          "ms": 22416,
+          "bytes": 28307
+        },
+        "report": {
+          "ms": 336,
+          "bytes": 1422
+        }
+      },
+      "log": "queue-result-batch-a2-20261203.log",
+      "concurrentLocalSuites": true,
+      "sha256": "dde6cc343e2131c99c960a0841e253c63ac87e74b8fec72813f9b4d45f27d566"
+    },
+    {
+      "id": "a3",
+      "mode": "baseline",
+      "metrics": {
+        "audience": 1000,
+        "first": {
+          "ms": 20509,
+          "bytes": 28307
+        },
+        "replay": {
+          "ms": 20002,
+          "bytes": 28307
+        },
+        "report": {
+          "ms": 298,
+          "bytes": 1422
+        }
+      },
+      "log": "queue-result-batch-a3-20261203.log",
+      "concurrentLocalSuites": true,
+      "sha256": "addad11fe1309e5f69835e904a97817eaaff029eeeb489e6e020c387497b6c22"
+    }
+  ],
+  "sourceHashes": {
+    "server/intake/main-checkpoint-v2-gateway.mjs": "4e9659ca0fc2eb2aff784030fe4c7415c652b17383c033f7560ad01de2119feb",
+    "server/intake/operational-queue-result-readset.mjs": "ea3b3f86f2fc1a69891e122bb13a163f6a15598fa1eee8dd18c04aa4ee27e09e",
+    "tests/queue-result-read-batch-0018.test.mjs": "500009c18a0c9695930d6b665d1c9fad605e576273fb05b2099eaddebb4f5479",
+    "tests/benchmark-queue-residual.benchmark.mjs": "2717247337e64b91459a8a4b0eac567cd54e87928dae4c680df87bb0e89d2157",
+    "tests/helpers/operational-main-v3-fixture.mjs": "8ca29646ac33b4a45bbece43fbe649510b665e2bb6794d7d0182d6aa4c3b6d2e",
+    "package-lock.json": "9bf40c98eeb55202803933dab5e94c5b6a5501ef7773cf79e61276e1bd6fd69a"
+  },
+  "cleanComparisonPending": false,
+  "fullSuitePending": false,
+  "exploratorySourceHashes": {
+    "server/intake/main-checkpoint-v2-gateway.mjs": "bea220b1bc2dfb1486a45441122ae7dee31f5ee703e59073e5bd77d8dc993cbd",
+    "server/intake/operational-queue-result-readset.mjs": "ea3b3f86f2fc1a69891e122bb13a163f6a15598fa1eee8dd18c04aa4ee27e09e",
+    "tests/queue-result-read-batch-0018.test.mjs": "500009c18a0c9695930d6b665d1c9fad605e576273fb05b2099eaddebb4f5479",
+    "tests/benchmark-queue-residual.benchmark.mjs": "2717247337e64b91459a8a4b0eac567cd54e87928dae4c680df87bb0e89d2157",
+    "tests/helpers/operational-main-v3-fixture.mjs": "8ca29646ac33b4a45bbece43fbe649510b665e2bb6794d7d0182d6aa4c3b6d2e",
+    "package-lock.json": "9bf40c98eeb55202803933dab5e94c5b6a5501ef7773cf79e61276e1bd6fd69a"
+  },
+  "exploratoryCodeDelta": "After exploratory rounds, only the gateway comment was clarified; production behavior did not change.",
+  "baselineSourceHashes": {
+    "server/intake/main-checkpoint-v2-gateway.mjs": "a21e868b5011253213ddf89238610af03efc9d07db1f01aae8acbc55637a1b52",
+    "server/intake/operational-queue-result-readset.mjs": "9485935190fdd695973929e263194872fa8a27e94c2bec0ec4193bcae5caac85"
+  },
+  "codeCommit": "f034cdeb202d4fe96904678b7ed2e91999cd5d9e",
+  "checks": {
+    "directedLinux": {
+      "passed": 20,
+      "failed": 0,
+      "node": "22.23.5"
+    },
+    "packagePython": {
+      "passed": 19,
+      "failed": 0
+    },
+    "lint": {
+      "passed": true,
+      "warnings": 0,
+      "preexistingInfos": 6
+    },
+    "typecheck": {
+      "passed": true,
+      "node": "22.23.5"
+    },
+    "build": {
+      "passed": true,
+      "node": "26.14.0"
+    },
+    "fullNative": {
+      "passed": 2136,
+      "failed": 0,
+      "skipped": 94,
+      "total": 2230,
+      "durationMs": 287780.849875,
+      "node": "26.14.0"
+    },
+    "fullLinux": {
+      "completed": false,
+      "interrupted": true,
+      "environmentFailures": [
+        "readonly __pycache__",
+        "Darwin workerd dependency on Linux"
+      ]
+    }
+  },
+  "checkArtifacts": {
+    "directed": {
+      "path": "queue-result-batch-directed-20261203.log.gz",
+      "sha256": "00c4e6a66bde4c16948361cba98ab4736e422110561dde05451759e3740d9ee7"
+    },
+    "adversarial": {
+      "path": "queue-result-batch-adversarial-20261203.log.gz",
+      "sha256": "2fabefaebe8c54df12b0db9c8d258b3d9ac458704696677d1e5419f9c470f746"
+    },
+    "full-native": {
+      "path": "queue-result-batch-full-native-20261203.log.gz",
+      "sha256": "81d8beeb73d225ba5d3cceca09c6d5f1bae76abae4d583388f9dd4860788004e"
+    },
+    "full-linux-interrupted": {
+      "path": "queue-result-batch-full-linux-interrupted-20261203.log.gz",
+      "sha256": "6acf4d71b0374f341779be304ab276ac9bbd7216e1f1d0e5df8d23ca0df02bc2"
+    },
+    "lint": {
+      "path": "queue-result-batch-lint-20261203.log.gz",
+      "sha256": "785ef5fabc4ff2c457982cbd58a1928765b762f3f395941d3ce528ebc86b7464"
+    },
+    "typecheck": {
+      "path": "queue-result-batch-typecheck-20261203.log.gz",
+      "sha256": "d35af606d3234f9bae878dedb4608ea07c26fc1631bfde1d03fc3dd64bb0ed36"
+    },
+    "build": {
+      "path": "queue-result-batch-build-20261203.log.gz",
+      "sha256": "08576a092a853099353e7a49031b747b882bf98f4d8760a5f1fa5465c5eb78f7"
+    },
+    "package": {
+      "path": "queue-result-batch-package-20261203.log.gz",
+      "sha256": "ea777da69cf831da0b495ec843cbc71da329dcb7fa0dffce2374b9bc7a705d20"
+    }
+  },
+  "cleanRuns": [
+    {
+      "id": "a4",
+      "startedAt": "2026-12-03T20:43:37.963172+00:00",
+      "finishedAt": "2026-12-03T20:44:18.199955+00:00",
+      "elapsedSeconds": 40.237,
+      "exitCode": 0,
+      "command": [
+        "docker",
+        "run",
+        "--rm",
+        "--name",
+        "posta-queue-batch-clean-a4",
+        "--network",
+        "none",
+        "--pids-limit",
+        "128",
+        "--memory",
+        "3g",
+        "--cpus",
+        "2",
+        "--mount",
+        "type=bind,src=/private/tmp/posta-queue-result-batch-20261203,dst=/workspace,readonly",
+        "--mount",
+        "type=bind,src=/Users/pedroaugusto/Documents/Pedro/Emails/node_modules,dst=/workspace/node_modules,readonly",
+        "--mount",
+        "type=bind,src=/private/tmp/posta-queue-result-batch-control/main-checkpoint-v2-gateway.mjs,dst=/workspace/server/intake/main-checkpoint-v2-gateway.mjs,readonly",
+        "--mount",
+        "type=bind,src=/private/tmp/posta-queue-result-batch-control/operational-queue-result-readset.mjs,dst=/workspace/server/intake/operational-queue-result-readset.mjs,readonly",
+        "-w",
+        "/workspace",
+        "-e",
+        "BENCH_AUDIENCE=1000",
+        "node:22.23.5-bookworm",
+        "node",
+        "--test",
+        "tests/benchmark-queue-residual.benchmark.mjs"
+      ],
+      "mode": "baseline",
+      "metrics": {
+        "audience": 1000,
+        "first": {
+          "ms": 18490,
+          "bytes": 28307
+        },
+        "replay": {
+          "ms": 18093,
+          "bytes": 28307
+        },
+        "report": {
+          "ms": 298,
+          "bytes": 1422
+        }
+      },
+      "log": "queue-result-batch-a4-20261203.log",
+      "concurrentLocalSuites": false,
+      "sha256": "1552d500bc83b8e0d455fe4d281f954cf3414247b37ed65d9ffbadf68d22b248"
+    },
+    {
+      "id": "b3",
+      "startedAt": "2026-12-03T20:44:18.200671+00:00",
+      "finishedAt": "2026-12-03T20:44:33.148562+00:00",
+      "elapsedSeconds": 14.948,
+      "exitCode": 0,
+      "command": [
+        "docker",
+        "run",
+        "--rm",
+        "--name",
+        "posta-queue-batch-clean-b3",
+        "--network",
+        "none",
+        "--pids-limit",
+        "128",
+        "--memory",
+        "3g",
+        "--cpus",
+        "2",
+        "--mount",
+        "type=bind,src=/private/tmp/posta-queue-result-batch-20261203,dst=/workspace,readonly",
+        "--mount",
+        "type=bind,src=/Users/pedroaugusto/Documents/Pedro/Emails/node_modules,dst=/workspace/node_modules,readonly",
+        "-w",
+        "/workspace",
+        "-e",
+        "BENCH_AUDIENCE=1000",
+        "node:22.23.5-bookworm",
+        "node",
+        "--test",
+        "tests/benchmark-queue-residual.benchmark.mjs"
+      ],
+      "mode": "candidate",
+      "metrics": {
+        "audience": 1000,
+        "first": {
+          "ms": 5918,
+          "bytes": 28307
+        },
+        "replay": {
+          "ms": 5508,
+          "bytes": 28307
+        },
+        "report": {
+          "ms": 309,
+          "bytes": 1422
+        }
+      },
+      "log": "queue-result-batch-b3-20261203.log",
+      "concurrentLocalSuites": false,
+      "sha256": "194e989e0faac868cb7de6f12d909a7aae3486ab31043d9d78e3380a53cd9e0d"
+    },
+    {
+      "id": "b4",
+      "startedAt": "2026-12-03T20:44:33.149148+00:00",
+      "finishedAt": "2026-12-03T20:44:47.913537+00:00",
+      "elapsedSeconds": 14.764,
+      "exitCode": 0,
+      "command": [
+        "docker",
+        "run",
+        "--rm",
+        "--name",
+        "posta-queue-batch-clean-b4",
+        "--network",
+        "none",
+        "--pids-limit",
+        "128",
+        "--memory",
+        "3g",
+        "--cpus",
+        "2",
+        "--mount",
+        "type=bind,src=/private/tmp/posta-queue-result-batch-20261203,dst=/workspace,readonly",
+        "--mount",
+        "type=bind,src=/Users/pedroaugusto/Documents/Pedro/Emails/node_modules,dst=/workspace/node_modules,readonly",
+        "-w",
+        "/workspace",
+        "-e",
+        "BENCH_AUDIENCE=1000",
+        "node:22.23.5-bookworm",
+        "node",
+        "--test",
+        "tests/benchmark-queue-residual.benchmark.mjs"
+      ],
+      "mode": "candidate",
+      "metrics": {
+        "audience": 1000,
+        "first": {
+          "ms": 5620,
+          "bytes": 28307
+        },
+        "replay": {
+          "ms": 5549,
+          "bytes": 28307
+        },
+        "report": {
+          "ms": 282,
+          "bytes": 1422
+        }
+      },
+      "log": "queue-result-batch-b4-20261203.log",
+      "concurrentLocalSuites": false,
+      "sha256": "a6bc32422102f24260155b948a2246d79941f7452141e067acd63dbaa1311218"
+    },
+    {
+      "id": "a5",
+      "startedAt": "2026-12-03T20:44:47.914097+00:00",
+      "finishedAt": "2026-12-03T20:45:26.127671+00:00",
+      "elapsedSeconds": 38.213,
+      "exitCode": 0,
+      "command": [
+        "docker",
+        "run",
+        "--rm",
+        "--name",
+        "posta-queue-batch-clean-a5",
+        "--network",
+        "none",
+        "--pids-limit",
+        "128",
+        "--memory",
+        "3g",
+        "--cpus",
+        "2",
+        "--mount",
+        "type=bind,src=/private/tmp/posta-queue-result-batch-20261203,dst=/workspace,readonly",
+        "--mount",
+        "type=bind,src=/Users/pedroaugusto/Documents/Pedro/Emails/node_modules,dst=/workspace/node_modules,readonly",
+        "--mount",
+        "type=bind,src=/private/tmp/posta-queue-result-batch-control/main-checkpoint-v2-gateway.mjs,dst=/workspace/server/intake/main-checkpoint-v2-gateway.mjs,readonly",
+        "--mount",
+        "type=bind,src=/private/tmp/posta-queue-result-batch-control/operational-queue-result-readset.mjs,dst=/workspace/server/intake/operational-queue-result-readset.mjs,readonly",
+        "-w",
+        "/workspace",
+        "-e",
+        "BENCH_AUDIENCE=1000",
+        "node:22.23.5-bookworm",
+        "node",
+        "--test",
+        "tests/benchmark-queue-residual.benchmark.mjs"
+      ],
+      "mode": "baseline",
+      "metrics": {
+        "audience": 1000,
+        "first": {
+          "ms": 17486,
+          "bytes": 28307
+        },
+        "replay": {
+          "ms": 17259,
+          "bytes": 28307
+        },
+        "report": {
+          "ms": 280,
+          "bytes": 1422
+        }
+      },
+      "log": "queue-result-batch-a5-20261203.log",
+      "concurrentLocalSuites": false,
+      "sha256": "a7b40172b527adf061e708c2f78c2a6243a9f062acc352de48888bfe7b174122"
+    },
+    {
+      "id": "a6",
+      "startedAt": "2026-12-03T20:45:26.128569+00:00",
+      "finishedAt": "2026-12-03T20:46:04.275077+00:00",
+      "elapsedSeconds": 38.146,
+      "exitCode": 0,
+      "command": [
+        "docker",
+        "run",
+        "--rm",
+        "--name",
+        "posta-queue-batch-clean-a6",
+        "--network",
+        "none",
+        "--pids-limit",
+        "128",
+        "--memory",
+        "3g",
+        "--cpus",
+        "2",
+        "--mount",
+        "type=bind,src=/private/tmp/posta-queue-result-batch-20261203,dst=/workspace,readonly",
+        "--mount",
+        "type=bind,src=/Users/pedroaugusto/Documents/Pedro/Emails/node_modules,dst=/workspace/node_modules,readonly",
+        "--mount",
+        "type=bind,src=/private/tmp/posta-queue-result-batch-control/main-checkpoint-v2-gateway.mjs,dst=/workspace/server/intake/main-checkpoint-v2-gateway.mjs,readonly",
+        "--mount",
+        "type=bind,src=/private/tmp/posta-queue-result-batch-control/operational-queue-result-readset.mjs,dst=/workspace/server/intake/operational-queue-result-readset.mjs,readonly",
+        "-w",
+        "/workspace",
+        "-e",
+        "BENCH_AUDIENCE=1000",
+        "node:22.23.5-bookworm",
+        "node",
+        "--test",
+        "tests/benchmark-queue-residual.benchmark.mjs"
+      ],
+      "mode": "baseline",
+      "metrics": {
+        "audience": 1000,
+        "first": {
+          "ms": 17468,
+          "bytes": 28307
+        },
+        "replay": {
+          "ms": 17232,
+          "bytes": 28307
+        },
+        "report": {
+          "ms": 295,
+          "bytes": 1422
+        }
+      },
+      "log": "queue-result-batch-a6-20261203.log",
+      "concurrentLocalSuites": false,
+      "sha256": "daf1e43dd2b95ba069fab4fda9648e825f2f7143b99e77250304296f9dc2f264"
+    },
+    {
+      "id": "b5",
+      "startedAt": "2026-12-03T20:46:04.277366+00:00",
+      "finishedAt": "2026-12-03T20:46:18.965298+00:00",
+      "elapsedSeconds": 14.688,
+      "exitCode": 0,
+      "command": [
+        "docker",
+        "run",
+        "--rm",
+        "--name",
+        "posta-queue-batch-clean-b5",
+        "--network",
+        "none",
+        "--pids-limit",
+        "128",
+        "--memory",
+        "3g",
+        "--cpus",
+        "2",
+        "--mount",
+        "type=bind,src=/private/tmp/posta-queue-result-batch-20261203,dst=/workspace,readonly",
+        "--mount",
+        "type=bind,src=/Users/pedroaugusto/Documents/Pedro/Emails/node_modules,dst=/workspace/node_modules,readonly",
+        "-w",
+        "/workspace",
+        "-e",
+        "BENCH_AUDIENCE=1000",
+        "node:22.23.5-bookworm",
+        "node",
+        "--test",
+        "tests/benchmark-queue-residual.benchmark.mjs"
+      ],
+      "mode": "candidate",
+      "metrics": {
+        "audience": 1000,
+        "first": {
+          "ms": 5710,
+          "bytes": 28307
+        },
+        "replay": {
+          "ms": 5469,
+          "bytes": 28307
+        },
+        "report": {
+          "ms": 289,
+          "bytes": 1422
+        }
+      },
+      "log": "queue-result-batch-b5-20261203.log",
+      "concurrentLocalSuites": false,
+      "sha256": "163b5699a707e0dc1abed159055226640f983887bb3933cde2202420beaa9c9c"
+    }
+  ],
+  "cleanWindow": {
+    "coordinated": true,
+    "startedAt": "2026-12-03T20:43:37.963172+00:00",
+    "finishedAt": "2026-12-03T20:46:18.965298+00:00",
+    "otherProjectSuitesStopped": true,
+    "physicalHostIsolation": false
+  },
+  "cleanSummary": {
+    "first": {
+      "baseline": {
+        "samples": [
+          18490,
+          17486,
+          17468
+        ],
+        "medianMs": 17486,
+        "minMs": 17468,
+        "maxMs": 18490
+      },
+      "candidate": {
+        "samples": [
+          5918,
+          5620,
+          5710
+        ],
+        "medianMs": 5710,
+        "minMs": 5620,
+        "maxMs": 5918
+      },
+      "medianReductionPercent": 67.3453
+    },
+    "replay": {
+      "baseline": {
+        "samples": [
+          18093,
+          17259,
+          17232
+        ],
+        "medianMs": 17259,
+        "minMs": 17232,
+        "maxMs": 18093
+      },
+      "candidate": {
+        "samples": [
+          5508,
+          5549,
+          5469
+        ],
+        "medianMs": 5508,
+        "minMs": 5469,
+        "maxMs": 5549
+      },
+      "medianReductionPercent": 68.0862
+    },
+    "report": {
+      "baseline": {
+        "samples": [
+          298,
+          280,
+          295
+        ],
+        "medianMs": 295,
+        "minMs": 280,
+        "maxMs": 298
+      },
+      "candidate": {
+        "samples": [
+          309,
+          282,
+          289
+        ],
+        "medianMs": 289,
+        "minMs": 282,
+        "maxMs": 309
+      },
+      "medianReductionPercent": 2.0339
+    }
+  }
+}
