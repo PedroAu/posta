@@ -59,6 +59,14 @@ def _identities(role):
             allowed_groups.add(grp.getgrnam('posta-diagnostics').gr_gid)
         except KeyError:
             pass  # Older application-only profiles need no diagnostics group.
+        try:
+            allowed_groups.add(grp.getgrnam('posta-ingress').gr_gid)
+        except KeyError:
+            pass  # Ingress is present only in the separately pinned V7 profile.
+        try:
+            allowed_groups.add(grp.getgrnam('posta-sns-certificate-channel').gr_gid)
+        except KeyError:
+            pass  # Only the certificate profile uses this group.
     if (coordinator.pw_uid == application.pw_uid or min(coordinator.pw_uid,
             application.pw_uid, coordinator.pw_gid, application.pw_gid, domain_gid) <= 0
             or os.getresuid() != (own.pw_uid,) * 3

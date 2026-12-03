@@ -1,0 +1,40 @@
+{
+  "version": 1,
+  "status": "contracts implemented; runtime composition pending",
+  "sources": {
+    "server/intake/operational-spool-authority-protocol.mjs": "b867d77890dcbb25bbf8345aaee5076c4abd5281213074b9af8bc1a99952f7d6",
+    "server/intake/operational-spool-authority-transaction.mjs": "cc8650f7fcda91860cbdcf8cc5cc29471c3f74ff855cf595cd59f08d5c26a361",
+    "server/intake/operational-spool-key-registry.mjs": "3170535423c741eda99989780e75b1ec038bfb2938300b73eeaf5dcd520a807d",
+    "scripts/posta_spool_scope_protocol.py": "d769cc5612c34e9fe649902f5506a2df1d6adfe35f70ec3813b9458a706a51b9",
+    "tests/operational-spool-authority-protocol.test.mjs": "727cb6dccd5685ad02cbe5faedad7018bd01b9369c7312d1b3f0f702d61fdf7f",
+    "tests/operational-spool-key-registry.test.mjs": "151f0aca3f8349257c4a37f45c431af927337b9479434fbcbb08819d4698dd12",
+    "tests/posta_spool_scope_protocol_test.py": "38f754c35561f79f93aed25708d3d27e7d03acf089c28d91f301d5cbece71327"
+  },
+  "logs": {
+    "/tmp/posta-spool-contracts3.log": "7c4fdc6f95e82e53dc4df43f5840346e8c7c0d76a0fcb7ccf40c905d33ccf813",
+    "/tmp/posta-spool-scope-codec1.log": "feabb4add9e2ca3374e538560634d1ec97dc4f4ce89aab12f3d726e36ea9b2f6",
+    "/tmp/posta-spool-registry-node22-linux.log": "ae6e376d0102ee5f88a1176f65881b52f0336ccffe4796c1fff721aad6f36cd4",
+    "/tmp/posta-spool-contracts-lint2.log": "9c6513ef7daf0be5c049e1426bcbce31a840b569fc4177ebc87bd85b9257c8c9",
+    "/tmp/posta-spool-contracts-typecheck2.log": "809ef3abe4a6d21938a073d6e19ae7a489347937b99131a3ee1ed12ce36dadb5"
+  },
+  "tests": {
+    "nodeHost": {
+      "total": 16,
+      "passed": 16
+    },
+    "pythonHost": {
+      "total": 4,
+      "passed": 4
+    },
+    "node22LinuxRegistry": {
+      "total": 6,
+      "passed": 6
+    }
+  },
+  "productionPersistence": false,
+  "liveWitnessVerified": false,
+  "globalMaterialUniquenessVerified": false,
+  "ack": false,
+  "deletePermitted": false,
+  "awsExecuted": false
+}

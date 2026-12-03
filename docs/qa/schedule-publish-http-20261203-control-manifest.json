@@ -1,0 +1,5 @@
+{
+  "change": "Only publish falls back to complete audit; identical source snapshot and writes",
+  "originalSha256": "77ed7c7751ad1a44077d1b474b889e11489e302b047ad3eeff8ca3cab5a367a5",
+  "controlSha256": "086f71b09a20da974b80a001d7174d4204c183701dd82abb403a92272e47fe6f"
+}

@@ -1009,3 +1009,19 @@ test("crash em outro processo deixa lease e tentativa prepared bloqueantes após
   } finally { reopened.close(); }
   assert.equal(f.calls.length, 0);
 });
+
+
+for(const status of ['paused','cancelled'])test(`0017 marker ${status} after claim prevents the final provider call`,async(t)=>{
+ const f=await fixture(t),token=f.v2.acquire('worker'),job=f.jobs()[0];let sends=0;
+ const maintenance={...f.v2,claimWorker(capability,selector,section){
+   const attempt=f.v2.claimWorker(capability,selector,section);
+   const campaign=f.store.get(f.tenant,'campaigns',job.campaign);
+   f.store.save(f.tenant,'campaigns',{...campaign,status},campaign.id);
+   return attempt;
+ }};
+ const flow=createV2SendFlow({maintenance,...syntheticFence(f),send:async()=>{sends++;}});
+ await assert.rejects(flow.worker(token,{tenant:f.tenant,jobId:job.id}));
+ assert.equal(sends,0);assert.equal(f.store.db.prepare('SELECT state FROM maintenance_send_attempts WHERE job_id=?').get(job.id).state,'not_started');
+ assert.equal(f.store.get(f.tenant,'campaigns',job.campaign).status,status);
+ f.v2.release(token);
+});

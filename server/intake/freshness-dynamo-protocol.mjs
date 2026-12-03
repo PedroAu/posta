@@ -7,7 +7,7 @@
 const MAX_VERSION = (1n << 64n) - 1n;
 const ID = /^[A-Za-z0-9._-]{1,128}$/;
 const HASH = /^[a-f0-9]{64}$/;
-const TYPES = new Set(["schema", "open", "nonce", "binding", "intent", "conflict", "quarantine", "replay-main", "replay-spool", "checkpoint", "provider-completion", "consent-grant", "auth-session", "schedule-operation", "schedule-stage", "schedule-publish"]);
+const TYPES = new Set(["schema", "open", "nonce", "binding", "intent", "conflict", "quarantine", "replay-main", "replay-spool", "checkpoint", "provider-completion", "consent-grant", "auth-session", "schedule-operation", "schedule-stage", "schedule-publish", "queue-operation", "queue-resume"]);
 
 function id(value) {
   if (typeof value !== "string" || !ID.test(value)) throw new Error("invalid authority request");

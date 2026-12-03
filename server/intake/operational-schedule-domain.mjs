@@ -1,3 +1,4 @@
+import {effectiveCampaign} from '../campaign-runtime-status.mjs';
 import { createHash } from "node:crypto";
 import { capturePlainData } from "../plain-data.mjs";
 import { findSessionUser } from "../session-identity.mjs";
@@ -22,7 +23,7 @@ export function operationalScheduleStore(db) {
     get(tenant, kind, entityId) {
       if (kind !== 'campaigns') throw failure(503);
       const row=db.prepare("SELECT id,data,created FROM entities WHERE tenant=? AND kind='campaigns' AND id=?").get(tenant,entityId);
-      return row ? {...JSON.parse(row.data),id:row.id,created:row.created} : null;
+      return row ? effectiveCampaign(db,tenant,entityId,{...JSON.parse(row.data),id:row.id,created:row.created}) : null;
     },
     contacts(tenant) {
       return db.prepare("SELECT * FROM contacts WHERE tenant=? ORDER BY created DESC").all(tenant).map(row=>({...row,consent:!!row.consent}));

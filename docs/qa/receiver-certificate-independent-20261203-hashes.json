@@ -1,0 +1,45 @@
+{
+  "status": "partial-identity-finding-fixed-and-independently-retested",
+  "sourceHashes": {
+    "scripts/posta-operational-receiver.mjs": "b9f40c151950ca5e1e86ff4566a288996e8e26f9051c6f2645edbf5960b4fc2c",
+    "scripts/package-operational-receiver-release.py": "2cd8f5283f23e1f7271b795895f0f0b04601cd45389dd8d8e1578b8752aa6672",
+    "scripts/install-operational-receiver-release.py": "03e3899f64e10ab765800c2a98f49ae0c176c5ca82991673fe58e90a4e17085b",
+    "scripts/posta-operational-receiver-openat.py": "820c5e1dd52c36bc01bb14443d093f451df921a29b1235e48f41629265e65f22",
+    "scripts/posta_supervisor_receiver_release.py": "59d3756dc89e5193cdc3dde4b661e7343ab04055e07857e6bf150782343ca8eb",
+    "scripts/posta-sns-certificate-service.py": "8f60d2a25d41ff51a5bfd6bf733e11eb6af35d9ba6a775b8f2e0e2029819c7f4",
+    "scripts/posta_sns_certificate_transport.py": "825af8fa1c9ec53cbb58f733dbbb36f3192efed98d570281558a91f7ae8c3c48",
+    "scripts/posta_ingress_pair_peer.py": "96455e76cb58811d08bc9dc1ee01f194a0b5aa5f4ba9a874406fd1a0adba4d29",
+    "server/intake/receiver.mjs": "7354ee2ff37a880489be772fbef8eaa7fef2e87edd39a99e9575f041705613e4",
+    "server/intake/operational-ingress-staging-channel.mjs": "6ead38e2b66bc83760e5338462ae9019d7beaa386f755b9835ed9694d6c1b642",
+    "server/intake/sns-size-limits.mjs": "28d397f14554ebee238c62fa5b2b86ecfe750d180fb740a70cdc480dd6b02acb",
+    "infra/aws/candidates/ingress/posta-receiver.service": "a753a4edce3c21069f66571bbf740d6021b74ddcdb6b97195c85632c86ff0aed",
+    "infra/aws/candidates/ingress/posta-receiver.socket": "75bfae8182e5c980ebd2d2e36dc409614e1cf174c1a69962289416ea944201b5",
+    "infra/aws/candidates/ingress/posta-sns-certificate.service": "a00b3f6603cd9378dea098c4cea6ffd2766c58d1e83217eada893cd79f34e59f",
+    "tests/qa_receiver_certificate_boundaries_test.py": "dc90bfc5a3e44a0c466c579c5f5e6c9c7d64015075b8eba1d358b19f8a2a8ef0",
+    "tests/posta_sns_certificate_service_test.py": "9fead973f85b07a756a58588f4d0ac3b435daf7d6c9ed9189f626479cd52be80",
+    "tests/posta_sns_certificate_transport_test.py": "a837ac11921844fea4a08f335067a356efe0362ae0c9824a0beb94c68958ab4d",
+    "tests/posta_supervisor_receiver_release_test.py": "ca11a7dfcd5e1c930e195225cc02dd4927df3efc4b06a0064a384cb804a277ab",
+    "tests/package_operational_receiver_release_test.py": "8e115dd928041fe17f569c03ad9abf81c024f54d27d80226bfec355920be4998",
+    "tests/intake-receiver.test.mjs": "249e7d5bb3fae703b63307678c6e2ed7ff4b1b7b3a32ad5adb33fd6a1d355a6a",
+    "tests/operational-ingress-staging-channel.test.mjs": "7009d69e70c8e80d24611b2626e326df51180cd53e71a8713edea3725fe13b9d"
+  },
+  "logHashes": {
+    "/tmp/posta-qa-receiver-linux.log": "e39fa57291460f0b72bb36430a32287811feb9a4950c91081e48f44c3a58e9e3",
+    "/tmp/posta-qa-receiver-node22.log": "d3552681031d8e90f1882901673b0bc2986bb0db7abcb42ca06120b7ace99df3",
+    "/tmp/posta-qa-receiver-package.log": "28b80920adf2dfca0f61453f6fc126c05c29328cf3b9aa8efd524a46d66c3d1f",
+    "/tmp/posta-qa-receiver-identity-before.log": "ed061d3bac30d6d58270db35951617263ed1887db90759dacf8d9f249f6d1464"
+  },
+  "limits": [
+    "No production readiness or AC9",
+    "FD33 peer and complete composition absent",
+    "Linux18PASS preceded added identity regression ERROR",
+    "No general gates repeated"
+  ],
+  "postFixEvidence": {
+    "reportedBy": "infra_retomada",
+    "independentlyRerun": true,
+    "serviceSha256": "8f60d2a25d41ff51a5bfd6bf733e11eb6af35d9ba6a775b8f2e0e2029819c7f4",
+    "logSha256": "65378dcad145da2497120819bebfc3c46534dce9714ce064b3d809a56654aca2",
+    "qaFinalLogSha256": "92e018035711887336f657d3bef0aa28a569d84e4ac5c4647356314d991d5f65"
+  }
+}

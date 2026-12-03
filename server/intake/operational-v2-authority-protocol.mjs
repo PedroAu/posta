@@ -87,7 +87,7 @@ const operationTypes = new Set([
 	"replay-spool",
 	"checkpoint",
 	"provider-completion",
-	"consent-grant", "auth-session", "schedule-operation", "schedule-stage", "schedule-publish",
+	"consent-grant", "auth-session", "schedule-operation", "schedule-stage", "schedule-publish", "queue-operation", "queue-resume",
 ]);
 const states = new Set([
 	"UNCERTAIN",

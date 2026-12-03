@@ -24,6 +24,8 @@ import {
 import { DatabaseSync } from "node:sqlite";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { hashPasswordCredential } from "../../server/password-credential.mjs";
+import { AUTH_SESSION_SCHEMA_SQL, AUTH_FINGERPRINT_SCHEMA_SQL } from "../../server/auth-session-schema.mjs";
 import { computeMainCommitment } from "../../server/intake/main-checkpoint.mjs";
 import { CONSENT_LEDGER_SCHEMA_SQL } from "../../server/consent-ledger.mjs";
 import { FRESHNESS_JOURNAL_SCHEMA } from "../../server/intake/journal-schema.mjs";
@@ -187,6 +189,7 @@ function writeMain(fixtureIdentity) {
     CREATE TABLE contacts(id TEXT,tenant TEXT,email TEXT,status TEXT,consent INTEGER);
     CREATE TABLE suppressions(tenant TEXT,email TEXT,created TEXT);
     ${CONSENT_LEDGER_SCHEMA_SQL};
+    ${process.env.POSTA_SYSTEMD_CHECKPOINT_V4_FIXTURE === "1" ? AUTH_SESSION_SCHEMA_SQL + AUTH_FINGERPRINT_SCHEMA_SQL : ""};
     INSERT INTO tenants VALUES('tenant',0,'fixture','{}');
     INSERT INTO users VALUES('actor','tenant','owner@example.invalid','Owner','fixture-password');
     INSERT INTO sessions VALUES('fixture-session','actor',9999999999999);
@@ -206,6 +209,7 @@ function writeMain(fixtureIdentity) {
    INSERT INTO contacts VALUES('c','tenant','person@example.invalid','subscribed',1);
    ${FRESHNESS_JOURNAL_SCHEMA.head};${FRESHNESS_JOURNAL_SCHEMA.log}; BEGIN`);
   }
+  if (process.env.POSTA_SYSTEMD_CHECKPOINT_V4_FIXTURE === '1') { database.exec('ROLLBACK'); database.prepare('UPDATE users SET password=? WHERE id=?').run(hashPasswordCredential('senha-sintetica-de-teste'),'actor'); database.exec('BEGIN'); }
   const snapshot = computeMainCommitment({db: database, ...identity, integrityKey: key, assertFence: () => true, maxRows: 1000, maxBytes: 100000}).commitment;
   database.exec("ROLLBACK");
   const genesis = { position: "0", version: checkpointV3 ? "41" : "42", commitment: "3".repeat(64), snapshot };

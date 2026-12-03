@@ -1,0 +1,17 @@
+# Receiver e canal supervisionado V7 — 03/12/2026
+
+A composição instalada em Docker/systemd privado passou nos ensaios 2 e 3, com Node22 e pacotes reais do coordenador e receiver. O perfil7 acrescenta o papel receiver ao perfil6; o envelope FD6 V3 acrescenta `ingressConfigured`, mantendo os formatos anteriores. As funções CLI `--v2-ingress-policy` e `--v2-ingress` medem arquivos e política fixos; não iniciam serviços nem autorizam ACK/envio.
+
+O supervisor cria o socketpair e distribui FD32 por SCM_RIGHTS após conferir SO_PEERCRED, PID/starttime/pidfd, unit/cgroup/InvocationID e release. Durante a sessão verifica os inodes e o modo nonblocking dos descritores nos dois processos. SO_PEERCRED do socketpair não é usado para fingir identidade dos consumidores. Reservar FD32 antes das aberturas evita sobrescrever um descritor temporário do próprio launcher. Helpers legados fecham o canal e mantêm seus conjuntos exatos de descritores.
+
+O receiver recebe FD3 de socket activation, em namespace de rede privado. Dois POSTs sintáticos — one-click com token sintético desconhecido e SNS `{}` — chegaram ao handler fixo do coordenador e retornaram503. O journal registra apenas resultado fechado, sem token/corpo. A prova observa duas conclusões de staging e os dois inodesFD32. **A verificação desses dois conteúdos foi indisponível:** não se afirma token válido, assinatura SNS válida, persistência spool ou barreira de negócio. O helper TLS/FD33 ainda não fazia parte deste snapshot. A prova RSA local separada do dev não é promovida a prova TLS deste ensaio.
+
+O framing `begin/chunk/end` limita SNS a2MiB, exige digest e offsets exatos, faz backpressure por chunk, aceita um fluxo e apaga staging ao concluir ou falhar. O teste separado Linux/Node22 exercitou dois processos reais e nove interrupções/formatos inválidos, incluindo fragmento ausente, duplicado, overflow, offset/digest incorretos e timeout. Esse teste isolado não atesta units; a composição systemd cobre a ligação de papéis.
+
+Os dois ensaios mantiveram os processos25s: maior intervalo observado do watchdog2,607437s e2,701343s para limite3s, amostragem150ms. Isso demonstra essas execuções, não margem suficiente sob carga nem AC9. O caminho MAIN também fez uma reserva, commit e confirmação de consentimento, preservando a regressão do app/diagnóstico. A autoridade remota é sintética local.
+
+No ensaio3, parar `posta-receiver.service` causou contenção: todos os PIDs da geração, inclusive receiver, terminaram; supervisor falhou fechado e o SHA do `generation.dirty` permaneceu igual. Não houve limpeza do ledger ou reinício silencioso. O ensaio1 não chegou ao systemd porque a espera da fixture era10s para quatro builds; foi ampliada apenas a espera administrativa da fixture, com detecção de container encerrado. Nenhum timeout dos serviços foi relaxado.
+
+Gates locais: brokerLinux6/6; inventárioFD2/2; envelope/perfil3/3; regressões supervisor139 total,131PASS e8skips; lint e typecheck gerais PASS. Os skips de host não substituem os testes Linux. O npm test integral continua coordenado pelo agente principal. O JSON adjacente contém33 hashes de fontes do snapshotV7,12 logs e resultados completos dos ensaios. O desenvolvimento FD33 posterior pode mudar fontes comuns; estes resultados são históricos daqueles bytes, não promoção automática do novo perfil.
+
+Sem AWS, envio, ACK, DeleteMessage, proxy público ou implantação. Faltam certificado SNS autenticado, autoridade/persistência spool, replay e barreira global antes de reconhecer um ingresso.

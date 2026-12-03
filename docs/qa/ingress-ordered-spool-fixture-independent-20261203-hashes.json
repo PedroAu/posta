@@ -1,0 +1,32 @@
+{
+  "protocol": "POSTA_QA_INGRESS_ORDERED_SPOOL_FIXTURE_V1",
+  "sourceHashes": {
+    "tests/helpers/operational-ingress-spool-fixture-child.mjs": "7618511b4c2ac5055ff3d6f10cd5678ac90f39133562ef2f208191c8d5b9d289",
+    "tests/linux/run-operational-ingress-spool-fixture.py": "4e9124c091633670c56dcc6b6161e4481462f3adbbc39279907c29ce3cc34739",
+    "tests/helpers/qa-ingress-ordered-spool-child.mjs": "80d0234f3a2744e2e8ab5d0aeb0f6e10222427619f7cb9440a0a8690cab70df7",
+    "tests/linux/run-qa-ingress-ordered-spool.py": "cbb840916f418f8d707703c58c70940f7c24b09e435c073b3583f7a212716323",
+    "tests/helpers/private-intake-fixture.mjs": "0b1e2329e85d23403d38f8f1a7d1f256a1fcd15103f7f3f331241491987beda4",
+    "tests/helpers/synthetic-sns-signature.mjs": "e83a30b9b7e072370a44df29a73be90fa7dfda6b68925c76e8a7feb9a4b59d9f",
+    "server/intake/operational-ingress-staging-channel.mjs": "6ead38e2b66bc83760e5338462ae9019d7beaa386f755b9835ed9694d6c1b642",
+    "server/intake/private-async-spool.mjs": "7e4eea3b1aa84e680291acd473ca4c22bf7397ca619cadc7c5ea375b2e252ada",
+    "server/intake/durable-sns-ingress.mjs": "ba2b5f5e1b5a4183cc3773fee91c16145701a13b5f7d2e213cf509df2731d5a3",
+    "server/intake/sns-notification-verifier.mjs": "208fe30f5c8cfcd0d6e67acb74a6e455bdda14b904f5db4201cb3483f261b39e",
+    "server/sns-verifier-core.mjs": "f0358208e6bc36e4b668dc614c6b7787d4d9a02d461ea237fa84dc3dc2057d4e",
+    "server/intake/spool-sequence-candidate.mjs": "d70d80ca07a7ec979770d7260f03fd2db3dfceb6bfc364d90c43bfabddc4a005",
+    "server/intake/spool-checkpoint.mjs": "0fabd96574a430f29933c35f774c82da0353cb611f5d2159d4344eca5d9d66e4",
+    "server/intake/async-commit-executor-engine.mjs": "c1ff8568bc494e436d4fa71e76c3f5beb03f61921e5c18197bd8f4efc2a827c9"
+  },
+  "logHashes": {
+    "/tmp/posta-qa-ingress-spool-original.log": "25e44023045acb728f1ed5949ed8e4672a7e83246b3bc4a15c6ef5db0f8636b6",
+    "/tmp/posta-qa-ingress-ordered-spool.log": "ee2560f048ee8c1f2eb2b464c43b874b01897a6973fd66e7830732e7de5290eb"
+  },
+  "originalFixturePassed": true,
+  "independentCases": 5,
+  "systemdProved": false,
+  "TLSProved": false,
+  "crashRecoveryProved": false,
+  "productionAuthority": false,
+  "ack": false,
+  "send": false,
+  "storyAccepted": false
+}

@@ -1,0 +1,41 @@
+{
+  "protocol": "POSTA_SNS_CERTIFICATE_CLIENT_LOCAL_EVIDENCE_V1",
+  "date": "2026-12-03",
+  "realTLS": true,
+  "realRSA": true,
+  "realFD33": true,
+  "fixtureCA": true,
+  "fixtureDNS": true,
+  "productionPeerAuthenticated": false,
+  "systemdProof": "infra separate pending",
+  "ack": false,
+  "send": false,
+  "fullNpmTest": "pending coordinated source freeze",
+  "files": {
+    "server/intake/sns-certificate-contract.mjs": "f1c1c7ebd3c61468b2ac18ba6f8859f294e1cbc7ca2ce036fb5b1617cd9fd345",
+    "server/intake/operational-sns-certificate-material.mjs": "d441d23232b565e4b89ccf5d674f12ff733dd05c353305caf405406b716cd97f",
+    "server/intake/operational-sns-certificate-channel.mjs": "678e3eb3978aa591f8a21e4f52ce3b56a96bd2a5b44187c6e6363484778d1924",
+    "server/intake/sns-notification-verifier.mjs": "208fe30f5c8cfcd0d6e67acb74a6e455bdda14b904f5db4201cb3483f261b39e",
+    "server/intake/operational-ingress-coordinator.mjs": "37b144cd53d9c7c39b852a245b3a46a5d6e12850fc4c9dcadc65254b92d9e9a6",
+    "server/intake/operational-main-coordinator-context-engine.mjs": "827581a3b306ffb0e99008f933d75cce95dad1bb23abee0c9a27b08dd2c1ead3",
+    "server/intake/operational-supervisor-scope.mjs": "b85ec553e19d82a0b031a052c6b586f97053335a7d0592acedf29a7f73a7c839",
+    "scripts/posta-intake-coordinator-context.mjs": "499988dd87a8b678495ac33ed0d28f62bf76c7303c092a252c2f9c78cafd7293",
+    "tests/sns-certificate-client.test.mjs": "18e4830c3b32f65c75ba0f36b601146d63710e363249b45258240051c60fde42",
+    "tests/helpers/sns-certificate-client-child.mjs": "b44a4955e7e60046e5a04771e675d2aeaff311e8d37ac537e7f3bb5975ab7d1a",
+    "tests/helpers/synthetic-sns-signature.mjs": "e83a30b9b7e072370a44df29a73be90fa7dfda6b68925c76e8a7feb9a4b59d9f",
+    "tests/helpers/operational-main-v3-fixture.mjs": "934516b875b796b5e121a0dd1b4f3f162984296b1b15541ccc09f148651ac762",
+    "tests/linux/run-sns-certificate-client-tls.py": "6aa71dcc320b742831fa39e084361bd98924c5e9337a8e0255f341f2c589d5a2",
+    "docs/qa/sns-certificate-client-fd33-20261203-log-1.txt": "98db9fe8a4b7f0dd6aaa11993be2f7f90f7ba2f338181c685e2334ac6c2d5bfa",
+    "docs/qa/sns-certificate-client-fd33-20261203-log-2.txt": "d5d09f59f98cd3233ce0ae073399e107e39d0af472821c5fcba7cbdcceac39fe",
+    "docs/qa/sns-certificate-client-fd33-20261203-log-3.txt": "10d4684afb692fdc3904754a3551e4ddc3b9409e151a5d55bb02bcefecb9c950",
+    "docs/qa/sns-certificate-client-fd33-20261203-log-4.txt": "7e19de29c4a66f3e232ea8c6bb0450bd30e6178a78244e355bd3d5e3b4f00844",
+    "docs/qa/sns-certificate-client-fd33-20261203-log-5.txt": "809ef3abe4a6d21938a073d6e19ae7a489347937b99131a3ee1ed12ce36dadb5",
+    "docs/qa/sns-certificate-client-fd33-20261203-log-6.txt": "779d51be328e5c40a1fdfbc024f0a1d317344562da3f8b636eaa96298e5ecc20",
+    "docs/qa/sns-certificate-client-fd33-20261203-log-7.txt": "0e462293461706612698821a733ef3ad94b911fed833808e4a406e0c3be30b12"
+  },
+  "packageGate": {
+    "tests": 25,
+    "pass": 25,
+    "exitCode": 0
+  }
+}

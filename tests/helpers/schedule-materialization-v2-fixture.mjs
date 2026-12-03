@@ -1,3 +1,4 @@
+import {CAMPAIGN_RUNTIME_STATUS_SCHEMA_SQL} from '../../server/campaign-runtime-status-schema.mjs';
 // Synthetic contained domain/gateway fixture. No AWS, supervisor or sending authorization.
 import {DatabaseSync} from 'node:sqlite';
 import {CAMPAIGN_REVISION_COMPACT_SQL,CAMPAIGN_REVISION_VALIDATION_SQL} from '../../server/campaign-revision-compact-schema.mjs';
@@ -11,10 +12,11 @@ import {operationalScheduleOperations,operationalScheduleStore} from '../../serv
 import {computeMainCommitment} from '../../server/intake/main-checkpoint.mjs';
 import {prepareMainCheckpointV2Migration,openMainCheckpointV2Gateway,closeMainCheckpointV2Gateway,beginMainCheckpointV2Mutation,finishMainCheckpointV2Mutation,captureMainCheckpointV2ReadRoots} from '../../server/intake/main-checkpoint-v2-gateway.mjs';
 import {prepareScheduleMaterializationV2,applyScheduleMaterializationV2} from '../../server/intake/schedule-materialization-v2.mjs';
-export function createScheduleV2Fixture(count=3,{compact=false}={}){
- const db=new DatabaseSync(':memory:');db.exec('PRAGMA recursive_triggers=ON');const now=Date.now(),seed=seedOperationalScheduleFixture(db,{now,contacts:count});
+export function createScheduleV2Fixture(count=3,{compact=false,runtimeStatus=false,path=':memory:'}={}){
+ const db=new DatabaseSync(path);if(path!==':memory:')db.exec('PRAGMA journal_mode=WAL');db.exec('PRAGMA recursive_triggers=ON');const now=Date.now(),seed=seedOperationalScheduleFixture(db,{now,contacts:count});
  db.exec(CAMPAIGN_SCHEDULE_STAGING_SQL+CAMPAIGN_QUEUE_COUNTERS_SQL+CAMPAIGN_SCHEDULE_VALIDATION_SQL+CAMPAIGN_SCHEDULE_PUBLICATION_SQL);
  if(compact)db.exec(CAMPAIGN_REVISION_COMPACT_SQL+CAMPAIGN_REVISION_VALIDATION_SQL);
+ if(runtimeStatus){if(!compact)throw new Error('Runtime status requires compact fixture');db.exec(CAMPAIGN_RUNTIME_STATUS_SCHEMA_SQL);}
  db.exec('BEGIN');initializeCampaignQueueCounters(db);db.exec('COMMIT');
  const intent=operationalScheduleOperations.createRealScheduleIntent(operationalScheduleStore(db),{tenant:'tenant',actor:'actor',campaign:seed.campaign,...seed.request,now});
  const args={tenant:'tenant',intentId:intent.id,installationId:'installation',generationId:'generation',ownerEmail:'owner@example.invalid',now:Date.parse(seed.request.dueAt)+1,ready:true,sendEnabled:true,providerMode:'ses',appUrl:'https://posta.example.invalid',sender:'owner@example.invalid',remaining:10000};

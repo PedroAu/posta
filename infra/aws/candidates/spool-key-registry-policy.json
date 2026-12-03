@@ -1,0 +1,36 @@
+{
+  "AWSTemplateFormatVersion": "2010-09-09",
+  "Description": "Candidato: politica para emissor administrativo existente do registro global de material spool. Nao cria role, tabela, chave, witness ou runtime e nao comprova IAM efetivo.",
+  "Parameters": {
+    "TableArn": { "Type": "String", "AllowedPattern": "arn:aws:dynamodb:us-east-2:620444453976:table/[A-Za-z0-9_.-]{3,255}" },
+    "AuthorityDomainId": { "Type": "String", "AllowedPattern": "[A-Za-z0-9._-]{1,128}" },
+    "InstallationId": { "Type": "String", "AllowedPattern": "[A-Za-z0-9._-]{1,128}" },
+    "ExistingIssuerRoleName": { "Type": "String", "AllowedPattern": "[A-Za-z0-9_+=,.@-]{1,64}" }
+  },
+  "Rules": {
+    "AccountAndRegion": { "Assertions": [
+      { "Assert": { "Fn::Equals": [{ "Ref": "AWS::AccountId" }, "620444453976"] }, "AssertDescription": "Conta incorreta" },
+      { "Assert": { "Fn::Equals": [{ "Ref": "AWS::Region" }, "us-east-2"] }, "AssertDescription": "Regiao incorreta" }
+    ] }
+  },
+  "Resources": {
+    "RegistryIssuerPolicy": {
+      "Type": "AWS::IAM::ManagedPolicy",
+      "Properties": {
+        "Description": "Requer revisao das politicas agregadas, source pinado e testemunho independente antes de emissao.",
+        "Roles": [{ "Ref": "ExistingIssuerRoleName" }],
+        "PolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            { "Sid": "DescribePinnedTable", "Effect": "Allow", "Action": "dynamodb:DescribeTable", "Resource": { "Ref": "TableArn" } },
+            { "Sid": "ReadRegistryDomainForFullAudit", "Effect": "Allow", "Action": "dynamodb:Query", "Resource": { "Ref": "TableArn" }, "Condition": { "Null": { "dynamodb:LeadingKeys": "false" }, "ForAllValues:StringLike": { "dynamodb:LeadingKeys": [{ "Fn::Sub": "SPOOLKEYGLOBAL#${AuthorityDomainId}" }, { "Fn::Sub": "SPOOLKEYREGISTRY#${AuthorityDomainId}#INSTALL#*" }] } } },
+            { "Sid": "TransactionalReadDomain", "Effect": "Allow", "Action": "dynamodb:GetItem", "Resource": { "Ref": "TableArn" }, "Condition": { "Null": { "dynamodb:LeadingKeys": "false" }, "ForAllValues:StringLike": { "dynamodb:LeadingKeys": [{ "Fn::Sub": "SPOOLKEYGLOBAL#${AuthorityDomainId}" }, { "Fn::Sub": "SPOOLKEYREGISTRY#${AuthorityDomainId}#INSTALL#*" }] }, "ForAnyValue:StringEquals": { "dynamodb:EnclosingOperation": ["TransactGetItems"] } } },
+            { "Sid": "ReserveForPinnedInstallationOnly", "Effect": "Allow", "Action": ["dynamodb:PutItem", "dynamodb:UpdateItem"], "Resource": { "Ref": "TableArn" }, "Condition": { "Null": { "dynamodb:LeadingKeys": "false" }, "ForAllValues:StringEquals": { "dynamodb:LeadingKeys": [{ "Fn::Sub": "SPOOLKEYGLOBAL#${AuthorityDomainId}" }, { "Fn::Sub": "SPOOLKEYREGISTRY#${AuthorityDomainId}#INSTALL#${InstallationId}" }] }, "ForAnyValue:StringEquals": { "dynamodb:EnclosingOperation": ["TransactWriteItems"] } } },
+            { "Sid": "CheckGlobalRegistryPartition", "Effect": "Allow", "Action": "dynamodb:ConditionCheckItem", "Resource": { "Ref": "TableArn" }, "Condition": { "Null": { "dynamodb:LeadingKeys": "false" }, "ForAllValues:StringEquals": { "dynamodb:LeadingKeys": [{ "Fn::Sub": "SPOOLKEYGLOBAL#${AuthorityDomainId}" }] } } },
+            { "Sid": "NeverDeleteOrAlterTable", "Effect": "Deny", "Action": ["dynamodb:DeleteItem", "dynamodb:DeleteTable", "dynamodb:UpdateTable", "dynamodb:BatchWriteItem", "dynamodb:Scan"], "Resource": { "Ref": "TableArn" } }
+          ]
+        }
+      }
+    }
+  }
+}

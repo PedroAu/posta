@@ -1,0 +1,431 @@
+{
+  "protocol": "POSTA_INITIAL_HTTP_V2_COMPARISON_V1",
+  "date": "2026-12-03",
+  "node": "22.23.5",
+  "schemaProfile": "reviewed-0017",
+  "controlHandle": 29980,
+  "afterHandle": 15855,
+  "terminalExitCodes": [
+    0,
+    0
+  ],
+  "snapshotFileCount": 1294,
+  "oneRunPerMode": true,
+  "authorityTransport": "fixture",
+  "supervisorTransport": "fixture",
+  "applicationAndCoordinatorSameProcess": true,
+  "requestDeadlineMs": 60000,
+  "scenarioDeadlineMs": 240000,
+  "ac9Accepted": false,
+  "realProviderSend": false,
+  "comparison": [
+    {
+      "count": 3,
+      "controlElapsedMs": 30570.631,
+      "afterElapsedMs": 30250.256,
+      "elapsedChangePercent": -1.0479829480784963,
+      "controlMetrics": {
+        "event": "metrics",
+        "heartbeatSamples": 20,
+        "heartbeatP95Ms": 4814.749127000003,
+        "heartbeatMaxMs": 5626.895753,
+        "reserves": 9,
+        "commits": {
+          "schedule": 5,
+          "other": 4,
+          "total": 9
+        },
+        "head": "9"
+      },
+      "afterMetrics": {
+        "event": "metrics",
+        "heartbeatSamples": 17,
+        "heartbeatP95Ms": 5562.216794,
+        "heartbeatMaxMs": 5562.216794,
+        "reserves": 9,
+        "commits": {
+          "schedule": 5,
+          "other": 4,
+          "total": 9
+        },
+        "head": "9"
+      },
+      "controlProbes": [
+        {
+          "name": "schedule-inspection",
+          "implemented": true,
+          "samples": 5,
+          "statuses": {
+            "404": 5
+          },
+          "p95Ms": 5598.001,
+          "maxMs": 5598.001
+        },
+        {
+          "name": "session",
+          "implemented": true,
+          "samples": 5,
+          "statuses": {
+            "200": 5
+          },
+          "p95Ms": 5810.511,
+          "maxMs": 5810.511
+        },
+        {
+          "name": "unsubscribe",
+          "implemented": false,
+          "samples": 5,
+          "statuses": {
+            "404": 5
+          },
+          "p95Ms": 3108.56,
+          "maxMs": 3108.56
+        },
+        {
+          "name": "feedback",
+          "implemented": false,
+          "samples": 5,
+          "statuses": {
+            "503": 5
+          },
+          "p95Ms": 3508.087,
+          "maxMs": 3508.087
+        },
+        {
+          "name": "queue-report",
+          "implemented": true,
+          "samples": 5,
+          "statuses": {
+            "200": 5
+          },
+          "p95Ms": 3506.688,
+          "maxMs": 3506.688
+        },
+        {
+          "name": "queue-pause",
+          "implemented": true,
+          "samples": 5,
+          "statuses": {
+            "200": 5
+          },
+          "p95Ms": 4266.856,
+          "maxMs": 4266.856
+        },
+        {
+          "name": "queue-resume",
+          "implemented": true,
+          "samples": 5,
+          "statuses": {
+            "200": 5
+          },
+          "p95Ms": 6818.892,
+          "maxMs": 6818.892
+        },
+        {
+          "name": "queue-cancel",
+          "implemented": true,
+          "samples": 5,
+          "statuses": {
+            "200": 5
+          },
+          "p95Ms": 5677.687,
+          "maxMs": 5677.687
+        }
+      ],
+      "afterProbes": [
+        {
+          "name": "schedule-inspection",
+          "implemented": true,
+          "samples": 5,
+          "statuses": {
+            "404": 5
+          },
+          "p95Ms": 5277.253,
+          "maxMs": 5277.253
+        },
+        {
+          "name": "session",
+          "implemented": true,
+          "samples": 5,
+          "statuses": {
+            "200": 5
+          },
+          "p95Ms": 5479.742,
+          "maxMs": 5479.742
+        },
+        {
+          "name": "unsubscribe",
+          "implemented": false,
+          "samples": 5,
+          "statuses": {
+            "404": 5
+          },
+          "p95Ms": 3035.162,
+          "maxMs": 3035.162
+        },
+        {
+          "name": "feedback",
+          "implemented": false,
+          "samples": 5,
+          "statuses": {
+            "503": 5
+          },
+          "p95Ms": 3397.713,
+          "maxMs": 3397.713
+        },
+        {
+          "name": "queue-report",
+          "implemented": true,
+          "samples": 5,
+          "statuses": {
+            "200": 5
+          },
+          "p95Ms": 3396.499,
+          "maxMs": 3396.499
+        },
+        {
+          "name": "queue-pause",
+          "implemented": true,
+          "samples": 5,
+          "statuses": {
+            "200": 5
+          },
+          "p95Ms": 4087.25,
+          "maxMs": 4087.25
+        },
+        {
+          "name": "queue-resume",
+          "implemented": true,
+          "samples": 5,
+          "statuses": {
+            "200": 5
+          },
+          "p95Ms": 6472.573,
+          "maxMs": 6472.573
+        },
+        {
+          "name": "queue-cancel",
+          "implemented": true,
+          "samples": 5,
+          "statuses": {
+            "200": 5
+          },
+          "p95Ms": 5590.394,
+          "maxMs": 5590.394
+        }
+      ]
+    },
+    {
+      "count": 129,
+      "controlElapsedMs": 214460.104,
+      "afterElapsedMs": 207644.542,
+      "elapsedChangePercent": -3.178009276727767,
+      "controlMetrics": {
+        "event": "metrics",
+        "heartbeatSamples": 14,
+        "heartbeatP95Ms": 33500.508474,
+        "heartbeatMaxMs": 33500.508474,
+        "reserves": 11,
+        "commits": {
+          "schedule": 7,
+          "other": 4,
+          "total": 11
+        },
+        "head": "11"
+      },
+      "afterMetrics": {
+        "event": "metrics",
+        "heartbeatSamples": 15,
+        "heartbeatP95Ms": 34086.212891,
+        "heartbeatMaxMs": 34086.212891,
+        "reserves": 11,
+        "commits": {
+          "schedule": 7,
+          "other": 4,
+          "total": 11
+        },
+        "head": "11"
+      },
+      "controlProbes": [
+        {
+          "name": "schedule-inspection",
+          "implemented": true,
+          "samples": 3,
+          "statuses": {
+            "404": 2,
+            "request-failed": 1
+          },
+          "p95Ms": 60004.359,
+          "maxMs": 60004.359
+        },
+        {
+          "name": "session",
+          "implemented": true,
+          "samples": 3,
+          "statuses": {
+            "200": 2,
+            "request-failed": 1
+          },
+          "p95Ms": 60004.026,
+          "maxMs": 60004.026
+        },
+        {
+          "name": "unsubscribe",
+          "implemented": false,
+          "samples": 3,
+          "statuses": {
+            "404": 2,
+            "request-failed": 1
+          },
+          "p95Ms": 60004.096,
+          "maxMs": 60004.096
+        },
+        {
+          "name": "feedback",
+          "implemented": false,
+          "samples": 3,
+          "statuses": {
+            "503": 1,
+            "request-failed": 2
+          },
+          "p95Ms": 60009.665,
+          "maxMs": 60009.665
+        },
+        {
+          "name": "queue-report",
+          "implemented": true,
+          "samples": 3,
+          "statuses": {
+            "200": 1,
+            "request-failed": 2
+          },
+          "p95Ms": 60009.681,
+          "maxMs": 60009.681
+        },
+        {
+          "name": "queue-pause",
+          "implemented": true,
+          "samples": 3,
+          "statuses": {
+            "200": 1,
+            "request-failed": 2
+          },
+          "p95Ms": 60009.752,
+          "maxMs": 60009.752
+        },
+        {
+          "name": "queue-resume",
+          "implemented": true,
+          "samples": 3,
+          "statuses": {
+            "200": 1,
+            "request-failed": 2
+          },
+          "p95Ms": 60009.681,
+          "maxMs": 60009.681
+        },
+        {
+          "name": "queue-cancel",
+          "implemented": true,
+          "samples": 3,
+          "statuses": {
+            "200": 2,
+            "request-failed": 1
+          },
+          "p95Ms": 60004.623,
+          "maxMs": 60004.623
+        }
+      ],
+      "afterProbes": [
+        {
+          "name": "schedule-inspection",
+          "implemented": true,
+          "samples": 3,
+          "statuses": {
+            "404": 2,
+            "request-failed": 1
+          },
+          "p95Ms": 60002.996,
+          "maxMs": 60002.996
+        },
+        {
+          "name": "session",
+          "implemented": true,
+          "samples": 3,
+          "statuses": {
+            "200": 2,
+            "request-failed": 1
+          },
+          "p95Ms": 60002.668,
+          "maxMs": 60002.668
+        },
+        {
+          "name": "unsubscribe",
+          "implemented": false,
+          "samples": 3,
+          "statuses": {
+            "404": 2,
+            "request-failed": 1
+          },
+          "p95Ms": 60002.954,
+          "maxMs": 60002.954
+        },
+        {
+          "name": "feedback",
+          "implemented": false,
+          "samples": 3,
+          "statuses": {
+            "503": 1,
+            "request-failed": 2
+          },
+          "p95Ms": 60009.802,
+          "maxMs": 60009.802
+        },
+        {
+          "name": "queue-report",
+          "implemented": true,
+          "samples": 3,
+          "statuses": {
+            "200": 1,
+            "request-failed": 2
+          },
+          "p95Ms": 60009.699,
+          "maxMs": 60009.699
+        },
+        {
+          "name": "queue-pause",
+          "implemented": true,
+          "samples": 3,
+          "statuses": {
+            "200": 1,
+            "request-failed": 2
+          },
+          "p95Ms": 60009.687,
+          "maxMs": 60009.687
+        },
+        {
+          "name": "queue-resume",
+          "implemented": true,
+          "samples": 3,
+          "statuses": {
+            "200": 1,
+            "request-failed": 2
+          },
+          "p95Ms": 60009.542,
+          "maxMs": 60009.542
+        },
+        {
+          "name": "queue-cancel",
+          "implemented": true,
+          "samples": 3,
+          "statuses": {
+            "200": 2,
+            "request-failed": 1
+          },
+          "p95Ms": 60006.915,
+          "maxMs": 60006.915
+        }
+      ]
+    }
+  ]
+}

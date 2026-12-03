@@ -1,0 +1,28 @@
+{
+  "date": "2026-12-03",
+  "sourceHashes": {
+    "tests/helpers/maintenance-exit-kernel-fixture.mjs": "2f39d89f399f2ee2eb249eedad991c5fca7e875c19812ff0e379389100601e30",
+    "tests/maintenance-exit-core.test.mjs": "bb0b880164e7e54b023d5893fe1c1c276d9e303cf0af9a761681ca5fa01d699c",
+    "tests/maintenance-exit-closed.test.mjs": "c27090dc696f0c774470f3e7be297d1cabdefa0c786f08e8257d00e6fe173a5d",
+    "docs/qa/maintenance-exit-fixture-0018-20261203.md": "86cce10a25da591bfd4c0231234ffae6973637d1c1b33201aea360a267b6f597"
+  },
+  "logHashes": {
+    "/tmp/posta-qa-maintenance-exit-0018.log": "bdc65577ea3527d9c46df9f259318096317ccc0af04edcf446545f00d67fc83a",
+    "/tmp/posta-qa-maintenance-exit-0018-host.log": "18ee7dc11919e118c7f94cd336b23fb16382c4951c2c6ba39d7dbc92036fc830"
+  },
+  "results": {
+    "node22": {
+      "pass": 10,
+      "fail": 0,
+      "skip": 0,
+      "durationMs": 5219.685252
+    },
+    "node25": {
+      "pass": 10,
+      "fail": 0,
+      "skip": 0,
+      "durationMs": 5049.946167
+    }
+  },
+  "productionChanged": false
+}

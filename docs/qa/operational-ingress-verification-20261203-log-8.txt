@@ -1,0 +1,646 @@
+EEEEEEEEEEEEEEEEE..EEEEEE..EEEE..E.
+======================================================================
+ERROR: test_actual_coordinator_entry_bundles_under_unchanged_restricted_policy (tests.package_intake_coordinator_release_test.IntakeReleaseTest.test_actual_coordinator_entry_bundles_under_unchanged_restricted_policy)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/tests/package_intake_coordinator_release_test.py", line 120, in test_actual_coordinator_entry_bundles_under_unchanged_restricted_policy
+    bundle, loader = PACKAGER._bundle_entry(entry, os.geteuid(), workspace)
+                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/workspace/scripts/package-intake-coordinator-release.py", line 465, in _bundle_entry
+    result = subprocess.run(
+             ^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.11/subprocess.py", line 548, in run
+    with Popen(*popenargs, **kwargs) as process:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.11/subprocess.py", line 1024, in __init__
+    self._execute_child(args, executable, preexec_fn, close_fds,
+  File "/usr/lib/python3.11/subprocess.py", line 1901, in _execute_child
+    raise child_exception_type(errno_num, err_msg, err_filename)
+OSError: [Errno 8] Exec format error: '/workspace/node_modules/esbuild/bin/esbuild'
+
+======================================================================
+ERROR: test_candidate_rejects_symlink_descendant_substitution_and_writable_chain (tests.package_intake_coordinator_release_test.IntakeReleaseTest.test_candidate_rejects_symlink_descendant_substitution_and_writable_chain)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/tests/package_intake_coordinator_release_test.py", line 170, in test_candidate_rejects_symlink_descendant_substitution_and_writable_chain
+    fact = self._build()
+           ^^^^^^^^^^^^^
+  File "/workspace/tests/package_intake_coordinator_release_test.py", line 84, in _build
+    return PACKAGER.build_candidate_test_fixture(
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/workspace/scripts/package-intake-coordinator-release.py", line 776, in build_candidate_test_fixture
+    bundle_bytes, loader_bytes = _bundle_entry(bundle, expected_uid, workspace)
+                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/workspace/scripts/package-intake-coordinator-release.py", line 465, in _bundle_entry
+    result = subprocess.run(
+             ^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.11/subprocess.py", line 548, in run
+    with Popen(*popenargs, **kwargs) as process:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.11/subprocess.py", line 1024, in __init__
+    self._execute_child(args, executable, preexec_fn, close_fds,
+  File "/usr/lib/python3.11/subprocess.py", line 1901, in _execute_child
+    raise child_exception_type(errno_num, err_msg, err_filename)
+OSError: [Errno 8] Exec format error: '/workspace/node_modules/esbuild/bin/esbuild'
+
+======================================================================
+ERROR: test_crashes_before_selection_leave_no_selection_and_after_rename_reconcile (tests.package_intake_coordinator_release_test.IntakeReleaseTest.test_crashes_before_selection_leave_no_selection_and_after_rename_reconcile) (boundary='release-root-sealed')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/tests/package_intake_coordinator_release_test.py", line 484, in test_crashes_before_selection_leave_no_selection_and_after_rename_reconcile
+    fact = self._build()
+           ^^^^^^^^^^^^^
+  File "/workspace/tests/package_intake_coordinator_release_test.py", line 84, in _build
+    return PACKAGER.build_candidate_test_fixture(
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/workspace/scripts/package-intake-coordinator-release.py", line 776, in build_candidate_test_fixture
+    bundle_bytes, loader_bytes = _bundle_entry(bundle, expected_uid, workspace)
+                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/workspace/scripts/package-intake-coordinator-release.py", line 465, in _bundle_entry
+    result = subprocess.run(
+             ^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.11/subprocess.py", line 548, in run
+    with Popen(*popenargs, **kwargs) as process:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.11/subprocess.py", line 1024, in __init__
+    self._execute_child(args, executable, preexec_fn, close_fds,
+  File "/usr/lib/python3.11/subprocess.py", line 1901, in _execute_child
+    raise child_exception_type(errno_num, err_msg, err_filename)
+OSError: [Errno 8] Exec format error: '/workspace/node_modules/esbuild/bin/esbuild'
+
+======================================================================
+ERROR: test_crashes_before_selection_leave_no_selection_and_after_rename_reconcile (tests.package_intake_coordinator_release_test.IntakeReleaseTest.test_crashes_before_selection_leave_no_selection_and_after_rename_reconcile) (boundary='release-files-fsynced')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/tests/package_intake_coordinator_release_test.py", line 484, in test_crashes_before_selection_leave_no_selection_and_after_rename_reconcile
+    fact = self._build()
+           ^^^^^^^^^^^^^
+  File "/workspace/tests/package_intake_coordinator_release_test.py", line 84, in _build
+    return PACKAGER.build_candidate_test_fixture(
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/workspace/scripts/package-intake-coordinator-release.py", line 776, in build_candidate_test_fixture
+    bundle_bytes, loader_bytes = _bundle_entry(bundle, expected_uid, workspace)
+                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/workspace/scripts/package-intake-coordinator-release.py", line 465, in _bundle_entry
+    result = subprocess.run(
+             ^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.11/subprocess.py", line 548, in run
+    with Popen(*popenargs, **kwargs) as process:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.11/subprocess.py", line 1024, in __init__
+    self._execute_child(args, executable, preexec_fn, close_fds,
+  File "/usr/lib/python3.11/subprocess.py", line 1901, in _execute_child
+    raise child_exception_type(errno_num, err_msg, err_filename)
+OSError: [Errno 8] Exec format error: '/workspace/node_modules/esbuild/bin/esbuild'
+
+======================================================================
+ERROR: test_crashes_before_selection_leave_no_selection_and_after_rename_reconcile (tests.package_intake_coordinator_release_test.IntakeReleaseTest.test_crashes_before_selection_leave_no_selection_and_after_rename_reconcile) (boundary='release-renamed-before-directory-fsync')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/tests/package_intake_coordinator_release_test.py", line 484, in test_crashes_before_selection_leave_no_selection_and_after_rename_reconcile
+    fact = self._build()
+           ^^^^^^^^^^^^^
+  File "/workspace/tests/package_intake_coordinator_release_test.py", line 84, in _build
+    return PACKAGER.build_candidate_test_fixture(
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/workspace/scripts/package-intake-coordinator-release.py", line 776, in build_candidate_test_fixture
+    bundle_bytes, loader_bytes = _bundle_entry(bundle, expected_uid, workspace)
+                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/workspace/scripts/package-intake-coordinator-release.py", line 465, in _bundle_entry
+    result = subprocess.run(
+             ^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.11/subprocess.py", line 548, in run
+    with Popen(*popenargs, **kwargs) as process:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.11/subprocess.py", line 1024, in __init__
+    self._execute_child(args, executable, preexec_fn, close_fds,
+  File "/usr/lib/python3.11/subprocess.py", line 1901, in _execute_child
+    raise child_exception_type(errno_num, err_msg, err_filename)
+OSError: [Errno 8] Exec format error: '/workspace/node_modules/esbuild/bin/esbuild'
+
+======================================================================
+ERROR: test_crashes_before_selection_leave_no_selection_and_after_rename_reconcile (tests.package_intake_coordinator_release_test.IntakeReleaseTest.test_crashes_before_selection_leave_no_selection_and_after_rename_reconcile) (boundary='launcher-fsynced')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/tests/package_intake_coordinator_release_test.py", line 484, in test_crashes_before_selection_leave_no_selection_and_after_rename_reconcile
+    fact = self._build()
+           ^^^^^^^^^^^^^
+  File "/workspace/tests/package_intake_coordinator_release_test.py", line 84, in _build
+    return PACKAGER.build_candidate_test_fixture(
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/workspace/scripts/package-intake-coordinator-release.py", line 776, in build_candidate_test_fixture
+    bundle_bytes, loader_bytes = _bundle_entry(bundle, expected_uid, workspace)
+                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/workspace/scripts/package-intake-coordinator-release.py", line 465, in _bundle_entry
+    result = subprocess.run(
+             ^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.11/subprocess.py", line 548, in run
+    with Popen(*popenargs, **kwargs) as process:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.11/subprocess.py", line 1024, in __init__
+    self._execute_child(args, executable, preexec_fn, close_fds,
+  File "/usr/lib/python3.11/subprocess.py", line 1901, in _execute_child
+    raise child_exception_type(errno_num, err_msg, err_filename)
+OSError: [Errno 8] Exec format error: '/workspace/node_modules/esbuild/bin/esbuild'
+
+======================================================================
+ERROR: test_crashes_before_selection_leave_no_selection_and_after_rename_reconcile (tests.package_intake_coordinator_release_test.IntakeReleaseTest.test_crashes_before_selection_leave_no_selection_and_after_rename_reconcile) (boundary='unit-fsynced')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/tests/package_intake_coordinator_release_test.py", line 484, in test_crashes_before_selection_leave_no_selection_and_after_rename_reconcile
+    fact = self._build()
+           ^^^^^^^^^^^^^
+  File "/workspace/tests/package_intake_coordinator_release_test.py", line 84, in _build
+    return PACKAGER.build_candidate_test_fixture(
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/workspace/scripts/package-intake-coordinator-release.py", line 776, in build_candidate_test_fixture
+    bundle_bytes, loader_bytes = _bundle_entry(bundle, expected_uid, workspace)
+                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/workspace/scripts/package-intake-coordinator-release.py", line 465, in _bundle_entry
+    result = subprocess.run(
+             ^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.11/subprocess.py", line 548, in run
+    with Popen(*popenargs, **kwargs) as process:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.11/subprocess.py", line 1024, in __init__
+    self._execute_child(args, executable, preexec_fn, close_fds,
+  File "/usr/lib/python3.11/subprocess.py", line 1901, in _execute_child
+    raise child_exception_type(errno_num, err_msg, err_filename)
+OSError: [Errno 8] Exec format error: '/workspace/node_modules/esbuild/bin/esbuild'
+
+======================================================================
+ERROR: test_crashes_before_selection_leave_no_selection_and_after_rename_reconcile (tests.package_intake_coordinator_release_test.IntakeReleaseTest.test_crashes_before_selection_leave_no_selection_and_after_rename_reconcile) (boundary='before-selection')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/tests/package_intake_coordinator_release_test.py", line 484, in test_crashes_before_selection_leave_no_selection_and_after_rename_reconcile
+    fact = self._build()
+           ^^^^^^^^^^^^^
+  File "/workspace/tests/package_intake_coordinator_release_test.py", line 84, in _build
+    return PACKAGER.build_candidate_test_fixture(
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/workspace/scripts/package-intake-coordinator-release.py", line 776, in build_candidate_test_fixture
+    bundle_bytes, loader_bytes = _bundle_entry(bundle, expected_uid, workspace)
+                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/workspace/scripts/package-intake-coordinator-release.py", line 465, in _bundle_entry
+    result = subprocess.run(
+             ^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.11/subprocess.py", line 548, in run
+    with Popen(*popenargs, **kwargs) as process:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.11/subprocess.py", line 1024, in __init__
+    self._execute_child(args, executable, preexec_fn, close_fds,
+  File "/usr/lib/python3.11/subprocess.py", line 1901, in _execute_child
+    raise child_exception_type(errno_num, err_msg, err_filename)
+OSError: [Errno 8] Exec format error: '/workspace/node_modules/esbuild/bin/esbuild'
+
+======================================================================
+ERROR: test_crashes_before_selection_leave_no_selection_and_after_rename_reconcile (tests.package_intake_coordinator_release_test.IntakeReleaseTest.test_crashes_before_selection_leave_no_selection_and_after_rename_reconcile) (boundary='selection-fsynced')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/tests/package_intake_coordinator_release_test.py", line 484, in test_crashes_before_selection_leave_no_selection_and_after_rename_reconcile
+    fact = self._build()
+           ^^^^^^^^^^^^^
+  File "/workspace/tests/package_intake_coordinator_release_test.py", line 84, in _build
+    return PACKAGER.build_candidate_test_fixture(
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/workspace/scripts/package-intake-coordinator-release.py", line 776, in build_candidate_test_fixture
+    bundle_bytes, loader_bytes = _bundle_entry(bundle, expected_uid, workspace)
+                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/workspace/scripts/package-intake-coordinator-release.py", line 465, in _bundle_entry
+    result = subprocess.run(
+             ^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.11/subprocess.py", line 548, in run
+    with Popen(*popenargs, **kwargs) as process:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.11/subprocess.py", line 1024, in __init__
+    self._execute_child(args, executable, preexec_fn, close_fds,
+  File "/usr/lib/python3.11/subprocess.py", line 1901, in _execute_child
+    raise child_exception_type(errno_num, err_msg, err_filename)
+OSError: [Errno 8] Exec format error: '/workspace/node_modules/esbuild/bin/esbuild'
+
+======================================================================
+ERROR: test_crashes_before_selection_leave_no_selection_and_after_rename_reconcile (tests.package_intake_coordinator_release_test.IntakeReleaseTest.test_crashes_before_selection_leave_no_selection_and_after_rename_reconcile)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/tests/package_intake_coordinator_release_test.py", line 497, in test_crashes_before_selection_leave_no_selection_and_after_rename_reconcile
+    fact = self._build()
+           ^^^^^^^^^^^^^
+  File "/workspace/tests/package_intake_coordinator_release_test.py", line 84, in _build
+    return PACKAGER.build_candidate_test_fixture(
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/workspace/scripts/package-intake-coordinator-release.py", line 776, in build_candidate_test_fixture
+    bundle_bytes, loader_bytes = _bundle_entry(bundle, expected_uid, workspace)
+                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/workspace/scripts/package-intake-coordinator-release.py", line 465, in _bundle_entry
+    result = subprocess.run(
+             ^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.11/subprocess.py", line 548, in run
+    with Popen(*popenargs, **kwargs) as process:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.11/subprocess.py", line 1024, in __init__
+    self._execute_child(args, executable, preexec_fn, close_fds,
+  File "/usr/lib/python3.11/subprocess.py", line 1901, in _execute_child
+    raise child_exception_type(errno_num, err_msg, err_filename)
+OSError: [Errno 8] Exec format error: '/workspace/node_modules/esbuild/bin/esbuild'
+
+======================================================================
+ERROR: test_dynamic_template_create_require_and_concatenated_loader_fail (tests.package_intake_coordinator_release_test.IntakeReleaseTest.test_dynamic_template_create_require_and_concatenated_loader_fail) (index=5)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/tests/package_intake_coordinator_release_test.py", line 236, in test_dynamic_template_create_require_and_concatenated_loader_fail
+    self._build()
+  File "/workspace/tests/package_intake_coordinator_release_test.py", line 84, in _build
+    return PACKAGER.build_candidate_test_fixture(
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/workspace/scripts/package-intake-coordinator-release.py", line 776, in build_candidate_test_fixture
+    bundle_bytes, loader_bytes = _bundle_entry(bundle, expected_uid, workspace)
+                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/workspace/scripts/package-intake-coordinator-release.py", line 465, in _bundle_entry
+    result = subprocess.run(
+             ^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.11/subprocess.py", line 548, in run
+    with Popen(*popenargs, **kwargs) as process:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.11/subprocess.py", line 1024, in __init__
+    self._execute_child(args, executable, preexec_fn, close_fds,
+  File "/usr/lib/python3.11/subprocess.py", line 1901, in _execute_child
+    raise child_exception_type(errno_num, err_msg, err_filename)
+OSError: [Errno 8] Exec format error: '/workspace/node_modules/esbuild/bin/esbuild'
+
+======================================================================
+ERROR: test_dynamic_template_create_require_and_concatenated_loader_fail (tests.package_intake_coordinator_release_test.IntakeReleaseTest.test_dynamic_template_create_require_and_concatenated_loader_fail) (index=9)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/tests/package_intake_coordinator_release_test.py", line 236, in test_dynamic_template_create_require_and_concatenated_loader_fail
+    self._build()
+  File "/workspace/tests/package_intake_coordinator_release_test.py", line 84, in _build
+    return PACKAGER.build_candidate_test_fixture(
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/workspace/scripts/package-intake-coordinator-release.py", line 776, in build_candidate_test_fixture
+    bundle_bytes, loader_bytes = _bundle_entry(bundle, expected_uid, workspace)
+                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/workspace/scripts/package-intake-coordinator-release.py", line 465, in _bundle_entry
+    result = subprocess.run(
+             ^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.11/subprocess.py", line 548, in run
+    with Popen(*popenargs, **kwargs) as process:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.11/subprocess.py", line 1024, in __init__
+    self._execute_child(args, executable, preexec_fn, close_fds,
+  File "/usr/lib/python3.11/subprocess.py", line 1901, in _execute_child
+    raise child_exception_type(errno_num, err_msg, err_filename)
+OSError: [Errno 8] Exec format error: '/workspace/node_modules/esbuild/bin/esbuild'
+
+======================================================================
+ERROR: test_fixed_witness_artifact_loader_keeps_the_restricted_bundle_policy (tests.package_intake_coordinator_release_test.IntakeReleaseTest.test_fixed_witness_artifact_loader_keeps_the_restricted_bundle_policy)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/tests/package_intake_coordinator_release_test.py", line 161, in test_fixed_witness_artifact_loader_keeps_the_restricted_bundle_policy
+    bundle, loader = PACKAGER._bundle_entry(entry, os.geteuid(), workspace)
+                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/workspace/scripts/package-intake-coordinator-release.py", line 465, in _bundle_entry
+    result = subprocess.run(
+             ^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.11/subprocess.py", line 548, in run
+    with Popen(*popenargs, **kwargs) as process:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.11/subprocess.py", line 1024, in __init__
+    self._execute_child(args, executable, preexec_fn, close_fds,
+  File "/usr/lib/python3.11/subprocess.py", line 1901, in _execute_child
+    raise child_exception_type(errno_num, err_msg, err_filename)
+OSError: [Errno 8] Exec format error: '/workspace/node_modules/esbuild/bin/esbuild'
+
+======================================================================
+ERROR: test_fixture_build_is_content_addressed_private_and_idempotent (tests.package_intake_coordinator_release_test.IntakeReleaseTest.test_fixture_build_is_content_addressed_private_and_idempotent)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/tests/package_intake_coordinator_release_test.py", line 106, in test_fixture_build_is_content_addressed_private_and_idempotent
+    first = self._build()
+            ^^^^^^^^^^^^^
+  File "/workspace/tests/package_intake_coordinator_release_test.py", line 84, in _build
+    return PACKAGER.build_candidate_test_fixture(
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/workspace/scripts/package-intake-coordinator-release.py", line 776, in build_candidate_test_fixture
+    bundle_bytes, loader_bytes = _bundle_entry(bundle, expected_uid, workspace)
+                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/workspace/scripts/package-intake-coordinator-release.py", line 465, in _bundle_entry
+    result = subprocess.run(
+             ^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.11/subprocess.py", line 548, in run
+    with Popen(*popenargs, **kwargs) as process:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.11/subprocess.py", line 1024, in __init__
+    self._execute_child(args, executable, preexec_fn, close_fds,
+  File "/usr/lib/python3.11/subprocess.py", line 1901, in _execute_child
+    raise child_exception_type(errno_num, err_msg, err_filename)
+OSError: [Errno 8] Exec format error: '/workspace/node_modules/esbuild/bin/esbuild'
+
+======================================================================
+ERROR: test_fixture_release_and_selection_cannot_promote (tests.package_intake_coordinator_release_test.IntakeReleaseTest.test_fixture_release_and_selection_cannot_promote)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/tests/package_intake_coordinator_release_test.py", line 421, in test_fixture_release_and_selection_cannot_promote
+    fact = self._build()
+           ^^^^^^^^^^^^^
+  File "/workspace/tests/package_intake_coordinator_release_test.py", line 84, in _build
+    return PACKAGER.build_candidate_test_fixture(
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/workspace/scripts/package-intake-coordinator-release.py", line 776, in build_candidate_test_fixture
+    bundle_bytes, loader_bytes = _bundle_entry(bundle, expected_uid, workspace)
+                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/workspace/scripts/package-intake-coordinator-release.py", line 465, in _bundle_entry
+    result = subprocess.run(
+             ^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.11/subprocess.py", line 548, in run
+    with Popen(*popenargs, **kwargs) as process:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.11/subprocess.py", line 1024, in __init__
+    self._execute_child(args, executable, preexec_fn, close_fds,
+  File "/usr/lib/python3.11/subprocess.py", line 1901, in _execute_child
+    raise child_exception_type(errno_num, err_msg, err_filename)
+OSError: [Errno 8] Exec format error: '/workspace/node_modules/esbuild/bin/esbuild'
+
+======================================================================
+ERROR: test_installed_root_matches_launchers_read_only_directory_contract (tests.package_intake_coordinator_release_test.IntakeReleaseTest.test_installed_root_matches_launchers_read_only_directory_contract)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/tests/package_intake_coordinator_release_test.py", line 397, in test_installed_root_matches_launchers_read_only_directory_contract
+    fact = self._build()
+           ^^^^^^^^^^^^^
+  File "/workspace/tests/package_intake_coordinator_release_test.py", line 84, in _build
+    return PACKAGER.build_candidate_test_fixture(
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/workspace/scripts/package-intake-coordinator-release.py", line 776, in build_candidate_test_fixture
+    bundle_bytes, loader_bytes = _bundle_entry(bundle, expected_uid, workspace)
+                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/workspace/scripts/package-intake-coordinator-release.py", line 465, in _bundle_entry
+    result = subprocess.run(
+             ^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.11/subprocess.py", line 548, in run
+    with Popen(*popenargs, **kwargs) as process:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.11/subprocess.py", line 1024, in __init__
+    self._execute_child(args, executable, preexec_fn, close_fds,
+  File "/usr/lib/python3.11/subprocess.py", line 1901, in _execute_child
+    raise child_exception_type(errno_num, err_msg, err_filename)
+OSError: [Errno 8] Exec format error: '/workspace/node_modules/esbuild/bin/esbuild'
+
+======================================================================
+ERROR: test_installer_is_idempotent_and_selection_is_published_last (tests.package_intake_coordinator_release_test.IntakeReleaseTest.test_installer_is_idempotent_and_selection_is_published_last)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/tests/package_intake_coordinator_release_test.py", line 406, in test_installer_is_idempotent_and_selection_is_published_last
+    fact = self._build()
+           ^^^^^^^^^^^^^
+  File "/workspace/tests/package_intake_coordinator_release_test.py", line 84, in _build
+    return PACKAGER.build_candidate_test_fixture(
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/workspace/scripts/package-intake-coordinator-release.py", line 776, in build_candidate_test_fixture
+    bundle_bytes, loader_bytes = _bundle_entry(bundle, expected_uid, workspace)
+                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/workspace/scripts/package-intake-coordinator-release.py", line 465, in _bundle_entry
+    result = subprocess.run(
+             ^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.11/subprocess.py", line 548, in run
+    with Popen(*popenargs, **kwargs) as process:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.11/subprocess.py", line 1024, in __init__
+    self._execute_child(args, executable, preexec_fn, close_fds,
+  File "/usr/lib/python3.11/subprocess.py", line 1901, in _execute_child
+    raise child_exception_type(errno_num, err_msg, err_filename)
+OSError: [Errno 8] Exec format error: '/workspace/node_modules/esbuild/bin/esbuild'
+
+======================================================================
+ERROR: test_malicious_node_bundle_and_trust_fail_without_release (tests.package_intake_coordinator_release_test.IntakeReleaseTest.test_malicious_node_bundle_and_trust_fail_without_release)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/tests/package_intake_coordinator_release_test.py", line 201, in test_malicious_node_bundle_and_trust_fail_without_release
+    self._build()
+  File "/workspace/tests/package_intake_coordinator_release_test.py", line 84, in _build
+    return PACKAGER.build_candidate_test_fixture(
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/workspace/scripts/package-intake-coordinator-release.py", line 776, in build_candidate_test_fixture
+    bundle_bytes, loader_bytes = _bundle_entry(bundle, expected_uid, workspace)
+                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/workspace/scripts/package-intake-coordinator-release.py", line 465, in _bundle_entry
+    result = subprocess.run(
+             ^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.11/subprocess.py", line 548, in run
+    with Popen(*popenargs, **kwargs) as process:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.11/subprocess.py", line 1024, in __init__
+    self._execute_child(args, executable, preexec_fn, close_fds,
+  File "/usr/lib/python3.11/subprocess.py", line 1901, in _execute_child
+    raise child_exception_type(errno_num, err_msg, err_filename)
+OSError: [Errno 8] Exec format error: '/workspace/node_modules/esbuild/bin/esbuild'
+
+======================================================================
+ERROR: test_node22_semantic_validation_checks_version_abi_syntax_and_closed_execution (tests.package_intake_coordinator_release_test.IntakeReleaseTest.test_node22_semantic_validation_checks_version_abi_syntax_and_closed_execution)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/tests/package_intake_coordinator_release_test.py", line 257, in test_node22_semantic_validation_checks_version_abi_syntax_and_closed_execution
+    PACKAGER._validate_node22_runtime(
+  File "/workspace/scripts/package-intake-coordinator-release.py", line 570, in _validate_node22_runtime
+    _run_closed_fd_runtime(node_path, bundle_path, loader_path, bootstrap_path)
+  File "/workspace/scripts/package-intake-coordinator-release.py", line 538, in _run_closed_fd_runtime
+    _require(process.returncode == 1 and stdout == b"" and stderr == b"" and marker == RUNTIME_MARKER)
+  File "/workspace/scripts/package-intake-coordinator-release.py", line 56, in _require
+    raise _unavailable()
+RuntimeError: intake coordinator release unavailable
+
+======================================================================
+ERROR: test_packager_crash_boundaries_are_recoverable (tests.package_intake_coordinator_release_test.IntakeReleaseTest.test_packager_crash_boundaries_are_recoverable) (boundary='artifacts-fsynced')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/tests/package_intake_coordinator_release_test.py", line 373, in test_packager_crash_boundaries_are_recoverable
+    PACKAGER.build_candidate_test_fixture(
+  File "/workspace/scripts/package-intake-coordinator-release.py", line 776, in build_candidate_test_fixture
+    bundle_bytes, loader_bytes = _bundle_entry(bundle, expected_uid, workspace)
+                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/workspace/scripts/package-intake-coordinator-release.py", line 465, in _bundle_entry
+    result = subprocess.run(
+             ^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.11/subprocess.py", line 548, in run
+    with Popen(*popenargs, **kwargs) as process:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.11/subprocess.py", line 1024, in __init__
+    self._execute_child(args, executable, preexec_fn, close_fds,
+  File "/usr/lib/python3.11/subprocess.py", line 1901, in _execute_child
+    raise child_exception_type(errno_num, err_msg, err_filename)
+OSError: [Errno 8] Exec format error: '/workspace/node_modules/esbuild/bin/esbuild'
+
+======================================================================
+ERROR: test_packager_crash_boundaries_are_recoverable (tests.package_intake_coordinator_release_test.IntakeReleaseTest.test_packager_crash_boundaries_are_recoverable) (boundary='release-fsynced')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/tests/package_intake_coordinator_release_test.py", line 373, in test_packager_crash_boundaries_are_recoverable
+    PACKAGER.build_candidate_test_fixture(
+  File "/workspace/scripts/package-intake-coordinator-release.py", line 776, in build_candidate_test_fixture
+    bundle_bytes, loader_bytes = _bundle_entry(bundle, expected_uid, workspace)
+                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/workspace/scripts/package-intake-coordinator-release.py", line 465, in _bundle_entry
+    result = subprocess.run(
+             ^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.11/subprocess.py", line 548, in run
+    with Popen(*popenargs, **kwargs) as process:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.11/subprocess.py", line 1024, in __init__
+    self._execute_child(args, executable, preexec_fn, close_fds,
+  File "/usr/lib/python3.11/subprocess.py", line 1901, in _execute_child
+    raise child_exception_type(errno_num, err_msg, err_filename)
+OSError: [Errno 8] Exec format error: '/workspace/node_modules/esbuild/bin/esbuild'
+
+======================================================================
+ERROR: test_packager_crash_boundaries_are_recoverable (tests.package_intake_coordinator_release_test.IntakeReleaseTest.test_packager_crash_boundaries_are_recoverable)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/tests/package_intake_coordinator_release_test.py", line 386, in test_packager_crash_boundaries_are_recoverable
+    PACKAGER.build_candidate_test_fixture(
+  File "/workspace/scripts/package-intake-coordinator-release.py", line 776, in build_candidate_test_fixture
+    bundle_bytes, loader_bytes = _bundle_entry(bundle, expected_uid, workspace)
+                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/workspace/scripts/package-intake-coordinator-release.py", line 465, in _bundle_entry
+    result = subprocess.run(
+             ^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.11/subprocess.py", line 548, in run
+    with Popen(*popenargs, **kwargs) as process:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.11/subprocess.py", line 1024, in __init__
+    self._execute_child(args, executable, preexec_fn, close_fds,
+  File "/usr/lib/python3.11/subprocess.py", line 1901, in _execute_child
+    raise child_exception_type(errno_num, err_msg, err_filename)
+OSError: [Errno 8] Exec format error: '/workspace/node_modules/esbuild/bin/esbuild'
+
+======================================================================
+ERROR: test_partial_or_existing_target_fails_without_overwrite (tests.package_intake_coordinator_release_test.IntakeReleaseTest.test_partial_or_existing_target_fails_without_overwrite)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/tests/package_intake_coordinator_release_test.py", line 431, in test_partial_or_existing_target_fails_without_overwrite
+    fact = self._build()
+           ^^^^^^^^^^^^^
+  File "/workspace/tests/package_intake_coordinator_release_test.py", line 84, in _build
+    return PACKAGER.build_candidate_test_fixture(
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/workspace/scripts/package-intake-coordinator-release.py", line 776, in build_candidate_test_fixture
+    bundle_bytes, loader_bytes = _bundle_entry(bundle, expected_uid, workspace)
+                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/workspace/scripts/package-intake-coordinator-release.py", line 465, in _bundle_entry
+    result = subprocess.run(
+             ^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.11/subprocess.py", line 548, in run
+    with Popen(*popenargs, **kwargs) as process:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.11/subprocess.py", line 1024, in __init__
+    self._execute_child(args, executable, preexec_fn, close_fds,
+  File "/usr/lib/python3.11/subprocess.py", line 1901, in _execute_child
+    raise child_exception_type(errno_num, err_msg, err_filename)
+OSError: [Errno 8] Exec format error: '/workspace/node_modules/esbuild/bin/esbuild'
+
+======================================================================
+ERROR: test_safe_partial_files_and_release_are_rolled_back_then_completed (tests.package_intake_coordinator_release_test.IntakeReleaseTest.test_safe_partial_files_and_release_are_rolled_back_then_completed)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/tests/package_intake_coordinator_release_test.py", line 441, in test_safe_partial_files_and_release_are_rolled_back_then_completed
+    fact = self._build()
+           ^^^^^^^^^^^^^
+  File "/workspace/tests/package_intake_coordinator_release_test.py", line 84, in _build
+    return PACKAGER.build_candidate_test_fixture(
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/workspace/scripts/package-intake-coordinator-release.py", line 776, in build_candidate_test_fixture
+    bundle_bytes, loader_bytes = _bundle_entry(bundle, expected_uid, workspace)
+                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/workspace/scripts/package-intake-coordinator-release.py", line 465, in _bundle_entry
+    result = subprocess.run(
+             ^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.11/subprocess.py", line 548, in run
+    with Popen(*popenargs, **kwargs) as process:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.11/subprocess.py", line 1024, in __init__
+    self._execute_child(args, executable, preexec_fn, close_fds,
+  File "/usr/lib/python3.11/subprocess.py", line 1901, in _execute_child
+    raise child_exception_type(errno_num, err_msg, err_filename)
+OSError: [Errno 8] Exec format error: '/workspace/node_modules/esbuild/bin/esbuild'
+
+======================================================================
+ERROR: test_witness_channel_and_signature_verifier_keep_the_restricted_bundle_policy (tests.package_intake_coordinator_release_test.IntakeReleaseTest.test_witness_channel_and_signature_verifier_keep_the_restricted_bundle_policy)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/tests/package_intake_coordinator_release_test.py", line 146, in test_witness_channel_and_signature_verifier_keep_the_restricted_bundle_policy
+    bundle, loader = PACKAGER._bundle_entry(entry, os.geteuid(), workspace)
+                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/workspace/scripts/package-intake-coordinator-release.py", line 465, in _bundle_entry
+    result = subprocess.run(
+             ^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.11/subprocess.py", line 548, in run
+    with Popen(*popenargs, **kwargs) as process:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.11/subprocess.py", line 1024, in __init__
+    self._execute_child(args, executable, preexec_fn, close_fds,
+  File "/usr/lib/python3.11/subprocess.py", line 1901, in _execute_child
+    raise child_exception_type(errno_num, err_msg, err_filename)
+OSError: [Errno 8] Exec format error: '/workspace/node_modules/esbuild/bin/esbuild'
+
+======================================================================
+ERROR: test_builder_staged_source_resolves_application_and_dependencies (tests.package_operational_application_release_test.ApplicationReleaseTest.test_builder_staged_source_resolves_application_and_dependencies)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/tests/package_operational_application_release_test.py", line 63, in test_builder_staged_source_resolves_application_and_dependencies
+    bundle, loader = PACKAGE._bundle_entry(entry, os.geteuid(), workspace)
+                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/workspace/scripts/package-operational-application-release.py", line 129, in _bundle_entry
+    result = subprocess.run(
+             ^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.11/subprocess.py", line 548, in run
+    with Popen(*popenargs, **kwargs) as process:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.11/subprocess.py", line 1024, in __init__
+    self._execute_child(args, executable, preexec_fn, close_fds,
+  File "/usr/lib/python3.11/subprocess.py", line 1901, in _execute_child
+    raise child_exception_type(errno_num, err_msg, err_filename)
+OSError: [Errno 8] Exec format error: '/workspace/node_modules/esbuild/bin/esbuild'
+
+======================================================================
+ERROR: test_fixture_build_and_install_are_idempotent (tests.package_operational_application_release_test.ApplicationReleaseTest.test_fixture_build_and_install_are_idempotent)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/tests/package_operational_application_release_test.py", line 136, in test_fixture_build_and_install_are_idempotent
+    candidate = PACKAGE.BUILD.build_candidate_test_fixture(
+                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/workspace/scripts/package-intake-coordinator-release.py", line 776, in build_candidate_test_fixture
+    bundle_bytes, loader_bytes = _bundle_entry(bundle, expected_uid, workspace)
+                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/workspace/scripts/package-operational-application-release.py", line 129, in _bundle_entry
+    result = subprocess.run(
+             ^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.11/subprocess.py", line 548, in run
+    with Popen(*popenargs, **kwargs) as process:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.11/subprocess.py", line 1024, in __init__
+    self._execute_child(args, executable, preexec_fn, close_fds,
+  File "/usr/lib/python3.11/subprocess.py", line 1901, in _execute_child
+    raise child_exception_type(errno_num, err_msg, err_filename)
+OSError: [Errno 8] Exec format error: '/workspace/node_modules/esbuild/bin/esbuild'
+
+======================================================================
+ERROR: test_real_application_bundles_with_separate_policy (tests.package_operational_application_release_test.ApplicationReleaseTest.test_real_application_bundles_with_separate_policy)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/tests/package_operational_application_release_test.py", line 31, in test_real_application_bundles_with_separate_policy
+    bundle, loader = PACKAGE._bundle_entry(
+                     ^^^^^^^^^^^^^^^^^^^^^^
+  File "/workspace/scripts/package-operational-application-release.py", line 129, in _bundle_entry
+    result = subprocess.run(
+             ^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.11/subprocess.py", line 548, in run
+    with Popen(*popenargs, **kwargs) as process:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.11/subprocess.py", line 1024, in __init__
+    self._execute_child(args, executable, preexec_fn, close_fds,
+  File "/usr/lib/python3.11/subprocess.py", line 1901, in _execute_child
+    raise child_exception_type(errno_num, err_msg, err_filename)
+OSError: [Errno 8] Exec format error: '/workspace/node_modules/esbuild/bin/esbuild'
+
+----------------------------------------------------------------------
+Ran 25 tests in 0.516s
+
+FAILED (errors=28)

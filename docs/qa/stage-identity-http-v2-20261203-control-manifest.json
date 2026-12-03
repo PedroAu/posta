@@ -1,0 +1,10 @@
+{
+  "snapshot": "/var/folders/rp/m5lflbgn7x9fkf511pzh467h0000gn/T/posta-identity-http-v2-20261203-jdc6qs94",
+  "files": 1319,
+  "change": "Same 0018 fixture, data, roots and writers; temporary executor overlay forces full audit for initial and batch only. No production bytes changed.",
+  "file": "server/intake/async-commit-executor-engine.mjs",
+  "originalSha256": "c1ff8568bc494e436d4fa71e76c3f5beb03f61921e5c18197bd8f4efc2a827c9",
+  "controlSha256": "0e87a07822c80a41129a14ba3902665ea6997ee7862f149c33a4bd7bf9f0f814",
+  "original": "const compactSelected=hasMainCheckpointV2 && operational?.domainDecision && ['schedule-stage','schedule-publish'].includes(phase) && resolveOperationalCompactWriteDecision(operational.context,operational.domainDecision,operational.scope);",
+  "replacement": "const compactCandidate=hasMainCheckpointV2 && operational?.domainDecision && ['schedule-stage','schedule-publish'].includes(phase) && resolveOperationalCompactWriteDecision(operational.context,operational.domainDecision,operational.scope);\n    const compactSelected=compactCandidate && !['initial','batch'].includes(compactCandidate.step) ? compactCandidate : null;"
+}

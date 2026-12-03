@@ -1,13 +1,10 @@
 import { publishedJobsSource } from "./published-job-visibility.mjs";
-// A read-only projection of current job state. It does not infer delivery
-// from acceptance, recover old versions, or expose recipients or message data.
-export function campaignReport(db, { tenant, campaign, now = () => new Date() }) {
-  if (!tenant || !campaign || db.isTransaction !== false) throw new Error('Relatório indisponível.');
-  let begun = false;
-  try {
-    db.exec('BEGIN'); begun = true;
+// Fixed aggregate projection shared by legacy HTTP and the authenticated main
+// owner. No recipient, message, credential, token or callback crosses FD7.
+export function campaignReportInTransaction(db,{tenant,campaign,now=()=>new Date()}) {
+ if(!tenant||!campaign||db.isTransaction!==true)throw new Error('Relatório indisponível.');
     if (!db.prepare("SELECT 1 FROM entities WHERE tenant=? AND kind='campaigns' AND id=?").get(tenant, campaign)) {
-      db.exec('ROLLBACK'); begun = false; return null;
+      return null;
     }
     const rows = db.prepare(`SELECT j.mode,j.status,f.status AS feedback,COUNT(*) AS n
       FROM ${publishedJobsSource(db)} j LEFT JOIN job_feedback f ON f.job=j.id
@@ -24,7 +21,6 @@ export function campaignReport(db, { tenant, campaign, now = () => new Date() })
       target[Object.hasOwn(statuses, row.status) ? statuses[row.status] : 'other'] += row.n;
       if (row.feedback != null) target.feedback[['delivered', 'bounced', 'complained'].includes(row.feedback) ? row.feedback : 'other'] += row.n;
     }
-    db.exec('COMMIT'); begun = false;
     return { campaignId: campaign, capturedAt, actual, simulation, unclassified,
       metadata: {
         jobs: { source: 'jobs', reliability: 'confirmed', note: 'Estados atuais registrados; falha e resultado incerto não são distinguíveis no histórico.' },
@@ -34,8 +30,11 @@ export function campaignReport(db, { tenant, campaign, now = () => new Date() })
         conversions: { source: null, reliability: 'unavailable', reason: 'Rastreamento de conversões não implementado.' },
       },
     };
-  } catch (error) {
-    if (begun) try { db.exec('ROLLBACK'); } catch {}
-    throw error;
-  }
+}
+// Legacy API still owns its read snapshot and preserves the same result shape.
+export function campaignReport(db,args) {
+ if(!args?.tenant||!args?.campaign||db.isTransaction!==false)throw new Error('Relatório indisponível.');
+ db.exec('BEGIN');
+ try{const result=campaignReportInTransaction(db,args);db.exec('COMMIT');return result;}
+ catch(error){if(db.isTransaction)try{db.exec('ROLLBACK');}catch{}throw error;}
 }

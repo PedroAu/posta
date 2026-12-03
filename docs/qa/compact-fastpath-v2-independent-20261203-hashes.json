@@ -1,0 +1,16 @@
+{
+  "server/intake/main-checkpoint-v2-gateway.mjs": "ac38da1794e9dd2b43b131c00bab61c227e8d95308c36280873ac871f6f5996b",
+  "server/intake/async-commit-executor-engine.mjs": "96bdd3c80016a9add0189462bdc4e5714984f581ea217a7161c22f328702a940",
+  "server/intake/operational-main-coordinator-context-engine.mjs": "11f6561c1309b0cf53b9d31c673a7dae9056c3b6337e56e98c0957ecc09f1595",
+  "server/intake/operational-session-readset.mjs": "75b5c1c2ed6c1f961818b0833c09777056f241c3b4ce8d111a743411b734abba",
+  "server/intake/schedule-materialization-v2.mjs": "9a67e6d2d94dd5a69ca33a4c5528357b8db5f8d37f268c002cc99213b0812226",
+  "server/intake/compact-revision-validation.mjs": "0d8e3aa357f35cc0f6e22b5fa0c8f4d43b57bbc9b667f000a606225472bab8ff",
+  "server/intake/compact-write-schema-v2.mjs": "6cd64a60e8311a4281f49f0697ee5554978b65705f44ae0a60e20f656044ec8e",
+  "server/intake/freshness-journal-verifier.mjs": "11223694c024d2a6aa3ca4e23777ee91a3f7b1b5cebe0cc4bf7d86979027fb20",
+  "tests/qa-compact-fastpath-v2.test.mjs": "da96c55341d1b3119d0cc5bb8953764dba8e80a3b3edac40a46292c450c23de8",
+  "tests/helpers/operational-main-v3-fixture.mjs": "f79dbab96a3e5893d7e55db362b70f4e8c6ff5249d16bcb27eceb1dc326b92a8",
+  "tests/helpers/schedule-materialization-v2-fixture.mjs": "d7c62055610be22edf08ad4eb65eeeda0ad7bd4eb98dfef5cddde2600f934006",
+  "docs/qa/compact-write-fastpath-http-control-20261203.jsonl": "614a14aa20acb92f5b4b760a0ce912ae64255a273d39b99aecaf866935032d4d",
+  "docs/qa/compact-write-fastpath-http-after-20261203.jsonl": "503dfb3c0bf704d3aefaa4716eac6e00db3df091f535fd003ced51d8970ef043",
+  "/tmp/posta-qa-compact-fastpath-v2.log": "87a11df443683609679ce370bdf515181cbd18a9358e110879abcb046c86162e"
+}

@@ -1,0 +1,35 @@
+{
+  "date": "2026-12-03",
+  "tests": 27,
+  "pass": 27,
+  "fail": 0,
+  "skip": 0,
+  "durationMs": 16697.059799,
+  "runtime": "Node22.23.5 Linux UID1000 network none",
+  "handoffHashes": {
+    "server/intake/token-reference-snapshot.mjs": "05e41413689613ced4266805f4da12629c2142d244e9b6d498ea70716bc2fb62",
+    "server/intake/operational-recovery-workspace-engine.mjs": "6b2233ad4015ee4a08b637adecde8650f1faa99b7b3781268fb1bde57166c835",
+    "server/intake/operational-closed-recovery-replay-engine.mjs": "178ba5320c0c1069e1fa35e698493840eac6b28c28fce7ee95b78d4c2069729c",
+    "server/migrations/0018-campaign-revision-identity.mjs": "a2edb3389c2aeca4c609d3b87fe1e8045906e9dce3e24db080ca20167286fc34",
+    "server/campaign-revision-identity-schema-compiled.mjs": "8923e8ef0c0642c0cf9a27dc7db12f371428f8eeb94322f9f5025c4081458b99",
+    "server/operational-preflight.mjs": "e83181e2548fe1fecc328ab0ba10c0b909c4d6cd3f276bad1890a5ef386c8564",
+    "tests/intake-token-reference-0018.test.mjs": "916ff6ba1a45cd18b3117422a8828dd08104439378d81e7a41895094cf9d2c3d",
+    "tests/operational-recovery-only.test.mjs": "f89344cd8943daedcb2e5164cf454371556a3db91820da464721d232c95fac8a",
+    "tests/operational-closed-recovery-replay.test.mjs": "1d2694b61f5d3e3cb607d3be27417115301fc46f86b4b30cb10c7e42ed32ce45",
+    "tests/intake-token-reference-snapshot.test.mjs": "06fc1316b60e648e9491cdd4752973dd97588a350f1ec3dc7ddbf73d0765c340"
+  },
+  "qaAndReviewedDependencyHashes": {
+    "tests/qa-recovery-catalogue-0018.test.mjs": "ac1a1bb438b1bc1499d1ed748023a45faa76620dd4cce9022bc42680077a43db",
+    "docs/qa/recovery-catalogue-independent-20261203.md": "0c38b35b09493b794ea6da9d4a4fa19100bd15a54ad939edfc288785c02ae7b7",
+    "server/intake/main-checkpoint-v2-migration-plan.mjs": "7ad6000b5ba99c9bcceed9671e08db1d8785470fc388b66ec16e561a839effee",
+    "server/intake/main-checkpoint-migration-contract.mjs": "0e9fcc7b644807107d40856237b1ff2415349d39eacda38c3317d7c9c9ec5bc3",
+    "server/supported-application-schema.mjs": "6fba45734f77d73fb8ffcc890015c4e8d9ec2248b3936210f64df4d4277996f3"
+  },
+  "log": {
+    "path": "/tmp/posta-qa-recovery-catalogue0018.log",
+    "sha256": "3d1f3de1039360d121932fd5fa76f02c4d0e7e4121572822c3674000ed078aeb"
+  },
+  "admission": false,
+  "send": false,
+  "ac9Accepted": false
+}

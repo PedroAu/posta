@@ -1,13 +1,19 @@
+import {operationalQueueStatements} from './operational-queue-controls.mjs';
 import {operationalAuthStatements} from './operational-auth-domain.mjs';
 import { scheduleStagingStatements } from "./operational-schedule-staging-statements.mjs";
 import { scheduleOperationStatements } from "./operational-schedule-statements.mjs";
 import { createMainCheckpointV2JournalVerifier } from "./freshness-journal-verifier.mjs";
-import { beginMainCheckpointV2Mutation, finishMainCheckpointV2Mutation, abortMainCheckpointV2Mutation } from "./main-checkpoint-v2-gateway.mjs";
+import { beginMainCheckpointV2Mutation, finishMainCheckpointV2Mutation, abortMainCheckpointV2Mutation,proveMainCompactWriteReadSet,consumeMainCompactReadProof,beginMainCompactMutation,finishMainCompactMutation,consumeMainCompactConclusion } from "./main-checkpoint-v2-gateway.mjs";
+import {SCHEDULE_PUBLISH_WRITE_SQL} from './schedule-publish-write-v2.mjs';
+import {STAGE_BATCH_WRITE_SQL} from './stage-batch-write-v2.mjs';
+import {STAGE_INITIAL_WRITE_SQL} from './stage-initial-write-v2.mjs';
+import {COMPACT_REVISION_WRITE_SQL} from './compact-revision-validation.mjs';
+import {SCHEDULE_CERTIFICATE_SQL} from './schedule-certificate-delta-v2.mjs';
 // Candidate internal executor for ADR-018. This module does not establish an
 // authority or an irrevocable host fence and must not be used to grant ACK,
 // clean, cutover or permission to send. The caller must own a private SQLite
 // connection, trusted authority and continuous exclusion across every await.
-import { assertOperationalMainExecutorMaterial, applyOperationalConsentDecision } from "./operational-main-coordinator-context-engine.mjs";
+import { assertOperationalMainExecutorMaterial, applyOperationalConsentDecision,resolveOperationalCompactWriteDecision } from "./operational-main-coordinator-context-engine.mjs";
 import { assertOperationalSupervisorScope } from "./operational-supervisor-scope.mjs";
 import { SESSION_USER_SQL } from "../session-identity.mjs";
 import { randomUUID, timingSafeEqual } from "node:crypto";
@@ -24,7 +30,7 @@ export { FRESHNESS_JOURNAL_SCHEMA } from './journal-schema.mjs';
 const MAX = (1n << 64n) - 1n;
 const ID = /^[A-Za-z0-9._-]{1,128}$/;
 const HASH = /^[a-f0-9]{64}$/;
-const types = new Set(["schema", "open", "nonce", "binding", "intent", "conflict", "quarantine", "replay-main", "replay-spool", "checkpoint", "provider-completion", "consent-grant", "auth-session", "schedule-operation", "schedule-stage", "schedule-publish"]);
+const types = new Set(["schema", "open", "nonce", "binding", "intent", "conflict", "quarantine", "replay-main", "replay-spool", "checkpoint", "provider-completion", "consent-grant", "auth-session", "schedule-operation", "schedule-stage", "schedule-publish", "queue-operation", "queue-resume"]);
 function number(s) {
   if (typeof s !== "string" || !/^(0|[1-9][0-9]{0,19})$/.test(s) || BigInt(s) > MAX) throw new Error("external journal unavailable");
   return BigInt(s);
@@ -110,6 +116,10 @@ for (const [sql, entry] of [...MAIN_STATEMENTS]) {
   }
 }
 for (const sql of ["SELECT 1 FROM sqlite_schema WHERE type='table' AND name='campaign_schedule_staging'", "SELECT 1 FROM sqlite_schema WHERE type='view' AND name='posta_visible_jobs'"]) MAIN_STATEMENTS.set(sql, ["get", ["replay-main"]]);
+for(const [sql,method] of operationalQueueStatements){
+ const previous=MAIN_STATEMENTS.get(sql);if(previous&&previous[0]!==method)throw new Error('conflicting statement capability');
+ MAIN_STATEMENTS.set(sql,[method,[...(previous?.[1]??[]),'queue-operation','queue-resume']]);
+}
 for (const [sql,method] of operationalAuthStatements) {
  const previous=MAIN_STATEMENTS.get(sql);if(previous&&previous[0]!==method)throw new Error('conflicting statement capability');
  MAIN_STATEMENTS.set(sql,[method,[...(previous?.[1]??[]),'auth-session']]);
@@ -163,6 +173,24 @@ function transactionScope(db, fence, phase, statements) {
  */
 const mainRunners = new WeakMap();
 const mainExecutors = new WeakMap();
+const confirmedCompactResults=new WeakMap();
+function scopedScheduleStatements(step){
+ const c=COMPACT_REVISION_WRITE_SQL;
+ const statements={
+  'compact-start':[c.header,c.page,c.tipInsert,c.tipReset],
+  'compact-page':[c.page,c.tipAdvance],
+  'compact-activate':[c.activeInsert,c.activeSwap],
+  initial:Object.values(STAGE_INITIAL_WRITE_SQL),batch:Object.values(STAGE_BATCH_WRITE_SQL),publish:Object.values(SCHEDULE_PUBLISH_WRITE_SQL),
+  certify:[SCHEDULE_CERTIFICATE_SQL.insert],recertify:[SCHEDULE_CERTIFICATE_SQL.recertify],revalidate:[SCHEDULE_CERTIFICATE_SQL.progress],
+ }[step];
+ if(!statements)throw new Error('scoped schedule unavailable');return new Map(statements.map(sql=>[sql,['run',[step==='publish'?'schedule-publish':'schedule-stage']]]));
+}
+export function inspectConfirmedCompactResult(result,context,decision,scope){
+ const value=confirmedCompactResults.get(result);if(!value)return null;
+ if(value.context!==context || value.decision!==decision || value.scope!==scope || value.used)throw new Error('compact result unavailable');
+ assertOperationalSupervisorScope(scope,context,value.phase);value.used=true;
+ return value.head;
+}
 
 // Internal experimental composition. Only an original main executor runner
 // can be bound; a caller-provided wrapper cannot pretend to enforce a guard.
@@ -206,6 +234,8 @@ export function createOperationalMainCommitExecutor(context, scope, material) {
   const actions = {
     "consent-grant": executor.commitConsentGrant,
     "auth-session": executor.commitAuthOperation,
+    "queue-operation": executor.commitQueueOperation,
+    "queue-resume": executor.commitQueueOperation,
     "schedule-operation": executor.commitScheduleOperation,
     "schedule-stage": executor.commitScheduleMaterialization,
     "schedule-publish": executor.commitScheduleMaterialization,
@@ -572,22 +602,28 @@ function createCommitExecutor({ db, authority, assertFence, installationId, stor
 
   async function run({ db: selected, phase }, action, capability) {
     if (closed || uncertain || busy || selected !== db || db.isTransaction !== false || typeof action !== "function") throw new Error("external executor unavailable");
-    const phases = resourceKind === "spool" ? ["binding", "binding-check", "nonce", "intent", "conflict", "quarantine", "replay-spool", "replay-quarantine"] : ["replay-main", "schema-0009", "schema-0010", "provider-completion", "consent-grant", "auth-session", "schedule-operation", "schedule-stage", "schedule-publish"];
+    const phases = resourceKind === "spool" ? ["binding", "binding-check", "nonce", "intent", "conflict", "quarantine", "replay-spool", "replay-quarantine"] : ["replay-main", "schema-0009", "schema-0010", "provider-completion", "consent-grant", "auth-session", "schedule-operation", "schedule-stage", "schedule-publish", "queue-operation", "queue-resume"];
     if (!phases.includes(phase)) throw new Error("external executor unavailable");
     if (["schema-0009", "schema-0010"].includes(phase) && capability !== schemaCapability) throw new Error("external executor unavailable");
     if (phase === 'provider-completion' && capability !== providerCapability) throw new Error("external executor unavailable");
     if (['schedule-operation','schedule-stage','schedule-publish'].includes(phase) && capability !== scheduleCapability) throw new Error("external executor unavailable");
-    if (phase === 'auth-session' && capability !== authCapability) throw new Error('external executor unavailable');
+    if (['auth-session','queue-operation','queue-resume'].includes(phase) && capability !== authCapability) throw new Error('external executor unavailable');
     if (phase === 'consent-grant' && capability !== consentCapability) throw new Error("external executor unavailable");
     const operationType = ["schema-0009", "schema-0010"].includes(phase) ? "schema" : phase === "binding-check" ? "binding" : phase === "replay-quarantine" ? "quarantine" : phase;
     if (!types.has(operationType)) throw new Error("external executor unavailable");
     busy = true;
     let marker;
     let reserved = false;
+    let compactWriteProof;
+    const compactSelected=hasMainCheckpointV2 && operational?.domainDecision && ['schedule-stage','schedule-publish'].includes(phase) && resolveOperationalCompactWriteDecision(operational.context,operational.domainDecision,operational.scope);
+    const proveCompact=()=>proveMainCompactWriteReadSet(mainCheckpointV2,operational.context,operational.domainDecision,operational.scope,journalVerifier);
     try {
       fence();
       marker = beginOwned('read');
-      const previous = resourceKind === "spool" && !orderedSpool ? verifyJournal() : await verifyJournal(); verifyOwned(marker);
+      let previous;
+      if(compactSelected){const read=proveCompact();previous=read.head;consumeMainCompactReadProof(mainCheckpointV2,read.proof);}
+      else previous=resourceKind === "spool" && !orderedSpool ? verifyJournal() : await verifyJournal();
+      verifyOwned(marker);
       db.exec("ROLLBACK");
       marker = undefined;
       fence();
@@ -605,18 +641,22 @@ function createCommitExecutor({ db, authority, assertFence, installationId, stor
       fence();
       if (prepared?.transport !== "RESPONSE_RECEIVED" || prepared.remoteState !== "PREPARED") throw new Error("external reservation uncertain");
       marker = beginOwned('write');
-      const current = resourceKind === "spool" && !orderedSpool ? verifyJournal() : await verifyJournal(); verifyOwned(marker);
+      let current;
+      if(compactSelected){const read=proveCompact();current=read.head;compactWriteProof=read.proof;}
+      else {current=resourceKind === "spool" && !orderedSpool ? verifyJournal() : await verifyJournal();verifyOwned(marker);}
       if (["position", "version", "commitment", "snapshot"].some((x) => current[x] !== previous[x])) throw new Error("external journal changed");
       fence();
-      if (hasMainCheckpointV2) beginMainCheckpointV2Mutation(mainCheckpointV2, current.snapshot);
+      if(compactWriteProof)beginMainCompactMutation(mainCheckpointV2,compactWriteProof);
+      else if (hasMainCheckpointV2) beginMainCheckpointV2Mutation(mainCheckpointV2, current.snapshot);
       // The branded domain callback is synchronous and cannot issue transaction
       // control except its fixed inner grant savepoint. Releasing the outer
       // ownership marker per statement would destroy that inner rollback.
-      const scope = transactionScope(db, operational?.domainDecision ? transactionFence : () => verifyOwned(marker), phase, resourceKind === "spool" ? SPOOL_STATEMENTS : MAIN_STATEMENTS);
+      const statements=compactWriteProof?scopedScheduleStatements(compactSelected.step):resourceKind === "spool" ? SPOOL_STATEMENTS : MAIN_STATEMENTS;
+      const scope = transactionScope(db, operational?.domainDecision ? transactionFence : () => verifyOwned(marker), phase, statements);
       let value;
       try { value = action(scope.view); }
       finally { scope.revoke(); }
-      verifyOwned(marker);
+      if(!compactWriteProof)verifyOwned(marker);
       if (value && typeof value.then === "function") {
         // Rejection does not cancel the continuation; the transaction view is
         // already revoked so its late statements cannot access this handle.
@@ -624,8 +664,15 @@ function createCommitExecutor({ db, authority, assertFence, installationId, stor
         throw new Error("asynchronous transaction unsupported");
       }
       fence();
-      if (hasMainCheckpointV2) finishMainCheckpointV2Mutation(mainCheckpointV2);
-      const nextSnapshot = resourceKind === "spool" && !orderedSpool ? snapshot() : await snapshot(); verifyOwned(marker);
+      let nextSnapshot;
+      if(compactWriteProof){
+        const conclusion=finishMainCompactMutation(mainCheckpointV2,compactWriteProof);
+        nextSnapshot=consumeMainCompactConclusion(mainCheckpointV2,compactWriteProof,conclusion);
+      }else {
+        if (hasMainCheckpointV2) finishMainCheckpointV2Mutation(mainCheckpointV2);
+        nextSnapshot=resourceKind === "spool" && !orderedSpool ? snapshot() : await snapshot();
+      }
+      verifyOwned(marker);
       const position = (number(previous.position) + 1n).toString();
       const version = (number(previous.version) + 2n).toString();
       const nextCommitment = chain(previous.commitment, operationId, operationType, position, version, nextSnapshot);
@@ -644,7 +691,9 @@ function createCommitExecutor({ db, authority, assertFence, installationId, stor
       fence();
       if (observed?.transport !== "RESPONSE_RECEIVED" || observed.remoteState !== "CONFIRMED") throw new Error("external confirmation uncertain");
       // Internal sequencing result only; this is not an HTTP receipt.
-      return Object.freeze({ confirmed: true, value, clean: false, httpAcknowledgementPermitted: false });
+      const result=Object.freeze({ confirmed: true, value, clean: false, httpAcknowledgementPermitted: false });
+      if(compactWriteProof)confirmedCompactResults.set(result,{context:operational.context,decision:operational.domainDecision,scope:operational.scope,phase,head:Object.freeze({position,version,commitment:nextCommitment,snapshot:nextSnapshot}),used:false});
+      return result;
     } catch {
       if (hasMainCheckpointV2) abortMainCheckpointV2Mutation(mainCheckpointV2);
       rollbackOwned(marker);
@@ -717,6 +766,12 @@ function createCommitExecutor({ db, authority, assertFence, installationId, stor
     assertOperationalSupervisorScope(operational.scope,operational.context,operational.operationKind);
     return run({db,phase:operational.operationKind},tx=>applyOperationalConsentDecision(operational.context,operational.domainDecision,tx),scheduleCapability);
   }
+  async function commitQueueOperation(){
+    const phase=operational?.operationKind;
+    if(!['queue-operation','queue-resume'].includes(phase)||!operational.domainDecision)throw new Error('operational queue unavailable');
+    assertOperationalSupervisorScope(operational.scope,operational.context,phase);
+    return run({db,phase},tx=>applyOperationalConsentDecision(operational.context,operational.domainDecision,tx),authCapability);
+  }
   async function commitAuthOperation() {
     if(!operational || operational.operationKind!=='auth-session' || !operational.domainDecision)throw new Error('operational authentication unavailable');
     assertOperationalSupervisorScope(operational.scope,operational.context,'auth-session');
@@ -750,7 +805,7 @@ function createCommitExecutor({ db, authority, assertFence, installationId, stor
     }, consentCapability);
   }
 
-  const result = Object.freeze({ run, verifyOrderedSpoolHead, inspectGenerationHandover, inspectNewGenerationHandover, rehearseSchema0009, rehearseCandidate0010, rehearseAcceptedProvider, rehearseConsentGrant, commitConsentGrant, commitAuthOperation, commitScheduleOperation, commitScheduleMaterialization, reconcileCommitted, reconcileUncommitted, installRecoveryBarrier, status: () => Object.freeze({ clean: false, httpAcknowledgementPermitted: false, uncertain }), close() { if (!closed) closeFreshnessJournalVerifier(journalVerifier); closed = true; key.fill(0); } });
+  const result = Object.freeze({ run, verifyOrderedSpoolHead, inspectGenerationHandover, inspectNewGenerationHandover, rehearseSchema0009, rehearseCandidate0010, rehearseAcceptedProvider, rehearseConsentGrant, commitConsentGrant, commitQueueOperation, commitAuthOperation, commitScheduleOperation, commitScheduleMaterialization, reconcileCommitted, reconcileUncommitted, installRecoveryBarrier, status: () => Object.freeze({ clean: false, httpAcknowledgementPermitted: false, uncertain }), close() { if (!closed) closeFreshnessJournalVerifier(journalVerifier); closed = true; key.fill(0); } });
   async function withScopedGuard(guard, action, args) {
     if (closed || uncertain || busy || scopedGuard) throw new Error('external executor unavailable');
     scopedGuard = guard;

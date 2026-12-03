@@ -1,0 +1,2030 @@
+{
+  "protocol": "POSTA_IDENTITY_0018_HTTP_COMPARISON_V1",
+  "node": "v22.23.5",
+  "image": "node:22.23.5-bookworm",
+  "imageId": "sha256:7c400d78797d8cbe3f6bb21d2227b86af4cd24b0014cc9f62ff989cc16de988e",
+  "order": [
+    "control3",
+    "control129",
+    "after3",
+    "after129"
+  ],
+  "replicatesPerMode": 1,
+  "sourceFiles": 1319,
+  "containers": {
+    "control": {
+      "session": 20913,
+      "exitCode": 0
+    },
+    "after": {
+      "session": 8788,
+      "exitCode": 0
+    }
+  },
+  "network": "none",
+  "memoryBytes": 3221225472,
+  "pidsLimit": 128,
+  "requestDeadlineMs": 60000,
+  "scenarioDeadlineMs": 240000,
+  "controlOverlaySteps": [
+    "initial",
+    "batch"
+  ],
+  "ac9Accepted": false,
+  "comparisons": [
+    {
+      "count": 3,
+      "controlMs": 26919.605,
+      "afterMs": 27177.953,
+      "elapsedChangePercent": 0.9597020461481476,
+      "controlHeartbeatMaxMs": 5182.252627,
+      "afterHeartbeatMaxMs": 5218.21171,
+      "heartbeatMaxChangePercent": 0.6938890399254216,
+      "control": {
+        "protocol": "POSTA_COMPACT_HTTP_WORKLOAD_V2",
+        "node": "v22.23.5",
+        "schemaProfile": "reviewed-0018",
+        "count": 3,
+        "completed": true,
+        "failure": null,
+        "timedOut": false,
+        "exit": {
+          "code": 0,
+          "signal": null
+        },
+        "heads": [
+          "3",
+          "4",
+          "5",
+          "6",
+          "7",
+          "8",
+          "9"
+        ],
+        "metrics": {
+          "event": "metrics",
+          "heartbeatSamples": 17,
+          "heartbeatP95Ms": 5182.252627,
+          "heartbeatMaxMs": 5182.252627,
+          "reserves": 9,
+          "commits": {
+            "schedule": 5,
+            "other": 4,
+            "total": 9
+          },
+          "head": "9"
+        },
+        "probes": [
+          {
+            "name": "schedule-inspection",
+            "implemented": true,
+            "samples": 4,
+            "statuses": {
+              "404": 4
+            },
+            "p95Ms": 4445.725,
+            "maxMs": 4445.725
+          },
+          {
+            "name": "session",
+            "implemented": true,
+            "samples": 4,
+            "statuses": {
+              "200": 4
+            },
+            "p95Ms": 4667.15,
+            "maxMs": 4667.15
+          },
+          {
+            "name": "unsubscribe",
+            "implemented": false,
+            "samples": 4,
+            "statuses": {
+              "404": 4
+            },
+            "p95Ms": 5219.429,
+            "maxMs": 5219.429
+          },
+          {
+            "name": "feedback",
+            "implemented": false,
+            "samples": 4,
+            "statuses": {
+              "503": 4
+            },
+            "p95Ms": 5957.188,
+            "maxMs": 5957.188
+          },
+          {
+            "name": "queue-report",
+            "implemented": true,
+            "samples": 4,
+            "statuses": {
+              "200": 4
+            },
+            "p95Ms": 5756.816,
+            "maxMs": 5756.816
+          },
+          {
+            "name": "queue-pause",
+            "implemented": true,
+            "samples": 4,
+            "statuses": {
+              "200": 4
+            },
+            "p95Ms": 6983.465,
+            "maxMs": 6983.465
+          },
+          {
+            "name": "queue-resume",
+            "implemented": true,
+            "samples": 4,
+            "statuses": {
+              "200": 4
+            },
+            "p95Ms": 3780.332,
+            "maxMs": 3780.332
+          },
+          {
+            "name": "queue-cancel",
+            "implemented": true,
+            "samples": 4,
+            "statuses": {
+              "200": 4
+            },
+            "p95Ms": 5197.558,
+            "maxMs": 5197.558
+          }
+        ],
+        "samples": [
+          {
+            "name": "schedule-inspection",
+            "implemented": true,
+            "status": 404,
+            "error": null,
+            "round": 0,
+            "controlAttempt": null,
+            "retryAttempt": null,
+            "priorHttpSuccessObserved": null,
+            "httpSuccessObserved": null,
+            "retryAfterObservedSuccess": null,
+            "ms": 33.764
+          },
+          {
+            "name": "session",
+            "implemented": true,
+            "status": 200,
+            "error": null,
+            "round": 0,
+            "controlAttempt": null,
+            "retryAttempt": null,
+            "priorHttpSuccessObserved": null,
+            "httpSuccessObserved": null,
+            "retryAfterObservedSuccess": null,
+            "ms": 221.831
+          },
+          {
+            "name": "unsubscribe",
+            "implemented": false,
+            "status": 404,
+            "error": null,
+            "round": 0,
+            "controlAttempt": null,
+            "retryAttempt": null,
+            "priorHttpSuccessObserved": null,
+            "httpSuccessObserved": null,
+            "retryAfterObservedSuccess": null,
+            "ms": 539.256
+          },
+          {
+            "name": "queue-report",
+            "implemented": true,
+            "status": 200,
+            "error": null,
+            "round": 0,
+            "controlAttempt": null,
+            "retryAttempt": null,
+            "priorHttpSuccessObserved": null,
+            "httpSuccessObserved": null,
+            "retryAfterObservedSuccess": null,
+            "ms": 867.652
+          },
+          {
+            "name": "feedback",
+            "implemented": false,
+            "status": 503,
+            "error": null,
+            "round": 0,
+            "controlAttempt": null,
+            "retryAttempt": null,
+            "priorHttpSuccessObserved": null,
+            "httpSuccessObserved": null,
+            "retryAfterObservedSuccess": null,
+            "ms": 878.247
+          },
+          {
+            "name": "queue-pause",
+            "implemented": true,
+            "status": 200,
+            "error": null,
+            "round": 0,
+            "controlAttempt": 1,
+            "retryAttempt": false,
+            "priorHttpSuccessObserved": false,
+            "httpSuccessObserved": true,
+            "retryAfterObservedSuccess": false,
+            "ms": 2381.903
+          },
+          {
+            "name": "queue-resume",
+            "implemented": true,
+            "status": 200,
+            "error": null,
+            "round": 0,
+            "controlAttempt": 1,
+            "retryAttempt": false,
+            "priorHttpSuccessObserved": false,
+            "httpSuccessObserved": true,
+            "retryAfterObservedSuccess": false,
+            "ms": 3780.332
+          },
+          {
+            "name": "queue-cancel",
+            "implemented": true,
+            "status": 200,
+            "error": null,
+            "round": 0,
+            "controlAttempt": 1,
+            "retryAttempt": false,
+            "priorHttpSuccessObserved": false,
+            "httpSuccessObserved": true,
+            "retryAfterObservedSuccess": false,
+            "ms": 5197.558
+          },
+          {
+            "name": "queue-resume",
+            "implemented": true,
+            "status": 200,
+            "error": null,
+            "round": 1,
+            "controlAttempt": 2,
+            "retryAttempt": true,
+            "priorHttpSuccessObserved": true,
+            "httpSuccessObserved": true,
+            "retryAfterObservedSuccess": true,
+            "ms": 852.199
+          },
+          {
+            "name": "queue-cancel",
+            "implemented": true,
+            "status": 200,
+            "error": null,
+            "round": 1,
+            "controlAttempt": 2,
+            "retryAttempt": true,
+            "priorHttpSuccessObserved": true,
+            "httpSuccessObserved": true,
+            "retryAfterObservedSuccess": true,
+            "ms": 1498.378
+          },
+          {
+            "name": "schedule-inspection",
+            "implemented": true,
+            "status": 404,
+            "error": null,
+            "round": 1,
+            "controlAttempt": null,
+            "retryAttempt": null,
+            "priorHttpSuccessObserved": null,
+            "httpSuccessObserved": null,
+            "retryAfterObservedSuccess": null,
+            "ms": 2381.208
+          },
+          {
+            "name": "session",
+            "implemented": true,
+            "status": 200,
+            "error": null,
+            "round": 1,
+            "controlAttempt": null,
+            "retryAttempt": null,
+            "priorHttpSuccessObserved": null,
+            "httpSuccessObserved": null,
+            "retryAfterObservedSuccess": null,
+            "ms": 2592.66
+          },
+          {
+            "name": "unsubscribe",
+            "implemented": false,
+            "status": 404,
+            "error": null,
+            "round": 1,
+            "controlAttempt": null,
+            "retryAttempt": null,
+            "priorHttpSuccessObserved": null,
+            "httpSuccessObserved": null,
+            "retryAfterObservedSuccess": null,
+            "ms": 2931.689
+          },
+          {
+            "name": "queue-report",
+            "implemented": true,
+            "status": 200,
+            "error": null,
+            "round": 1,
+            "controlAttempt": null,
+            "retryAttempt": null,
+            "priorHttpSuccessObserved": null,
+            "httpSuccessObserved": null,
+            "retryAfterObservedSuccess": null,
+            "ms": 3308.608
+          },
+          {
+            "name": "feedback",
+            "implemented": false,
+            "status": 503,
+            "error": null,
+            "round": 1,
+            "controlAttempt": null,
+            "retryAttempt": null,
+            "priorHttpSuccessObserved": null,
+            "httpSuccessObserved": null,
+            "retryAfterObservedSuccess": null,
+            "ms": 3310.546
+          },
+          {
+            "name": "queue-pause",
+            "implemented": true,
+            "status": 200,
+            "error": null,
+            "round": 1,
+            "controlAttempt": 2,
+            "retryAttempt": true,
+            "priorHttpSuccessObserved": true,
+            "httpSuccessObserved": true,
+            "retryAfterObservedSuccess": true,
+            "ms": 4003.699
+          },
+          {
+            "name": "queue-pause",
+            "implemented": true,
+            "status": 200,
+            "error": null,
+            "round": 2,
+            "controlAttempt": 3,
+            "retryAttempt": true,
+            "priorHttpSuccessObserved": true,
+            "httpSuccessObserved": true,
+            "retryAfterObservedSuccess": true,
+            "ms": 846.278
+          },
+          {
+            "name": "schedule-inspection",
+            "implemented": true,
+            "status": 404,
+            "error": null,
+            "round": 2,
+            "controlAttempt": null,
+            "retryAttempt": null,
+            "priorHttpSuccessObserved": null,
+            "httpSuccessObserved": null,
+            "retryAfterObservedSuccess": null,
+            "ms": 850.397
+          },
+          {
+            "name": "session",
+            "implemented": true,
+            "status": 200,
+            "error": null,
+            "round": 2,
+            "controlAttempt": null,
+            "retryAttempt": null,
+            "priorHttpSuccessObserved": null,
+            "httpSuccessObserved": null,
+            "retryAfterObservedSuccess": null,
+            "ms": 1076.561
+          },
+          {
+            "name": "unsubscribe",
+            "implemented": false,
+            "status": 404,
+            "error": null,
+            "round": 2,
+            "controlAttempt": null,
+            "retryAttempt": null,
+            "priorHttpSuccessObserved": null,
+            "httpSuccessObserved": null,
+            "retryAfterObservedSuccess": null,
+            "ms": 1439.511
+          },
+          {
+            "name": "queue-report",
+            "implemented": true,
+            "status": 200,
+            "error": null,
+            "round": 2,
+            "controlAttempt": null,
+            "retryAttempt": null,
+            "priorHttpSuccessObserved": null,
+            "httpSuccessObserved": null,
+            "retryAfterObservedSuccess": null,
+            "ms": 1792.938
+          },
+          {
+            "name": "feedback",
+            "implemented": false,
+            "status": 503,
+            "error": null,
+            "round": 2,
+            "controlAttempt": null,
+            "retryAttempt": null,
+            "priorHttpSuccessObserved": null,
+            "httpSuccessObserved": null,
+            "retryAfterObservedSuccess": null,
+            "ms": 1793.503
+          },
+          {
+            "name": "queue-resume",
+            "implemented": true,
+            "status": 200,
+            "error": null,
+            "round": 2,
+            "controlAttempt": 3,
+            "retryAttempt": true,
+            "priorHttpSuccessObserved": true,
+            "httpSuccessObserved": true,
+            "retryAfterObservedSuccess": true,
+            "ms": 3406.304
+          },
+          {
+            "name": "queue-cancel",
+            "implemented": true,
+            "status": 200,
+            "error": null,
+            "round": 2,
+            "controlAttempt": 3,
+            "retryAttempt": true,
+            "priorHttpSuccessObserved": true,
+            "httpSuccessObserved": true,
+            "retryAfterObservedSuccess": true,
+            "ms": 4132.83
+          },
+          {
+            "name": "queue-cancel",
+            "implemented": true,
+            "status": 200,
+            "error": null,
+            "round": 3,
+            "controlAttempt": 4,
+            "retryAttempt": true,
+            "priorHttpSuccessObserved": true,
+            "httpSuccessObserved": true,
+            "retryAfterObservedSuccess": true,
+            "ms": 1807.206
+          },
+          {
+            "name": "queue-resume",
+            "implemented": true,
+            "status": 200,
+            "error": null,
+            "round": 3,
+            "controlAttempt": 4,
+            "retryAttempt": true,
+            "priorHttpSuccessObserved": true,
+            "httpSuccessObserved": true,
+            "retryAfterObservedSuccess": true,
+            "ms": 2757.194
+          },
+          {
+            "name": "schedule-inspection",
+            "implemented": true,
+            "status": 404,
+            "error": null,
+            "round": 3,
+            "controlAttempt": null,
+            "retryAttempt": null,
+            "priorHttpSuccessObserved": null,
+            "httpSuccessObserved": null,
+            "retryAfterObservedSuccess": null,
+            "ms": 4445.725
+          },
+          {
+            "name": "session",
+            "implemented": true,
+            "status": 200,
+            "error": null,
+            "round": 3,
+            "controlAttempt": null,
+            "retryAttempt": null,
+            "priorHttpSuccessObserved": null,
+            "httpSuccessObserved": null,
+            "retryAfterObservedSuccess": null,
+            "ms": 4667.15
+          },
+          {
+            "name": "unsubscribe",
+            "implemented": false,
+            "status": 404,
+            "error": null,
+            "round": 3,
+            "controlAttempt": null,
+            "retryAttempt": null,
+            "priorHttpSuccessObserved": null,
+            "httpSuccessObserved": null,
+            "retryAfterObservedSuccess": null,
+            "ms": 5219.429
+          },
+          {
+            "name": "queue-report",
+            "implemented": true,
+            "status": 200,
+            "error": null,
+            "round": 3,
+            "controlAttempt": null,
+            "retryAttempt": null,
+            "priorHttpSuccessObserved": null,
+            "httpSuccessObserved": null,
+            "retryAfterObservedSuccess": null,
+            "ms": 5756.816
+          },
+          {
+            "name": "feedback",
+            "implemented": false,
+            "status": 503,
+            "error": null,
+            "round": 3,
+            "controlAttempt": null,
+            "retryAttempt": null,
+            "priorHttpSuccessObserved": null,
+            "httpSuccessObserved": null,
+            "retryAfterObservedSuccess": null,
+            "ms": 5957.188
+          },
+          {
+            "name": "queue-pause",
+            "implemented": true,
+            "status": 200,
+            "error": null,
+            "round": 3,
+            "controlAttempt": 4,
+            "retryAttempt": true,
+            "priorHttpSuccessObserved": true,
+            "httpSuccessObserved": true,
+            "retryAfterObservedSuccess": true,
+            "ms": 6983.465
+          }
+        ],
+        "elapsedMs": 26919.605,
+        "ac9Accepted": false,
+        "authorityTransport": "fixture",
+        "supervisorTransport": "fixture",
+        "applicationAndCoordinatorSameProcess": true,
+        "loadDriverSeparateProcess": true
+      },
+      "after": {
+        "protocol": "POSTA_COMPACT_HTTP_WORKLOAD_V2",
+        "node": "v22.23.5",
+        "schemaProfile": "reviewed-0018",
+        "count": 3,
+        "completed": true,
+        "failure": null,
+        "timedOut": false,
+        "exit": {
+          "code": 0,
+          "signal": null
+        },
+        "heads": [
+          "3",
+          "4",
+          "5",
+          "6",
+          "7",
+          "8",
+          "9"
+        ],
+        "metrics": {
+          "event": "metrics",
+          "heartbeatSamples": 17,
+          "heartbeatP95Ms": 5218.21171,
+          "heartbeatMaxMs": 5218.21171,
+          "reserves": 9,
+          "commits": {
+            "schedule": 5,
+            "other": 4,
+            "total": 9
+          },
+          "head": "9"
+        },
+        "probes": [
+          {
+            "name": "schedule-inspection",
+            "implemented": true,
+            "samples": 4,
+            "statuses": {
+              "404": 4
+            },
+            "p95Ms": 4445.234,
+            "maxMs": 4445.234
+          },
+          {
+            "name": "session",
+            "implemented": true,
+            "samples": 4,
+            "statuses": {
+              "200": 4
+            },
+            "p95Ms": 4662.68,
+            "maxMs": 4662.68
+          },
+          {
+            "name": "unsubscribe",
+            "implemented": false,
+            "samples": 4,
+            "statuses": {
+              "404": 4
+            },
+            "p95Ms": 5174.85,
+            "maxMs": 5174.85
+          },
+          {
+            "name": "feedback",
+            "implemented": false,
+            "samples": 4,
+            "statuses": {
+              "503": 4
+            },
+            "p95Ms": 5893.173,
+            "maxMs": 5893.173
+          },
+          {
+            "name": "queue-report",
+            "implemented": true,
+            "samples": 4,
+            "statuses": {
+              "200": 4
+            },
+            "p95Ms": 5699.643,
+            "maxMs": 5699.643
+          },
+          {
+            "name": "queue-pause",
+            "implemented": true,
+            "samples": 4,
+            "statuses": {
+              "200": 4
+            },
+            "p95Ms": 6955.227,
+            "maxMs": 6955.227
+          },
+          {
+            "name": "queue-resume",
+            "implemented": true,
+            "samples": 4,
+            "statuses": {
+              "200": 4
+            },
+            "p95Ms": 3813.026,
+            "maxMs": 3813.026
+          },
+          {
+            "name": "queue-cancel",
+            "implemented": true,
+            "samples": 4,
+            "statuses": {
+              "200": 4
+            },
+            "p95Ms": 5239.069,
+            "maxMs": 5239.069
+          }
+        ],
+        "samples": [
+          {
+            "name": "schedule-inspection",
+            "implemented": true,
+            "status": 404,
+            "error": null,
+            "round": 0,
+            "controlAttempt": null,
+            "retryAttempt": null,
+            "priorHttpSuccessObserved": null,
+            "httpSuccessObserved": null,
+            "retryAfterObservedSuccess": null,
+            "ms": 38.521
+          },
+          {
+            "name": "session",
+            "implemented": true,
+            "status": 200,
+            "error": null,
+            "round": 0,
+            "controlAttempt": null,
+            "retryAttempt": null,
+            "priorHttpSuccessObserved": null,
+            "httpSuccessObserved": null,
+            "retryAfterObservedSuccess": null,
+            "ms": 231.088
+          },
+          {
+            "name": "unsubscribe",
+            "implemented": false,
+            "status": 404,
+            "error": null,
+            "round": 0,
+            "controlAttempt": null,
+            "retryAttempt": null,
+            "priorHttpSuccessObserved": null,
+            "httpSuccessObserved": null,
+            "retryAfterObservedSuccess": null,
+            "ms": 557.289
+          },
+          {
+            "name": "queue-report",
+            "implemented": true,
+            "status": 200,
+            "error": null,
+            "round": 0,
+            "controlAttempt": null,
+            "retryAttempt": null,
+            "priorHttpSuccessObserved": null,
+            "httpSuccessObserved": null,
+            "retryAfterObservedSuccess": null,
+            "ms": 899.326
+          },
+          {
+            "name": "feedback",
+            "implemented": false,
+            "status": 503,
+            "error": null,
+            "round": 0,
+            "controlAttempt": null,
+            "retryAttempt": null,
+            "priorHttpSuccessObserved": null,
+            "httpSuccessObserved": null,
+            "retryAfterObservedSuccess": null,
+            "ms": 912.495
+          },
+          {
+            "name": "queue-pause",
+            "implemented": true,
+            "status": 200,
+            "error": null,
+            "round": 0,
+            "controlAttempt": 1,
+            "retryAttempt": false,
+            "priorHttpSuccessObserved": false,
+            "httpSuccessObserved": true,
+            "retryAfterObservedSuccess": false,
+            "ms": 2350.385
+          },
+          {
+            "name": "queue-resume",
+            "implemented": true,
+            "status": 200,
+            "error": null,
+            "round": 0,
+            "controlAttempt": 1,
+            "retryAttempt": false,
+            "priorHttpSuccessObserved": false,
+            "httpSuccessObserved": true,
+            "retryAfterObservedSuccess": false,
+            "ms": 3813.026
+          },
+          {
+            "name": "queue-cancel",
+            "implemented": true,
+            "status": 200,
+            "error": null,
+            "round": 0,
+            "controlAttempt": 1,
+            "retryAttempt": false,
+            "priorHttpSuccessObserved": false,
+            "httpSuccessObserved": true,
+            "retryAfterObservedSuccess": false,
+            "ms": 5239.069
+          },
+          {
+            "name": "queue-resume",
+            "implemented": true,
+            "status": 200,
+            "error": null,
+            "round": 1,
+            "controlAttempt": 2,
+            "retryAttempt": true,
+            "priorHttpSuccessObserved": true,
+            "httpSuccessObserved": true,
+            "retryAfterObservedSuccess": true,
+            "ms": 842.442
+          },
+          {
+            "name": "queue-cancel",
+            "implemented": true,
+            "status": 200,
+            "error": null,
+            "round": 1,
+            "controlAttempt": 2,
+            "retryAttempt": true,
+            "priorHttpSuccessObserved": true,
+            "httpSuccessObserved": true,
+            "retryAfterObservedSuccess": true,
+            "ms": 1522.626
+          },
+          {
+            "name": "schedule-inspection",
+            "implemented": true,
+            "status": 404,
+            "error": null,
+            "round": 1,
+            "controlAttempt": null,
+            "retryAttempt": null,
+            "priorHttpSuccessObserved": null,
+            "httpSuccessObserved": null,
+            "retryAfterObservedSuccess": null,
+            "ms": 2427.341
+          },
+          {
+            "name": "session",
+            "implemented": true,
+            "status": 200,
+            "error": null,
+            "round": 1,
+            "controlAttempt": null,
+            "retryAttempt": null,
+            "priorHttpSuccessObserved": null,
+            "httpSuccessObserved": null,
+            "retryAfterObservedSuccess": null,
+            "ms": 2640.21
+          },
+          {
+            "name": "unsubscribe",
+            "implemented": false,
+            "status": 404,
+            "error": null,
+            "round": 1,
+            "controlAttempt": null,
+            "retryAttempt": null,
+            "priorHttpSuccessObserved": null,
+            "httpSuccessObserved": null,
+            "retryAfterObservedSuccess": null,
+            "ms": 3037.512
+          },
+          {
+            "name": "queue-report",
+            "implemented": true,
+            "status": 200,
+            "error": null,
+            "round": 1,
+            "controlAttempt": null,
+            "retryAttempt": null,
+            "priorHttpSuccessObserved": null,
+            "httpSuccessObserved": null,
+            "retryAfterObservedSuccess": null,
+            "ms": 3393.534
+          },
+          {
+            "name": "feedback",
+            "implemented": false,
+            "status": 503,
+            "error": null,
+            "round": 1,
+            "controlAttempt": null,
+            "retryAttempt": null,
+            "priorHttpSuccessObserved": null,
+            "httpSuccessObserved": null,
+            "retryAfterObservedSuccess": null,
+            "ms": 3395.443
+          },
+          {
+            "name": "queue-pause",
+            "implemented": true,
+            "status": 200,
+            "error": null,
+            "round": 1,
+            "controlAttempt": 2,
+            "retryAttempt": true,
+            "priorHttpSuccessObserved": true,
+            "httpSuccessObserved": true,
+            "retryAfterObservedSuccess": true,
+            "ms": 4131.234
+          },
+          {
+            "name": "queue-pause",
+            "implemented": true,
+            "status": 200,
+            "error": null,
+            "round": 2,
+            "controlAttempt": 3,
+            "retryAttempt": true,
+            "priorHttpSuccessObserved": true,
+            "httpSuccessObserved": true,
+            "retryAfterObservedSuccess": true,
+            "ms": 780.769
+          },
+          {
+            "name": "schedule-inspection",
+            "implemented": true,
+            "status": 404,
+            "error": null,
+            "round": 2,
+            "controlAttempt": null,
+            "retryAttempt": null,
+            "priorHttpSuccessObserved": null,
+            "httpSuccessObserved": null,
+            "retryAfterObservedSuccess": null,
+            "ms": 785.829
+          },
+          {
+            "name": "session",
+            "implemented": true,
+            "status": 200,
+            "error": null,
+            "round": 2,
+            "controlAttempt": null,
+            "retryAttempt": null,
+            "priorHttpSuccessObserved": null,
+            "httpSuccessObserved": null,
+            "retryAfterObservedSuccess": null,
+            "ms": 1001.761
+          },
+          {
+            "name": "unsubscribe",
+            "implemented": false,
+            "status": 404,
+            "error": null,
+            "round": 2,
+            "controlAttempt": null,
+            "retryAttempt": null,
+            "priorHttpSuccessObserved": null,
+            "httpSuccessObserved": null,
+            "retryAfterObservedSuccess": null,
+            "ms": 1402.001
+          },
+          {
+            "name": "queue-report",
+            "implemented": true,
+            "status": 200,
+            "error": null,
+            "round": 2,
+            "controlAttempt": null,
+            "retryAttempt": null,
+            "priorHttpSuccessObserved": null,
+            "httpSuccessObserved": null,
+            "retryAfterObservedSuccess": null,
+            "ms": 1774.62
+          },
+          {
+            "name": "feedback",
+            "implemented": false,
+            "status": 503,
+            "error": null,
+            "round": 2,
+            "controlAttempt": null,
+            "retryAttempt": null,
+            "priorHttpSuccessObserved": null,
+            "httpSuccessObserved": null,
+            "retryAfterObservedSuccess": null,
+            "ms": 1775.197
+          },
+          {
+            "name": "queue-resume",
+            "implemented": true,
+            "status": 200,
+            "error": null,
+            "round": 2,
+            "controlAttempt": 3,
+            "retryAttempt": true,
+            "priorHttpSuccessObserved": true,
+            "httpSuccessObserved": true,
+            "retryAfterObservedSuccess": true,
+            "ms": 3428.727
+          },
+          {
+            "name": "queue-cancel",
+            "implemented": true,
+            "status": 200,
+            "error": null,
+            "round": 2,
+            "controlAttempt": 3,
+            "retryAttempt": true,
+            "priorHttpSuccessObserved": true,
+            "httpSuccessObserved": true,
+            "retryAfterObservedSuccess": true,
+            "ms": 4175.504
+          },
+          {
+            "name": "queue-cancel",
+            "implemented": true,
+            "status": 200,
+            "error": null,
+            "round": 3,
+            "controlAttempt": 4,
+            "retryAttempt": true,
+            "priorHttpSuccessObserved": true,
+            "httpSuccessObserved": true,
+            "retryAfterObservedSuccess": true,
+            "ms": 1739.327
+          },
+          {
+            "name": "queue-resume",
+            "implemented": true,
+            "status": 200,
+            "error": null,
+            "round": 3,
+            "controlAttempt": 4,
+            "retryAttempt": true,
+            "priorHttpSuccessObserved": true,
+            "httpSuccessObserved": true,
+            "retryAfterObservedSuccess": true,
+            "ms": 2753.252
+          },
+          {
+            "name": "schedule-inspection",
+            "implemented": true,
+            "status": 404,
+            "error": null,
+            "round": 3,
+            "controlAttempt": null,
+            "retryAttempt": null,
+            "priorHttpSuccessObserved": null,
+            "httpSuccessObserved": null,
+            "retryAfterObservedSuccess": null,
+            "ms": 4445.234
+          },
+          {
+            "name": "session",
+            "implemented": true,
+            "status": 200,
+            "error": null,
+            "round": 3,
+            "controlAttempt": null,
+            "retryAttempt": null,
+            "priorHttpSuccessObserved": null,
+            "httpSuccessObserved": null,
+            "retryAfterObservedSuccess": null,
+            "ms": 4662.68
+          },
+          {
+            "name": "unsubscribe",
+            "implemented": false,
+            "status": 404,
+            "error": null,
+            "round": 3,
+            "controlAttempt": null,
+            "retryAttempt": null,
+            "priorHttpSuccessObserved": null,
+            "httpSuccessObserved": null,
+            "retryAfterObservedSuccess": null,
+            "ms": 5174.85
+          },
+          {
+            "name": "queue-report",
+            "implemented": true,
+            "status": 200,
+            "error": null,
+            "round": 3,
+            "controlAttempt": null,
+            "retryAttempt": null,
+            "priorHttpSuccessObserved": null,
+            "httpSuccessObserved": null,
+            "retryAfterObservedSuccess": null,
+            "ms": 5699.643
+          },
+          {
+            "name": "feedback",
+            "implemented": false,
+            "status": 503,
+            "error": null,
+            "round": 3,
+            "controlAttempt": null,
+            "retryAttempt": null,
+            "priorHttpSuccessObserved": null,
+            "httpSuccessObserved": null,
+            "retryAfterObservedSuccess": null,
+            "ms": 5893.173
+          },
+          {
+            "name": "queue-pause",
+            "implemented": true,
+            "status": 200,
+            "error": null,
+            "round": 3,
+            "controlAttempt": 4,
+            "retryAttempt": true,
+            "priorHttpSuccessObserved": true,
+            "httpSuccessObserved": true,
+            "retryAfterObservedSuccess": true,
+            "ms": 6955.227
+          }
+        ],
+        "elapsedMs": 27177.953,
+        "ac9Accepted": false,
+        "authorityTransport": "fixture",
+        "supervisorTransport": "fixture",
+        "applicationAndCoordinatorSameProcess": true,
+        "loadDriverSeparateProcess": true
+      }
+    },
+    {
+      "count": 129,
+      "controlMs": 213841.417,
+      "afterMs": 203740.748,
+      "elapsedChangePercent": -4.7234390520335845,
+      "controlHeartbeatMaxMs": 32636.576015,
+      "afterHeartbeatMaxMs": 22786.106176,
+      "heartbeatMaxChangePercent": -30.18230170491124,
+      "control": {
+        "protocol": "POSTA_COMPACT_HTTP_WORKLOAD_V2",
+        "node": "v22.23.5",
+        "schemaProfile": "reviewed-0018",
+        "count": 129,
+        "completed": true,
+        "failure": null,
+        "timedOut": false,
+        "exit": {
+          "code": 0,
+          "signal": null
+        },
+        "heads": [
+          "1",
+          "2",
+          "3",
+          "5",
+          "7",
+          "8",
+          "9",
+          "10",
+          "11"
+        ],
+        "metrics": {
+          "event": "metrics",
+          "heartbeatSamples": 14,
+          "heartbeatP95Ms": 32636.576015,
+          "heartbeatMaxMs": 32636.576015,
+          "reserves": 11,
+          "commits": {
+            "schedule": 7,
+            "other": 4,
+            "total": 11
+          },
+          "head": "11"
+        },
+        "probes": [
+          {
+            "name": "schedule-inspection",
+            "implemented": true,
+            "samples": 3,
+            "statuses": {
+              "404": 2,
+              "request-failed": 1
+            },
+            "p95Ms": 60005.252,
+            "maxMs": 60005.252
+          },
+          {
+            "name": "session",
+            "implemented": true,
+            "samples": 3,
+            "statuses": {
+              "200": 2,
+              "request-failed": 1
+            },
+            "p95Ms": 60005.159,
+            "maxMs": 60005.159
+          },
+          {
+            "name": "unsubscribe",
+            "implemented": false,
+            "samples": 3,
+            "statuses": {
+              "404": 2,
+              "request-failed": 1
+            },
+            "p95Ms": 60005.217,
+            "maxMs": 60005.217
+          },
+          {
+            "name": "feedback",
+            "implemented": false,
+            "samples": 3,
+            "statuses": {
+              "503": 1,
+              "request-failed": 2
+            },
+            "p95Ms": 60005.522,
+            "maxMs": 60005.522
+          },
+          {
+            "name": "queue-report",
+            "implemented": true,
+            "samples": 3,
+            "statuses": {
+              "200": 1,
+              "request-failed": 2
+            },
+            "p95Ms": 60005.51,
+            "maxMs": 60005.51
+          },
+          {
+            "name": "queue-pause",
+            "implemented": true,
+            "samples": 3,
+            "statuses": {
+              "200": 1,
+              "request-failed": 2
+            },
+            "p95Ms": 60005.605,
+            "maxMs": 60005.605
+          },
+          {
+            "name": "queue-resume",
+            "implemented": true,
+            "samples": 3,
+            "statuses": {
+              "200": 1,
+              "request-failed": 2
+            },
+            "p95Ms": 60005.569,
+            "maxMs": 60005.569
+          },
+          {
+            "name": "queue-cancel",
+            "implemented": true,
+            "samples": 3,
+            "statuses": {
+              "200": 2,
+              "request-failed": 1
+            },
+            "p95Ms": 60005.649,
+            "maxMs": 60005.649
+          }
+        ],
+        "samples": [
+          {
+            "name": "schedule-inspection",
+            "implemented": true,
+            "status": 404,
+            "error": null,
+            "round": 0,
+            "controlAttempt": null,
+            "retryAttempt": null,
+            "priorHttpSuccessObserved": null,
+            "httpSuccessObserved": null,
+            "retryAfterObservedSuccess": null,
+            "ms": 16.361
+          },
+          {
+            "name": "session",
+            "implemented": true,
+            "status": 200,
+            "error": null,
+            "round": 0,
+            "controlAttempt": null,
+            "retryAttempt": null,
+            "priorHttpSuccessObserved": null,
+            "httpSuccessObserved": null,
+            "retryAfterObservedSuccess": null,
+            "ms": 233.022
+          },
+          {
+            "name": "unsubscribe",
+            "implemented": false,
+            "status": 404,
+            "error": null,
+            "round": 0,
+            "controlAttempt": null,
+            "retryAttempt": null,
+            "priorHttpSuccessObserved": null,
+            "httpSuccessObserved": null,
+            "retryAfterObservedSuccess": null,
+            "ms": 3635.472
+          },
+          {
+            "name": "queue-report",
+            "implemented": true,
+            "status": 200,
+            "error": null,
+            "round": 0,
+            "controlAttempt": null,
+            "retryAttempt": null,
+            "priorHttpSuccessObserved": null,
+            "httpSuccessObserved": null,
+            "retryAfterObservedSuccess": null,
+            "ms": 7852.389
+          },
+          {
+            "name": "feedback",
+            "implemented": false,
+            "status": 503,
+            "error": null,
+            "round": 0,
+            "controlAttempt": null,
+            "retryAttempt": null,
+            "priorHttpSuccessObserved": null,
+            "httpSuccessObserved": null,
+            "retryAfterObservedSuccess": null,
+            "ms": 16106.003
+          },
+          {
+            "name": "queue-pause",
+            "implemented": true,
+            "status": 200,
+            "error": null,
+            "round": 0,
+            "controlAttempt": 1,
+            "retryAttempt": false,
+            "priorHttpSuccessObserved": false,
+            "httpSuccessObserved": true,
+            "retryAfterObservedSuccess": false,
+            "ms": 29566.723
+          },
+          {
+            "name": "queue-resume",
+            "implemented": true,
+            "status": 200,
+            "error": null,
+            "round": 0,
+            "controlAttempt": 1,
+            "retryAttempt": false,
+            "priorHttpSuccessObserved": false,
+            "httpSuccessObserved": true,
+            "retryAfterObservedSuccess": false,
+            "ms": 44065.987
+          },
+          {
+            "name": "queue-cancel",
+            "implemented": true,
+            "status": 200,
+            "error": null,
+            "round": 0,
+            "controlAttempt": 1,
+            "retryAttempt": false,
+            "priorHttpSuccessObserved": false,
+            "httpSuccessObserved": true,
+            "retryAfterObservedSuccess": false,
+            "ms": 58648.588
+          },
+          {
+            "name": "queue-cancel",
+            "implemented": true,
+            "status": 200,
+            "error": null,
+            "round": 1,
+            "controlAttempt": 2,
+            "retryAttempt": true,
+            "priorHttpSuccessObserved": true,
+            "httpSuccessObserved": true,
+            "retryAfterObservedSuccess": true,
+            "ms": 16198.498
+          },
+          {
+            "name": "schedule-inspection",
+            "implemented": true,
+            "status": 404,
+            "error": null,
+            "round": 1,
+            "controlAttempt": null,
+            "retryAttempt": null,
+            "priorHttpSuccessObserved": null,
+            "httpSuccessObserved": null,
+            "retryAfterObservedSuccess": null,
+            "ms": 44913.972
+          },
+          {
+            "name": "session",
+            "implemented": true,
+            "status": 200,
+            "error": null,
+            "round": 1,
+            "controlAttempt": null,
+            "retryAttempt": null,
+            "priorHttpSuccessObserved": null,
+            "httpSuccessObserved": null,
+            "retryAfterObservedSuccess": null,
+            "ms": 45130.726
+          },
+          {
+            "name": "unsubscribe",
+            "implemented": false,
+            "status": 404,
+            "error": null,
+            "round": 1,
+            "controlAttempt": null,
+            "retryAttempt": null,
+            "priorHttpSuccessObserved": null,
+            "httpSuccessObserved": null,
+            "retryAfterObservedSuccess": null,
+            "ms": 55841.99
+          },
+          {
+            "name": "feedback",
+            "implemented": false,
+            "status": null,
+            "error": "request-failed",
+            "round": 1,
+            "controlAttempt": null,
+            "retryAttempt": null,
+            "priorHttpSuccessObserved": null,
+            "httpSuccessObserved": null,
+            "retryAfterObservedSuccess": null,
+            "ms": 60004.729
+          },
+          {
+            "name": "queue-report",
+            "implemented": true,
+            "status": null,
+            "error": "request-failed",
+            "round": 1,
+            "controlAttempt": null,
+            "retryAttempt": null,
+            "priorHttpSuccessObserved": null,
+            "httpSuccessObserved": null,
+            "retryAfterObservedSuccess": null,
+            "ms": 60004.787
+          },
+          {
+            "name": "queue-pause",
+            "implemented": true,
+            "status": null,
+            "error": "request-failed",
+            "round": 1,
+            "controlAttempt": 2,
+            "retryAttempt": true,
+            "priorHttpSuccessObserved": true,
+            "httpSuccessObserved": false,
+            "retryAfterObservedSuccess": true,
+            "ms": 60004.841
+          },
+          {
+            "name": "queue-resume",
+            "implemented": true,
+            "status": null,
+            "error": "request-failed",
+            "round": 1,
+            "controlAttempt": 2,
+            "retryAttempt": true,
+            "priorHttpSuccessObserved": true,
+            "httpSuccessObserved": false,
+            "retryAfterObservedSuccess": true,
+            "ms": 60004.847
+          },
+          {
+            "name": "schedule-inspection",
+            "implemented": true,
+            "status": null,
+            "error": "request-failed",
+            "round": 2,
+            "controlAttempt": null,
+            "retryAttempt": null,
+            "priorHttpSuccessObserved": null,
+            "httpSuccessObserved": null,
+            "retryAfterObservedSuccess": null,
+            "ms": 60005.252
+          },
+          {
+            "name": "session",
+            "implemented": true,
+            "status": null,
+            "error": "request-failed",
+            "round": 2,
+            "controlAttempt": null,
+            "retryAttempt": null,
+            "priorHttpSuccessObserved": null,
+            "httpSuccessObserved": null,
+            "retryAfterObservedSuccess": null,
+            "ms": 60005.159
+          },
+          {
+            "name": "unsubscribe",
+            "implemented": false,
+            "status": null,
+            "error": "request-failed",
+            "round": 2,
+            "controlAttempt": null,
+            "retryAttempt": null,
+            "priorHttpSuccessObserved": null,
+            "httpSuccessObserved": null,
+            "retryAfterObservedSuccess": null,
+            "ms": 60005.217
+          },
+          {
+            "name": "feedback",
+            "implemented": false,
+            "status": null,
+            "error": "request-failed",
+            "round": 2,
+            "controlAttempt": null,
+            "retryAttempt": null,
+            "priorHttpSuccessObserved": null,
+            "httpSuccessObserved": null,
+            "retryAfterObservedSuccess": null,
+            "ms": 60005.522
+          },
+          {
+            "name": "queue-report",
+            "implemented": true,
+            "status": null,
+            "error": "request-failed",
+            "round": 2,
+            "controlAttempt": null,
+            "retryAttempt": null,
+            "priorHttpSuccessObserved": null,
+            "httpSuccessObserved": null,
+            "retryAfterObservedSuccess": null,
+            "ms": 60005.51
+          },
+          {
+            "name": "queue-pause",
+            "implemented": true,
+            "status": null,
+            "error": "request-failed",
+            "round": 2,
+            "controlAttempt": 3,
+            "retryAttempt": true,
+            "priorHttpSuccessObserved": true,
+            "httpSuccessObserved": false,
+            "retryAfterObservedSuccess": true,
+            "ms": 60005.605
+          },
+          {
+            "name": "queue-resume",
+            "implemented": true,
+            "status": null,
+            "error": "request-failed",
+            "round": 2,
+            "controlAttempt": 3,
+            "retryAttempt": true,
+            "priorHttpSuccessObserved": true,
+            "httpSuccessObserved": false,
+            "retryAfterObservedSuccess": true,
+            "ms": 60005.569
+          },
+          {
+            "name": "queue-cancel",
+            "implemented": true,
+            "status": null,
+            "error": "request-failed",
+            "round": 2,
+            "controlAttempt": 3,
+            "retryAttempt": true,
+            "priorHttpSuccessObserved": true,
+            "httpSuccessObserved": false,
+            "retryAfterObservedSuccess": true,
+            "ms": 60005.649
+          }
+        ],
+        "elapsedMs": 213841.417,
+        "ac9Accepted": false,
+        "authorityTransport": "fixture",
+        "supervisorTransport": "fixture",
+        "applicationAndCoordinatorSameProcess": true,
+        "loadDriverSeparateProcess": true
+      },
+      "after": {
+        "protocol": "POSTA_COMPACT_HTTP_WORKLOAD_V2",
+        "node": "v22.23.5",
+        "schemaProfile": "reviewed-0018",
+        "count": 129,
+        "completed": true,
+        "failure": null,
+        "timedOut": false,
+        "exit": {
+          "code": 0,
+          "signal": null
+        },
+        "heads": [
+          "1",
+          "2",
+          "3",
+          "5",
+          "7",
+          "8",
+          "9",
+          "10",
+          "11"
+        ],
+        "metrics": {
+          "event": "metrics",
+          "heartbeatSamples": 16,
+          "heartbeatP95Ms": 22786.106176,
+          "heartbeatMaxMs": 22786.106176,
+          "reserves": 11,
+          "commits": {
+            "schedule": 7,
+            "other": 4,
+            "total": 11
+          },
+          "head": "11"
+        },
+        "probes": [
+          {
+            "name": "schedule-inspection",
+            "implemented": true,
+            "samples": 3,
+            "statuses": {
+              "404": 2,
+              "request-failed": 1
+            },
+            "p95Ms": 60003.445,
+            "maxMs": 60003.445
+          },
+          {
+            "name": "session",
+            "implemented": true,
+            "samples": 3,
+            "statuses": {
+              "200": 2,
+              "request-failed": 1
+            },
+            "p95Ms": 60002.684,
+            "maxMs": 60002.684
+          },
+          {
+            "name": "unsubscribe",
+            "implemented": false,
+            "samples": 3,
+            "statuses": {
+              "404": 2,
+              "request-failed": 1
+            },
+            "p95Ms": 60002.758,
+            "maxMs": 60002.758
+          },
+          {
+            "name": "feedback",
+            "implemented": false,
+            "samples": 3,
+            "statuses": {
+              "503": 1,
+              "request-failed": 2
+            },
+            "p95Ms": 60002.963,
+            "maxMs": 60002.963
+          },
+          {
+            "name": "queue-report",
+            "implemented": true,
+            "samples": 3,
+            "statuses": {
+              "200": 1,
+              "request-failed": 2
+            },
+            "p95Ms": 60002.827,
+            "maxMs": 60002.827
+          },
+          {
+            "name": "queue-pause",
+            "implemented": true,
+            "samples": 3,
+            "statuses": {
+              "200": 1,
+              "request-failed": 2
+            },
+            "p95Ms": 60004.536,
+            "maxMs": 60004.536
+          },
+          {
+            "name": "queue-resume",
+            "implemented": true,
+            "samples": 3,
+            "statuses": {
+              "200": 1,
+              "request-failed": 2
+            },
+            "p95Ms": 60004.46,
+            "maxMs": 60004.46
+          },
+          {
+            "name": "queue-cancel",
+            "implemented": true,
+            "samples": 3,
+            "statuses": {
+              "200": 2,
+              "request-failed": 1
+            },
+            "p95Ms": 60004.432,
+            "maxMs": 60004.432
+          }
+        ],
+        "samples": [
+          {
+            "name": "schedule-inspection",
+            "implemented": true,
+            "status": 404,
+            "error": null,
+            "round": 0,
+            "controlAttempt": null,
+            "retryAttempt": null,
+            "priorHttpSuccessObserved": null,
+            "httpSuccessObserved": null,
+            "retryAfterObservedSuccess": null,
+            "ms": 10.34
+          },
+          {
+            "name": "session",
+            "implemented": true,
+            "status": 200,
+            "error": null,
+            "round": 0,
+            "controlAttempt": null,
+            "retryAttempt": null,
+            "priorHttpSuccessObserved": null,
+            "httpSuccessObserved": null,
+            "retryAfterObservedSuccess": null,
+            "ms": 224.843
+          },
+          {
+            "name": "unsubscribe",
+            "implemented": false,
+            "status": 404,
+            "error": null,
+            "round": 0,
+            "controlAttempt": null,
+            "retryAttempt": null,
+            "priorHttpSuccessObserved": null,
+            "httpSuccessObserved": null,
+            "retryAfterObservedSuccess": null,
+            "ms": 3442.099
+          },
+          {
+            "name": "queue-report",
+            "implemented": true,
+            "status": 200,
+            "error": null,
+            "round": 0,
+            "controlAttempt": null,
+            "retryAttempt": null,
+            "priorHttpSuccessObserved": null,
+            "httpSuccessObserved": null,
+            "retryAfterObservedSuccess": null,
+            "ms": 7561.082
+          },
+          {
+            "name": "feedback",
+            "implemented": false,
+            "status": 503,
+            "error": null,
+            "round": 0,
+            "controlAttempt": null,
+            "retryAttempt": null,
+            "priorHttpSuccessObserved": null,
+            "httpSuccessObserved": null,
+            "retryAfterObservedSuccess": null,
+            "ms": 15793.533
+          },
+          {
+            "name": "queue-pause",
+            "implemented": true,
+            "status": 200,
+            "error": null,
+            "round": 0,
+            "controlAttempt": 1,
+            "retryAttempt": false,
+            "priorHttpSuccessObserved": false,
+            "httpSuccessObserved": true,
+            "retryAfterObservedSuccess": false,
+            "ms": 28851.905
+          },
+          {
+            "name": "queue-resume",
+            "implemented": true,
+            "status": 200,
+            "error": null,
+            "round": 0,
+            "controlAttempt": 1,
+            "retryAttempt": false,
+            "priorHttpSuccessObserved": false,
+            "httpSuccessObserved": true,
+            "retryAfterObservedSuccess": false,
+            "ms": 43172.213
+          },
+          {
+            "name": "queue-cancel",
+            "implemented": true,
+            "status": 200,
+            "error": null,
+            "round": 0,
+            "controlAttempt": 1,
+            "retryAttempt": false,
+            "priorHttpSuccessObserved": false,
+            "httpSuccessObserved": true,
+            "retryAfterObservedSuccess": false,
+            "ms": 57723.791
+          },
+          {
+            "name": "queue-cancel",
+            "implemented": true,
+            "status": 200,
+            "error": null,
+            "round": 1,
+            "controlAttempt": 2,
+            "retryAttempt": true,
+            "priorHttpSuccessObserved": true,
+            "httpSuccessObserved": true,
+            "retryAfterObservedSuccess": true,
+            "ms": 15888.96
+          },
+          {
+            "name": "schedule-inspection",
+            "implemented": true,
+            "status": 404,
+            "error": null,
+            "round": 1,
+            "controlAttempt": null,
+            "retryAttempt": null,
+            "priorHttpSuccessObserved": null,
+            "httpSuccessObserved": null,
+            "retryAfterObservedSuccess": null,
+            "ms": 37969.733
+          },
+          {
+            "name": "session",
+            "implemented": true,
+            "status": 200,
+            "error": null,
+            "round": 1,
+            "controlAttempt": null,
+            "retryAttempt": null,
+            "priorHttpSuccessObserved": null,
+            "httpSuccessObserved": null,
+            "retryAfterObservedSuccess": null,
+            "ms": 38199.669
+          },
+          {
+            "name": "unsubscribe",
+            "implemented": false,
+            "status": 404,
+            "error": null,
+            "round": 1,
+            "controlAttempt": null,
+            "retryAttempt": null,
+            "priorHttpSuccessObserved": null,
+            "httpSuccessObserved": null,
+            "retryAfterObservedSuccess": null,
+            "ms": 48833.617
+          },
+          {
+            "name": "feedback",
+            "implemented": false,
+            "status": null,
+            "error": "request-failed",
+            "round": 1,
+            "controlAttempt": null,
+            "retryAttempt": null,
+            "priorHttpSuccessObserved": null,
+            "httpSuccessObserved": null,
+            "retryAfterObservedSuccess": null,
+            "ms": 60002.188
+          },
+          {
+            "name": "queue-report",
+            "implemented": true,
+            "status": null,
+            "error": "request-failed",
+            "round": 1,
+            "controlAttempt": null,
+            "retryAttempt": null,
+            "priorHttpSuccessObserved": null,
+            "httpSuccessObserved": null,
+            "retryAfterObservedSuccess": null,
+            "ms": 60002.272
+          },
+          {
+            "name": "queue-pause",
+            "implemented": true,
+            "status": null,
+            "error": "request-failed",
+            "round": 1,
+            "controlAttempt": 2,
+            "retryAttempt": true,
+            "priorHttpSuccessObserved": true,
+            "httpSuccessObserved": false,
+            "retryAfterObservedSuccess": true,
+            "ms": 60002.4
+          },
+          {
+            "name": "queue-resume",
+            "implemented": true,
+            "status": null,
+            "error": "request-failed",
+            "round": 1,
+            "controlAttempt": 2,
+            "retryAttempt": true,
+            "priorHttpSuccessObserved": true,
+            "httpSuccessObserved": false,
+            "retryAfterObservedSuccess": true,
+            "ms": 60002.57
+          },
+          {
+            "name": "schedule-inspection",
+            "implemented": true,
+            "status": null,
+            "error": "request-failed",
+            "round": 2,
+            "controlAttempt": null,
+            "retryAttempt": null,
+            "priorHttpSuccessObserved": null,
+            "httpSuccessObserved": null,
+            "retryAfterObservedSuccess": null,
+            "ms": 60003.445
+          },
+          {
+            "name": "session",
+            "implemented": true,
+            "status": null,
+            "error": "request-failed",
+            "round": 2,
+            "controlAttempt": null,
+            "retryAttempt": null,
+            "priorHttpSuccessObserved": null,
+            "httpSuccessObserved": null,
+            "retryAfterObservedSuccess": null,
+            "ms": 60002.684
+          },
+          {
+            "name": "unsubscribe",
+            "implemented": false,
+            "status": null,
+            "error": "request-failed",
+            "round": 2,
+            "controlAttempt": null,
+            "retryAttempt": null,
+            "priorHttpSuccessObserved": null,
+            "httpSuccessObserved": null,
+            "retryAfterObservedSuccess": null,
+            "ms": 60002.758
+          },
+          {
+            "name": "feedback",
+            "implemented": false,
+            "status": null,
+            "error": "request-failed",
+            "round": 2,
+            "controlAttempt": null,
+            "retryAttempt": null,
+            "priorHttpSuccessObserved": null,
+            "httpSuccessObserved": null,
+            "retryAfterObservedSuccess": null,
+            "ms": 60002.963
+          },
+          {
+            "name": "queue-report",
+            "implemented": true,
+            "status": null,
+            "error": "request-failed",
+            "round": 2,
+            "controlAttempt": null,
+            "retryAttempt": null,
+            "priorHttpSuccessObserved": null,
+            "httpSuccessObserved": null,
+            "retryAfterObservedSuccess": null,
+            "ms": 60002.827
+          },
+          {
+            "name": "queue-pause",
+            "implemented": true,
+            "status": null,
+            "error": "request-failed",
+            "round": 2,
+            "controlAttempt": 3,
+            "retryAttempt": true,
+            "priorHttpSuccessObserved": true,
+            "httpSuccessObserved": false,
+            "retryAfterObservedSuccess": true,
+            "ms": 60004.536
+          },
+          {
+            "name": "queue-resume",
+            "implemented": true,
+            "status": null,
+            "error": "request-failed",
+            "round": 2,
+            "controlAttempt": 3,
+            "retryAttempt": true,
+            "priorHttpSuccessObserved": true,
+            "httpSuccessObserved": false,
+            "retryAfterObservedSuccess": true,
+            "ms": 60004.46
+          },
+          {
+            "name": "queue-cancel",
+            "implemented": true,
+            "status": null,
+            "error": "request-failed",
+            "round": 2,
+            "controlAttempt": 3,
+            "retryAttempt": true,
+            "priorHttpSuccessObserved": true,
+            "httpSuccessObserved": false,
+            "retryAfterObservedSuccess": true,
+            "ms": 60004.432
+          }
+        ],
+        "elapsedMs": 203740.748,
+        "ac9Accepted": false,
+        "authorityTransport": "fixture",
+        "supervisorTransport": "fixture",
+        "applicationAndCoordinatorSameProcess": true,
+        "loadDriverSeparateProcess": true
+      }
+    }
+  ]
+}

@@ -6,6 +6,7 @@ import { createPublicKey, KeyObject, verify } from "node:crypto";
 import { capturePlainData } from "../plain-data.mjs";
 import { isOperationalAdministrativeWitnessMode } from "./operational-administrative-witness-mode.mjs";
 import { isOperationalAdministrativeWitnessV2Mode } from "./operational-administrative-witness-v2-mode.mjs";
+import { isOperationalSpoolKeyWitnessMode } from "./operational-spool-key-witness-mode.mjs";
 import { parseStrictJson } from "./strict-json.mjs";
 
 const unavailable = () => new Error("cloudflare access unavailable");
@@ -14,6 +15,8 @@ const operationalBranded = new WeakSet();
 const experimentalIdentity = new WeakMap();
 const operationalV2Branded = new WeakMap();
 const operationalV2Identity = new WeakMap();
+const spoolBranded = new WeakMap();
+const spoolIdentity = new WeakMap();
 const id = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$/;
 const encoded = /^[A-Za-z0-9_-]+$/;
 
@@ -30,7 +33,7 @@ function activeMode(mode) {
 	return mode === undefined
 		? activeLaboratory()
 		: isOperationalAdministrativeWitnessMode(mode) ||
-				isOperationalAdministrativeWitnessV2Mode(mode);
+				isOperationalAdministrativeWitnessV2Mode(mode) || isOperationalSpoolKeyWitnessMode(mode);
 }
 
 function strictOrigin(value) {
@@ -228,6 +231,7 @@ function createCloudflareAccessJwtVerifier(options, mode) {
 		},
 	});
 	if (mode === undefined) branded.add(verifier);
+	else if (isOperationalSpoolKeyWitnessMode(mode)) spoolBranded.set(verifier,mode);
 	else if (isOperationalAdministrativeWitnessV2Mode(mode))
 		operationalV2Branded.set(verifier, mode);
 	else operationalBranded.add(verifier);
@@ -239,6 +243,8 @@ function createCloudflareAccessJwtVerifier(options, mode) {
 				serviceTokenId: input.serviceTokenId,
 			}),
 		);
+	} else if (isOperationalSpoolKeyWitnessMode(mode)) {
+    spoolIdentity.set(verifier,Object.freeze({audience:input.audience,serviceTokenId:input.serviceTokenId}));
 	} else if (isOperationalAdministrativeWitnessV2Mode(mode)) {
 		operationalV2Identity.set(
 			verifier,
@@ -263,6 +269,16 @@ export function createOperationalCloudflareAccessJwtVerifier(mode, options) {
 export function createOperationalV2CloudflareAccessJwtVerifier(mode, options) {
 	if (!isOperationalAdministrativeWitnessV2Mode(mode)) throw unavailable();
 	return createCloudflareAccessJwtVerifier(options, mode);
+}
+export function createSpoolKeyCloudflareAccessJwtVerifier(mode,options){
+  if(!isOperationalSpoolKeyWitnessMode(mode))throw unavailable();
+  return createCloudflareAccessJwtVerifier(options,mode);
+}
+export function assertDistinctSpoolKeyCloudflareAccessJwtVerifiers(mode,observeVerifier,adminVerifier){
+  const observe=spoolIdentity.get(observeVerifier),admin=spoolIdentity.get(adminVerifier);
+  if(!isOperationalSpoolKeyWitnessMode(mode)||spoolBranded.get(observeVerifier)!==mode||spoolBranded.get(adminVerifier)!==mode||
+    !observe||!admin||observeVerifier===adminVerifier||observe.audience===admin.audience||observe.serviceTokenId===admin.serviceTokenId)throw unavailable();
+  return Object.freeze({observeVerifier,adminVerifier});
 }
 
 export function isExperimentalCloudflareAccessJwtVerifier(value) {

@@ -96,7 +96,7 @@ class CheckpointSourceTest(unittest.TestCase):
 
     def verify(self):
         if self.verifier is None:
-            self.verifier=R.ReleaseVerifier.__new__(R.ReleaseVerifier);self.verifier.launcher=L;self.verifier._closed=False
+            self.verifier=R.ReleaseVerifier.__new__(R.ReleaseVerifier);self.verifier.launcher=L;self.verifier._closed=False;self.verifier.manifest={}
             self.verifier.read_protected=lambda path,limit:(self.root_material[path],(1,))
         self.verifier._verify_migration_source(os.getpid(), self.anchor, self.gid,sha(encode(self.anchor)))
 

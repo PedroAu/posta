@@ -1,0 +1,11 @@
+# TLS e RSA SNS na composição systemd — 03/12/2026
+
+PASS, processo terminal0. A composição V8 instalada executou receiver HTTP Unix → FD32 → coordenador → FD33 → helper Python → HTTPS local, usando os módulos, pacotes, verificadores e unidades de produção. Dois POSTs com o mesmo envelope SNS sintético receberam verificação `valid` no coordenador e HTTP503 no receiver; o servidor observou exatamente uma consulta ao certificado, demonstrando o cache nesse fluxo. O POST de descadastro desconhecido também permaneceu503. Não foi emitida confirmação de persistência, ACK ou permissão de exclusão/envio.
+
+A única substituição de infraestrutura é explícita: CA efêmera adicionada à confiança do container descartável, hostname regional SNS resolvido para127.0.0.1 em `/etc/hosts`, servidor443 com certificado de hostname assinado por essa CA e certificado RSA de assinatura sintético. A função TLS produtiva não foi substituída; validou cadeia e hostname usando a confiança padrão daquele container. O servidor estava fora da slice Posta (`/init.scope`). Rede externa desabilitada; nenhum endpoint AWS foi consultado. Essa prova não verifica certificados, IAM ou serviços externos atuais.
+
+Os dois pares FD32/FD33 tiveram inodes observados em processos reais. A composição permaneceu ativa25s; maior intervalo do watchdog observado2,688975s, limite3s e amostragem150ms. Ao parar o helper de certificados, todos os PIDs da geração encerraram, inclusive receiver e coordenador, e `generation.dirty` permaneceu com o mesmo SHA. O caminho de consentimento MAIN confirmou uma operação pela autoridade sintética. Não é prova de AC9 ou disponibilidade sob carga.
+
+Gates desta alteração de fixture: compilação Python e `git diff --check` passaram; ensaio completo terminal0. Gates dos bytes produtivos estão nos relatórios V8 e cliente FD33 anteriores; a suíte npm integral é coordenada pela raiz. O JSON adjacente preserva47 hashes de fontes e os dois logs desta execução. O graph foi mantido estável durante a captura; alterações posteriores requerem nova evidência.
+
+Próximo trabalho do goal: autoridade e persistência spool operacionais, recuperação, reprodução e barreira global antes de permitir ACK. Endpoint permanece503 mesmo após assinatura válida.

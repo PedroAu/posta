@@ -156,7 +156,7 @@ test("preflight de snapshot isolado verifica 0010 sem criar WAL ou autorizar ope
   } finally { db.close(); }
   try {
     const before = readFileSync(path);
-    assert.deepEqual(await inspectOfflineBootstrapSnapshot(path), { catalogVersion: "0013", catalogVerified: true, operationalReady: false });
+    assert.deepEqual(await inspectOfflineBootstrapSnapshot(path), { catalogVersion: "0018", catalogVerified: true, operationalReady: false });
     assert.deepEqual(readFileSync(path), before);
     assert.equal(existsSync(`${path}-wal`), false);
     assert.equal(existsSync(`${path}-shm`), false);

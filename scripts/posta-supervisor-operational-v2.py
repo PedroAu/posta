@@ -24,6 +24,10 @@ PROFILE = '/opt/posta-supervisor/lib/posta_supervisor_role_profile_v2.py'
 RELEASE = '/opt/posta-supervisor/lib/posta_supervisor_release_v2.py'
 SCOPE = '/opt/posta-supervisor/lib/posta_supervisor_operation_scope.py'
 CLOCK = '/opt/posta-supervisor/lib/posta_supervisor_clock.py'
+CERTIFICATE_PAIR = '/opt/posta-supervisor/lib/posta_supervisor_sns_certificate_pair.py'
+CERTIFICATE_RELEASE = '/opt/posta-supervisor/lib/posta_supervisor_certificate_release.py'
+INGRESS_PAIR = '/opt/posta-supervisor/lib/posta_supervisor_ingress_pair.py'
+RECEIVER_RELEASE = '/opt/posta-supervisor/lib/posta_supervisor_receiver_release.py'
 LAUNCHER = '/opt/posta/libexec/posta-intake-coordinator-openat.py'
 APPLICATION_LAUNCHER = '/opt/posta/libexec/posta-operational-application-openat.py'
 LEDGER = '/opt/posta-supervisor/lib/posta_generation_ledger.py'
@@ -73,14 +77,31 @@ DIAGNOSTIC_SOURCES = (
     '/etc/posta/intake/posta-provider-diagnostics-config-sha256',
 )
 DIAGNOSTIC_FRAGMENTS = ('/etc/systemd/system/posta-provider-diagnostics.service',)
+INGRESS_SOURCES = (INGRESS_PAIR, RECEIVER_RELEASE,
+    '/opt/posta/libexec/posta_ingress_pair_peer.py',
+    '/opt/posta/libexec/posta-operational-receiver-openat.py',
+    '/etc/posta/intake/posta-ingress-pair-peer-sha256',
+    '/etc/posta/intake/posta-receiver-socket-sha256')
+INGRESS_FRAGMENTS = ('/etc/systemd/system/posta-receiver.service', '/etc/systemd/system/posta-receiver.socket')
+
+CERTIFICATE_SOURCES = (CERTIFICATE_PAIR, CERTIFICATE_RELEASE,
+    '/opt/posta/libexec/posta_sns_certificate_pair_peer.py',
+    '/opt/posta/libexec/posta_sns_certificate_transport.py',
+    '/opt/posta/libexec/posta-sns-certificate-service.py',
+    '/etc/posta/intake/posta-sns-certificate-config.json',
+    '/etc/posta/intake/posta-sns-certificate-config-sha256',
+    '/etc/posta/intake/posta-sns-certificate-service-sha256',
+    '/etc/posta/intake/posta-sns-certificate-transport-sha256',
+    '/etc/posta/intake/posta-sns-certificate-pair-sha256')
+CERTIFICATE_FRAGMENTS = ('/etc/systemd/system/posta-sns-certificate.service',)
 
 
 def sources_for_policy(version, *, succession=False):
-    return SOURCES + (DIAGNOSTIC_SOURCES if version == 6 else ()) + ((PREAUTHORIZATION, PREAUTHORIZATION_ENTRY, ADMINISTRATIVE_RELEASE) if succession else ())
+    return SOURCES + (DIAGNOSTIC_SOURCES if version in (6, 7, 8) else ()) + (INGRESS_SOURCES if version in (7, 8) else ()) + (CERTIFICATE_SOURCES if version == 8 else ()) + ((PREAUTHORIZATION, PREAUTHORIZATION_ENTRY, ADMINISTRATIVE_RELEASE) if succession else ())
 
 
 def fragments_for_policy(version, *, succession=False):
-    return FRAGMENTS + (DIAGNOSTIC_FRAGMENTS if version == 6 else ()) + ((PREAUTHORIZATION_FRAGMENT,) if succession else ())
+    return FRAGMENTS + (DIAGNOSTIC_FRAGMENTS if version in (6, 7, 8) else ()) + (INGRESS_FRAGMENTS if version in (7, 8) else ()) + (CERTIFICATE_FRAGMENTS if version == 8 else ()) + ((PREAUTHORIZATION_FRAGMENT,) if succession else ())
 
 
 _DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
@@ -225,13 +246,13 @@ def validate_manifest(payload):
     succession = isinstance(payload, dict) and payload.get('protocol') in (SUCCESSION_PROTOCOL, RECOVERY_V3_PROTOCOL)
     if succession:
         fields |= {'protocol'}
-        if payload.get('policyVersion') != 6:
+        if payload.get('policyVersion') not in (6, 7, 8):
             _fail()
     if (not isinstance(payload, dict) or set(payload) !=
             fields or
             type(payload['version']) is not int or payload['version'] != 1 or
             payload['profile'] != 'RoleProfileV2' or type(payload['policyVersion']) is not int or
-            payload['policyVersion'] not in (4, 5, 6)):
+            payload['policyVersion'] not in (4, 5, 6, 7, 8)):
         _fail()
     for name in ('interpreter', 'rolePolicy'):
         value = payload[name]
@@ -358,14 +379,28 @@ def load_runtime():
             chain_verifier=bound_chain, ledger=ledger, release_verifier=release_verifier)
         profile.operation_scope_server_class = scope_module.OperationScopeServer
         profile.clock_sampler_class = clock_module.KernelClock
-        if manifest['policyVersion'] in (5, 6):
+        if manifest['policyVersion'] in (5, 6, 7, 8):
             application = release_module.ApplicationReleaseVerifier(
                 read_protected=read_protected, manifest=manifest, captured=captured)
             profile.enable_application(application)
-        if manifest['policyVersion'] == 6:
+        if manifest['policyVersion'] in (6, 7, 8):
             diagnostics = release_module.ProviderDiagnosticsReleaseVerifier(
                 read_protected=read_protected, manifest=manifest, captured=captured)
             profile.enable_diagnostics(diagnostics)
+        if manifest['policyVersion'] in (7, 8):
+            receiver_module = _module('posta_supervisor_receiver_release', RECEIVER_RELEASE, captured[RECEIVER_RELEASE])
+            receiver = receiver_module.ReceiverReleaseVerifier(read_protected=read_protected,
+                manifest=manifest, captured=captured, base_release_module=release_module)
+            profile.enable_ingress(receiver)
+            ingress_module = _module('posta_supervisor_ingress_pair', INGRESS_PAIR, captured[INGRESS_PAIR])
+            profile.ingress_pair_class = ingress_module.SupervisorIngressPair
+        if manifest['policyVersion'] == 8:
+            certificate_module = _module('posta_supervisor_certificate_release', CERTIFICATE_RELEASE, captured[CERTIFICATE_RELEASE])
+            certificate = certificate_module.CertificateReleaseVerifier(read_protected=read_protected,
+                manifest=manifest, captured=captured, base_release_module=release_module)
+            profile.enable_certificate(certificate)
+            pair_module = _module('posta_supervisor_sns_certificate_pair', CERTIFICATE_PAIR, captured[CERTIFICATE_PAIR])
+            profile.certificate_pair_class = pair_module.SupervisorCertificatePair
         if manifest.get('protocol') == SUCCESSION_PROTOCOL:
             profile.succession_adapter = _module('posta_main_checkpoint_preauthorization', PREAUTHORIZATION, captured[PREAUTHORIZATION])
             profile.succession_manifest = manifest

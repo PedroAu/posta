@@ -1,0 +1,400 @@
+TAP version 13
+# (node:12) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: unsubscribe and signed SNS use the journalled mediator over mTLS
+ok 1 - unsubscribe and signed SNS use the journalled mediator over mTLS
+  ---
+  duration_ms: 809.424125
+  type: 'test'
+  ...
+# Subtest: async coordinator awaits all journal phases and returns no HTTP permission
+ok 2 - async coordinator awaits all journal phases and returns no HTTP permission
+  ---
+  duration_ms: 72.749208
+  type: 'test'
+  ...
+# Subtest: confirmed persistence transfers through an opaque one-shot capability without granting ACK or delete
+ok 3 - confirmed persistence transfers through an opaque one-shot capability without granting ACK or delete
+  ---
+  duration_ms: 73.010542
+  type: 'test'
+  ...
+# Subtest: response loss and retry produce a fresh capability while shutdown preserves the request
+ok 4 - response loss and retry produce a fresh capability while shutdown preserves the request
+  ---
+  duration_ms: 123.302542
+  type: 'test'
+  ...
+# Subtest: a confirmed result cannot cross coordinator identity and closing invalidates an unclaimed result
+ok 5 - a confirmed result cannot cross coordinator identity and closing invalidates an unclaimed result
+  ---
+  duration_ms: 73.276875
+  type: 'test'
+  ...
+# Subtest: missing token ends before persistence and the next valid unsubscribe can commit
+ok 6 - missing token ends before persistence and the next valid unsubscribe can commit
+  ---
+  duration_ms: 127.720209
+  type: 'test'
+  ...
+# Subtest: confirmed token-miss classification is scoped and single-use for peer delivery
+ok 7 - confirmed token-miss classification is scoped and single-use for peer delivery
+  ---
+  duration_ms: 27.094666
+  type: 'test'
+  ...
+# Subtest: guard loss after a token miss still marks the spool uncertain
+ok 8 - guard loss after a token miss still marks the spool uncertain
+  ---
+  duration_ms: 27.954584
+  type: 'test'
+  ...
+# Subtest: async token lookup remains under the global guard before spool writes
+ok 9 - async token lookup remains under the global guard before spool writes
+  ---
+  duration_ms: 120.660083
+  type: 'test'
+  ...
+# Subtest: lost global guard during async token lookup blocks every spool write
+ok 10 - lost global guard during async token lookup blocks every spool write
+  ---
+  duration_ms: 41.706292
+  type: 'test'
+  ...
+# Subtest: closing during async token lookup cannot write after the lookup resolves
+ok 11 - closing during async token lookup cannot write after the lookup resolves
+  ---
+  duration_ms: 72.05775
+  type: 'test'
+  ...
+# Subtest: live private spool shares its journal and guard with bounded recovery
+ok 12 - live private spool shares its journal and guard with bounded recovery
+  ---
+  duration_ms: 187.396834
+  type: 'test'
+  ...
+# Subtest: mediated recovery keeps reservation when the real private spool quarantines an intent
+ok 13 - mediated recovery keeps reservation when the real private spool quarantines an intent
+  ---
+  duration_ms: 175.177667
+  type: 'test'
+  ...
+# Subtest: recovered lifecycle blocks queue intake on persisted quarantine across restart
+ok 14 - recovered lifecycle blocks queue intake on persisted quarantine across restart
+  ---
+  duration_ms: 188.353375
+  type: 'test'
+  ...
+# Subtest: private ingress and recovery fail closed when the shared guard is occupied
+ok 15 - private ingress and recovery fail closed when the shared guard is occupied
+  ---
+  duration_ms: 39.512166
+  type: 'test'
+  ...
+# Subtest: private recovery rejects non-boolean guard results before creating a journal barrier
+ok 16 - private recovery rejects non-boolean guard results before creating a journal barrier
+  ---
+  duration_ms: 184.800709
+  type: 'test'
+  ...
+# Subtest: bound recovery rejects an unrecognized main runner before creating its spool barrier
+ok 17 - bound recovery rejects an unrecognized main runner before creating its spool barrier
+  ---
+  duration_ms: 37.145584
+  type: 'test'
+  ...
+# Subtest: bound recovery rejects a main executor from a different installation before creating its spool barrier
+ok 18 - bound recovery rejects a main executor from a different installation before creating its spool barrier
+  ---
+  duration_ms: 34.175
+  type: 'test'
+  ...
+# Subtest: bound recovery rejects stale generation, stale epoch and shared authority store before any barrier
+ok 19 - bound recovery rejects stale generation, stale epoch and shared authority store before any barrier
+  ---
+  duration_ms: 93.062292
+  type: 'test'
+  ...
+# Subtest: bound recovery rejects missing provenance schema before creating its spool barrier
+ok 20 - bound recovery rejects missing provenance schema before creating its spool barrier
+  ---
+  duration_ms: 32.004541
+  type: 'test'
+  ...
+# Subtest: private ingress rejects an accidentally asynchronous failing guard before any journal write
+ok 21 - private ingress rejects an accidentally asynchronous failing guard before any journal write
+  ---
+  duration_ms: 49.092417
+  type: 'test'
+  ...
+# Subtest: nonce or intent confirmation failure never produces acceptance
+ok 22 - nonce or intent confirmation failure never produces acceptance
+  ---
+  duration_ms: 218.965959
+  type: 'test'
+  ...
+# Subtest: SNS verifier receives an immutable copy and close blocks delayed verification
+ok 23 - SNS verifier receives an immutable copy and close blocks delayed verification
+  ---
+  duration_ms: 115.207458
+  type: 'test'
+  ...
+# Subtest: close while a confirmation is pending never reports an internal success
+ok 24 - close while a confirmation is pending never reports an internal success
+  ---
+  duration_ms: 51.294584
+  type: 'test'
+  ...
+# Subtest: direct persistence cannot borrow an active or lost global guard
+ok 25 - direct persistence cannot borrow an active or lost global guard
+  ---
+  duration_ms: 53.506083
+  type: 'test'
+  ...
+# Subtest: real SNS signatures v1/v2 gate the same private journalled spool
+ok 26 - real SNS signatures v1/v2 gate the same private journalled spool
+  ---
+  duration_ms: 423.510375
+  type: 'test'
+  ...
+# Subtest: DLQ bridge verifies RSA before journalled persistence and never permits delete
+ok 27 - DLQ bridge verifies RSA before journalled persistence and never permits delete
+  ---
+  duration_ms: 655.37575
+  type: 'test'
+  ...
+# Subtest: SDK SQS integration persists signed events only after both queue inspections
+ok 28 - SDK SQS integration persists signed events only after both queue inspections
+  ---
+  duration_ms: 299.472667
+  type: 'test'
+  ...
+# Subtest: early lock release or callback retention never produces a success
+ok 29 - early lock release or callback retention never produces a success
+  ---
+  duration_ms: 0.163458
+  type: 'test'
+  ...
+# Subtest: experimental HTTP awaits the journalled async coordinator but never returns 2xx
+ok 30 - experimental HTTP awaits the journalled async coordinator but never returns 2xx
+  ---
+  duration_ms: 108.598375
+  type: 'test'
+  ...
+# Subtest: HTTP ingress and journalled replay normal
+ok 31 - HTTP ingress and journalled replay normal
+  ---
+  duration_ms: 199.810125
+  type: 'test'
+  ...
+# Subtest: HTTP ingress and journalled replay quarantine
+ok 32 - HTTP ingress and journalled replay quarantine
+  ---
+  duration_ms: 178.910667
+  type: 'test'
+  ...
+# Subtest: HTTP ingress and journalled replay broken-lock
+ok 33 - HTTP ingress and journalled replay broken-lock
+  ---
+  duration_ms: 148.339208
+  type: 'test'
+  ...
+# Subtest: HTTP ingress and journalled replay close
+ok 34 - HTTP ingress and journalled replay close
+  ---
+  duration_ms: 141.891875
+  type: 'test'
+  ...
+# Subtest: HTTP ingress and journalled replay production-transition
+ok 35 - HTTP ingress and journalled replay production-transition
+  ---
+  duration_ms: 149.988916
+  type: 'test'
+  ...
+# Subtest: HTTP ingress and journalled replay lambda-transition
+ok 36 - HTTP ingress and journalled replay lambda-transition
+  ---
+  duration_ms: 118.88925
+  type: 'test'
+  ...
+# Subtest: HTTP ingress and journalled replay production-after-lock
+ok 37 - HTTP ingress and journalled replay production-after-lock
+  ---
+  duration_ms: 184.238625
+  type: 'test'
+  ...
+# Subtest: HTTP ingress and journalled replay lambda-after-lock
+ok 38 - HTTP ingress and journalled replay lambda-after-lock
+  ---
+  duration_ms: 176.525875
+  type: 'test'
+  ...
+# Subtest: HTTP ingress and journalled replay live
+ok 39 - HTTP ingress and journalled replay live
+  ---
+  duration_ms: 205.334917
+  type: 'test'
+  ...
+# Subtest: HTTP ingress and journalled replay main-unknown
+ok 40 - HTTP ingress and journalled replay main-unknown
+  ---
+  duration_ms: 154.254875
+  type: 'test'
+  ...
+# Subtest: HTTP ingress and journalled replay early-sns
+ok 41 - HTTP ingress and journalled replay early-sns
+  ---
+  duration_ms: 140.937333
+  type: 'test'
+  ...
+# Subtest: HTTP ingress and journalled replay verifier-offline
+ok 42 - HTTP ingress and journalled replay verifier-offline
+  ---
+  duration_ms: 141.568917
+  type: 'test'
+  ...
+# Subtest: HTTP ingress and journalled replay ordered-live
+ok 43 - HTTP ingress and journalled replay ordered-live
+  ---
+  duration_ms: 330.882584
+  type: 'test'
+  ...
+# Subtest: HTTP ingress and journalled replay ordered-recovered
+ok 44 - HTTP ingress and journalled replay ordered-recovered
+  ---
+  duration_ms: 541.542209
+  type: 'test'
+  ...
+# Subtest: HTTP ingress and journalled replay ordered-deferred
+ok 45 - HTTP ingress and journalled replay ordered-deferred
+  ---
+  duration_ms: 646.94425
+  type: 'test'
+  ...
+# Subtest: HTTP ingress and journalled replay ordered-deferred-lost
+ok 46 - HTTP ingress and journalled replay ordered-deferred-lost
+  ---
+  duration_ms: 667.680042
+  type: 'test'
+  ...
+# Subtest: early release retains uncertainty and prevents later local phases
+ok 47 - early release retains uncertainty and prevents later local phases
+  ---
+  duration_ms: 51.263917
+  type: 'test'
+  ...
+# Subtest: release after a local commit retains that effect and blocks the next phase
+ok 48 - release after a local commit retains that effect and blocks the next phase
+  ---
+  duration_ms: 109.858333
+  type: 'test'
+  ...
+# (node:29) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: large SNS message survives HTTP envelope parsing and encrypted persistence without acknowledgement
+ok 49 - large SNS message survives HTTP envelope parsing and encrypted persistence without acknowledgement
+  ---
+  duration_ms: 30.805042
+  type: 'test'
+  ...
+# Subtest: large signed SNS envelope passes the SQS boundary and is persisted without deletion
+ok 50 - large signed SNS envelope passes the SQS boundary and is persisted without deletion
+  ---
+  duration_ms: 13.889625
+  type: 'test'
+  ...
+# Subtest: Lambda transition during SNS certificate fetch stops before persistence
+ok 51 - Lambda transition during SNS certificate fetch stops before persistence
+  ---
+  duration_ms: 1.964833
+  type: 'test'
+  ...
+# Subtest: coordinator persists and deduplicates resolved references without exposing HTTP receipt or token
+ok 52 - coordinator persists and deduplicates resolved references without exposing HTTP receipt or token
+  ---
+  duration_ms: 1.471875
+  type: 'test'
+  ...
+# Subtest: SNS persists exact verified evidence and quarantines changed content for same identity
+ok 53 - SNS persists exact verified evidence and quarantines changed content for same identity
+  ---
+  duration_ms: 1.46775
+  type: 'test'
+  ...
+# Subtest: SNS authentication is required and input cannot change during verification
+ok 54 - SNS authentication is required and input cannot change during verification
+  ---
+  duration_ms: 1.1775
+  type: 'test'
+  ...
+# Subtest: SNS intake rejects any verifier result other than the documented undefined success
+ok 55 - SNS intake rejects any verifier result other than the documented undefined success
+  ---
+  duration_ms: 2.682333
+  type: 'test'
+  ...
+# Subtest: SNS verification with RSA v1/v2 gates the same encrypted spool
+ok 56 - SNS verification with RSA v1/v2 gates the same encrypted spool
+  ---
+  duration_ms: 113.117
+  type: 'test'
+  ...
+# Subtest: invalid or asynchronous token lookup and closed coordinator never accept work
+ok 57 - invalid or asynchronous token lookup and closed coordinator never accept work
+  ---
+  duration_ms: 0.768709
+  type: 'test'
+  ...
+# Subtest: missing or revoked fence prevents an acceptance result
+ok 58 - missing or revoked fence prevents an acceptance result
+  ---
+  duration_ms: 0.659208
+  type: 'test'
+  ...
+# Subtest: experimental HTTP connects validation and real spool but never returns acceptance
+ok 59 - experimental HTTP connects validation and real spool but never returns acceptance
+  ---
+  duration_ms: 18.47075
+  type: 'test'
+  ...
+# Subtest: manual POST accepts only the existing empty form before coordinator mutation
+ok 60 - manual POST accepts only the existing empty form before coordinator mutation
+  ---
+  duration_ms: 10.585875
+  type: 'test'
+  ...
+# Subtest: SNS invalid verification returns 403 and transient failure or confirmation returns 503 without mutation
+ok 61 - SNS invalid verification returns 403 and transient failure or confirmation returns 503 without mutation
+  ---
+  duration_ms: 5.673
+  type: 'test'
+  ...
+# Subtest: public closed receiver ignores injected coordinator configuration
+ok 62 - public closed receiver ignores injected coordinator configuration
+  ---
+  duration_ms: 2.587291
+  type: 'test'
+  ...
+# (node:38) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: normal GET token lookup authenticates main snapshot; manual and one-click syntax never imply durable acceptance
+ok 63 - normal GET token lookup authenticates main snapshot; manual and one-click syntax never imply durable acceptance
+  ---
+  duration_ms: 8159.233837
+  type: 'test'
+  ...
+# Subtest: token lookup refuses ambiguous/non-text identities and never crosses tenant or simulation modes
+ok 64 - token lookup refuses ambiguous/non-text identities and never crosses tenant or simulation modes
+  ---
+  duration_ms: 0.827042
+  type: 'test'
+  ...
+1..64
+# tests 64
+# suites 0
+# pass 64
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 18075.939592

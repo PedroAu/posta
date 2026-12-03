@@ -35,7 +35,7 @@ const baseTypes = new Set([
 	"replay-spool",
 	"checkpoint",
 	"provider-completion",
-	"consent-grant", "auth-session", "schedule-operation", "schedule-stage", "schedule-publish",
+	"consent-grant", "auth-session", "schedule-operation", "schedule-stage", "schedule-publish", "queue-operation", "queue-resume",
 ]);
 const journalTypes = new Set([
 	...baseTypes,
@@ -861,9 +861,10 @@ export function authenticateMainCheckpointV2JournalHead(capability) {
 // gateway checks its persisted root catalogue against it. Physical business
 // rows are NOT vouched for here: each selected range/row still needs its own
 // proof. Unported domain mutations continue through inspectFreshnessJournal.
-export function inspectMainCheckpointV2IndexedHead(capability) {
+export function inspectMainCheckpointV2IndexedHead(capability,expectedGateway) {
 	try {
 		const state = stateFor(capability);
+		if(expectedGateway!==undefined && state.mainCheckpointV2!==expectedGateway)throw unavailable();
 		if (!state.mainCheckpointV2 || !state.mainCheckpointV2Format || state.resourceKind !== "main" || state.db.isTransaction !== true)
 			throw unavailable();
 		const first = inspectJournalState(state);

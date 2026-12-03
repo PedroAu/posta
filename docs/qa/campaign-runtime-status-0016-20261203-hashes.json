@@ -1,0 +1,41 @@
+{
+  "protocol": "POSTA_CAMPAIGN_RUNTIME_STATUS_REVIEW_V1",
+  "date": "2026-12-03",
+  "activationPermitted": false,
+  "ac9Accepted": false,
+  "sources": {
+    "server/campaign-runtime-status.mjs": "4f8dd7c4f2cd22c6aae0091ed3e917001b99def601effc0ee04ae830be790c17",
+    "server/campaign-runtime-status-schema.mjs": "8b6a2b00d87ca096d15245f182eb89b8c896b5615a1b18c378d16a9eabbd0d68",
+    "server/migrations/0016-campaign-runtime-status.mjs": "a246138b43083166ae8202a015cc8af95479e7fdc44d174e7fda36627740d4c4",
+    "server/db.mjs": "04c00501a83f2796772c5171a04ef2ce28afaa8b30cb0088da248b3cefee0523",
+    "server/app-core.mjs": "d9cd73ae9322c2cf8fcfd83e39be3da481a8b1112dd1814d0f8cc84b496fce67",
+    "server/campaign-approvals-engine.mjs": "693ab5bd60f279cd2a2c31f1f77c51054127b95bfe0a02492937ef26afed9308",
+    "server/campaign-schedule-staging.mjs": "78562d006346c11125d7945503379ffa2942ddb01f0f43702583e59d2c37bfa4",
+    "server/intake/operational-schedule-domain.mjs": "ea0163eaa0d8cb1e04592db0d885115d707e4a761f13c6266e24abb7cb878e13",
+    "server/intake/operational-schedule-statements.mjs": "603b70e420e417d48ca0c080c83afefc7deefec6bdde3c2368345267ec8742be",
+    "server/intake/operational-schedule-staging-statements.mjs": "6db5f8f1b09efb691ceeb4e425f2ed663be6571993cdbef9b270a66caa66bd47",
+    "server/intake/schedule-materialization-v2.mjs": "436a6a0c4d84f96fc2dd010671705e747f698374d2f2a2fd306b2f91c438f85d",
+    "server/intake/stage-batch-delta-v2.mjs": "b987e3f360d52b836d7b383310f39523f93d8f727292d06d734cbaad8f68024c",
+    "server/intake/readset-index-catalogue-v2.mjs": "2eef27ee521e323476015ea44a5fca7317d6d39d9543d1f39bab53566fbaad7b",
+    "server/intake/main-checkpoint-v2.mjs": "ee02a8e034a1eda7b43987c156fbc5ab8dff663babb3bd9e5a56f342fdc29e30",
+    "server/migrations/runner.mjs": "2be918ed2c8fff89b63df5b77494909907263453f4c91252a693fe0964c8e833",
+    "server/supported-application-schema.mjs": "caf7441dd9336914935bd00fac311cfeeb7b2d480815a63a05131d2acea27042",
+    "server/intake/token-reference-snapshot.mjs": "f57ceacb06d661f8abb51d5fb37fe7a857080fa02ada6ccd2e55e2ed734cf4d9",
+    "server/intake/operational-recovery-workspace-engine.mjs": "68a4150bbe50311b27ec034cb646376881594d7854eb2088f0d319994914f9aa",
+    "tests/campaign-runtime-status.test.mjs": "2ac5321fc80421bd803b608ddb06a58bc9b13879ac3edec6f18e077e18fee225",
+    "tests/operational-runtime-status-v2.test.mjs": "52c2fed483fdaf494b7f3b24e05ad9d30fbda5a59b64d55e24fdcb88628aab1a",
+    "tests/helpers/schedule-materialization-v2-fixture.mjs": "1023663bb200b9d80965827cb1056f7177b29dd951f34653b627b8078f75f97e",
+    "tests/helpers/operational-main-v3-fixture.mjs": "87eea47004e806bd3eb2a0e028cb4f75477e52c552a98c96bfa45bd3f64f1521",
+    "tests/migrations.test.mjs": "098972fc06999918f14ca8eb38698dd0686a7553a7750d50663e1743fac74c36",
+    "tests/validated-store-bootstrap.test.mjs": "18cbf376490dac41aa5dd5462bcdc7f2993f472c53d7936132c2a128d0c7cf47",
+    "tests/helpers/maintenance-exit-kernel-fixture.mjs": "b8504cd230eabfb349ad92307345606113d5aa9158a9467eaee14014b3aac79a",
+    "tests/campaign-schedule-staging-readers.test.mjs": "b0ff2b604773867daaa96f3a066477ced961d1d4c75dff177d6adab5bf6b107a"
+  },
+  "logs": {
+    "docs/qa/campaign-runtime-status-0016-20261203-directed.log": "1995111d62cc17f56312eccc1755765583b723beba7a1ce6b47b4a8cfd74c513",
+    "docs/qa/campaign-runtime-status-0016-20261203-migration.log": "1cd6f7f7c167e4a62cf23c1f2b00e09f29dfac1fa7124100577a1f3fed4c5f28",
+    "docs/qa/campaign-runtime-status-0016-20261203-package.log": "fe378eac09a0a4a3fac6bef0614d158bcb5437778e6903876da523b77d9bef77",
+    "docs/qa/campaign-runtime-status-0016-20261203-lint.log": "8fca15723233d0ed871f073b83b65fae94419753a63622a81fb209fa28142eaf",
+    "docs/qa/campaign-runtime-status-0016-20261203-typecheck.log": "809ef3abe4a6d21938a073d6e19ae7a489347937b99131a3ee1ed12ce36dadb5"
+  }
+}

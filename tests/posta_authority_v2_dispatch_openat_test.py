@@ -126,6 +126,12 @@ def dispatch_worker(path, key, child, body, started):
 
 
 class DurableV2DispatchTest(unittest.TestCase):
+    def test_normal_auth_and_schedule_operation_types_are_explicit(self):
+        for kind in ('auth-session','schedule-operation','schedule-stage','schedule-publish','queue-operation','queue-resume'):
+            self.assertEqual(MODULE._base_payload(payload(operation_type=kind))['operationType'],kind)
+        for kind in ('auth','login','auth-session-extra','arbitrary-sql'):
+            with self.assertRaises(RuntimeError):MODULE._base_payload(payload(operation_type=kind))
+
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory(dir=ROOT / "tests")
         self.directory = Path(self.temporary.name)

@@ -1,0 +1,66 @@
+{
+  "ack": false,
+  "awsUsed": false,
+  "clockSourceAuthenticated": false,
+  "dynamoLocal": [
+    {
+      "fixtureImages": {
+        "amazon/dynamodb-local:latest": "sha256:6ada631ec7aa5fc83446855eb17233e3dad184fec47477e8140c6c569cfe0c86",
+        "node:22.23.5-bookworm": "sha256:7c400d78797d8cbe3f6bb21d2227b86af4cd24b0014cc9f62ff989cc16de988e"
+      },
+      "networkInternal": true,
+      "publishedPorts": false
+    },
+    {
+      "ack": false,
+      "actualHttp200ResponseDropped": true,
+      "aws": false,
+      "concurrentWinnerCount": 1,
+      "divergentWitnessHeadRefused": true,
+      "durableWitnessReopened": true,
+      "exactRetryNoDuplicate": true,
+      "exactTransactionBytesFromLedger": true,
+      "freshProcessReobserved": true,
+      "globalHeadAdvancedBeforeReconciliation": true,
+      "headReobservedAfterAudit": true,
+      "historyAuditPassed": true,
+      "iamVerified": false,
+      "initialReservation": true,
+      "intentCustodyFsyncedBeforeDispatch": true,
+      "materialUnique": false,
+      "missingMaterialAuditRefused": true,
+      "productionPersistence": false,
+      "protocol": "POSTA_SPOOL_KEY_REGISTRY_LOCAL_PROOF_V1",
+      "reopenedIssuerDidNotRedispatch": true,
+      "sameMaterialCrossInstallationRefused": true,
+      "send": false,
+      "signedCurrentHeadChallengeVerified": true
+    }
+  ],
+  "logs": {
+    "docs/qa/spool-key-witness-durable-local-20261203-dynamo1.log": "258941fb85dcb1d1c33997c58cb2ed81cf7bb8888345ac701b57c32eb77b5c6c",
+    "docs/qa/spool-key-witness-durable-local-20261203-focused.log": "1ae7e25a5ed3c446e36dcc2c216d005d0d106891147759f1ed069b30404f1c97",
+    "docs/qa/spool-key-witness-durable-local-20261203-lint.log": "1832fc42343026148ffc8276580c0883e90e9636fdd50aaf111e671d269f2965",
+    "docs/qa/spool-key-witness-durable-local-20261203-node22.log": "04abb6f993653e868c279ddb92861b7c2a0fd9f5d99d788afdf5fa3ba2ffe15c",
+    "docs/qa/spool-key-witness-durable-local-20261203-typecheck.log": "809ef3abe4a6d21938a073d6e19ae7a489347937b99131a3ee1ed12ce36dadb5"
+  },
+  "materialUnique": false,
+  "productionWitnessOriginAuthenticated": false,
+  "send": false,
+  "sources": {
+    "scripts/posta_spool_key_issuer_ledger.py": "a73f06a7c1b96bd49e91a7858fd9c058f7c30e7b6aad1b5b0fa58127ccd9c8f1",
+    "server/intake/operational-spool-key-index-audit.mjs": "e8c2d044ad8fafb09693e07003ee5a3188fa5630c11e02f63cede647dd995a67",
+    "server/intake/operational-spool-key-reconciliation.mjs": "fa6eae6d484b50f00bc4e488843edc66b1a5ab536486eefeb7954f83dbe0c2d6",
+    "server/intake/operational-spool-key-reservation.mjs": "f0cdc6e66d9a0040d6d8ca46da51e68225e8e3d61f9a5d87c79e5aa2665fc0ac",
+    "server/intake/operational-spool-key-witness.mjs": "f0712c2b192d5017d44c7380302330bb67350ced47fb7bf8263a59e1253b0062",
+    "server/intake/spool-key-witness-store.mjs": "985ea0b09aaa66a092ff4a7f013366a7fdaeee893587cc07220e349eb524b902",
+    "tests/helpers/spool-key-registry-dynamo-local.mjs": "d62a9267e5ecc31373ecb26c148072eb166b7a1abcb29b889ca749d7cf9ae0bb",
+    "tests/helpers/spool-key-reservation-fixture.mjs": "e5ecedb1d6ce183fdbc3b53667ebd15bce4c3c8a662227ec0edef4ec1a4842d8",
+    "tests/linux/run-spool-key-registry-dynamo-local.py": "be4b1d5704c416679d900c5c3edef8eb8db06a9d9a9cff11087f697dd5163846",
+    "tests/linux/run-spool-key-witness.py": "706324abbde14e00679ea804a3e3d1ceba26294bbd2fedc5ec63ecac01f2accd",
+    "tests/operational-spool-key-witness.test.mjs": "3350cfed76ba6f49a4cb9816d5e8ea415a2768b417c0a5b0694823013629c0d0",
+    "tests/spool-key-witness-store.test.mjs": "de5033773fe46ba490a1fcc65a9dade2033ca9535f4aeaaac5eed3130308478d"
+  },
+  "spoolPersisted": false,
+  "version": 1
+}

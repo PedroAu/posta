@@ -1,5 +1,7 @@
+import {CAMPAIGN_RUNTIME_SQL} from '../campaign-runtime-status.mjs';
 // Exact statements used by the private schedule-operation decision.
 export const scheduleOperationStatements = Object.freeze([
+  ...[CAMPAIGN_RUNTIME_SQL.available,CAMPAIGN_RUNTIME_SQL.read,CAMPAIGN_RUNTIME_SQL.published].map(sql=>[sql,'get']),
   [
     "SELECT * FROM campaign_schedule_audit WHERE intent_id=?",
     "all"

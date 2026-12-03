@@ -1,3 +1,4 @@
+import {CAMPAIGN_RUNTIME_SQL} from './campaign-runtime-status.mjs';
 // Domain-only synchronous steps. The production coordinator must supply its
 // private transaction capability and authenticated clock/provider/read set.
 // This module never owns a transaction, sleeps, calls a provider or retries.
@@ -64,7 +65,7 @@ export function stageScheduleBatch(db,args) {
 }
 // Internal synchronous core. Operational callers obtain the validation and
 // page from the private authenticated V2 reader before selecting this helper.
-export function stageValidatedScheduleBatch(db,args,{intent,review,saved},authenticatedMembers) {
+export function stageValidatedScheduleBatch(db,args,{intent,review,saved},authenticatedMembers,plannedJobs) {
   transaction(db);
   let stage=db.prepare('SELECT * FROM campaign_schedule_staging WHERE tenant=? AND intent_id=?').get(args.tenant,args.intentId);
   if(stage && stage.state!=='building')throw failure('stage_terminal');
@@ -83,6 +84,7 @@ export function stageValidatedScheduleBatch(db,args,{intent,review,saved},authen
   if(stage.cursor!==args.expectedCursor || stage.staged_count!==args.expectedCount)throw failure('stage_changed');
   const members=authenticatedMembers ?? db.prepare(SCHEDULE_MEMBERS_PAGE_SQL).all(intent.revision,stage.cursor,stage.cursor,SCHEDULE_BATCH_SIZE);
   if(!members.length || stage.staged_count+members.length>stage.total)throw failure('audience_changed');
+  if(plannedJobs && (plannedJobs.length!==members.length || plannedJobs.some((job,index)=>job.contact!==members[index].contact || typeof job.id!=='string' || !/^[0-9a-f-]{36}$/.test(job.id) || typeof job.token!=='string' || !/^[0-9a-f]{64}$/.test(job.token)) || new Set(plannedJobs.map(job=>job.id)).size!==members.length || new Set(plannedJobs.map(job=>job.token)).size!==members.length))throw failure('job_plan_changed');
   const purpose=saved.window.purpose;
   const mapped=db.prepare('SELECT tenant,campaign,purpose_id FROM intake_revision_purpose WHERE revision=?').get(intent.revision);
   if(mapped && (mapped.tenant!==intent.tenant || mapped.campaign!==intent.campaign || mapped.purpose_id!==purpose))throw failure('purpose_changed');
@@ -91,7 +93,8 @@ export function stageValidatedScheduleBatch(db,args,{intent,review,saved},authen
     const contact=db.prepare('SELECT email,name,status,consent FROM contacts WHERE tenant=? AND id=?').get(intent.tenant,member.contact);
     const epoch=db.prepare('SELECT epoch_id FROM intake_subscription_epochs WHERE tenant=? AND contact=? AND purpose_id=? AND current=1').get(intent.tenant,member.contact,purpose);
     if(!contact || contact.email!==member.email || contact.name!==member.name || contact.status!=='subscribed' || contact.consent!==1 || !epoch || db.prepare('SELECT 1 FROM suppressions WHERE tenant=? AND email=? COLLATE NOCASE').get(intent.tenant,member.email))throw failure('consent_changed');
-    const job=randomUUID(),token=randomBytes(32).toString('hex');
+    const planned=plannedJobs?.find(item=>item.contact===member.contact);
+    const job=planned?.id??randomUUID(),token=planned?.token??randomBytes(32).toString('hex');
     db.prepare('INSERT INTO campaign_schedule_staged_jobs VALUES(?,?,?,?,?,?)').run(job,intent.id,intent.tenant,member.contact,epoch.epoch_id,purpose);
     db.prepare("INSERT INTO jobs(id,tenant,campaign,contact,email,status,mode,html,subject,sender,reply_to,token,created) VALUES(?,?,?,?,?,'staged',?,?,?,?,?,?,?)").run(job,intent.tenant,intent.campaign,member.contact,member.email,intent.mode,renderEmail(saved.content,{name:member.name},saved.settings,`${args.appUrl}/u/${token}`),saved.content.subject,JSON.stringify({name:saved.content.senderName,address:saved.content.senderEmail}),saved.content.replyTo,token,stamp);
     db.prepare('INSERT INTO intake_job_consent VALUES(?,?,?,?,?,?)').run(job,intent.tenant,member.contact,epoch.epoch_id,purpose,stamp);
@@ -123,7 +126,8 @@ export function publishValidatedScheduleStage(db,args,checked) {
   const stage=assertSchedulePublishHeader(db,args,checked);
   const stamp=new Date(args.now).toISOString();
   if(db.prepare("UPDATE campaign_schedule_staging SET state='published',updated_at=? WHERE intent_id=? AND state='building' AND staged_count=total").run(stamp,intent.id).changes!==1)throw failure('stage_changed');
-  if(checked.compact) db.prepare("UPDATE entities SET data=json_set(data,'$.status','queued','$.scheduledAt',NULL,'$.sendMode',?,'$.approvalRevision',?) WHERE id=? AND tenant=? AND kind='campaigns'").run(intent.mode,intent.revision,intent.campaign,intent.tenant);
+  if(checked.runtimeStatus){if(db.prepare(CAMPAIGN_RUNTIME_SQL.insert).run(intent.tenant,intent.campaign,intent.revision,stage.materialization_id,args.generationId,intent.mode,intent.revision,checked.runtimeStatus.versionHash,stamp).changes!==1)throw failure('runtime_status_changed');}
+  else if(checked.compact) db.prepare("UPDATE entities SET data=json_set(data,'$.status','queued','$.scheduledAt',NULL,'$.sendMode',?,'$.approvalRevision',?) WHERE id=? AND tenant=? AND kind='campaigns'").run(intent.mode,intent.revision,intent.campaign,intent.tenant);
   else db.prepare("UPDATE entities SET data=? WHERE id=? AND tenant=? AND kind='campaigns'").run(JSON.stringify({...campaign,status:'queued',scheduledAt:null,sendMode:intent.mode,approvalRevision:intent.revision}),intent.campaign,intent.tenant);
   db.prepare('INSERT INTO campaign_schedule_materializations VALUES(?,?,?,?,?,?,?)').run(intent.id,intent.tenant,intent.campaign,intent.revision,intent.mode,stage.total,stamp);
   return {state:'published',intentId:intent.id,queued:stage.total,materializationId:stage.materialization_id};

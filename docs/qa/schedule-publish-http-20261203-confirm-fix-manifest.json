@@ -1,0 +1,6 @@
+{
+  "file": "server/intake/async-commit-executor-engine.mjs",
+  "oldSha256": "d5dfcc71c4feffaaa133191f08c59e2ecfb6c0d2798b798f4298fce9a33e80de",
+  "newSha256": "77ed7c7751ad1a44077d1b474b889e11489e302b047ad3eeff8ca3cab5a367a5",
+  "change": "Bind original phase into private confirmed result and assert same phase at consumption"
+}

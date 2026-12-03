@@ -10,6 +10,7 @@ import { MAIN_CAPTURE_TABLES_V2, assertMainCaptureSchemaV2 } from "./main-checkp
 import { ORDERED_INDEX_V2_SQL, assertOrderedIndexSchemaV2 } from "./ordered-index-v2.mjs";
 import { inspectScheduleIndexDefinitionsV2, rebuildScheduleIndexesV2 } from "./schedule-index-catalogue-v2.mjs";
 import { auditCampaignQueueCounters } from "../campaign-queue-counters.mjs";
+import { auditCampaignRevisionIdentities } from "../campaign-revision-identity-audit.mjs";
 
 const states = new WeakMap();
 const journals = new Set(["posta_freshness_head", "posta_freshness_log"]);
@@ -96,8 +97,10 @@ function rebuild(options, installed) {
     }
     fence();
     const catalogue = inspectMainCheckpointV2Catalogue(options, installed);
+    if (db.prepare("SELECT 1 FROM main.sqlite_schema WHERE type='table' AND name='campaign_revision_identity'").get()) auditCampaignRevisionIdentities(db);
     if (installed && db.prepare("SELECT 1 FROM main.sqlite_schema WHERE type='table' AND name='campaign_queue_quota'").get()) auditCampaignQueueCounters(db);
     if (installed && db.prepare("SELECT 1 FROM main.sqlite_schema WHERE type='table' AND name='campaign_schedule_publish_scope'").get() && db.prepare("SELECT 1 FROM main.campaign_schedule_publish_scope LIMIT 1").get()) fail();
+    if (installed && db.prepare("SELECT 1 FROM main.sqlite_schema WHERE type='table' AND name='campaign_schedule_stage_scope'").get() && db.prepare("SELECT 1 FROM main.campaign_schedule_stage_scope LIMIT 1").get()) fail();
     if (installed) {
       // Per-tree path audits cannot see rows assigned to a tree that is not in
       // the physical catalogue. Cover the entire internal namespace as well.

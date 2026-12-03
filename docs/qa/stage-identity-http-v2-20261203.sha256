@@ -1,0 +1,11 @@
+a47d2b973545927f9beb849d27093b61d0e8796c8c4f07ad45298738de62b345  docs/implantacao-posta-producao.md
+ea72057d7a67bde5581db92d91e2ba6d507ae725a38b67384b62f730c6f7149e  docs/qa/stage-identity-http-v2-20261203-control-manifest.json
+a745b79da92ed611cf89b7268be601d586ff6a2cb76ea4ab6089162954126822  docs/qa/stage-identity-http-v2-20261203-source-hashes.json
+f250c9fcee21b539d5a2e61ebba2cae75bdadcdbc652e36543142d8249080827  docs/qa/stage-identity-http-v2-20261203.json
+b06dab19ca954b17aabc483fc3c2b67291a1a1d076268e6a7aff722e1f5bf360  docs/qa/stage-identity-http-v2-20261203.md
+1c975f814d0d524b2dd97bb4c1bd0745ca1e10c8daa54b28a948f5b5c52378e3  docs/qa/stage-identity-http-v2-after-20261203.jsonl
+ce4f926387bc21914ba352145537d41a2e6c9d4e62156e498b3fb8795f39210a  docs/qa/stage-identity-http-v2-after-20261203.stderr
+a0c7472751e449ff96c917db04dddcb178f7a8efa858335bc6020b0ced51edae  docs/qa/stage-identity-http-v2-control-20261203.jsonl
+ce4f926387bc21914ba352145537d41a2e6c9d4e62156e498b3fb8795f39210a  docs/qa/stage-identity-http-v2-control-20261203.stderr
+0098607e23a04091b4ca73a0620f6c655e6c2cc1a3678b289206908cba9020ed  tests/bench/schedule-compact-http-child.mjs
+4fec0964b761ed8c2d5f193afc6f85683730a9ea94c92509fafe54988077094c  tests/bench/schedule-compact-http-workload.mjs

@@ -43,15 +43,21 @@ test('relevant contact change then restoration cannot reactivate the old immutab
 });
 test('compact validation proves a short final page for129 members and excludes payload reads from the hot handler',()=>{
  const f=createScheduleV2Fixture(129,{compact:true});try{
+  const readPayload=f.db.prepare('SELECT payload FROM campaign_revisions WHERE id=? AND tenant=? AND campaign=?');
+  const {revision,tenant,campaign}=f.db.prepare('SELECT revision,tenant,campaign FROM campaign_schedule_intents WHERE id=?').get(f.intent.id);
+  const revisionArgs=[revision,tenant,campaign];
+  const payload=readPayload.get(...revisionArgs).payload;
+  assert.equal(JSON.parse(payload).audience.eligible.length,129);
   // Spy on actual statements while retaining the real DB and gateway. Root and
-  // schema metadata inspections remain allowed; approval JSON rows do not.
+  // schema metadata inspections remain allowed; direct legacy row reads do not.
   const original=f.db.prepare.bind(f.db),seen=[];
   f.db.prepare=(sql)=>{seen.push(sql);return original(sql);};
   assert.equal(f.step().step,'compact-start');assert.equal(f.step().validated,128);assert.equal(f.step().validated,129);assert.equal(f.step().step,'compact-activate');
   assert.equal(f.step().step,'initial');assert.equal(f.step().step,'batch');assert.equal(f.step().step,'publish');
   assert.equal(visible(f),129);
-  const hot=seen.filter(sql=>/^SELECT/i.test(sql)&&/FROM main\."?(campaign_revisions|entities)"?(\s|$)/i.test(sql));
+  const hot=seen.filter(sql=>/^\s*SELECT\b/i.test(sql)&&/\b(?:FROM|JOIN)\s+(?:(?:"main"|main)\s*\.\s*)?"?(campaign_revisions|entities)"?(?=[\s;),]|$)/i.test(sql));
   assert.deepEqual(hot,[]);
   assert.equal(f.db.prepare('SELECT position FROM campaign_revision_validation_active').get().position,2);
+  assert.equal(readPayload.get(...revisionArgs).payload,payload);
  }finally{f.close();}
 });

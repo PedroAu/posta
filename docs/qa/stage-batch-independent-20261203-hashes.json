@@ -1,0 +1,40 @@
+{
+  "beforeOperationalRun": {
+    "scripts/compile-stage-batch-schema.mjs": "2001ed36c4e555ee164ad5e4462033d3a4d036e55e23ef411f385159996eab75",
+    "server/intake/stage-batch-schema-compiled.mjs": "b9769784071e0c3483c0caa1945da2d098c3ef3d1146ab2df5a779bfd78734a7",
+    "server/intake/stage-batch-write-schema-v2.mjs": "9ce47e097e49dd1b9996c951cc524de45a74f26c9a570b122fe72244f131a670",
+    "server/intake/stage-batch-write-v2.mjs": "ee8580137729f24f437117b2f855daf0dae00df7c5255439de76cd22b2212a7d",
+    "server/intake/schedule-materialization-v2.mjs": "0112dde318f53a010866c0ac1f82a313713b7e92fcf63e0be2f7d7ea4faf69dd",
+    "server/intake/main-checkpoint-v2-gateway.mjs": "e14652330cabaab1049e337964e92459a3308a8792dec5e833aba71dbcb91098",
+    "server/intake/async-commit-executor-engine.mjs": "56e111a317e0549f7199e4cf6dd7acada231c1541098fe39e7d8f5b00a3d2b08",
+    "tests/helpers/operational-main-v3-fixture.mjs": "00feb2c45c0ab0971c1105f72e97307c466b68bd8d72d040a6fbc965917c5689",
+    "tests/stage-batch-fastpath-v2.test.mjs": "0024367c2af42f4a2377161300f9a43d6953598d4667ceb0f74930d00f871efc",
+    "tests/bench/schedule-compact-http-child.mjs": "ab0e828620fd564b74ed472f5a715ab0c9e40b576a89e9d14e9f8230237562fd",
+    "tests/bench/schedule-compact-http-workload.mjs": "491708731575519d28638ec1f4588a60d5003f38e3145bdcfa007d8274bfc6ea",
+    "docs/qa/stage-batch-fastpath-v2-20261203.md": "fc16e3e29b305f859ded9352a9be47a2c2133310f825d61c21f7b51df5b85520",
+    "server/intake/operational-main-coordinator-context-engine.mjs": "143a84c34ad49ef8f30a663fb85b012f57f1558835a3bd22fd6043d9d8df4f41"
+  },
+  "afterDirectedRuns": {
+    "scripts/compile-stage-batch-schema.mjs": "2001ed36c4e555ee164ad5e4462033d3a4d036e55e23ef411f385159996eab75",
+    "server/intake/stage-batch-schema-compiled.mjs": "b9769784071e0c3483c0caa1945da2d098c3ef3d1146ab2df5a779bfd78734a7",
+    "server/intake/stage-batch-write-schema-v2.mjs": "9ce47e097e49dd1b9996c951cc524de45a74f26c9a570b122fe72244f131a670",
+    "server/intake/stage-batch-write-v2.mjs": "ee8580137729f24f437117b2f855daf0dae00df7c5255439de76cd22b2212a7d",
+    "server/intake/schedule-materialization-v2.mjs": "0112dde318f53a010866c0ac1f82a313713b7e92fcf63e0be2f7d7ea4faf69dd",
+    "server/intake/main-checkpoint-v2-gateway.mjs": "e14652330cabaab1049e337964e92459a3308a8792dec5e833aba71dbcb91098",
+    "server/intake/async-commit-executor-engine.mjs": "56e111a317e0549f7199e4cf6dd7acada231c1541098fe39e7d8f5b00a3d2b08",
+    "tests/helpers/operational-main-v3-fixture.mjs": "00feb2c45c0ab0971c1105f72e97307c466b68bd8d72d040a6fbc965917c5689",
+    "tests/stage-batch-fastpath-v2.test.mjs": "0024367c2af42f4a2377161300f9a43d6953598d4667ceb0f74930d00f871efc",
+    "tests/bench/schedule-compact-http-child.mjs": "ab0e828620fd564b74ed472f5a715ab0c9e40b576a89e9d14e9f8230237562fd",
+    "tests/bench/schedule-compact-http-workload.mjs": "491708731575519d28638ec1f4588a60d5003f38e3145bdcfa007d8274bfc6ea",
+    "docs/qa/stage-batch-fastpath-v2-20261203.md": "fc16e3e29b305f859ded9352a9be47a2c2133310f825d61c21f7b51df5b85520",
+    "server/intake/operational-main-coordinator-context-engine.mjs": "589e8646fc2b96134f0589e2f52842118244dceb47515779ae2c5eda9ae931f5",
+    "tests/qa-stage-batch-decision-v2.test.mjs": "1da552ba78743cf18c769ae59385f410b11ec6f79511323e22396608c2a2e4a2",
+    "server/intake/stage-batch-delta-v2.mjs": "b987e3f360d52b836d7b383310f39523f93d8f727292d06d734cbaad8f68024c",
+    "server/campaign-runtime-status-schema.mjs": "8b6a2b00d87ca096d15245f182eb89b8c896b5615a1b18c378d16a9eabbd0d68",
+    "/tmp/posta-qa-batch0016-operational.log": "d1fb3c86c1f9a0cbce65c30e2bc4795d6d2c3e55b3450e9a5a33b6efcf3ca4b4",
+    "/tmp/posta-qa-batch0016-decision.log": "db44946701590a1fc921a3be455b469997573c5c50c6bb3413bd04a10ad6da20"
+  },
+  "changedDuringReview": [
+    "server/intake/operational-main-coordinator-context-engine.mjs"
+  ]
+}

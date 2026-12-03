@@ -1,3 +1,4 @@
+import {effectiveCampaignStatusSQL} from './campaign-runtime-status.mjs';
 // A fixed read relation, selected from the installed schema. Legacy queues
 // remain unchanged; staged rows never become visible merely by changing status.
 export function publishedJobsSource(db) {
@@ -8,7 +9,7 @@ export function publishedJobsSource(db) {
 }
 export function claimPublishedJob(db,tenant,id) {
   const source=publishedJobsSource(db);
-  return db.prepare(`UPDATE jobs SET status='processing' WHERE id=? AND tenant=? AND status IN ('queued','staged') AND EXISTS(SELECT 1 FROM ${source} v WHERE v.id=jobs.id AND v.tenant=jobs.tenant AND v.status='queued')`).run(id,tenant);
+  return db.prepare(`UPDATE jobs SET status='processing' WHERE id=? AND tenant=? AND status IN ('queued','staged') AND EXISTS(SELECT 1 FROM ${source} v WHERE v.id=jobs.id AND v.tenant=jobs.tenant AND v.status='queued') AND EXISTS(SELECT 1 FROM entities c WHERE c.id=jobs.campaign AND c.tenant=jobs.tenant AND c.kind='campaigns' AND (${effectiveCampaignStatusSQL(db)})='queued')`).run(id,tenant);
 }
 export function cancelPublishedJobs(db,tenant,campaign) {
   const source=publishedJobsSource(db);

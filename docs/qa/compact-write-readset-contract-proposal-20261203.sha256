@@ -1,0 +1,3 @@
+329856aae36b21cac82ada2a826591bb0bd733f527b0f8421f9d6759d58c28f8  server/intake/compact-revision-validation.mjs
+d9dcd52e100b89e801f652ce54926d6995bb52bd5909c2ac6ca706dbf036cdd0  tests/compact-write-readset-v2.test.mjs
+8ba9ca553085bb1f40ce9e39363f3b3f98359eb962fdbc15e123c1b5d174cc38  docs/qa/compact-write-readset-contract-proposal-20261203.md

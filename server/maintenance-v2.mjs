@@ -326,9 +326,12 @@ export async function createMaintenanceV2({ store, identity, appUrl, testPolicy,
       active(state.token, state.kind);
       const changed = db.prepare("UPDATE maintenance_send_attempts SET state=?,finished_at=?,provider_id=? WHERE attempt_id=? AND state='prepared'").run(outcome, new Date().toISOString(), providerId ?? null, state.attemptId);
       if (changed.changes !== 1) throw new Error("Tentativa indisponível.");
-      const current = db.prepare(`SELECT j.email,c.email AS current_email,c.status,c.consent FROM ${publishedJobsSource(db)} j LEFT JOIN contacts c ON c.id=j.contact AND c.tenant=j.tenant WHERE j.tenant=? AND j.id=?`).get(state.tenant, state.jobId);
+      const current = db.prepare(`SELECT j.campaign,j.email,c.email AS current_email,c.status,c.consent FROM ${publishedJobsSource(db)} j LEFT JOIN contacts c ON c.id=j.contact AND c.tenant=j.tenant WHERE j.tenant=? AND j.id=?`).get(state.tenant, state.jobId);
       const blocked = !current || current.current_email !== current.email || current.status !== "subscribed" || !current.consent || db.prepare("SELECT 1 FROM suppressions WHERE tenant=? AND email=? COLLATE NOCASE").get(state.tenant, current.email);
-      const jobStatus = outcome === "accepted" ? "accepted" : outcome === "not_started" ? (blocked ? "suppressed" : state.kind === "http" ? "cancelled" : "queued") : "failed";
+      // A known not-started attempt can finish after cancellation cleanup has
+      // already passed its processing row. Do not recreate pending quota.
+      const cancelled = state.kind === "worker" && current && store.get(state.tenant,"campaigns",current.campaign)?.status === "cancelled";
+      const jobStatus = outcome === "accepted" ? "accepted" : outcome === "not_started" ? (blocked ? "suppressed" : state.kind === "http" || cancelled ? "cancelled" : "queued") : "failed";
       if (db.prepare("UPDATE jobs SET status=?,provider_id=?,error=? WHERE tenant=? AND id=? AND status='processing'").run(jobStatus, providerId ?? null, outcome === "uncertain" ? "Resultado incerto; reconciliação necessária." : null, state.tenant, state.jobId).changes !== 1) throw new Error("Job indisponível.");
     }, () => assertSendSection(section, attempt));
     state.done = true;

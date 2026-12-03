@@ -1,3 +1,4 @@
+import {effectiveCampaign} from './campaign-runtime-status.mjs';
 import { publishedJobsSource } from "./published-job-visibility.mjs";
 import { randomUUID } from "node:crypto";
 import { approvalIdentity, approvalWindowState, normalizeApprovalWindow } from "./campaign-approval-contract.mjs";
@@ -152,8 +153,8 @@ function requireApprovedJob(store, { tenant, campaign, job, revision, status, ap
     if (!consent) throw conflict("Job sem consentimento vigente para a finalidade aprovada.");
   }
   const window = { windowStart: row.window_start, windowEnd: row.window_end };
-  const campaignState = JSON.parse(row.data);
-  if (campaignState.approvalRevision !== revision || approvalWindowState(window, now) !== "active") throw conflict("Aprovação obsoleta ou fora da janela.");
+  const campaignState = effectiveCampaign(store.db,tenant,campaign,JSON.parse(row.data));
+  if (campaignState.status !== "queued" || campaignState.approvalRevision !== revision || approvalWindowState(window, now) !== "active") throw conflict("Aprovação obsoleta ou fora da janela.");
   const content = JSON.parse(row.content_json), settings = JSON.parse(row.settings_json);
   if (row.subject !== content.subject || row.sender !== JSON.stringify({ name: content.senderName, address: content.senderEmail }) || row.reply_to !== content.replyTo || row.html !== renderEmail(content, { name: row.name }, settings, `${appUrl}/u/${row.token}`)) throw conflict("Conteúdo do job não corresponde à revisão aprovada.");
   if (row.mode !== campaignState.sendMode) throw conflict("Modo do job não corresponde à campanha aprovada.");

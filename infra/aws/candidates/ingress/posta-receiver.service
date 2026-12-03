@@ -1,0 +1,48 @@
+[Unit]
+Description=Posta private ingress receiver
+Requires=posta-receiver.socket
+BindsTo=posta-coordinator-supervisor.service posta-intake-coordinator.service
+After=posta-coordinator-supervisor.service posta-receiver.socket
+
+[Service]
+Type=simple
+Slice=system-posta.slice
+User=posta-receiver
+Group=posta-receiver
+SupplementaryGroups=posta-ingress
+Sockets=posta-receiver.socket
+Environment=NODE_ENV=production
+Environment=POSTA_INTAKE_ROLE=receiver
+UnsetEnvironment=AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_PROFILE AWS_DEFAULT_PROFILE AWS_CONFIG_FILE AWS_SHARED_CREDENTIALS_FILE AWS_CONTAINER_CREDENTIALS_RELATIVE_URI AWS_CONTAINER_CREDENTIALS_FULL_URI AWS_WEB_IDENTITY_TOKEN_FILE AWS_ROLE_ARN NODE_OPTIONS NODE_PATH LD_PRELOAD LD_LIBRARY_PATH LD_AUDIT PYTHONPATH PYTHONHOME PYTHONINSPECT HOME BASH_ENV ENV
+LoadCredential=posta-receiver-release-selection:/etc/posta/intake/posta-receiver-release-selection.json
+LoadCredential=posta-ingress-pair-peer-sha256:/etc/posta/intake/posta-ingress-pair-peer-sha256
+LoadCredential=posta-receiver-socket-sha256:/etc/posta/intake/posta-receiver-socket-sha256
+LoadCredential=posta-coordinator-launcher-sha256:/etc/posta/intake/posta-coordinator-launcher-sha256
+ExecStart=/usr/bin/python3 -I -B /opt/posta/libexec/posta-operational-receiver-openat.py
+UMask=0077
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+ReadOnlyPaths=/opt/posta/releases/operational-receiver
+ReadOnlyPaths=/opt/posta/libexec/posta-operational-receiver-openat.py
+ReadOnlyPaths=/opt/posta/libexec/posta-intake-coordinator-openat.py /opt/posta/libexec/posta_ingress_pair_peer.py
+ReadOnlyPaths=/etc/systemd/system/posta-receiver.service
+ReadOnlyPaths=/etc/systemd/system/posta-receiver.socket
+InaccessiblePaths=-/var/lib/posta-intake-coordinator -/var/lib/posta-coordinator -/opt/posta/data -/etc/posta/intake
+ProtectControlGroups=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+KillMode=control-group
+Restart=no
+TimeoutStartSec=30s
+TimeoutStopSec=10s

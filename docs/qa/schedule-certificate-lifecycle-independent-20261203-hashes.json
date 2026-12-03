@@ -1,0 +1,14 @@
+{
+  "server/intake/readset-index-catalogue-v2.mjs": "2eef27ee521e323476015ea44a5fca7317d6d39d9543d1f39bab53566fbaad7b",
+  "server/intake/schedule-materialization-v2.mjs": "436a6a0c4d84f96fc2dd010671705e747f698374d2f2a2fd306b2f91c438f85d",
+  "server/intake/main-checkpoint-v2-gateway.mjs": "cabb514d64ca3b2ab525a56836b067deb3b8f636f813de757cdf0ca1b17101a2",
+  "server/intake/schedule-certificate-delta-v2.mjs": "9040a50fae3d76b5e30507cc0484568a40a4bceaf3e118d942f80283201c1b48",
+  "server/intake/compact-write-schema-v2.mjs": "37685a432e2402153c19203f7df84a60d30a403bfa0b082c707636fa6780f211",
+  "server/intake/async-commit-executor-engine.mjs": "b38b3cfb5c9c0a8fe6ebef77ba662b8315037329019bd1c6e557f4a3e3a080e1",
+  "server/intake/operational-main-coordinator-context-engine.mjs": "713f21c7dedae00c002501f9c71458a26d7041a3e8b1650ba7c872f366e51523",
+  "server/campaign-runtime-status-schema.mjs": "8b6a2b00d87ca096d15245f182eb89b8c896b5615a1b18c378d16a9eabbd0d68",
+  "tests/helpers/operational-main-v3-fixture.mjs": "87eea47004e806bd3eb2a0e028cb4f75477e52c552a98c96bfa45bd3f64f1521",
+  "tests/helpers/schedule-materialization-v2-fixture.mjs": "1023663bb200b9d80965827cb1056f7177b29dd951f34653b627b8078f75f97e",
+  "tests/qa-schedule-certificate-lifecycle-v2.test.mjs": "7d4a0091bb400c22a2e48273f19abc49a6ee349996397bf0b1006331c3cefd65",
+  "/tmp/posta-qa-certificate-lifecycle-v2.log": "005b5e73e124abaac0d6088f5f7cbdaf75a1b0a9d1be06da1bb20229161aa367"
+}

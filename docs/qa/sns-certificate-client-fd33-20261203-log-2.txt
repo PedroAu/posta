@@ -1,0 +1,166 @@
+TAP version 13
+# (node:12) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: normal GET token lookup authenticates main snapshot; manual and one-click syntax never imply durable acceptance
+ok 1 - normal GET token lookup authenticates main snapshot; manual and one-click syntax never imply durable acceptance
+  ---
+  duration_ms: 7684.045629
+  type: 'test'
+  ...
+# Subtest: token lookup refuses ambiguous/non-text identities and never crosses tenant or simulation modes
+ok 2 - token lookup refuses ambiguous/non-text identities and never crosses tenant or simulation modes
+  ---
+  duration_ms: 0.939166
+  type: 'test'
+  ...
+# (node:20) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: SNS validates real RSA signatures for v1, v2 and subscription confirmations
+ok 3 - SNS validates real RSA signatures for v1, v2 and subscription confirmations
+  ---
+  duration_ms: 13.928958
+  type: 'test'
+  ...
+# Subtest: SNS certificate response must contain exactly one canonical PEM certificate
+ok 4 - SNS certificate response must contain exactly one canonical PEM certificate
+  ---
+  duration_ms: 2.471584
+  type: 'test'
+  ...
+# Subtest: SNS rejects a signing certificate whose identity does not match the regional signing name
+ok 5 - SNS rejects a signing certificate whose identity does not match the regional signing name
+  ---
+  duration_ms: 13.253834
+  type: 'test'
+  ...
+# Subtest: SNS uses the regional signing identity in regions that require it
+ok 6 - SNS uses the regional signing identity in regions that require it
+  ---
+  duration_ms: 9.7025
+  type: 'test'
+  ...
+# Subtest: SNS rejects tampered payloads, topics, algorithms and future timestamps
+ok 7 - SNS rejects tampered payloads, topics, algorithms and future timestamps
+  ---
+  duration_ms: 3.941458
+  type: 'test'
+  ...
+# Subtest: SNS rejects ambiguous or oversized signature encoding before certificate fetch
+ok 8 - SNS rejects ambiguous or oversized signature encoding before certificate fetch
+  ---
+  duration_ms: 1.293375
+  type: 'test'
+  ...
+# Subtest: SNS bounds concurrent certificate fetches and shares a request for the same URL
+ok 9 - SNS bounds concurrent certificate fetches and shares a request for the same URL
+  ---
+  duration_ms: 8.8765
+  type: 'test'
+  ...
+# Subtest: SNS releases a certificate fetch slot after failure
+ok 10 - SNS releases a certificate fetch slot after failure
+  ---
+  duration_ms: 2.118125
+  type: 'test'
+  ...
+# Subtest: SNS defers a cached key mismatch and rechecks with freshly retrieved certificate
+ok 11 - SNS defers a cached key mismatch and rechecks with freshly retrieved certificate
+  ---
+  duration_ms: 118.751875
+  type: 'test'
+  ...
+# Subtest: SNS rechecks a cached certificate if the system clock moves backward
+ok 12 - SNS rechecks a cached certificate if the system clock moves backward
+  ---
+  duration_ms: 2.495417
+  type: 'test'
+  ...
+# Subtest: SNS never fetches untrusted, redirected or oversized certificates
+ok 13 - SNS never fetches untrusted, redirected or oversized certificates
+  ---
+  duration_ms: 5.415875
+  type: 'test'
+  ...
+# Subtest: SNS differentiates invalid envelopes from unavailable configuration and certificate
+ok 14 - SNS differentiates invalid envelopes from unavailable configuration and certificate
+  ---
+  duration_ms: 7.861209
+  type: 'test'
+  ...
+# Subtest: public unsubscribe origin rejects local, IP and credential-bearing URLs
+ok 15 - public unsubscribe origin rejects local, IP and credential-bearing URLs
+  ---
+  duration_ms: 3.54775
+  type: 'test'
+  ...
+# Subtest: unregistered SES identity preserves account diagnostics and blocks sending
+ok 16 - unregistered SES identity preserves account diagnostics and blocks sending
+  ---
+  duration_ms: 0.758875
+  type: 'test'
+  ...
+# Subtest: SES feedback requires its type-specific object and handles redacted recipients without effects
+ok 17 - SES feedback requires its type-specific object and handles redacted recipients without effects
+  ---
+  duration_ms: 2.794417
+  type: 'test'
+  ...
+# Subtest: SES feedback waits for complete, unambiguous correlation before any effect
+ok 18 - SES feedback waits for complete, unambiguous correlation before any effect
+  ---
+  duration_ms: 2.393292
+  type: 'test'
+  ...
+# Subtest: SNS retry refuses swapped legacy job recipients and version 1 mapping
+ok 19 - SNS retry refuses swapped legacy job recipients and version 1 mapping
+  ---
+  duration_ms: 1.28875
+  type: 'test'
+  ...
+# Subtest: SES feedback asks SNS to retry unsupported types and an early event
+ok 20 - SES feedback asks SNS to retry unsupported types and an early event
+  ---
+  duration_ms: 0.646417
+  type: 'test'
+  ...
+# Subtest: certificate request contract rejects endpoint substitutions and noncanonical config
+ok 21 - certificate request contract rejects endpoint substitutions and noncanonical config
+  ---
+  duration_ms: 1.424084
+  type: 'test'
+  ...
+# Subtest: certificate credentials pin bytes, inode, ownership and permissions throughout their lifetime
+ok 22 - certificate credentials pin bytes, inode, ownership and permissions throughout their lifetime
+  ---
+  duration_ms: 4.658292
+  type: 'test'
+  ...
+# (node:40) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: transport-explicit verifier preserves legacy error identity, RSA v1/v2 and exact signed strings
+ok 23 - transport-explicit verifier preserves legacy error identity, RSA v1/v2 and exact signed strings
+  ---
+  duration_ms: 16.904625
+  type: 'test'
+  ...
+# Subtest: partial, ambiguous, oversized and unsigned envelopes do not reach certificate transport
+ok 24 - partial, ambiguous, oversized and unsigned envelopes do not reach certificate transport
+  ---
+  duration_ms: 8.806542
+  type: 'test'
+  ...
+# Subtest: owned signed snapshot survives input mutation and shutdown during certificate await invalidates completion
+ok 25 - owned signed snapshot survives input mutation and shutdown during certificate await invalidates completion
+  ---
+  duration_ms: 5.400708
+  type: 'test'
+  ...
+1..25
+# tests 25
+# suites 0
+# pass 25
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 9125.730712

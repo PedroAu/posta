@@ -18,6 +18,25 @@ const query = (prefix = "r", limit = 128) => ({ prefix: encodeOrderedTextTupleV2
 function verify(root, q, page) { return verifyOrderedIndexPageV2({ ...config, expected: root, query: q, page }); }
 function close(f) { closeOrderedIndexV2(f.index); f.db.close(); }
 
+test('exclusive suffix proves every remaining key and rejects a changed boundary or omitted result',()=>{
+ const f=fixture();try{
+  const parts=['','a','a\0','a\0b','é','😀'];
+  const rows=parts.map(part=>entry(['r',part]));
+  f.root=applyOrderedIndexChangesV2(f.index,f.root,rows);
+  for(const row of rows){
+   const q={...query('r',128),afterExclusive:row.key},page=pageOrderedIndexV2(f.index,f.root,q);
+   assert.equal(verify(f.root,q,page),true);
+   assert.deepEqual(page.entries.map(item=>item.key),rows.map(item=>item.key).filter(key=>key>row.key).sort());
+   assert.equal(page.next,null);
+   if(page.entries.length){const missing=structuredClone(page);missing.entries.pop();assert.equal(verify(f.root,q,missing),false);}
+   const changedBoundary=row.key===rows[0].key?rows.at(-1).key:rows[0].key;
+   assert.equal(verify(f.root,{...q,afterExclusive:changedBoundary},page),false);
+  }
+  assert.throws(()=>pageOrderedIndexV2(f.index,f.root,{...query(),afterExclusive:encodeOrderedTextTupleV2(['s','x'])}));
+  assert.throws(()=>pageOrderedIndexV2(f.index,f.root,{...query(),afterExclusive:rows[0].key,cursor:'forbidden'}));
+ }finally{close(f);}
+});
+
 test("ordered tuple bytes match SQLite BINARY including Unicode, prefix and NUL without normalization", () => {
   const db = new DatabaseSync(":memory:");
   try {

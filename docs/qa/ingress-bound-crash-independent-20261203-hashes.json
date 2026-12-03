@@ -1,0 +1,29 @@
+{
+  "date": "2026-12-03",
+  "originalRun": "PASS",
+  "independentRun": "PASS",
+  "runtime": "Node22.23.5 Linux UID1000 network none",
+  "frozenHashes": {
+    "tests/helpers/ingress-bound-recovery-crash-child.mjs": "a5061cf4b7f33b588582f9681da1ef698e94aad47106aa1e95692fe0ee2b5a06",
+    "tests/linux/run-ingress-bound-recovery-crash.py": "66d6c60e45cec0b44a8e6b7cb2c6b87b16ff177ba8da1032f13f0d0d3a5a9ca3"
+  },
+  "reviewedHashes": {
+    "tests/linux/run-qa-ingress-bound-recovery-crash.py": "c2382ccf81e3e4e0976f57ec24d70af6a713c66a2d1c8bb6e9cc693a4553f284",
+    "tests/helpers/private-intake-fixture.mjs": "0b1e2329e85d23403d38f8f1a7d1f256a1fcd15103f7f3f331241491987beda4",
+    "server/intake/private-async-spool.mjs": "7e4eea3b1aa84e680291acd473ca4c22bf7397ca619cadc7c5ea375b2e252ada",
+    "server/intake/async-recovery-runner.mjs": "acadc62f14e5b96a07717abda7a9a5b3c7897954c568442cf549879f60fc2b20",
+    "server/intake/async-commit-executor-engine.mjs": "c1ff8568bc494e436d4fa71e76c3f5beb03f61921e5c18197bd8f4efc2a827c9",
+    "server/intake/replay.mjs": "326bfd21434727c55648729429f199e87cdde61ddaad1a3fdad550d1f7650e31",
+    "docs/qa/ingress-bound-crash-independent-20261203.md": "ab7dba07f04487529657a53ad9c19994faa675c63ad213f08a2d659c060b06ea"
+  },
+  "logHashes": {
+    "/tmp/posta-qa-bound-crash-original.log": "1f027c34cb35f0223b27603f896d1a1689be29b1831faaaa03358a77213e5f13",
+    "/tmp/posta-qa-bound-crash-independent.log": "0d97075ac47b43d83227e6bc69ba5e19e24a2f37ecf27d6eba2f3c11a6d7f33c"
+  },
+  "mainCommitObservedBeforeKill": true,
+  "newProcessRefusals": 2,
+  "crossProcessExclusionProved": false,
+  "reconciliationPerformed": false,
+  "productionAdmission": false,
+  "send": false
+}

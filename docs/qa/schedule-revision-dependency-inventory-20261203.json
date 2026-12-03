@@ -1,0 +1,2308 @@
+{
+  "protocol": "POSTA_SCHEDULE_REVISION_DEPENDENCY_INVENTORY_V1",
+  "schema": "0017",
+  "sqliteVersion": "3.54.1",
+  "schemaSha256": "6176f4d931ee3bfd62abcd97ca979554c06a21456e7fe5b012ddea116c08bf29",
+  "admission": false,
+  "completeRuntimeReadset": false,
+  "limits": [
+    "EXPLAIN includes legacy and compact branches; no claim that every compiled branch executes.",
+    "Physical parent existence is not authentication of omitted columns.",
+    "No caller SQL or database input; canonical migrations only; no domain statements executed."
+  ],
+  "statements": [
+    {
+      "phase": "initial",
+      "name": "scope",
+      "sql": "INSERT INTO campaign_schedule_stage_scope VALUES(1,?,?,?,?,?,?,?,?,?,?)",
+      "opcodeCount": 61,
+      "triggerPrograms": [],
+      "accesses": [
+        {
+          "opcode": "OpenWrite",
+          "object": "campaign_schedule_stage_scope",
+          "table": "campaign_schedule_stage_scope"
+        }
+      ]
+    },
+    {
+      "phase": "initial",
+      "name": "stagedMember",
+      "sql": "INSERT INTO campaign_schedule_staged_jobs VALUES(?,?,?,?,?,?)",
+      "opcodeCount": 197,
+      "triggerPrograms": [
+        "campaign_schedule_staged_binding_guard"
+      ],
+      "accesses": [
+        {
+          "opcode": "OpenRead",
+          "object": "campaign_revision_members",
+          "table": "campaign_revision_members"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "campaign_schedule_staged_jobs",
+          "table": "campaign_schedule_staged_jobs"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "campaign_schedule_staging",
+          "table": "campaign_schedule_staging"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "contacts",
+          "table": "contacts"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "intake_subscription_epochs",
+          "table": "intake_subscription_epochs"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "sqlite_autoindex_campaign_revision_members_2",
+          "table": "campaign_revision_members"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "sqlite_autoindex_campaign_schedule_staging_1",
+          "table": "campaign_schedule_staging"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "sqlite_autoindex_contacts_1",
+          "table": "contacts"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "sqlite_autoindex_intake_subscription_epochs_1",
+          "table": "intake_subscription_epochs"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "sqlite_autoindex_jobs_1",
+          "table": "jobs"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "suppression_tenant_email_nocase",
+          "table": "suppressions"
+        },
+        {
+          "opcode": "OpenWrite",
+          "object": "campaign_schedule_staged_contact",
+          "table": "campaign_schedule_staged_jobs"
+        },
+        {
+          "opcode": "OpenWrite",
+          "object": "campaign_schedule_staged_jobs",
+          "table": "campaign_schedule_staged_jobs"
+        },
+        {
+          "opcode": "OpenWrite",
+          "object": "sqlite_autoindex_campaign_schedule_staged_jobs_1",
+          "table": "campaign_schedule_staged_jobs"
+        },
+        {
+          "opcode": "OpenWrite",
+          "object": "sqlite_autoindex_campaign_schedule_staged_jobs_2",
+          "table": "campaign_schedule_staged_jobs"
+        },
+        {
+          "opcode": "ReopenIdx",
+          "object": "sqlite_autoindex_campaign_schedule_staged_jobs_1",
+          "table": "campaign_schedule_staged_jobs"
+        },
+        {
+          "opcode": "ReopenIdx",
+          "object": "sqlite_autoindex_campaign_schedule_staged_jobs_2",
+          "table": "campaign_schedule_staged_jobs"
+        }
+      ]
+    },
+    {
+      "phase": "initial",
+      "name": "job",
+      "sql": "INSERT INTO jobs(id,tenant,campaign,contact,email,status,mode,html,subject,sender,reply_to,token,created) VALUES(?,?,?,?,?,'staged',?,?,?,?,?,?,?)",
+      "opcodeCount": 1248,
+      "triggerPrograms": [
+        "approval_job_no_replace_content",
+        "campaign_quota_intent_update",
+        "campaign_quota_job_insert",
+        "campaign_schedule_staged_job_insert",
+        "intake_bound_job_no_replace",
+        "maintenance_job_insert_guard"
+      ],
+      "accesses": [
+        {
+          "opcode": "OpenRead",
+          "object": "campaign_job_approvals",
+          "table": "campaign_job_approvals"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "campaign_revision_members",
+          "table": "campaign_revision_members"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "campaign_schedule_intents",
+          "table": "campaign_schedule_intents"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "campaign_schedule_staged_jobs",
+          "table": "campaign_schedule_staged_jobs"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "campaign_schedule_staging",
+          "table": "campaign_schedule_staging"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "intake_job_consent",
+          "table": "intake_job_consent"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "jobs",
+          "table": "jobs"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "maintenance_attempt_job",
+          "table": "maintenance_send_attempts"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "sqlite_autoindex_campaign_job_approvals_1",
+          "table": "campaign_job_approvals"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "sqlite_autoindex_campaign_revision_members_2",
+          "table": "campaign_revision_members"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "sqlite_autoindex_campaign_schedule_intents_1",
+          "table": "campaign_schedule_intents"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "sqlite_autoindex_campaign_schedule_staged_jobs_1",
+          "table": "campaign_schedule_staged_jobs"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "sqlite_autoindex_campaign_schedule_staging_1",
+          "table": "campaign_schedule_staging"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "sqlite_autoindex_intake_job_consent_1",
+          "table": "intake_job_consent"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "sqlite_autoindex_job_feedback_1",
+          "table": "job_feedback"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "sqlite_autoindex_queue_reconciliation_decisions_2",
+          "table": "queue_reconciliation_decisions"
+        },
+        {
+          "opcode": "OpenWrite",
+          "object": "campaign_queue_campaign_counts",
+          "table": "campaign_queue_campaign_counts"
+        },
+        {
+          "opcode": "OpenWrite",
+          "object": "campaign_queue_intent_counts",
+          "table": "campaign_queue_intent_counts"
+        },
+        {
+          "opcode": "OpenWrite",
+          "object": "campaign_queue_quota",
+          "table": "campaign_queue_quota"
+        },
+        {
+          "opcode": "OpenWrite",
+          "object": "job_provider",
+          "table": "jobs"
+        },
+        {
+          "opcode": "OpenWrite",
+          "object": "job_scope",
+          "table": "jobs"
+        },
+        {
+          "opcode": "OpenWrite",
+          "object": "jobs",
+          "table": "jobs"
+        },
+        {
+          "opcode": "OpenWrite",
+          "object": "sqlite_autoindex_campaign_queue_campaign_counts_1",
+          "table": "campaign_queue_campaign_counts"
+        },
+        {
+          "opcode": "OpenWrite",
+          "object": "sqlite_autoindex_campaign_queue_intent_counts_1",
+          "table": "campaign_queue_intent_counts"
+        },
+        {
+          "opcode": "OpenWrite",
+          "object": "sqlite_autoindex_campaign_queue_quota_1",
+          "table": "campaign_queue_quota"
+        },
+        {
+          "opcode": "OpenWrite",
+          "object": "sqlite_autoindex_jobs_1",
+          "table": "jobs"
+        },
+        {
+          "opcode": "OpenWrite",
+          "object": "sqlite_autoindex_jobs_2",
+          "table": "jobs"
+        },
+        {
+          "opcode": "OpenWrite",
+          "object": "sqlite_autoindex_jobs_3",
+          "table": "jobs"
+        },
+        {
+          "opcode": "ReopenIdx",
+          "object": "sqlite_autoindex_jobs_1",
+          "table": "jobs"
+        },
+        {
+          "opcode": "ReopenIdx",
+          "object": "sqlite_autoindex_jobs_2",
+          "table": "jobs"
+        },
+        {
+          "opcode": "ReopenIdx",
+          "object": "sqlite_autoindex_jobs_3",
+          "table": "jobs"
+        }
+      ]
+    },
+    {
+      "phase": "initial",
+      "name": "consent",
+      "sql": "INSERT INTO intake_job_consent VALUES(?,?,?,?,?,?)",
+      "opcodeCount": 425,
+      "triggerPrograms": [
+        "campaign_quota_binding_0_insert",
+        "campaign_quota_intent_update",
+        "intake_job_consent_insert_guard",
+        "intake_job_consent_no_replace",
+        "intake_job_consent_suppression_nocase"
+      ],
+      "accesses": [
+        {
+          "opcode": "OpenRead",
+          "object": "campaign_job_approvals",
+          "table": "campaign_job_approvals"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "campaign_schedule_intents",
+          "table": "campaign_schedule_intents"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "campaign_schedule_staged_jobs",
+          "table": "campaign_schedule_staged_jobs"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "campaign_schedule_staging",
+          "table": "campaign_schedule_staging"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "contacts",
+          "table": "contacts"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "intake_subscription_epochs",
+          "table": "intake_subscription_epochs"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "jobs",
+          "table": "jobs"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "sqlite_autoindex_campaign_job_approvals_1",
+          "table": "campaign_job_approvals"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "sqlite_autoindex_campaign_queue_intent_counts_1",
+          "table": "campaign_queue_intent_counts"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "sqlite_autoindex_campaign_schedule_intents_1",
+          "table": "campaign_schedule_intents"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "sqlite_autoindex_campaign_schedule_staged_jobs_1",
+          "table": "campaign_schedule_staged_jobs"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "sqlite_autoindex_campaign_schedule_staging_1",
+          "table": "campaign_schedule_staging"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "sqlite_autoindex_contacts_1",
+          "table": "contacts"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "sqlite_autoindex_intake_job_consent_1",
+          "table": "intake_job_consent"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "sqlite_autoindex_intake_subscription_epochs_1",
+          "table": "intake_subscription_epochs"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "sqlite_autoindex_jobs_1",
+          "table": "jobs"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "suppression_tenant_email_nocase",
+          "table": "suppressions"
+        },
+        {
+          "opcode": "OpenWrite",
+          "object": "campaign_queue_intent_counts",
+          "table": "campaign_queue_intent_counts"
+        },
+        {
+          "opcode": "OpenWrite",
+          "object": "campaign_queue_quota",
+          "table": "campaign_queue_quota"
+        },
+        {
+          "opcode": "OpenWrite",
+          "object": "intake_job_consent",
+          "table": "intake_job_consent"
+        },
+        {
+          "opcode": "OpenWrite",
+          "object": "sqlite_autoindex_campaign_queue_quota_1",
+          "table": "campaign_queue_quota"
+        },
+        {
+          "opcode": "OpenWrite",
+          "object": "sqlite_autoindex_intake_job_consent_1",
+          "table": "intake_job_consent"
+        }
+      ]
+    },
+    {
+      "phase": "initial",
+      "name": "approval",
+      "sql": "INSERT INTO campaign_job_approvals VALUES(?,?,?,?)",
+      "opcodeCount": 557,
+      "triggerPrograms": [
+        "approval_job_membership",
+        "approval_job_no_replace",
+        "campaign_quota_binding_1_insert",
+        "campaign_quota_intent_update"
+      ],
+      "accesses": [
+        {
+          "opcode": "OpenRead",
+          "object": "campaign_approvals",
+          "table": "campaign_approvals"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "campaign_revision_compact_state",
+          "table": "campaign_revision_compact_state"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "campaign_revision_compact",
+          "table": "campaign_revision_compact"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "campaign_revision_members",
+          "table": "campaign_revision_members"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "campaign_revision_validation_active",
+          "table": "campaign_revision_validation_active"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "campaign_revision_validation_pages",
+          "table": "campaign_revision_validation_pages"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "campaign_revision_validations",
+          "table": "campaign_revision_validations"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "campaign_revisions",
+          "table": "campaign_revisions"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "campaign_schedule_audit",
+          "table": "campaign_schedule_audit"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "campaign_schedule_intents",
+          "table": "campaign_schedule_intents"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "campaign_schedule_stage_scope",
+          "table": "campaign_schedule_stage_scope"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "campaign_schedule_staged_jobs",
+          "table": "campaign_schedule_staged_jobs"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "campaign_schedule_staging",
+          "table": "campaign_schedule_staging"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "intake_job_consent",
+          "table": "intake_job_consent"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "jobs",
+          "table": "jobs"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "sqlite_autoindex_campaign_approvals_2",
+          "table": "campaign_approvals"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "sqlite_autoindex_campaign_job_approvals_1",
+          "table": "campaign_job_approvals"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "sqlite_autoindex_campaign_queue_intent_counts_1",
+          "table": "campaign_queue_intent_counts"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "sqlite_autoindex_campaign_revision_compact_1",
+          "table": "campaign_revision_compact"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "sqlite_autoindex_campaign_revision_compact_state_1",
+          "table": "campaign_revision_compact_state"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "sqlite_autoindex_campaign_revision_members_1",
+          "table": "campaign_revision_members"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "sqlite_autoindex_campaign_revision_members_2",
+          "table": "campaign_revision_members"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "sqlite_autoindex_campaign_revision_validation_active_1",
+          "table": "campaign_revision_validation_active"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "sqlite_autoindex_campaign_revision_validation_pages_1",
+          "table": "campaign_revision_validation_pages"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "sqlite_autoindex_campaign_revision_validations_1",
+          "table": "campaign_revision_validations"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "sqlite_autoindex_campaign_revisions_1",
+          "table": "campaign_revisions"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "sqlite_autoindex_campaign_schedule_intents_1",
+          "table": "campaign_schedule_intents"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "sqlite_autoindex_campaign_schedule_staged_jobs_1",
+          "table": "campaign_schedule_staged_jobs"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "sqlite_autoindex_campaign_schedule_staged_jobs_2",
+          "table": "campaign_schedule_staged_jobs"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "sqlite_autoindex_campaign_schedule_staging_1",
+          "table": "campaign_schedule_staging"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "sqlite_autoindex_campaign_schedule_staging_2",
+          "table": "campaign_schedule_staging"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "sqlite_autoindex_intake_job_consent_1",
+          "table": "intake_job_consent"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "sqlite_autoindex_jobs_1",
+          "table": "jobs"
+        },
+        {
+          "opcode": "OpenWrite",
+          "object": "campaign_job_approvals",
+          "table": "campaign_job_approvals"
+        },
+        {
+          "opcode": "OpenWrite",
+          "object": "campaign_queue_intent_counts",
+          "table": "campaign_queue_intent_counts"
+        },
+        {
+          "opcode": "OpenWrite",
+          "object": "campaign_queue_quota",
+          "table": "campaign_queue_quota"
+        },
+        {
+          "opcode": "OpenWrite",
+          "object": "sqlite_autoindex_campaign_job_approvals_1",
+          "table": "campaign_job_approvals"
+        },
+        {
+          "opcode": "OpenWrite",
+          "object": "sqlite_autoindex_campaign_queue_quota_1",
+          "table": "campaign_queue_quota"
+        }
+      ]
+    },
+    {
+      "phase": "initial",
+      "name": "header",
+      "sql": "UPDATE campaign_schedule_staging SET staged_count=staged_count+?,cursor=?,updated_at=? WHERE intent_id=? AND state='building' AND staged_count=?",
+      "opcodeCount": 320,
+      "triggerPrograms": [
+        "campaign_quota_header_update",
+        "campaign_quota_intent_update",
+        "campaign_schedule_staging_update_guard"
+      ],
+      "accesses": [
+        {
+          "opcode": "OpenRead",
+          "object": "campaign_schedule_audit",
+          "table": "campaign_schedule_audit"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "campaign_schedule_materializations",
+          "table": "campaign_schedule_materializations"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "campaign_schedule_staging",
+          "table": "campaign_schedule_staging"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "sqlite_autoindex_campaign_schedule_materializations_1",
+          "table": "campaign_schedule_materializations"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "sqlite_autoindex_campaign_schedule_staging_1",
+          "table": "campaign_schedule_staging"
+        },
+        {
+          "opcode": "OpenWrite",
+          "object": "campaign_queue_intent_counts",
+          "table": "campaign_queue_intent_counts"
+        },
+        {
+          "opcode": "OpenWrite",
+          "object": "campaign_queue_quota",
+          "table": "campaign_queue_quota"
+        },
+        {
+          "opcode": "OpenWrite",
+          "object": "campaign_schedule_staging",
+          "table": "campaign_schedule_staging"
+        },
+        {
+          "opcode": "OpenWrite",
+          "object": "sqlite_autoindex_campaign_queue_intent_counts_1",
+          "table": "campaign_queue_intent_counts"
+        },
+        {
+          "opcode": "OpenWrite",
+          "object": "sqlite_autoindex_campaign_queue_quota_1",
+          "table": "campaign_queue_quota"
+        },
+        {
+          "opcode": "OpenWrite",
+          "object": "sqlite_autoindex_campaign_schedule_staging_1",
+          "table": "campaign_schedule_staging"
+        }
+      ]
+    },
+    {
+      "phase": "initial",
+      "name": "progress",
+      "sql": "UPDATE campaign_schedule_validations SET state=?,target_count=?,validated_count=?,cursor=?,updated_at=? WHERE intent_id=? AND round=?",
+      "opcodeCount": 249,
+      "triggerPrograms": [
+        "campaign_schedule_validation_update"
+      ],
+      "accesses": [
+        {
+          "opcode": "OpenRead",
+          "object": "campaign_schedule_staging",
+          "table": "campaign_schedule_staging"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "sqlite_autoindex_campaign_schedule_staging_1",
+          "table": "campaign_schedule_staging"
+        },
+        {
+          "opcode": "OpenWrite",
+          "object": "campaign_schedule_validations",
+          "table": "campaign_schedule_validations"
+        },
+        {
+          "opcode": "OpenWrite",
+          "object": "sqlite_autoindex_campaign_schedule_validations_1",
+          "table": "campaign_schedule_validations"
+        }
+      ]
+    },
+    {
+      "phase": "initial",
+      "name": "close",
+      "sql": "DELETE FROM campaign_schedule_stage_scope WHERE singleton=1 AND nonce=?",
+      "opcodeCount": 13,
+      "triggerPrograms": [],
+      "accesses": [
+        {
+          "opcode": "OpenWrite",
+          "object": "campaign_schedule_stage_scope",
+          "table": "campaign_schedule_stage_scope"
+        }
+      ]
+    },
+    {
+      "phase": "initial",
+      "name": "createHeader",
+      "sql": "INSERT INTO campaign_schedule_staging(intent_id,materialization_id,tenant,campaign,revision,authority_generation,actor,state,total,created_at,updated_at) VALUES(?,?,?,?,?,?,?,'building',?,?,?)",
+      "opcodeCount": 795,
+      "triggerPrograms": [
+        "campaign_quota_header_insert",
+        "campaign_quota_intent_insert",
+        "campaign_quota_intent_update",
+        "campaign_schedule_staging_insert_guard"
+      ],
+      "accesses": [
+        {
+          "opcode": "OpenRead",
+          "object": "campaign_approvals",
+          "table": "campaign_approvals"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "campaign_revision_compact_state",
+          "table": "campaign_revision_compact_state"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "campaign_revision_compact",
+          "table": "campaign_revision_compact"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "campaign_revision_validation_active",
+          "table": "campaign_revision_validation_active"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "campaign_revision_validation_pages",
+          "table": "campaign_revision_validation_pages"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "campaign_revision_validations",
+          "table": "campaign_revision_validations"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "campaign_revisions",
+          "table": "campaign_revisions"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "campaign_schedule_audit",
+          "table": "campaign_schedule_audit"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "campaign_schedule_intents",
+          "table": "campaign_schedule_intents"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "campaign_schedule_materializations",
+          "table": "campaign_schedule_materializations"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "campaign_schedule_stage_scope",
+          "table": "campaign_schedule_stage_scope"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "campaign_schedule_staging",
+          "table": "campaign_schedule_staging"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "sqlite_autoindex_campaign_approvals_2",
+          "table": "campaign_approvals"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "sqlite_autoindex_campaign_revision_compact_1",
+          "table": "campaign_revision_compact"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "sqlite_autoindex_campaign_revision_compact_state_1",
+          "table": "campaign_revision_compact_state"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "sqlite_autoindex_campaign_revision_validation_active_1",
+          "table": "campaign_revision_validation_active"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "sqlite_autoindex_campaign_revision_validation_pages_1",
+          "table": "campaign_revision_validation_pages"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "sqlite_autoindex_campaign_revision_validations_1",
+          "table": "campaign_revision_validations"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "sqlite_autoindex_campaign_revisions_1",
+          "table": "campaign_revisions"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "sqlite_autoindex_campaign_schedule_intents_1",
+          "table": "campaign_schedule_intents"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "sqlite_autoindex_campaign_schedule_materializations_1",
+          "table": "campaign_schedule_materializations"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "sqlite_autoindex_campaign_schedule_staged_jobs_2",
+          "table": "campaign_schedule_staged_jobs"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "sqlite_autoindex_campaign_schedule_staging_1",
+          "table": "campaign_schedule_staging"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "sqlite_autoindex_campaign_schedule_validations_1",
+          "table": "campaign_schedule_validations"
+        },
+        {
+          "opcode": "OpenWrite",
+          "object": "campaign_queue_intent_counts",
+          "table": "campaign_queue_intent_counts"
+        },
+        {
+          "opcode": "OpenWrite",
+          "object": "campaign_queue_quota",
+          "table": "campaign_queue_quota"
+        },
+        {
+          "opcode": "OpenWrite",
+          "object": "campaign_schedule_staging",
+          "table": "campaign_schedule_staging"
+        },
+        {
+          "opcode": "OpenWrite",
+          "object": "sqlite_autoindex_campaign_queue_intent_counts_1",
+          "table": "campaign_queue_intent_counts"
+        },
+        {
+          "opcode": "OpenWrite",
+          "object": "sqlite_autoindex_campaign_queue_quota_1",
+          "table": "campaign_queue_quota"
+        },
+        {
+          "opcode": "OpenWrite",
+          "object": "sqlite_autoindex_campaign_schedule_staging_1",
+          "table": "campaign_schedule_staging"
+        },
+        {
+          "opcode": "OpenWrite",
+          "object": "sqlite_autoindex_campaign_schedule_staging_2",
+          "table": "campaign_schedule_staging"
+        },
+        {
+          "opcode": "ReopenIdx",
+          "object": "sqlite_autoindex_campaign_schedule_staging_1",
+          "table": "campaign_schedule_staging"
+        },
+        {
+          "opcode": "ReopenIdx",
+          "object": "sqlite_autoindex_campaign_schedule_staging_2",
+          "table": "campaign_schedule_staging"
+        }
+      ]
+    },
+    {
+      "phase": "initial",
+      "name": "attempt",
+      "sql": "INSERT INTO campaign_schedule_auto_attempts VALUES(?,?,?,?)",
+      "opcodeCount": 105,
+      "triggerPrograms": [
+        "campaign_schedule_auto_attempt_guard"
+      ],
+      "accesses": [
+        {
+          "opcode": "OpenRead",
+          "object": "campaign_schedule_audit",
+          "table": "campaign_schedule_audit"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "campaign_schedule_intents",
+          "table": "campaign_schedule_intents"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "sqlite_autoindex_campaign_schedule_auto_attempts_1",
+          "table": "campaign_schedule_auto_attempts"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "sqlite_autoindex_campaign_schedule_intents_1",
+          "table": "campaign_schedule_intents"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "sqlite_autoindex_campaign_schedule_materializations_1",
+          "table": "campaign_schedule_materializations"
+        },
+        {
+          "opcode": "OpenWrite",
+          "object": "campaign_schedule_auto_attempts",
+          "table": "campaign_schedule_auto_attempts"
+        },
+        {
+          "opcode": "OpenWrite",
+          "object": "sqlite_autoindex_campaign_schedule_auto_attempts_1",
+          "table": "campaign_schedule_auto_attempts"
+        }
+      ]
+    },
+    {
+      "phase": "initial",
+      "name": "purpose",
+      "sql": "INSERT INTO intake_revision_purpose VALUES(?,?,?,?)",
+      "opcodeCount": 78,
+      "triggerPrograms": [
+        "intake_revision_purpose_insert_guard"
+      ],
+      "accesses": [
+        {
+          "opcode": "OpenRead",
+          "object": "campaign_revisions",
+          "table": "campaign_revisions"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "sqlite_autoindex_campaign_revisions_1",
+          "table": "campaign_revisions"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "sqlite_autoindex_intake_revision_purpose_1",
+          "table": "intake_revision_purpose"
+        },
+        {
+          "opcode": "OpenWrite",
+          "object": "intake_revision_purpose",
+          "table": "intake_revision_purpose"
+        },
+        {
+          "opcode": "OpenWrite",
+          "object": "sqlite_autoindex_intake_revision_purpose_1",
+          "table": "intake_revision_purpose"
+        }
+      ]
+    },
+    {
+      "phase": "initial",
+      "name": "certificate",
+      "sql": "INSERT INTO campaign_schedule_validations VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,0,'validating',?,0,NULL,?,?)",
+      "opcodeCount": 174,
+      "triggerPrograms": [
+        "campaign_schedule_validation_insert"
+      ],
+      "accesses": [
+        {
+          "opcode": "OpenRead",
+          "object": "campaign_schedule_staging",
+          "table": "campaign_schedule_staging"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "sqlite_autoindex_campaign_schedule_staging_1",
+          "table": "campaign_schedule_staging"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "sqlite_autoindex_campaign_schedule_staging_2",
+          "table": "campaign_schedule_staging"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "sqlite_autoindex_campaign_schedule_validations_1",
+          "table": "campaign_schedule_validations"
+        },
+        {
+          "opcode": "OpenWrite",
+          "object": "campaign_schedule_validation_scope",
+          "table": "campaign_schedule_validations"
+        },
+        {
+          "opcode": "OpenWrite",
+          "object": "campaign_schedule_validations",
+          "table": "campaign_schedule_validations"
+        },
+        {
+          "opcode": "OpenWrite",
+          "object": "sqlite_autoindex_campaign_schedule_validations_1",
+          "table": "campaign_schedule_validations"
+        }
+      ]
+    },
+    {
+      "phase": "batch",
+      "name": "scope",
+      "sql": "INSERT INTO campaign_schedule_stage_scope VALUES(1,?,?,?,?,?,?,?,?,?,?)",
+      "opcodeCount": 61,
+      "triggerPrograms": [],
+      "accesses": [
+        {
+          "opcode": "OpenWrite",
+          "object": "campaign_schedule_stage_scope",
+          "table": "campaign_schedule_stage_scope"
+        }
+      ]
+    },
+    {
+      "phase": "batch",
+      "name": "stagedMember",
+      "sql": "INSERT INTO campaign_schedule_staged_jobs VALUES(?,?,?,?,?,?)",
+      "opcodeCount": 197,
+      "triggerPrograms": [
+        "campaign_schedule_staged_binding_guard"
+      ],
+      "accesses": [
+        {
+          "opcode": "OpenRead",
+          "object": "campaign_revision_members",
+          "table": "campaign_revision_members"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "campaign_schedule_staged_jobs",
+          "table": "campaign_schedule_staged_jobs"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "campaign_schedule_staging",
+          "table": "campaign_schedule_staging"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "contacts",
+          "table": "contacts"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "intake_subscription_epochs",
+          "table": "intake_subscription_epochs"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "sqlite_autoindex_campaign_revision_members_2",
+          "table": "campaign_revision_members"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "sqlite_autoindex_campaign_schedule_staging_1",
+          "table": "campaign_schedule_staging"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "sqlite_autoindex_contacts_1",
+          "table": "contacts"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "sqlite_autoindex_intake_subscription_epochs_1",
+          "table": "intake_subscription_epochs"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "sqlite_autoindex_jobs_1",
+          "table": "jobs"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "suppression_tenant_email_nocase",
+          "table": "suppressions"
+        },
+        {
+          "opcode": "OpenWrite",
+          "object": "campaign_schedule_staged_contact",
+          "table": "campaign_schedule_staged_jobs"
+        },
+        {
+          "opcode": "OpenWrite",
+          "object": "campaign_schedule_staged_jobs",
+          "table": "campaign_schedule_staged_jobs"
+        },
+        {
+          "opcode": "OpenWrite",
+          "object": "sqlite_autoindex_campaign_schedule_staged_jobs_1",
+          "table": "campaign_schedule_staged_jobs"
+        },
+        {
+          "opcode": "OpenWrite",
+          "object": "sqlite_autoindex_campaign_schedule_staged_jobs_2",
+          "table": "campaign_schedule_staged_jobs"
+        },
+        {
+          "opcode": "ReopenIdx",
+          "object": "sqlite_autoindex_campaign_schedule_staged_jobs_1",
+          "table": "campaign_schedule_staged_jobs"
+        },
+        {
+          "opcode": "ReopenIdx",
+          "object": "sqlite_autoindex_campaign_schedule_staged_jobs_2",
+          "table": "campaign_schedule_staged_jobs"
+        }
+      ]
+    },
+    {
+      "phase": "batch",
+      "name": "job",
+      "sql": "INSERT INTO jobs(id,tenant,campaign,contact,email,status,mode,html,subject,sender,reply_to,token,created) VALUES(?,?,?,?,?,'staged',?,?,?,?,?,?,?)",
+      "opcodeCount": 1248,
+      "triggerPrograms": [
+        "approval_job_no_replace_content",
+        "campaign_quota_intent_update",
+        "campaign_quota_job_insert",
+        "campaign_schedule_staged_job_insert",
+        "intake_bound_job_no_replace",
+        "maintenance_job_insert_guard"
+      ],
+      "accesses": [
+        {
+          "opcode": "OpenRead",
+          "object": "campaign_job_approvals",
+          "table": "campaign_job_approvals"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "campaign_revision_members",
+          "table": "campaign_revision_members"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "campaign_schedule_intents",
+          "table": "campaign_schedule_intents"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "campaign_schedule_staged_jobs",
+          "table": "campaign_schedule_staged_jobs"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "campaign_schedule_staging",
+          "table": "campaign_schedule_staging"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "intake_job_consent",
+          "table": "intake_job_consent"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "jobs",
+          "table": "jobs"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "maintenance_attempt_job",
+          "table": "maintenance_send_attempts"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "sqlite_autoindex_campaign_job_approvals_1",
+          "table": "campaign_job_approvals"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "sqlite_autoindex_campaign_revision_members_2",
+          "table": "campaign_revision_members"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "sqlite_autoindex_campaign_schedule_intents_1",
+          "table": "campaign_schedule_intents"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "sqlite_autoindex_campaign_schedule_staged_jobs_1",
+          "table": "campaign_schedule_staged_jobs"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "sqlite_autoindex_campaign_schedule_staging_1",
+          "table": "campaign_schedule_staging"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "sqlite_autoindex_intake_job_consent_1",
+          "table": "intake_job_consent"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "sqlite_autoindex_job_feedback_1",
+          "table": "job_feedback"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "sqlite_autoindex_queue_reconciliation_decisions_2",
+          "table": "queue_reconciliation_decisions"
+        },
+        {
+          "opcode": "OpenWrite",
+          "object": "campaign_queue_campaign_counts",
+          "table": "campaign_queue_campaign_counts"
+        },
+        {
+          "opcode": "OpenWrite",
+          "object": "campaign_queue_intent_counts",
+          "table": "campaign_queue_intent_counts"
+        },
+        {
+          "opcode": "OpenWrite",
+          "object": "campaign_queue_quota",
+          "table": "campaign_queue_quota"
+        },
+        {
+          "opcode": "OpenWrite",
+          "object": "job_provider",
+          "table": "jobs"
+        },
+        {
+          "opcode": "OpenWrite",
+          "object": "job_scope",
+          "table": "jobs"
+        },
+        {
+          "opcode": "OpenWrite",
+          "object": "jobs",
+          "table": "jobs"
+        },
+        {
+          "opcode": "OpenWrite",
+          "object": "sqlite_autoindex_campaign_queue_campaign_counts_1",
+          "table": "campaign_queue_campaign_counts"
+        },
+        {
+          "opcode": "OpenWrite",
+          "object": "sqlite_autoindex_campaign_queue_intent_counts_1",
+          "table": "campaign_queue_intent_counts"
+        },
+        {
+          "opcode": "OpenWrite",
+          "object": "sqlite_autoindex_campaign_queue_quota_1",
+          "table": "campaign_queue_quota"
+        },
+        {
+          "opcode": "OpenWrite",
+          "object": "sqlite_autoindex_jobs_1",
+          "table": "jobs"
+        },
+        {
+          "opcode": "OpenWrite",
+          "object": "sqlite_autoindex_jobs_2",
+          "table": "jobs"
+        },
+        {
+          "opcode": "OpenWrite",
+          "object": "sqlite_autoindex_jobs_3",
+          "table": "jobs"
+        },
+        {
+          "opcode": "ReopenIdx",
+          "object": "sqlite_autoindex_jobs_1",
+          "table": "jobs"
+        },
+        {
+          "opcode": "ReopenIdx",
+          "object": "sqlite_autoindex_jobs_2",
+          "table": "jobs"
+        },
+        {
+          "opcode": "ReopenIdx",
+          "object": "sqlite_autoindex_jobs_3",
+          "table": "jobs"
+        }
+      ]
+    },
+    {
+      "phase": "batch",
+      "name": "consent",
+      "sql": "INSERT INTO intake_job_consent VALUES(?,?,?,?,?,?)",
+      "opcodeCount": 425,
+      "triggerPrograms": [
+        "campaign_quota_binding_0_insert",
+        "campaign_quota_intent_update",
+        "intake_job_consent_insert_guard",
+        "intake_job_consent_no_replace",
+        "intake_job_consent_suppression_nocase"
+      ],
+      "accesses": [
+        {
+          "opcode": "OpenRead",
+          "object": "campaign_job_approvals",
+          "table": "campaign_job_approvals"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "campaign_schedule_intents",
+          "table": "campaign_schedule_intents"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "campaign_schedule_staged_jobs",
+          "table": "campaign_schedule_staged_jobs"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "campaign_schedule_staging",
+          "table": "campaign_schedule_staging"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "contacts",
+          "table": "contacts"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "intake_subscription_epochs",
+          "table": "intake_subscription_epochs"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "jobs",
+          "table": "jobs"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "sqlite_autoindex_campaign_job_approvals_1",
+          "table": "campaign_job_approvals"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "sqlite_autoindex_campaign_queue_intent_counts_1",
+          "table": "campaign_queue_intent_counts"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "sqlite_autoindex_campaign_schedule_intents_1",
+          "table": "campaign_schedule_intents"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "sqlite_autoindex_campaign_schedule_staged_jobs_1",
+          "table": "campaign_schedule_staged_jobs"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "sqlite_autoindex_campaign_schedule_staging_1",
+          "table": "campaign_schedule_staging"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "sqlite_autoindex_contacts_1",
+          "table": "contacts"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "sqlite_autoindex_intake_job_consent_1",
+          "table": "intake_job_consent"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "sqlite_autoindex_intake_subscription_epochs_1",
+          "table": "intake_subscription_epochs"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "sqlite_autoindex_jobs_1",
+          "table": "jobs"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "suppression_tenant_email_nocase",
+          "table": "suppressions"
+        },
+        {
+          "opcode": "OpenWrite",
+          "object": "campaign_queue_intent_counts",
+          "table": "campaign_queue_intent_counts"
+        },
+        {
+          "opcode": "OpenWrite",
+          "object": "campaign_queue_quota",
+          "table": "campaign_queue_quota"
+        },
+        {
+          "opcode": "OpenWrite",
+          "object": "intake_job_consent",
+          "table": "intake_job_consent"
+        },
+        {
+          "opcode": "OpenWrite",
+          "object": "sqlite_autoindex_campaign_queue_quota_1",
+          "table": "campaign_queue_quota"
+        },
+        {
+          "opcode": "OpenWrite",
+          "object": "sqlite_autoindex_intake_job_consent_1",
+          "table": "intake_job_consent"
+        }
+      ]
+    },
+    {
+      "phase": "batch",
+      "name": "approval",
+      "sql": "INSERT INTO campaign_job_approvals VALUES(?,?,?,?)",
+      "opcodeCount": 557,
+      "triggerPrograms": [
+        "approval_job_membership",
+        "approval_job_no_replace",
+        "campaign_quota_binding_1_insert",
+        "campaign_quota_intent_update"
+      ],
+      "accesses": [
+        {
+          "opcode": "OpenRead",
+          "object": "campaign_approvals",
+          "table": "campaign_approvals"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "campaign_revision_compact_state",
+          "table": "campaign_revision_compact_state"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "campaign_revision_compact",
+          "table": "campaign_revision_compact"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "campaign_revision_members",
+          "table": "campaign_revision_members"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "campaign_revision_validation_active",
+          "table": "campaign_revision_validation_active"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "campaign_revision_validation_pages",
+          "table": "campaign_revision_validation_pages"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "campaign_revision_validations",
+          "table": "campaign_revision_validations"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "campaign_revisions",
+          "table": "campaign_revisions"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "campaign_schedule_audit",
+          "table": "campaign_schedule_audit"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "campaign_schedule_intents",
+          "table": "campaign_schedule_intents"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "campaign_schedule_stage_scope",
+          "table": "campaign_schedule_stage_scope"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "campaign_schedule_staged_jobs",
+          "table": "campaign_schedule_staged_jobs"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "campaign_schedule_staging",
+          "table": "campaign_schedule_staging"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "intake_job_consent",
+          "table": "intake_job_consent"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "jobs",
+          "table": "jobs"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "sqlite_autoindex_campaign_approvals_2",
+          "table": "campaign_approvals"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "sqlite_autoindex_campaign_job_approvals_1",
+          "table": "campaign_job_approvals"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "sqlite_autoindex_campaign_queue_intent_counts_1",
+          "table": "campaign_queue_intent_counts"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "sqlite_autoindex_campaign_revision_compact_1",
+          "table": "campaign_revision_compact"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "sqlite_autoindex_campaign_revision_compact_state_1",
+          "table": "campaign_revision_compact_state"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "sqlite_autoindex_campaign_revision_members_1",
+          "table": "campaign_revision_members"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "sqlite_autoindex_campaign_revision_members_2",
+          "table": "campaign_revision_members"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "sqlite_autoindex_campaign_revision_validation_active_1",
+          "table": "campaign_revision_validation_active"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "sqlite_autoindex_campaign_revision_validation_pages_1",
+          "table": "campaign_revision_validation_pages"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "sqlite_autoindex_campaign_revision_validations_1",
+          "table": "campaign_revision_validations"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "sqlite_autoindex_campaign_revisions_1",
+          "table": "campaign_revisions"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "sqlite_autoindex_campaign_schedule_intents_1",
+          "table": "campaign_schedule_intents"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "sqlite_autoindex_campaign_schedule_staged_jobs_1",
+          "table": "campaign_schedule_staged_jobs"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "sqlite_autoindex_campaign_schedule_staged_jobs_2",
+          "table": "campaign_schedule_staged_jobs"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "sqlite_autoindex_campaign_schedule_staging_1",
+          "table": "campaign_schedule_staging"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "sqlite_autoindex_campaign_schedule_staging_2",
+          "table": "campaign_schedule_staging"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "sqlite_autoindex_intake_job_consent_1",
+          "table": "intake_job_consent"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "sqlite_autoindex_jobs_1",
+          "table": "jobs"
+        },
+        {
+          "opcode": "OpenWrite",
+          "object": "campaign_job_approvals",
+          "table": "campaign_job_approvals"
+        },
+        {
+          "opcode": "OpenWrite",
+          "object": "campaign_queue_intent_counts",
+          "table": "campaign_queue_intent_counts"
+        },
+        {
+          "opcode": "OpenWrite",
+          "object": "campaign_queue_quota",
+          "table": "campaign_queue_quota"
+        },
+        {
+          "opcode": "OpenWrite",
+          "object": "sqlite_autoindex_campaign_job_approvals_1",
+          "table": "campaign_job_approvals"
+        },
+        {
+          "opcode": "OpenWrite",
+          "object": "sqlite_autoindex_campaign_queue_quota_1",
+          "table": "campaign_queue_quota"
+        }
+      ]
+    },
+    {
+      "phase": "batch",
+      "name": "header",
+      "sql": "UPDATE campaign_schedule_staging SET staged_count=staged_count+?,cursor=?,updated_at=? WHERE intent_id=? AND state='building' AND staged_count=?",
+      "opcodeCount": 320,
+      "triggerPrograms": [
+        "campaign_quota_header_update",
+        "campaign_quota_intent_update",
+        "campaign_schedule_staging_update_guard"
+      ],
+      "accesses": [
+        {
+          "opcode": "OpenRead",
+          "object": "campaign_schedule_audit",
+          "table": "campaign_schedule_audit"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "campaign_schedule_materializations",
+          "table": "campaign_schedule_materializations"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "campaign_schedule_staging",
+          "table": "campaign_schedule_staging"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "sqlite_autoindex_campaign_schedule_materializations_1",
+          "table": "campaign_schedule_materializations"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "sqlite_autoindex_campaign_schedule_staging_1",
+          "table": "campaign_schedule_staging"
+        },
+        {
+          "opcode": "OpenWrite",
+          "object": "campaign_queue_intent_counts",
+          "table": "campaign_queue_intent_counts"
+        },
+        {
+          "opcode": "OpenWrite",
+          "object": "campaign_queue_quota",
+          "table": "campaign_queue_quota"
+        },
+        {
+          "opcode": "OpenWrite",
+          "object": "campaign_schedule_staging",
+          "table": "campaign_schedule_staging"
+        },
+        {
+          "opcode": "OpenWrite",
+          "object": "sqlite_autoindex_campaign_queue_intent_counts_1",
+          "table": "campaign_queue_intent_counts"
+        },
+        {
+          "opcode": "OpenWrite",
+          "object": "sqlite_autoindex_campaign_queue_quota_1",
+          "table": "campaign_queue_quota"
+        },
+        {
+          "opcode": "OpenWrite",
+          "object": "sqlite_autoindex_campaign_schedule_staging_1",
+          "table": "campaign_schedule_staging"
+        }
+      ]
+    },
+    {
+      "phase": "batch",
+      "name": "progress",
+      "sql": "UPDATE campaign_schedule_validations SET state=?,target_count=?,validated_count=?,cursor=?,updated_at=? WHERE intent_id=? AND round=?",
+      "opcodeCount": 249,
+      "triggerPrograms": [
+        "campaign_schedule_validation_update"
+      ],
+      "accesses": [
+        {
+          "opcode": "OpenRead",
+          "object": "campaign_schedule_staging",
+          "table": "campaign_schedule_staging"
+        },
+        {
+          "opcode": "OpenRead",
+          "object": "sqlite_autoindex_campaign_schedule_staging_1",
+          "table": "campaign_schedule_staging"
+        },
+        {
+          "opcode": "OpenWrite",
+          "object": "campaign_schedule_validations",
+          "table": "campaign_schedule_validations"
+        },
+        {
+          "opcode": "OpenWrite",
+          "object": "sqlite_autoindex_campaign_schedule_validations_1",
+          "table": "campaign_schedule_validations"
+        }
+      ]
+    },
+    {
+      "phase": "batch",
+      "name": "close",
+      "sql": "DELETE FROM campaign_schedule_stage_scope WHERE singleton=1 AND nonce=?",
+      "opcodeCount": 13,
+      "triggerPrograms": [],
+      "accesses": [
+        {
+          "opcode": "OpenWrite",
+          "object": "campaign_schedule_stage_scope",
+          "table": "campaign_schedule_stage_scope"
+        }
+      ]
+    }
+  ],
+  "foreignKeys": [
+    {
+      "child": "campaign_approvals",
+      "id": 0,
+      "seq": 0,
+      "table": "campaign_revisions",
+      "from": "revision",
+      "to": "id",
+      "on_update": "NO ACTION",
+      "on_delete": "NO ACTION",
+      "match": "NONE"
+    },
+    {
+      "child": "campaign_job_approvals",
+      "id": 0,
+      "seq": 0,
+      "table": "campaign_revisions",
+      "from": "revision",
+      "to": "id",
+      "on_update": "NO ACTION",
+      "on_delete": "NO ACTION",
+      "match": "NONE"
+    },
+    {
+      "child": "campaign_job_approvals",
+      "id": 1,
+      "seq": 0,
+      "table": "jobs",
+      "from": "job",
+      "to": "id",
+      "on_update": "NO ACTION",
+      "on_delete": "NO ACTION",
+      "match": "NONE"
+    },
+    {
+      "child": "campaign_revision_compact",
+      "id": 0,
+      "seq": 0,
+      "table": "campaign_approvals",
+      "from": "approval_id",
+      "to": "id",
+      "on_update": "NO ACTION",
+      "on_delete": "NO ACTION",
+      "match": "NONE"
+    },
+    {
+      "child": "campaign_revision_compact",
+      "id": 1,
+      "seq": 0,
+      "table": "campaign_revisions",
+      "from": "revision",
+      "to": "id",
+      "on_update": "NO ACTION",
+      "on_delete": "NO ACTION",
+      "match": "NONE"
+    },
+    {
+      "child": "campaign_revision_compact_state",
+      "id": 0,
+      "seq": 0,
+      "table": "campaign_revision_compact",
+      "from": "revision",
+      "to": "revision",
+      "on_update": "NO ACTION",
+      "on_delete": "NO ACTION",
+      "match": "NONE"
+    },
+    {
+      "child": "campaign_revision_validation_pages",
+      "id": 0,
+      "seq": 0,
+      "table": "campaign_revision_validations",
+      "from": "validation_id",
+      "to": "id",
+      "on_update": "NO ACTION",
+      "on_delete": "NO ACTION",
+      "match": "NONE"
+    },
+    {
+      "child": "campaign_revision_validations",
+      "id": 0,
+      "seq": 0,
+      "table": "campaign_revision_compact",
+      "from": "revision",
+      "to": "revision",
+      "on_update": "NO ACTION",
+      "on_delete": "NO ACTION",
+      "match": "NONE"
+    },
+    {
+      "child": "campaign_runtime_status",
+      "id": 0,
+      "seq": 0,
+      "table": "campaign_revision_compact",
+      "from": "revision",
+      "to": "revision",
+      "on_update": "NO ACTION",
+      "on_delete": "NO ACTION",
+      "match": "NONE"
+    },
+    {
+      "child": "campaign_schedule_audit",
+      "id": 0,
+      "seq": 0,
+      "table": "campaign_schedule_intents",
+      "from": "intent_id",
+      "to": "id",
+      "on_update": "NO ACTION",
+      "on_delete": "NO ACTION",
+      "match": "NONE"
+    },
+    {
+      "child": "campaign_schedule_auto_attempts",
+      "id": 0,
+      "seq": 0,
+      "table": "campaign_schedule_intents",
+      "from": "intent_id",
+      "to": "id",
+      "on_update": "NO ACTION",
+      "on_delete": "NO ACTION",
+      "match": "NONE"
+    },
+    {
+      "child": "campaign_schedule_materializations",
+      "id": 0,
+      "seq": 0,
+      "table": "campaign_schedule_intents",
+      "from": "intent_id",
+      "to": "id",
+      "on_update": "NO ACTION",
+      "on_delete": "NO ACTION",
+      "match": "NONE"
+    },
+    {
+      "child": "campaign_schedule_staged_jobs",
+      "id": 0,
+      "seq": 0,
+      "table": "campaign_schedule_staging",
+      "from": "intent_id",
+      "to": "intent_id",
+      "on_update": "NO ACTION",
+      "on_delete": "NO ACTION",
+      "match": "NONE"
+    },
+    {
+      "child": "campaign_schedule_staging",
+      "id": 0,
+      "seq": 0,
+      "table": "campaign_schedule_intents",
+      "from": "intent_id",
+      "to": "id",
+      "on_update": "NO ACTION",
+      "on_delete": "NO ACTION",
+      "match": "NONE"
+    },
+    {
+      "child": "campaign_schedule_validations",
+      "id": 0,
+      "seq": 0,
+      "table": "campaign_schedule_staging",
+      "from": "intent_id",
+      "to": "intent_id",
+      "on_update": "NO ACTION",
+      "on_delete": "NO ACTION",
+      "match": "NONE"
+    },
+    {
+      "child": "contacts",
+      "id": 0,
+      "seq": 0,
+      "table": "tenants",
+      "from": "tenant",
+      "to": "id",
+      "on_update": "NO ACTION",
+      "on_delete": "NO ACTION",
+      "match": "NONE"
+    },
+    {
+      "child": "entities",
+      "id": 0,
+      "seq": 0,
+      "table": "tenants",
+      "from": "tenant",
+      "to": "id",
+      "on_update": "NO ACTION",
+      "on_delete": "NO ACTION",
+      "match": "NONE"
+    },
+    {
+      "child": "intake_job_consent",
+      "id": 0,
+      "seq": 0,
+      "table": "intake_subscription_epochs",
+      "from": "tenant",
+      "to": "tenant",
+      "on_update": "NO ACTION",
+      "on_delete": "NO ACTION",
+      "match": "NONE"
+    },
+    {
+      "child": "intake_job_consent",
+      "id": 0,
+      "seq": 1,
+      "table": "intake_subscription_epochs",
+      "from": "contact",
+      "to": "contact",
+      "on_update": "NO ACTION",
+      "on_delete": "NO ACTION",
+      "match": "NONE"
+    },
+    {
+      "child": "intake_job_consent",
+      "id": 0,
+      "seq": 2,
+      "table": "intake_subscription_epochs",
+      "from": "epoch_id",
+      "to": "epoch_id",
+      "on_update": "NO ACTION",
+      "on_delete": "NO ACTION",
+      "match": "NONE"
+    },
+    {
+      "child": "intake_job_consent",
+      "id": 0,
+      "seq": 3,
+      "table": "intake_subscription_epochs",
+      "from": "purpose_id",
+      "to": "purpose_id",
+      "on_update": "NO ACTION",
+      "on_delete": "NO ACTION",
+      "match": "NONE"
+    },
+    {
+      "child": "job_feedback",
+      "id": 0,
+      "seq": 0,
+      "table": "jobs",
+      "from": "job",
+      "to": "id",
+      "on_update": "NO ACTION",
+      "on_delete": "NO ACTION",
+      "match": "NONE"
+    },
+    {
+      "child": "maintenance_send_attempts",
+      "id": 0,
+      "seq": 0,
+      "table": "jobs",
+      "from": "job_id",
+      "to": "id",
+      "on_update": "NO ACTION",
+      "on_delete": "NO ACTION",
+      "match": "NONE"
+    },
+    {
+      "child": "maintenance_send_attempts",
+      "id": 1,
+      "seq": 0,
+      "table": "tenants",
+      "from": "tenant_id",
+      "to": "id",
+      "on_update": "NO ACTION",
+      "on_delete": "NO ACTION",
+      "match": "NONE"
+    },
+    {
+      "child": "maintenance_send_attempts",
+      "id": 2,
+      "seq": 0,
+      "table": "maintenance_operations",
+      "from": "operation_id",
+      "to": "operation_id",
+      "on_update": "NO ACTION",
+      "on_delete": "NO ACTION",
+      "match": "NONE"
+    },
+    {
+      "child": "queue_reconciliation_decisions",
+      "id": 0,
+      "seq": 0,
+      "table": "users",
+      "from": "actor",
+      "to": "id",
+      "on_update": "NO ACTION",
+      "on_delete": "NO ACTION",
+      "match": "NONE"
+    },
+    {
+      "child": "queue_reconciliation_decisions",
+      "id": 1,
+      "seq": 0,
+      "table": "jobs",
+      "from": "job",
+      "to": "id",
+      "on_update": "NO ACTION",
+      "on_delete": "NO ACTION",
+      "match": "NONE"
+    },
+    {
+      "child": "sessions",
+      "id": 0,
+      "seq": 0,
+      "table": "users",
+      "from": "user",
+      "to": "id",
+      "on_update": "NO ACTION",
+      "on_delete": "NO ACTION",
+      "match": "NONE"
+    },
+    {
+      "child": "users",
+      "id": 0,
+      "seq": 0,
+      "table": "tenants",
+      "from": "tenant",
+      "to": "id",
+      "on_update": "NO ACTION",
+      "on_delete": "NO ACTION",
+      "match": "NONE"
+    }
+  ],
+  "accessedTables": [
+    "campaign_approvals",
+    "campaign_job_approvals",
+    "campaign_queue_campaign_counts",
+    "campaign_queue_intent_counts",
+    "campaign_queue_quota",
+    "campaign_revision_compact",
+    "campaign_revision_compact_state",
+    "campaign_revision_members",
+    "campaign_revision_validation_active",
+    "campaign_revision_validation_pages",
+    "campaign_revision_validations",
+    "campaign_revisions",
+    "campaign_schedule_audit",
+    "campaign_schedule_auto_attempts",
+    "campaign_schedule_intents",
+    "campaign_schedule_materializations",
+    "campaign_schedule_stage_scope",
+    "campaign_schedule_staged_jobs",
+    "campaign_schedule_staging",
+    "campaign_schedule_validations",
+    "contacts",
+    "intake_job_consent",
+    "intake_revision_purpose",
+    "intake_subscription_epochs",
+    "job_feedback",
+    "jobs",
+    "maintenance_send_attempts",
+    "queue_reconciliation_decisions",
+    "suppressions"
+  ],
+  "revisionReferences": [
+    {
+      "type": "table",
+      "name": "campaign_approvals",
+      "table": "campaign_approvals",
+      "sql": "CREATE TABLE campaign_approvals(\n  id TEXT PRIMARY KEY, tenant TEXT NOT NULL, campaign TEXT NOT NULL,\n  revision TEXT NOT NULL UNIQUE REFERENCES campaign_revisions(id),\n  actor TEXT NOT NULL, approved_at TEXT NOT NULL,\n  invalidated_at TEXT, invalidation_reason TEXT\n)"
+    },
+    {
+      "type": "table",
+      "name": "campaign_job_approvals",
+      "table": "campaign_job_approvals",
+      "sql": "CREATE TABLE campaign_job_approvals(\n  job TEXT PRIMARY KEY REFERENCES jobs(id),\n  tenant TEXT NOT NULL, campaign TEXT NOT NULL,\n  revision TEXT NOT NULL REFERENCES campaign_revisions(id)\n)"
+    },
+    {
+      "type": "table",
+      "name": "campaign_revision_compact",
+      "table": "campaign_revision_compact",
+      "sql": "CREATE TABLE campaign_revision_compact(\n revision TEXT PRIMARY KEY NOT NULL,\n tenant TEXT NOT NULL,\n campaign TEXT NOT NULL,\n approval_id TEXT NOT NULL UNIQUE,\n projection_version INTEGER NOT NULL CHECK(projection_version=1),\n projection_json TEXT NOT NULL CHECK(json_valid(projection_json)),\n projection_sha256 TEXT NOT NULL CHECK(length(projection_sha256)=64),\n dependency_roots TEXT CHECK(dependency_roots IS NULL OR json_valid(dependency_roots)),\n source_global_root TEXT CHECK(source_global_root IS NULL OR length(source_global_root)=64),\n created_at TEXT NOT NULL,\n invalidated_at TEXT,\n invalidation_reason TEXT,\n CHECK((dependency_roots IS NULL)=(source_global_root IS NULL)),\n FOREIGN KEY(revision) REFERENCES campaign_revisions(id),\n FOREIGN KEY(approval_id) REFERENCES campaign_approvals(id)\n)"
+    },
+    {
+      "type": "table",
+      "name": "campaign_revisions",
+      "table": "campaign_revisions",
+      "sql": "CREATE TABLE campaign_revisions(\n  id TEXT PRIMARY KEY, tenant TEXT NOT NULL, campaign TEXT NOT NULL,\n  created_by TEXT NOT NULL, created_at TEXT NOT NULL,\n  version_hash TEXT NOT NULL, audience_hash TEXT NOT NULL,\n  payload TEXT NOT NULL, window_start TEXT NOT NULL, window_end TEXT NOT NULL, invalidated_at TEXT, invalidation_reason TEXT,\n  content_json TEXT GENERATED ALWAYS AS (json_extract(payload,'$.content')) STORED,\n  settings_json TEXT GENERATED ALWAYS AS (json_extract(payload,'$.settings')) STORED\n)"
+    },
+    {
+      "type": "trigger",
+      "name": "approval_campaign_before_update_collision",
+      "table": "entities",
+      "sql": "CREATE TRIGGER approval_campaign_before_update_collision BEFORE UPDATE ON entities BEGIN\n  UPDATE campaign_revisions SET invalidated_at=datetime('now'),invalidation_reason='campaign_replaced' WHERE (tenant,campaign) IN (SELECT tenant,id FROM entities WHERE id=NEW.id AND id IS NOT OLD.id AND kind='campaigns') AND invalidated_at IS NULL;\n  UPDATE campaign_approvals SET invalidated_at=datetime('now'),invalidation_reason='campaign_replaced' WHERE (tenant,campaign) IN (SELECT tenant,id FROM entities WHERE id=NEW.id AND id IS NOT OLD.id AND kind='campaigns') AND invalidated_at IS NULL;\nEND"
+    },
+    {
+      "type": "trigger",
+      "name": "approval_campaign_delete",
+      "table": "entities",
+      "sql": "CREATE TRIGGER approval_campaign_delete AFTER DELETE ON entities WHEN OLD.kind='campaigns' BEGIN\n  UPDATE campaign_revisions SET invalidated_at=datetime('now'),invalidation_reason='campaign_deleted' WHERE tenant=OLD.tenant AND campaign=OLD.id AND invalidated_at IS NULL;\n  UPDATE campaign_approvals SET invalidated_at=datetime('now'),invalidation_reason='campaign_deleted' WHERE tenant=OLD.tenant AND campaign=OLD.id AND invalidated_at IS NULL;\nEND"
+    },
+    {
+      "type": "trigger",
+      "name": "approval_campaign_insert",
+      "table": "entities",
+      "sql": "CREATE TRIGGER approval_campaign_insert AFTER INSERT ON entities BEGIN\n  UPDATE campaign_revisions SET invalidated_at=datetime('now'),invalidation_reason='campaign_replaced' WHERE campaign=NEW.id AND invalidated_at IS NULL;\n  UPDATE campaign_approvals SET invalidated_at=datetime('now'),invalidation_reason='campaign_replaced' WHERE campaign=NEW.id AND invalidated_at IS NULL;\nEND"
+    },
+    {
+      "type": "trigger",
+      "name": "approval_campaign_update",
+      "table": "entities",
+      "sql": "CREATE TRIGGER approval_campaign_update AFTER UPDATE OF data,tenant,id,kind ON entities\nWHEN (OLD.kind='campaigns' OR NEW.kind='campaigns') AND (OLD.tenant IS NOT NEW.tenant OR OLD.id IS NOT NEW.id OR OLD.kind IS NOT NEW.kind OR json_remove(OLD.data,'$.id','$.created','$.status','$.scheduledAt','$.sendMode','$.approvalRevision','$.queueRevision','$.queueUpdatedAt','$.queueUpdatedBy','$.pauseReason','$.error','$.sentAt') IS NOT json_remove(NEW.data,'$.id','$.created','$.status','$.scheduledAt','$.sendMode','$.approvalRevision','$.queueRevision','$.queueUpdatedAt','$.queueUpdatedBy','$.pauseReason','$.error','$.sentAt')) BEGIN\n  UPDATE campaign_revisions SET invalidated_at=datetime('now'),invalidation_reason='campaign_changed' WHERE tenant=OLD.tenant AND campaign=OLD.id AND invalidated_at IS NULL;\n  UPDATE campaign_approvals SET invalidated_at=datetime('now'),invalidation_reason='campaign_changed' WHERE tenant=OLD.tenant AND campaign=OLD.id AND invalidated_at IS NULL;\n  UPDATE campaign_revisions SET invalidated_at=datetime('now'),invalidation_reason='campaign_changed' WHERE tenant=NEW.tenant AND campaign=NEW.id AND invalidated_at IS NULL;\n  UPDATE campaign_approvals SET invalidated_at=datetime('now'),invalidation_reason='campaign_changed' WHERE tenant=NEW.tenant AND campaign=NEW.id AND invalidated_at IS NULL;\nEND"
+    },
+    {
+      "type": "trigger",
+      "name": "approval_contacts_before_insert",
+      "table": "contacts",
+      "sql": "CREATE TRIGGER approval_contacts_before_insert BEFORE INSERT ON contacts BEGIN\n  UPDATE campaign_revisions SET invalidated_at=datetime('now'),invalidation_reason='audience_changed' WHERE tenant IN (SELECT tenant FROM contacts WHERE id=NEW.id OR (tenant=NEW.tenant AND email=NEW.email)) AND invalidated_at IS NULL;\n  UPDATE campaign_approvals SET invalidated_at=datetime('now'),invalidation_reason='audience_changed' WHERE tenant IN (SELECT tenant FROM contacts WHERE id=NEW.id OR (tenant=NEW.tenant AND email=NEW.email)) AND invalidated_at IS NULL;\nEND"
+    },
+    {
+      "type": "trigger",
+      "name": "approval_contacts_before_update_collision",
+      "table": "contacts",
+      "sql": "CREATE TRIGGER approval_contacts_before_update_collision BEFORE UPDATE ON contacts BEGIN\n  UPDATE campaign_revisions SET invalidated_at=datetime('now'),invalidation_reason='audience_changed' WHERE tenant IN (SELECT tenant FROM contacts WHERE id IS NOT OLD.id AND (id=NEW.id OR (tenant=NEW.tenant AND email=NEW.email))) AND invalidated_at IS NULL;\n  UPDATE campaign_approvals SET invalidated_at=datetime('now'),invalidation_reason='audience_changed' WHERE tenant IN (SELECT tenant FROM contacts WHERE id IS NOT OLD.id AND (id=NEW.id OR (tenant=NEW.tenant AND email=NEW.email))) AND invalidated_at IS NULL;\nEND"
+    },
+    {
+      "type": "trigger",
+      "name": "approval_contacts_delete",
+      "table": "contacts",
+      "sql": "CREATE TRIGGER approval_contacts_delete AFTER DELETE ON contacts BEGIN\n    UPDATE campaign_revisions SET invalidated_at=datetime('now'),invalidation_reason='audience_changed' WHERE tenant=OLD.tenant AND invalidated_at IS NULL;\n    UPDATE campaign_approvals SET invalidated_at=datetime('now'),invalidation_reason='audience_changed' WHERE tenant=OLD.tenant AND invalidated_at IS NULL;\n  \n  END"
+    },
+    {
+      "type": "trigger",
+      "name": "approval_contacts_insert",
+      "table": "contacts",
+      "sql": "CREATE TRIGGER approval_contacts_insert AFTER INSERT ON contacts BEGIN\n    UPDATE campaign_revisions SET invalidated_at=datetime('now'),invalidation_reason='audience_changed' WHERE tenant=NEW.tenant AND invalidated_at IS NULL;\n    UPDATE campaign_approvals SET invalidated_at=datetime('now'),invalidation_reason='audience_changed' WHERE tenant=NEW.tenant AND invalidated_at IS NULL;\n  \n  END"
+    },
+    {
+      "type": "trigger",
+      "name": "approval_contacts_update",
+      "table": "contacts",
+      "sql": "CREATE TRIGGER approval_contacts_update AFTER UPDATE ON contacts BEGIN\n    UPDATE campaign_revisions SET invalidated_at=datetime('now'),invalidation_reason='audience_changed' WHERE tenant=OLD.tenant AND invalidated_at IS NULL;\n    UPDATE campaign_approvals SET invalidated_at=datetime('now'),invalidation_reason='audience_changed' WHERE tenant=OLD.tenant AND invalidated_at IS NULL;\n  UPDATE campaign_revisions SET invalidated_at=datetime('now'),invalidation_reason='audience_changed' WHERE tenant=NEW.tenant AND invalidated_at IS NULL;\n  UPDATE campaign_approvals SET invalidated_at=datetime('now'),invalidation_reason='audience_changed' WHERE tenant=NEW.tenant AND invalidated_at IS NULL;\n  END"
+    },
+    {
+      "type": "trigger",
+      "name": "approval_job_membership",
+      "table": "campaign_job_approvals",
+      "sql": "CREATE TRIGGER approval_job_membership BEFORE INSERT ON campaign_job_approvals WHEN CASE WHEN EXISTS(SELECT 1 FROM campaign_schedule_stage_scope WHERE singleton=1) THEN (\n NOT EXISTS(SELECT 1 FROM campaign_schedule_stage_scope s JOIN campaign_revision_compact c ON c.revision=s.revision AND c.tenant=s.tenant AND c.campaign=s.campaign\n JOIN campaign_revision_compact_state cs ON cs.revision=c.revision AND cs.tenant=c.tenant AND cs.campaign=c.campaign AND cs.approval_id=c.approval_id\n JOIN campaign_revision_validation_active a ON a.revision=c.revision AND a.validation_id=s.validation_id\n JOIN campaign_revision_validations v ON v.id=a.validation_id AND v.revision=c.revision AND v.projection_sha256=c.projection_sha256 AND v.dependency_roots=s.dependency_roots\n JOIN campaign_revision_validation_pages p ON p.validation_id=v.id AND p.position=a.position AND p.complete=1 AND p.validated_count=v.eligible_count AND p.next_cursor IS NULL\n JOIN campaign_schedule_staging h ON h.intent_id=s.intent_id AND h.materialization_id=s.materialization_id AND h.tenant=s.tenant AND h.campaign=s.campaign AND h.revision=s.revision\n JOIN campaign_schedule_staged_jobs b ON b.intent_id=h.intent_id AND b.tenant=h.tenant\n JOIN jobs j ON j.id=b.job AND j.tenant=b.tenant AND j.contact=b.contact AND j.campaign=h.campaign\n JOIN campaign_revision_members m ON m.revision=c.revision AND m.contact=j.contact AND m.email=j.email\n WHERE s.singleton=1 AND j.id=NEW.job AND j.tenant=NEW.tenant AND j.campaign=NEW.campaign AND c.revision=NEW.revision AND h.state='building' AND j.status='staged'\n AND c.invalidated_at IS NULL AND cs.invalidated_at IS NULL AND cs.campaign_status='draft'\n AND NOT EXISTS(SELECT 1 FROM campaign_schedule_audit x WHERE x.intent_id=h.intent_id AND x.action='cancel'))) ELSE (NOT EXISTS(SELECT 1 FROM jobs j JOIN campaign_revision_members m ON m.revision=NEW.revision AND m.contact=j.contact AND m.email=j.email JOIN campaign_revisions r ON r.id=m.revision AND r.tenant=NEW.tenant AND r.campaign=NEW.campaign AND r.invalidated_at IS NULL JOIN campaign_approvals a ON a.revision=r.id AND a.tenant=r.tenant AND a.campaign=r.campaign AND a.invalidated_at IS NULL WHERE j.id=NEW.job AND j.tenant=NEW.tenant AND j.campaign=NEW.campaign)) END\nBEGIN SELECT RAISE(ABORT,'Job fora do público aprovado'); END"
+    },
+    {
+      "type": "trigger",
+      "name": "approval_members_populate",
+      "table": "campaign_revisions",
+      "sql": "CREATE TRIGGER approval_members_populate AFTER INSERT ON campaign_revisions BEGIN\n  INSERT INTO campaign_revision_members(revision,contact,email,name)\n  SELECT NEW.id,json_extract(value,'$.id'),json_extract(value,'$.email'),json_extract(value,'$.name')\n  FROM json_each(NEW.payload,'$.audience.eligible');\nEND"
+    },
+    {
+      "type": "trigger",
+      "name": "approval_members_validate",
+      "table": "campaign_approvals",
+      "sql": "CREATE TRIGGER approval_members_validate BEFORE INSERT ON campaign_approvals BEGIN\n  SELECT CASE WHEN NOT EXISTS(SELECT 1 FROM campaign_revisions r WHERE r.id=NEW.revision AND r.tenant=NEW.tenant AND r.campaign=NEW.campaign AND r.invalidated_at IS NULL)\n    OR (SELECT COUNT(*) FROM campaign_revision_members WHERE revision=NEW.revision) != (SELECT json_array_length(payload,'$.audience.eligible') FROM campaign_revisions WHERE id=NEW.revision)\n    OR EXISTS(SELECT 1 FROM campaign_revisions r, json_each(r.payload,'$.audience.eligible') a WHERE r.id=NEW.revision AND NOT EXISTS(SELECT 1 FROM campaign_revision_members m WHERE m.revision=r.id AND m.contact=json_extract(a.value,'$.id') AND m.email=json_extract(a.value,'$.email') AND m.name=json_extract(a.value,'$.name')))\n  THEN RAISE(ABORT,'Público da revisão divergente') END;\nEND"
+    },
+    {
+      "type": "trigger",
+      "name": "approval_revision_immutable",
+      "table": "campaign_revisions",
+      "sql": "CREATE TRIGGER approval_revision_immutable BEFORE UPDATE ON campaign_revisions\nWHEN NEW.id IS NOT OLD.id OR NEW.tenant IS NOT OLD.tenant OR NEW.campaign IS NOT OLD.campaign OR NEW.created_by IS NOT OLD.created_by OR NEW.created_at IS NOT OLD.created_at OR NEW.version_hash IS NOT OLD.version_hash OR NEW.audience_hash IS NOT OLD.audience_hash OR NEW.payload IS NOT OLD.payload OR NEW.window_start IS NOT OLD.window_start OR NEW.window_end IS NOT OLD.window_end OR (OLD.invalidated_at IS NOT NULL AND (NEW.invalidated_at IS NOT OLD.invalidated_at OR NEW.invalidation_reason IS NOT OLD.invalidation_reason)) BEGIN\n  SELECT RAISE(ABORT,'Revisão imutável');\nEND"
+    },
+    {
+      "type": "trigger",
+      "name": "approval_revision_no_delete",
+      "table": "campaign_revisions",
+      "sql": "CREATE TRIGGER approval_revision_no_delete BEFORE DELETE ON campaign_revisions BEGIN SELECT RAISE(ABORT,'Histórico imutável'); END"
+    },
+    {
+      "type": "trigger",
+      "name": "approval_revision_no_replace",
+      "table": "campaign_revisions",
+      "sql": "CREATE TRIGGER approval_revision_no_replace BEFORE INSERT ON campaign_revisions WHEN EXISTS(SELECT 1 FROM campaign_revisions WHERE id=NEW.id) BEGIN SELECT RAISE(ABORT,'Histórico imutável'); END"
+    },
+    {
+      "type": "trigger",
+      "name": "approval_suppressions_delete",
+      "table": "suppressions",
+      "sql": "CREATE TRIGGER approval_suppressions_delete AFTER DELETE ON suppressions BEGIN\n    UPDATE campaign_revisions SET invalidated_at=datetime('now'),invalidation_reason='audience_changed' WHERE tenant=OLD.tenant AND invalidated_at IS NULL;\n    UPDATE campaign_approvals SET invalidated_at=datetime('now'),invalidation_reason='audience_changed' WHERE tenant=OLD.tenant AND invalidated_at IS NULL;\n  \n  END"
+    },
+    {
+      "type": "trigger",
+      "name": "approval_suppressions_insert",
+      "table": "suppressions",
+      "sql": "CREATE TRIGGER approval_suppressions_insert AFTER INSERT ON suppressions BEGIN\n    UPDATE campaign_revisions SET invalidated_at=datetime('now'),invalidation_reason='audience_changed' WHERE tenant=NEW.tenant AND invalidated_at IS NULL;\n    UPDATE campaign_approvals SET invalidated_at=datetime('now'),invalidation_reason='audience_changed' WHERE tenant=NEW.tenant AND invalidated_at IS NULL;\n  \n  END"
+    },
+    {
+      "type": "trigger",
+      "name": "approval_suppressions_update",
+      "table": "suppressions",
+      "sql": "CREATE TRIGGER approval_suppressions_update AFTER UPDATE ON suppressions BEGIN\n    UPDATE campaign_revisions SET invalidated_at=datetime('now'),invalidation_reason='audience_changed' WHERE tenant=OLD.tenant AND invalidated_at IS NULL;\n    UPDATE campaign_approvals SET invalidated_at=datetime('now'),invalidation_reason='audience_changed' WHERE tenant=OLD.tenant AND invalidated_at IS NULL;\n  UPDATE campaign_revisions SET invalidated_at=datetime('now'),invalidation_reason='audience_changed' WHERE tenant=NEW.tenant AND invalidated_at IS NULL;\n  UPDATE campaign_approvals SET invalidated_at=datetime('now'),invalidation_reason='audience_changed' WHERE tenant=NEW.tenant AND invalidated_at IS NULL;\n  END"
+    },
+    {
+      "type": "trigger",
+      "name": "approval_tenant_before_insert",
+      "table": "tenants",
+      "sql": "CREATE TRIGGER approval_tenant_before_insert BEFORE INSERT ON tenants BEGIN\n  UPDATE campaign_revisions SET invalidated_at=datetime('now'),invalidation_reason='settings_changed' WHERE tenant=NEW.id AND EXISTS(SELECT 1 FROM tenants WHERE id=NEW.id) AND invalidated_at IS NULL;\n  UPDATE campaign_approvals SET invalidated_at=datetime('now'),invalidation_reason='settings_changed' WHERE tenant=NEW.id AND EXISTS(SELECT 1 FROM tenants WHERE id=NEW.id) AND invalidated_at IS NULL;\nEND"
+    },
+    {
+      "type": "trigger",
+      "name": "approval_tenant_before_update_id",
+      "table": "tenants",
+      "sql": "CREATE TRIGGER approval_tenant_before_update_id BEFORE UPDATE OF id ON tenants WHEN OLD.id IS NOT NEW.id BEGIN\n  UPDATE campaign_revisions SET invalidated_at=datetime('now'),invalidation_reason='settings_changed' WHERE tenant IN (OLD.id,NEW.id) AND invalidated_at IS NULL;\n  UPDATE campaign_approvals SET invalidated_at=datetime('now'),invalidation_reason='settings_changed' WHERE tenant IN (OLD.id,NEW.id) AND invalidated_at IS NULL;\nEND"
+    },
+    {
+      "type": "trigger",
+      "name": "approval_tenant_delete",
+      "table": "tenants",
+      "sql": "CREATE TRIGGER approval_tenant_delete BEFORE DELETE ON tenants BEGIN\n  UPDATE campaign_revisions SET invalidated_at=datetime('now'),invalidation_reason='settings_changed' WHERE tenant=OLD.id AND invalidated_at IS NULL;\n  UPDATE campaign_approvals SET invalidated_at=datetime('now'),invalidation_reason='settings_changed' WHERE tenant=OLD.id AND invalidated_at IS NULL;\nEND"
+    },
+    {
+      "type": "trigger",
+      "name": "approval_tenant_settings",
+      "table": "tenants",
+      "sql": "CREATE TRIGGER approval_tenant_settings AFTER UPDATE OF settings ON tenants WHEN OLD.settings != NEW.settings BEGIN\n  UPDATE campaign_revisions SET invalidated_at=datetime('now'),invalidation_reason='settings_changed' WHERE tenant=OLD.id AND invalidated_at IS NULL;\n  UPDATE campaign_approvals SET invalidated_at=datetime('now'),invalidation_reason='settings_changed' WHERE tenant=OLD.id AND invalidated_at IS NULL;\nEND"
+    },
+    {
+      "type": "trigger",
+      "name": "campaign_schedule_intents_scope",
+      "table": "campaign_schedule_intents",
+      "sql": "CREATE TRIGGER campaign_schedule_intents_scope BEFORE INSERT ON campaign_schedule_intents WHEN CASE WHEN EXISTS(SELECT 1 FROM campaign_runtime_status WHERE tenant=NEW.tenant AND campaign=NEW.campaign) THEN (1) ELSE (NOT EXISTS(\n  SELECT 1 FROM users u\n  JOIN entities e ON e.tenant=u.tenant AND e.kind='campaigns' AND e.id=NEW.campaign\n  JOIN campaign_revisions r ON r.tenant=e.tenant AND r.campaign=e.id AND r.id=NEW.revision\n  JOIN campaign_approvals a ON a.tenant=r.tenant AND a.campaign=r.campaign AND a.revision=r.id\n  WHERE u.id=NEW.actor AND u.tenant=NEW.tenant AND json_extract(e.data,'$.status')='draft'\n    AND r.invalidated_at IS NULL AND a.invalidated_at IS NULL\n    AND r.window_start<=NEW.due_at AND NEW.due_at<r.window_end\n)) END\nBEGIN SELECT RAISE(ABORT,'Escopo de intenção inválido'); END"
+    },
+    {
+      "type": "trigger",
+      "name": "campaign_schedule_staging_insert_guard",
+      "table": "campaign_schedule_staging",
+      "sql": "CREATE TRIGGER campaign_schedule_staging_insert_guard BEFORE INSERT ON campaign_schedule_staging\n WHEN CASE WHEN EXISTS(SELECT 1 FROM campaign_schedule_stage_scope WHERE singleton=1) THEN (\n NEW.state!='building' OR NEW.staged_count!=0 OR NEW.cursor IS NOT NULL OR NEW.reason IS NOT NULL\n OR EXISTS(SELECT 1 FROM campaign_schedule_staging WHERE intent_id=NEW.intent_id OR materialization_id=NEW.materialization_id)\n OR NOT EXISTS(SELECT 1 FROM campaign_schedule_stage_scope s JOIN campaign_revision_compact c ON c.revision=s.revision AND c.tenant=s.tenant AND c.campaign=s.campaign\n JOIN campaign_revision_compact_state cs ON cs.revision=c.revision AND cs.tenant=c.tenant AND cs.campaign=c.campaign AND cs.approval_id=c.approval_id\n JOIN campaign_revision_validation_active a ON a.revision=c.revision AND a.validation_id=s.validation_id\n JOIN campaign_revision_validations v ON v.id=a.validation_id AND v.revision=c.revision AND v.projection_sha256=c.projection_sha256 AND v.dependency_roots=s.dependency_roots\n JOIN campaign_revision_validation_pages p ON p.validation_id=v.id AND p.position=a.position AND p.complete=1 AND p.validated_count=v.eligible_count AND p.next_cursor IS NULL\n JOIN campaign_schedule_intents i ON i.id=s.intent_id AND i.tenant=s.tenant AND i.campaign=s.campaign AND i.revision=s.revision\n WHERE s.singleton=1 AND s.phase='initial' AND s.intent_id=NEW.intent_id AND s.materialization_id=NEW.materialization_id AND s.tenant=NEW.tenant AND s.campaign=NEW.campaign AND s.revision=NEW.revision AND i.actor=NEW.actor\n AND c.invalidated_at IS NULL AND cs.invalidated_at IS NULL AND cs.campaign_status='draft' AND v.eligible_count=NEW.total AND json_extract(c.projection_json,'$.eligibleCount')=NEW.total\n AND NOT EXISTS(SELECT 1 FROM campaign_schedule_audit x WHERE x.intent_id=i.id AND x.action='cancel'))) ELSE (NEW.state!='building' OR NEW.staged_count!=0 OR NEW.cursor IS NOT NULL OR NEW.reason IS NOT NULL\n OR EXISTS(SELECT 1 FROM campaign_schedule_staging WHERE intent_id=NEW.intent_id OR materialization_id=NEW.materialization_id)\n OR NOT EXISTS(SELECT 1 FROM campaign_schedule_intents i JOIN campaign_revisions r ON r.id=i.revision AND r.tenant=i.tenant AND r.campaign=i.campaign JOIN campaign_approvals a ON a.revision=r.id AND a.tenant=r.tenant AND a.campaign=r.campaign\n WHERE i.id=NEW.intent_id AND i.tenant=NEW.tenant AND i.campaign=NEW.campaign AND i.revision=NEW.revision AND i.actor=NEW.actor\n AND r.invalidated_at IS NULL AND a.invalidated_at IS NULL AND json_array_length(r.payload,'$.audience.eligible')=NEW.total\n AND NOT EXISTS(SELECT 1 FROM campaign_schedule_audit x WHERE x.intent_id=i.id AND x.action='cancel'))) END\nBEGIN SELECT RAISE(ABORT,'Preparação indisponível'); END"
+    },
+    {
+      "type": "trigger",
+      "name": "compact_revision_insert_guard",
+      "table": "campaign_revision_compact",
+      "sql": "CREATE TRIGGER compact_revision_insert_guard BEFORE INSERT ON campaign_revision_compact\nWHEN NOT EXISTS(SELECT 1 FROM campaign_revisions r JOIN campaign_approvals a ON a.revision=r.id AND a.tenant=r.tenant AND a.campaign=r.campaign WHERE r.id=NEW.revision AND r.tenant=NEW.tenant AND r.campaign=NEW.campaign AND a.id=NEW.approval_id AND r.invalidated_at IS NULL AND a.invalidated_at IS NULL)\n OR NEW.invalidated_at IS NOT NULL OR NEW.invalidation_reason IS NOT NULL\nBEGIN SELECT RAISE(ABORT,'Projeção compacta sem aprovação atual'); END"
+    },
+    {
+      "type": "trigger",
+      "name": "compact_revision_invalidation",
+      "table": "campaign_revisions",
+      "sql": "CREATE TRIGGER compact_revision_invalidation AFTER UPDATE OF invalidated_at ON campaign_revisions WHEN NEW.invalidated_at IS NOT NULL\nBEGIN UPDATE campaign_revision_compact SET invalidated_at=NEW.invalidated_at,invalidation_reason=coalesce(NEW.invalidation_reason,'revision_invalidated') WHERE revision=NEW.id AND invalidated_at IS NULL; END"
+    },
+    {
+      "type": "trigger",
+      "name": "intake_revision_purpose_insert_guard",
+      "table": "intake_revision_purpose",
+      "sql": "CREATE TRIGGER intake_revision_purpose_insert_guard BEFORE INSERT ON intake_revision_purpose WHEN EXISTS(SELECT 1 FROM intake_revision_purpose WHERE revision=NEW.revision) OR NOT EXISTS(SELECT 1 FROM campaign_revisions r WHERE r.id=NEW.revision AND r.tenant=NEW.tenant AND r.campaign=NEW.campaign AND json_type(r.payload,'$.window.purpose')='text' AND json_extract(r.payload,'$.window.purpose')=NEW.purpose_id) BEGIN SELECT RAISE(ABORT,'Finalidade de revisão inválida'); END"
+    }
+  ]
+}

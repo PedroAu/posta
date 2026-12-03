@@ -1,0 +1,17 @@
+...............F.........
+======================================================================
+FAIL: test_production_helpers_have_no_protocol_or_trust_bypass (tests.package_intake_coordinator_release_test.IntakeReleaseTest.test_production_helpers_have_no_protocol_or_trust_bypass)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/pedroaugusto/Documents/Pedro/Emails/tests/package_intake_coordinator_release_test.py", line 352, in test_production_helpers_have_no_protocol_or_trust_bypass
+    self.assertEqual(INSTALLER.EXPECTED_LAUNCHER_SHA256, self._hash(LAUNCHER_SOURCE))
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'a43eeaba14093f8526c10028a14ad1f288a95792f1464f69638699ddb651a92f' != '893569b52e1e4f37be4ac944cc909f56aee112d1aec9c6edff73bfa1bc875f3d'
+- a43eeaba14093f8526c10028a14ad1f288a95792f1464f69638699ddb651a92f
++ 893569b52e1e4f37be4ac944cc909f56aee112d1aec9c6edff73bfa1bc875f3d
+
+
+----------------------------------------------------------------------
+Ran 25 tests in 2.360s
+
+FAILED (failures=1)

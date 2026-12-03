@@ -1,0 +1,42 @@
+{
+  "status": "functional-scope-pass-no-AC9",
+  "sourceHashes": {
+    "scripts/compile-schedule-publish-schema.mjs": "bf12aef6fa437c3c69df510b78679653de508aa394c25a509b617f84cc77c520",
+    "server/intake/schedule-publish-schema-compiled.mjs": "1ff3c7ba7be47539727c100b5f56c69b9397380f204f47fcb33d0a901dcffdd9",
+    "server/intake/schedule-publish-schema-v2.mjs": "2cf11acecd9b3e15de399c5466af4fda9745088799dbf51466d849e5390d615d",
+    "server/intake/schedule-publish-write-v2.mjs": "3f5e8ec920fe61ed9b6ce073b8268fee6a78da4b3c022cac905cce3a62d9973d",
+    "server/intake/schedule-materialization-v2.mjs": "c718ce256f7a582daa19b63560f053a910896d838de8e81ea55a85971ce32b3b",
+    "server/intake/readset-index-catalogue-v2.mjs": "1b04bb324c220d87157ff1c2a6c132bf98d5422ce9ad71365a80b088c1769a6e",
+    "server/intake/ordered-index-v2.mjs": "7a1d5db47f49258fc4cba66d6742b28807b66e28152c151ff43f63916b40ffd6",
+    "server/intake/main-checkpoint-v2-gateway.mjs": "88e0f0f933b4b0c5d6afb72a66fd4aac5acc43c6b8e71d4918e01b6539c95824",
+    "server/intake/async-commit-executor-engine.mjs": "77ed7c7751ad1a44077d1b474b889e11489e302b047ad3eeff8ca3cab5a367a5",
+    "server/intake/operational-main-coordinator-context-engine.mjs": "827581a3b306ffb0e99008f933d75cce95dad1bb23abee0c9a27b08dd2c1ead3",
+    "tests/schedule-publish-fastpath-v2.test.mjs": "8b0fe695b45ff1bdbd5af54b3290980c228b518f9bb98a6d246f27dfdcebba21",
+    "tests/stage-batch-fastpath-v2.test.mjs": "91a11f512f3d5b9032f90440f7a8be0a6a62c07ab599f41aa83f7fc27be92c0a",
+    "tests/ordered-index-v2.test.mjs": "24d37c6f38ca1289feb08d2caa3b5671b23c70693dc6c79f11e7fd798475b203",
+    "tests/bench/instrument-schedule-snapshot.mjs": "c035f385eaae2f1db22859994f5de3693f248af372e05dedcc4cb223369ec1ff",
+    "tests/qa-schedule-publish-fastpath-v2.test.mjs": "23fa3f91a6abf708de11a32fa1912bb3a1362dc92ad7e065bfb9c18835665891",
+    "tests/helpers/operational-main-v3-fixture.mjs": "934516b875b796b5e121a0dd1b4f3f162984296b1b15541ccc09f148651ac762",
+    "server/campaign-runtime-status-schema.mjs": "8b6a2b00d87ca096d15245f182eb89b8c896b5615a1b18c378d16a9eabbd0d68",
+    "server/campaign-queue-controls-schema.mjs": "ffddc41a119fa4d5101637bda37d8e66f2029e3ac927607482d345de6c87da9d",
+    "server/campaign-queue-counters.mjs": "84379e89d3a6a81e104fe1ccdba37631ca5b057381d23b386aab5a7b8a639965"
+  },
+  "handoffDifferences": {
+    "server/intake/operational-main-coordinator-context-engine.mjs": {
+      "handoff": "079aed4edc1cb7ddab2fcb8138e0c112c0ec0955b0b696643d31deb9a60b47d4",
+      "current": "827581a3b306ffb0e99008f933d75cce95dad1bb23abee0c9a27b08dd2c1ead3"
+    }
+  },
+  "logHashes": {
+    "/tmp/posta-qa-publish-fastpath.log": "ecf9e5c1fae8764c74f5cfa0988529f56cf4bac60ec06749ca44ca8f246915a9",
+    "/tmp/posta-qa-publish-fastpath-final.log": "2b4df640ae3f80177a6383e6b04afb63620e9ef8f8659b6f0a355f7f69701880",
+    "/tmp/posta-qa-publish-fence-final.log": "613022061f26bb1e8cad79216e465cfc1479f3a9e01ccc314891172f68238c8f",
+    "/tmp/posta-qa-publish-binary-final.log": "d294450a9397810642ac015f78ac72075f390951e0202a8330190e4cd7e9a49a"
+  },
+  "limits": [
+    "Domain fixture is not remote authority",
+    "No greater-than64 historical compact state lifecycle in this review",
+    "No benchmark or general gates repeated",
+    "Shared context FD33 differs from handoff"
+  ]
+}

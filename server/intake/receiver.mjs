@@ -6,11 +6,20 @@ import express from "express";
 import { createServer } from "node:http";
 import { InvalidIntakeRequest, validateManualConfirmation, validateOneClick } from "./protocol.mjs";
 import { parseStrictJson } from "./strict-json.mjs";
-import { InvalidSnsMessageError } from "../ses-events.mjs";
+import { InvalidSnsMessageError } from "../sns-verifier-core.mjs";
+import { submitOperationalIngressStaging } from "./operational-ingress-staging-channel.mjs";
 import { SNS_HTTP_ENVELOPE_BYTES } from "./sns-size-limits.mjs";
 
 export function createIntakeServer({ headersTimeoutMs, bodyTimeoutMs } = {}) {
   return buildServer({ headersTimeoutMs, bodyTimeoutMs });
+}
+
+// Original opaque channel only. The receiver forwards original bytes and does
+// not verify signatures, select tenant/context, or mint an acknowledgement.
+// Deployment still requires the pinned supervisor receiver/FD32 variant.
+export function createOperationalClosedIntakeServer({ channel, headersTimeoutMs, bodyTimeoutMs } = {}) {
+  if(!channel || typeof channel !== 'object')throw new Error('intake channel unavailable');
+  return buildServer({headersTimeoutMs,bodyTimeoutMs,stagingChannel:channel});
 }
 
 // Internal integration exercise only. Even if a coordinator reports a local
@@ -21,7 +30,7 @@ export function createExperimentalIntakeServer({ headersTimeoutMs, bodyTimeoutMs
   return buildServer({ headersTimeoutMs, bodyTimeoutMs, coordinator });
 }
 
-function buildServer({ headersTimeoutMs, bodyTimeoutMs, coordinator }) {
+function buildServer({ headersTimeoutMs, bodyTimeoutMs, coordinator, stagingChannel }) {
   // Explicit settings are mandatory: no implicit production timeout policy.
   // The sum must fit Node's signed 32-bit millisecond timer range.
   if (!Number.isSafeInteger(headersTimeoutMs) || headersTimeoutMs < 1 || !Number.isSafeInteger(bodyTimeoutMs) || bodyTimeoutMs < 1 || headersTimeoutMs + bodyTimeoutMs > 2147483647) throw new Error("intake timeouts unavailable");
@@ -57,6 +66,7 @@ function buildServer({ headersTimeoutMs, bodyTimeoutMs, coordinator }) {
     if (res.writableEnded || res.destroyed) return;
     try { validateManualConfirmation(req.headers["content-type"], req.body); }
     catch (error) { if (!res.writableEnded && !res.destroyed) return res.sendStatus(error instanceof InvalidIntakeRequest ? 400 : 503); return; }
+    if (stagingChannel) { try { await submitOperationalIngressStaging(stagingChannel, "unsubscribe", Buffer.from(req.params.token)); } catch {} }
     if (coordinator) { try { await coordinator.submitUnsubscribe(req.params.token); } catch {} }
     if (!res.writableEnded && !res.destroyed) return res.sendStatus(503);
   });
@@ -65,6 +75,7 @@ function buildServer({ headersTimeoutMs, bodyTimeoutMs, coordinator }) {
     try { await validateOneClick(req.headers["content-type"], req.body); }
     catch (error) { if (!res.writableEnded && !res.destroyed) return res.sendStatus(error instanceof InvalidIntakeRequest ? 400 : 503); return; }
     if (res.writableEnded || res.destroyed) return;
+    if (stagingChannel) { try { await submitOperationalIngressStaging(stagingChannel, "unsubscribe", Buffer.from(req.params.token)); } catch {} }
     if (coordinator) { try { await coordinator.submitUnsubscribe(req.params.token); } catch {} }
     // Valid syntax alone is not token authentication or durable acceptance.
     if (!res.writableEnded && !res.destroyed) return res.sendStatus(503);
@@ -74,14 +85,17 @@ function buildServer({ headersTimeoutMs, bodyTimeoutMs, coordinator }) {
     let envelope;
     try { envelope = parseStrictJson(req.body, { maxBytes: SNS_HTTP_ENVELOPE_BYTES }); } catch { return res.sendStatus(400); }
     if (!envelope || typeof envelope !== "object" || Array.isArray(envelope)) return res.sendStatus(400);
+    if (stagingChannel) {
+      try { await submitOperationalIngressStaging(stagingChannel, "sns", req.body); } catch {}
+    }
     if (coordinator) {
       try { await coordinator.submitSns(envelope); }
       catch (error) {
         if (error instanceof InvalidSnsMessageError && !res.writableEnded && !res.destroyed) return res.sendStatus(403);
       }
     }
-    // No signature is trusted and no confirmation URL is visited while the
-    // trusted verifier and durable coordinator remain unconfigured.
+    // No confirmation URL is visited. Even verified staging is not confirmed
+    // durable processing or a global replay/send barrier.
     if (!res.writableEnded && !res.destroyed) return res.sendStatus(503);
   });
   app.use((_req, res) => res.sendStatus(404));

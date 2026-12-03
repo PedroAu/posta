@@ -1,5 +1,7 @@
+import {InvalidIntakeRequest,validateManualConfirmation,validateOneClick} from './intake/protocol.mjs';
 // Dedicated application adapter. No database, authority or scope handles are
 // imported here; the authenticated FD7 owner decides every domain operation.
+import {randomUUID,createHash} from "node:crypto";
 import express from "express";
 import helmet from "helmet";
 import rateLimit from "express-rate-limit";
@@ -24,6 +26,26 @@ export function createOperationalApplication({ channel, appUrl }) {
 			legacyHeaders: false,
 		}),
 	);
+  const unsubscribePage=(message,form='')=>`<!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Preferências de email · Posta</title><body><main><h1>Preferências de email</h1><p>${message}</p>${form}</main></body></html>`;
+  app.use('/u',(_req,res,next)=>{res.set('Cache-Control','no-store');res.set('Referrer-Policy','no-referrer');next();});
+  app.get('/u/:token',async(req,res)=>{
+    if(queued>=32)return res.status(503).send(unsubscribePage('Consulta indisponível. Tente novamente.'));
+    try{
+      const response=await enqueueDomain({operation:'intake.unsubscribe.inspect',operationId:randomUUID(),session:'',payload:{token:req.params.token}});
+      if(response.status!==200)return res.status(response.status).send(unsubscribePage('Consulta indisponível. Tente novamente.'));
+      if(response.result?.found!==true)return res.status(404).send(unsubscribePage('Link não encontrado.'));
+      return res.send(unsubscribePage('Deseja deixar de receber estes emails?','<form method="post"><button type="submit">Confirmar cancelamento de inscrição</button></form>'));
+    }catch{return res.status(503).send(unsubscribePage('Consulta indisponível. Tente novamente.'));}
+  });
+  const unsubscribePost=oneClick=>async(req,res)=>{
+    try{if(oneClick)await validateOneClick(req.headers['content-type'],req.body);else validateManualConfirmation(req.headers['content-type'],req.body);}
+    catch(error){return res.sendStatus(error instanceof InvalidIntakeRequest?400:503);}
+    // No persistence/barrier capability exists in this application composition
+    // yet. A syntactically valid POST is never described as accepted/applied.
+    if(!res.destroyed&&!res.writableEnded)return res.status(503).send(unsubscribePage('Descadastro indisponível. Tente novamente.'));
+  };
+  app.post('/u/:token',express.raw({type:()=>true,limit:16384,inflate:false}),unsubscribePost(false));
+  app.post('/u/:token/one-click',express.raw({type:()=>true,limit:16384,inflate:false}),unsubscribePost(true));
 	app.use((req, res, next) => {
 		res.set("Cache-Control", "no-store");
 		if (
@@ -37,6 +59,87 @@ export function createOperationalApplication({ channel, appUrl }) {
 	app.use(express.json({ limit: "8kb", strict: true }));
 	let queued = 0;
 	let tail = Promise.resolve();
+  const enqueueDomain = (request) => {
+    queued += 1;
+    const work=tail.then(()=>requestOperationalDomainOperation(channel,request));
+    tail=work.catch(()=>{});
+    return work.finally(()=>{queued-=1;});
+  };
+  const sessionCookie = (req) => {
+    const cookie=req.headers.cookie?.split(';').map(value=>value.trim()).find(value=>value.startsWith('posta_session='));
+    return cookie?decodeURIComponent(cookie.slice('posta_session='.length)):'';
+  };
+  const authLimiter=rateLimit({windowMs:900000,limit:30,standardHeaders:'draft-8',legacyHeaders:false,message:{error:'Muitas tentativas. Tente novamente mais tarde.'}});
+  const authRoute=(operation)=>async(req,res)=>{
+    if(queued>=32)return res.status(503).json({error:'Autenticação indisponível.'});
+    const supplied=req.headers['x-posta-operation-id'];
+    const operationId=supplied===undefined?randomUUID():supplied;
+    if(typeof operationId!=='string'||!/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(operationId))return res.status(400).json({error:'Operação inválida.'});
+    let session;try{session=sessionCookie(req);}catch{return res.status(400).json({error:'Sessão inválida.'});}
+    if(Buffer.byteLength(session)>4096)return res.status(400).json({error:'Sessão inválida.'});
+    const payload=req.body??{},fields=operation==='auth.login'?['email','password']:[];
+    if(!payload||typeof payload!=='object'||Array.isArray(payload)||Object.keys(payload).length!==fields.length||Object.keys(payload).some(key=>!fields.includes(key)))return res.status(400).json({error:'Pedido inválido.'});
+    res.set('X-Posta-Operation-Id',operationId);
+    try{
+      const response=await enqueueDomain({operation,operationId,session,payload});
+      if(response.status!==200)return res.status(response.status).json({error:response.status===401?'Autenticação recusada.':'Autenticação indisponível.'});
+      const result=response.result;
+      if(operation==='auth.inspect'){
+        if(!result||result.demoAvailable!==false||result.registrationAvailable!==false)throw new Error('session unavailable');
+        const user=result.user===null?null:Object.fromEntries(['id','name','email','tenant','demo','workspace'].map(key=>[key,result.user[key]]));
+        return res.json({user,demoAvailable:false,registrationAvailable:false});
+      }
+      if(result?.ok!==true)throw new Error('authentication unavailable');
+      const options={httpOnly:true,sameSite:'strict',secure:appUrl.startsWith('https://'),path:'/'};
+      if(operation==='auth.login'){
+        const cookie=result.cookie;
+        if(!cookie||typeof cookie.token!=='string'||!/^[a-f0-9]{64}$/.test(cookie.token)||!Number.isSafeInteger(cookie.expiresAt)||cookie.expiresAt<=Date.now())throw new Error('cookie unavailable');
+        res.cookie('posta_session',cookie.token,{...options,maxAge:Math.min(7*86400000,cookie.expiresAt-Date.now())});
+      }else res.clearCookie('posta_session',options);
+      return res.json({ok:true});
+    }catch{return res.status(503).json({error:'Autenticação indisponível.'});}
+  };
+  app.get('/api/session',authRoute('auth.inspect'));
+  app.post('/api/auth/login',authLimiter,authRoute('auth.login'));
+  app.post('/api/auth/logout',authLimiter,authRoute('auth.logout'));
+  for(const action of ['pause','resume','cancel'])app.post(`/api/campaigns/:campaign/${action}`,async(req,res)=>{
+    if(queued>=32)return res.status(503).json({error:'Fila indisponível.'});
+    const campaign=req.params.campaign,operationId=req.headers['x-posta-operation-id']??randomUUID(),body=req.body??{};
+    if(!/^[A-Za-z0-9._:-]{1,128}$/.test(campaign)||typeof operationId!=='string'||!/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(operationId))return res.status(400).json({error:'Operação inválida.'});
+    const fields=action==='pause'?['expectedVersion']:['confirmName','expectedVersion'];
+    if(!body||typeof body!=='object'||Array.isArray(body)||Object.keys(body).some(key=>!fields.includes(key))||(action!=='pause'&&typeof body.confirmName!=='string'))return res.status(400).json({error:'Pedido inválido.'});
+    let session;try{session=sessionCookie(req);}catch{return res.status(400).json({error:'Sessão inválida.'});}
+    if(!session||Buffer.byteLength(session)>4096)return res.status(401).json({error:'Sessão indisponível.'});
+    res.set('X-Posta-Operation-Id',operationId);
+    try{
+      const response=await enqueueDomain({operation:'queue.control',operationId,session,payload:{campaign,action,confirmName:body.confirmName??null,expectedVersion:body.expectedVersion??null}});
+      if(response.status!==200)return res.status(response.status).json(response.result);
+      const result=response.result;
+      if(result?.protocol!=='POSTA_QUEUE_RESULT_V1'||result.operationId!==operationId||!Number.isSafeInteger(result.bytes)||result.bytes<1||!/^[a-f0-9]{64}$/.test(result.digest))throw new Error('queue result unavailable');
+      const chunks=[];let offset=0;
+      while(offset<result.bytes){
+        const page=await enqueueDomain({operation:'queue.result',operationId,session,payload:{campaign,digest:result.digest,offset}});
+        if(page.status!==200)return res.status(page.status).json(page.result);
+        const row=page.result,bytes=Buffer.from(row.chunk??'','base64'),end=Math.min(offset+2048,result.bytes);
+        if(row.digest!==result.digest||row.bytes!==result.bytes||row.offset!==offset||bytes.length!==end-offset||row.nextOffset!==(end===result.bytes?null:end)||bytes.toString('base64')!==row.chunk)throw new Error('queue result unavailable');
+        chunks.push(bytes);offset=end;
+      }
+      const bytes=Buffer.concat(chunks);
+      if(createHash('sha256').update(bytes).digest('hex')!==result.digest)throw new Error('queue result unavailable');
+      res.set('X-Posta-Queue-Version',String(result.version));
+      return res.json(JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes)));
+    }catch{return res.status(503).json({error:'Resultado da fila indisponível. Consulte com a mesma intenção.'});}
+  });
+  app.get('/api/campaigns/:campaign/report',async(req,res)=>{
+    if(queued>=32)return res.status(503).json({error:'Relatório indisponível.'});
+    if(!/^[A-Za-z0-9._:-]{1,128}$/.test(req.params.campaign))return res.status(400).json({error:'Campanha inválida.'});
+    let session;try{session=sessionCookie(req);}catch{return res.status(400).json({error:'Sessão inválida.'});}
+    if(!session||Buffer.byteLength(session)>4096)return res.status(401).json({error:'Sessão indisponível.'});
+    try{
+      const response=await enqueueDomain({operation:'queue.report',operationId:randomUUID(),session,payload:{campaign:req.params.campaign}});
+      return res.status(response.status).json(response.result);
+    }catch{return res.status(503).json({error:'Relatório indisponível.'});}
+  });
 	const route = (operation) => async (req, res) => {
     const schedule = operation.startsWith("schedule.");
     const entity = schedule ? req.params.campaign : req.params.contact;
@@ -86,23 +189,12 @@ export function createOperationalApplication({ channel, appUrl }) {
 		const payload = schedule
       ? { campaign: entity, ...(operation === "schedule.inspect" ? {} : { request: body }) }
       : { ...body, contact: entity };
-		queued += 1;
-		const work = tail.then(() =>
-			requestOperationalDomainOperation(channel, {
-				operation,
-				operationId,
-				session,
-				payload,
-			}),
-		);
-		tail = work.catch(() => {});
+    const work=enqueueDomain({operation,operationId,session,payload});
 		try {
 			const result = await work;
 			res.status(result.status).json(result.result);
 		} catch {
 			res.status(503).json({ error: "Operação indisponível." });
-		} finally {
-			queued -= 1;
 		}
 	};
 	const path = "/api/contacts/:contact/consent-operations/:operationId";

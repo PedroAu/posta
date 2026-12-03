@@ -1,0 +1,14 @@
+[Unit]
+Description=Posta private intake HTTP socket
+BindsTo=posta-coordinator-supervisor.service
+After=posta-coordinator-supervisor.service
+
+[Socket]
+ListenStream=/run/posta-public-intake/http.sock
+FileDescriptorName=public-intake
+SocketUser=posta-receiver
+SocketGroup=posta-receiver
+SocketMode=0600
+DirectoryMode=0711
+RemoveOnStop=yes
+FlushPending=yes

@@ -1,6 +1,10 @@
+import {CAMPAIGN_RUNTIME_SQL} from '../campaign-runtime-status.mjs';
 import {COMPACT_REVISION_WRITE_SQL} from './compact-revision-validation.mjs';
 // Fixed statement surface for the private staging/publication decisions.
 export const scheduleStagingStatements=Object.freeze([
+ [CAMPAIGN_RUNTIME_SQL.insert,'run'],
+ ['INSERT INTO campaign_schedule_stage_scope VALUES(1,?,?,?,?,?,?,?,?,?,?)','run'],
+ ['DELETE FROM campaign_schedule_stage_scope WHERE singleton=1 AND nonce=?','run'],
  ...Object.values(COMPACT_REVISION_WRITE_SQL).map(sql=>[sql,'run']),
  ["UPDATE entities SET data=json_set(data,'$.status','queued','$.scheduledAt',NULL,'$.sendMode',?,'$.approvalRevision',?) WHERE id=? AND tenant=? AND kind='campaigns'",'run'],
  ["INSERT INTO campaign_schedule_validations VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,0,'validating',?,0,NULL,?,?)","run"],

@@ -1,0 +1,4 @@
+3a64da75f46cbb619aca90f6e885f555879ee38479234acda62e7403756710de  scripts/inspect-schedule-revision-dependencies.mjs
+3150d90f4159bae5a8670a8ca6ad853b7288baa4c017219373ea3b4d6fe877f4  tests/schedule-revision-dependency-inventory.test.mjs
+649ab680574eafce932f4247a52c319ec588280c41ae00c8e61bcb2b3455c29e  docs/qa/schedule-revision-dependency-inventory-20261203.md
+cfa8a8ffd72d305fc72827c3e26680f5ca5c1c2b22bbb7b7b812f021e4250d7f  docs/qa/schedule-revision-dependency-inventory-20261203.json

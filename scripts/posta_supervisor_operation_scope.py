@@ -12,7 +12,8 @@ import struct
 PROTOCOL = 'POSTA_SUPERVISOR_OPERATION_SCOPE_V1'
 DIRECTORY = '/run/posta-supervisor'
 SOCKET = DIRECTORY + '/operation-scope.sock'
-KINDS = frozenset(('auth-session', 'consent-grant', 'schedule-operation', 'reconcile-committed', 'reconcile-uncommitted', 'recovery-barrier'))
+TIMED_KINDS = frozenset(('schedule-stage', 'schedule-publish', 'queue-resume'))
+KINDS = frozenset(('auth-session', 'consent-grant', 'schedule-operation', 'queue-operation', 'reconcile-committed', 'reconcile-uncommitted', 'recovery-barrier')) | TIMED_KINDS
 RECOVERY_KINDS = frozenset(('reconcile-committed', 'reconcile-uncommitted', 'recovery-barrier'))
 LIMIT = 4096
 
@@ -51,6 +52,8 @@ class OperationScopeServer:
         self.mode_phase = None
         self.startup_owner = None
         self.clock_sampler = None
+        self.timed_grant_clock = None
+        self.timed_last_clock = None
         self.seen = set()
         self.kinds = RECOVERY_KINDS if getattr(profile, 'recovery_request_bytes', None) is not None else KINDS
         self.closed = False
@@ -85,6 +88,10 @@ class OperationScopeServer:
             _fail()
         self._check_transport_path()
         roles = self.bootstrap.inspect_allowlisted_generation(self.before, require_all=True, profile=self.profile)
+        if getattr(self.profile, 'receiver_verifier', None) is not None and self.kinds != RECOVERY_KINDS:
+            pair = getattr(self.profile, 'ingress_pair', None)
+            if pair is None or pair.check_after_role_inspection() is not True:
+                _fail()
         matches = [role for role in roles if role[0] == 'posta-intake-coordinator.service']
         if len(matches) != 1 or self.peer is None or matches[0][1] != self.peer[0]:
             _fail()
@@ -104,6 +111,10 @@ class OperationScopeServer:
             _fail()
         if self.closed or self.stop.is_set() or self.bootstrap.identity() != self.before:
             _fail()
+        if getattr(self.profile, 'certificate_verifier', None) is not None and self.kinds != RECOVERY_KINDS:
+            pair = getattr(self.profile, 'certificate_pair', None)
+            if pair is None or pair.check_after_role_inspection() is not True:
+                _fail()
         self.owner, self.material = owner, material
         return dict(material, localGeneration=self.generation, bootId=self.before[0],
                     supervisorInvocationId=self.before[1], coordinatorInvocationId=role[2])
@@ -159,6 +170,14 @@ class OperationScopeServer:
         if getattr(self.profile, 'diagnostics_verifier', None) is not None:
             response.update(protocol='POSTA_SUPERVISOR_OPERATION_SCOPE_V2',
                             providerDiagnosticsConfigured=not recovery)
+        if getattr(self.profile, 'receiver_verifier', None) is not None:
+            if getattr(self.profile, 'diagnostics_verifier', None) is None:
+                _fail()
+            response.update(protocol='POSTA_SUPERVISOR_OPERATION_SCOPE_V3', ingressConfigured=not recovery)
+        if getattr(self.profile, 'certificate_verifier', None) is not None:
+            if getattr(self.profile, 'receiver_verifier', None) is None:
+                _fail()
+            response.update(protocol='POSTA_SUPERVISOR_OPERATION_SCOPE_V4', certificateConfigured=not recovery)
         self._send(response)
 
     def _sample_clock(self):
@@ -168,6 +187,46 @@ class OperationScopeServer:
                 _fail()
             self.clock_sampler = factory()
         return self.clock_sampler.sample()
+
+    def _timed_sample(self, identity):
+        value = self._sample_clock()
+        fields = {'source', 'bootId', 'kernelState', 'kernelStatus', 'realtimeNs',
+                  'monotonicNs', 'maxErrorNs', 'lowerNs', 'upperNs'}
+        if (type(value) is not dict or set(value) != fields
+                or value['source'] != 'linux-adjtimex' or value['bootId'] != identity.get('bootId')
+                or type(value['kernelState']) is not int or value['kernelState'] not in (0, 1, 2, 3, 4)
+                or type(value['kernelStatus']) is not int or not 0 <= value['kernelStatus'] <= 0x7fffffff
+                or value['kernelStatus'] & (0x40 | 0x1000)):
+            _fail()
+        for field in ('realtimeNs', 'monotonicNs', 'maxErrorNs', 'lowerNs', 'upperNs'):
+            if not isinstance(value[field], str) or re.fullmatch('0|[1-9][0-9]{0,24}', value[field]) is None:
+                _fail()
+        real, error = int(value['realtimeNs']), int(value['maxErrorNs'])
+        if int(value['lowerNs']) <= 0 or int(value['lowerNs']) != real - error or int(value['upperNs']) != real + error:
+            _fail()
+        return dict(value)
+
+    def _monitor_timed_clock(self, identity):
+        grant = getattr(self, 'timed_grant_clock', None)
+        if self.scope is None or grant is None:
+            return
+        try:
+            sample = self._timed_sample(identity)
+            elapsed = int(sample['monotonicNs']) - int(grant['monotonicNs'])
+            previous = self.timed_last_clock
+            # The client propagates this exact grant interval. If the kernel's
+            # uncertainty expands beyond it, revoke instead of silently using
+            # a stale error budget. This deliberately favors refusal over a
+            # guessed drift tolerance. The 60s lease matches the Node fence.
+            if (elapsed < 0 or elapsed >= 60_000_000_000
+                    or int(sample['monotonicNs']) < int(previous['monotonicNs'])
+                    or int(sample['lowerNs']) < int(grant['lowerNs']) + elapsed
+                    or int(sample['upperNs']) > int(grant['upperNs']) + elapsed):
+                _fail()
+            self.timed_last_clock = sample
+        except BaseException:
+            self.close()
+            raise
 
     def _clock(self, value, *, converged):
         if (set(value) != {'protocol', 'op', 'requestId'} or not converged
@@ -208,12 +267,20 @@ class OperationScopeServer:
                 or (getattr(self, 'mode_required', False) and getattr(self, 'mode_phase', None) != 'runtime')):
             _fail()
         identity = self._check()
+        self._monitor_timed_clock(identity)
         if value.get('op') == 'begin':
             if set(value) != {'protocol', 'op', 'requestId', 'operationId', 'operationKind'} or self.scope is not None or value['operationKind'] not in self.kinds:
                 _fail()
+            clock = None
+            if value['operationKind'] in TIMED_KINDS:
+                if (getattr(self, 'mode_phase', None) != 'runtime'
+                        or getattr(getattr(self, 'profile', None), 'diagnostics_verifier', None) is None):
+                    _fail()
+                clock = self._timed_sample(identity)
             self.scope = {'scopeId': secrets.token_hex(32), 'operationId': value['operationId']}
             self.active_kind = value['operationKind']
-            self._send(dict(value, **self.scope, identity=identity))
+            self.timed_grant_clock = self.timed_last_clock = clock
+            self._send(dict(value, **self.scope, identity=identity, **({'clock': clock} if clock is not None else {})))
         elif value.get('op') == 'end':
             if set(value) != {'protocol', 'op', 'requestId', 'operationId', 'scopeId'} or self.scope is None or any(value[key] != self.scope[key] for key in self.scope):
                 _fail()
@@ -222,6 +289,7 @@ class OperationScopeServer:
                     'barrier-installed' if self.active_kind == 'recovery-barrier' else 'reconciled')
             self._send(dict(value, ended=True))
             self.scope = None
+            self.timed_grant_clock = self.timed_last_clock = None
             if self.kinds == RECOVERY_KINDS:
                 self.completed = True
                 self.stop.set()
@@ -248,7 +316,8 @@ class OperationScopeServer:
             raw = self.channel.recv(LIMIT + 1)
         except BlockingIOError:
             if converged:
-                self._check()
+                identity = self._check()
+                self._monitor_timed_clock(identity)
             return
         # Partial frames, multiple frames, EOF and oversize are uncertainty.
         if not raw or len(raw) > LIMIT or raw.count(b'\n') != 1 or not raw.endswith(b'\n'):

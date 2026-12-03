@@ -1,0 +1,14 @@
+{
+  "server/campaign-revision-identity-schema.mjs": "a2a1bb4ff41f8759049cb3742de3dad4f7e8579e949b35f784b39aa1d95dd9fb",
+  "server/campaign-revision-identity-schema-compiled.mjs": "8923e8ef0c0642c0cf9a27dc7db12f371428f8eeb94322f9f5025c4081458b99",
+  "server/campaign-revision-identity-audit.mjs": "fecec13b48b987afc910c5830335d43c8771dbaf55ce569d175e609bebbc16c8",
+  "server/migrations/0018-campaign-revision-identity.mjs": "a2edb3389c2aeca4c609d3b87fe1e8045906e9dce3e24db080ca20167286fc34",
+  "scripts/compile-revision-identity-schema.mjs": "9095d55539226d8f62cc2555181e30b405b1dfd3e2285476bcf07ebad8d58f46",
+  "server/intake/main-checkpoint-v2.mjs": "595f7f5399daf16d01d384f3dadd0bf98fec38decf01ae98ce75a34af6721e42",
+  "server/supported-application-schema.mjs": "6fba45734f77d73fb8ffcc890015c4e8d9ec2248b3936210f64df4d4277996f3",
+  "server/db.mjs": "891283cb208af6f35ed8eba774647c2faa0f56ed87552429fef820f5cb4e06dc",
+  "tests/campaign-revision-identity-migration.test.mjs": "3914fb9f506259e5eb7f1927d4fdda23739ec23352e7bd0b6857bffc509428b5",
+  "tests/migrations.test.mjs": "a4c7893c14892868d539bdc812b1f5e40ffcbdb99f9f1f7754e6ec3f5dc9a796",
+  "tests/validated-store-bootstrap.test.mjs": "a371ff2c9e09b8a6cf171debad9ad4c6cc06ed2e2899477382e03ee0d13d86c9",
+  "tests/helpers/maintenance-exit-kernel-fixture.mjs": "79208a3e17ddb64bf8cb8d1e99eaefc9044809b18ec0936c4c9478af7269bd41"
+}

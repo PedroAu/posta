@@ -17,3 +17,12 @@ CREATE TRIGGER login_operation_session_update AFTER UPDATE ON sessions WHEN OLD.
 CREATE TRIGGER logout_operation_no_update BEFORE UPDATE ON logout_operations BEGIN SELECT RAISE(ABORT,'Logout imutável'); END;
 CREATE TRIGGER logout_operation_no_delete BEFORE DELETE ON logout_operations BEGIN SELECT RAISE(ABORT,'Logout imutável'); END;
 `;
+
+// Separate forward migration: version0014 remains readable and byte-compatible.
+// Historical unkeyed logout rows are preserved, but cannot authorize V4 replay.
+export const AUTH_FINGERPRINT_SCHEMA_SQL = `
+CREATE TABLE logout_operation_keys(operation_id TEXT PRIMARY KEY NOT NULL,key_id TEXT NOT NULL CHECK(length(key_id) BETWEEN 1 AND 128),state TEXT NOT NULL CHECK(state='confirmed'));
+CREATE TRIGGER logout_operation_key_insert_guard BEFORE INSERT ON logout_operation_keys WHEN NOT EXISTS(SELECT 1 FROM logout_operations WHERE operation_id=NEW.operation_id) BEGIN SELECT RAISE(ABORT,'Logout ausente'); END;
+CREATE TRIGGER logout_operation_key_no_update BEFORE UPDATE ON logout_operation_keys BEGIN SELECT RAISE(ABORT,'Chave de logout imutável'); END;
+CREATE TRIGGER logout_operation_key_no_delete BEFORE DELETE ON logout_operation_keys BEGIN SELECT RAISE(ABORT,'Chave de logout imutável'); END;
+`;

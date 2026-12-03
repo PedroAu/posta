@@ -1,0 +1,6 @@
+import test from 'node:test';import assert from 'node:assert/strict';import {readFileSync} from 'node:fs';import ts from 'typescript';
+test('queue client retains intention UUID after uncertainty and does not automatically retry',async()=>{
+ const source=ts.transpileModule(readFileSync(new URL('../src/queue-operation.ts',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}}).outputText;
+ const store=new Map(),prior=globalThis.sessionStorage;globalThis.sessionStorage={getItem:key=>store.get(key)??null,setItem:(key,value)=>store.set(key,value),removeItem:key=>store.delete(key)};
+ try{const {queueOperation}=await import('data:text/javascript;base64,'+Buffer.from(source).toString('base64'));const path='/campaigns/campaign/cancel',first=queueOperation(path);assert.equal(first.id,queueOperation(path).id);assert.notEqual(first.id,queueOperation('/campaigns/campaign/pause').id);first.complete();assert.notEqual(first.id,queueOperation(path).id);assert.equal(queueOperation('/campaigns/campaign/report'),null);assert.equal([...store.values()].every(value=>/^[a-f0-9-]{36}$/.test(value)),true);assert.doesNotMatch(source,/fetch\(/);}finally{if(prior===undefined)delete globalThis.sessionStorage;else globalThis.sessionStorage=prior;}
+});

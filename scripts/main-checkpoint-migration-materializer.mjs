@@ -5,7 +5,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { fstatSync, lstatSync, readSync, realpathSync } from 'node:fs';
 import { requireSynchronousGuard } from '../server/intake/guard-result.mjs';
 import { canonicalMainCheckpointMigrationStatement, canonicalMainCheckpointMigrationLink, canonicalMainCheckpointMigrationSeal } from '../server/intake/main-checkpoint-migration-contract.mjs';
-import { canonicalMainCheckpointV2AnchorBytes, parseMainCheckpointV2Anchor } from '../server/intake/main-checkpoint-v2-anchor.mjs';
+import { canonicalMainCheckpointV2AnchorBytes, parseMainCheckpointAnchor } from '../server/intake/main-checkpoint-v2-anchor.mjs';
 import { mainCheckpointSourceSchemaSha256, parseMainCheckpointSourceManifest, parseMainCheckpointMigrationPlan, parseMainCheckpointRebuildEvidence, parseMainCheckpointFinalizationEvidence, verifyMainCheckpointMigrationProvenance } from '../server/intake/main-checkpoint-migration-provenance.mjs';
 import { verifyMainCheckpointV2PlannedMigrationCopy } from '../server/intake/main-checkpoint-v2-migration-plan.mjs';
 import { verifyMainCheckpointV2MigrationCopy } from '../server/intake/main-checkpoint-v2-source-projection.mjs';
@@ -99,8 +99,8 @@ export async function materializeMainCheckpointMigration({ source, target, sourc
     const linkBytes = canonicalMainCheckpointMigrationLink({ protocol: 'POSTA_MAIN_CHECKPOINT_MIGRATION_LINK_V1', statement, sourceMac: mac(sourceKey, statement, 'link', 'source', body), targetMac: mac(targetKey, statement, 'link', 'target', body) });
     const sealStatement = { protocol: 'POSTA_MAIN_CHECKPOINT_MIGRATION_SEAL_V1', migrationLinkSha256: digest(linkBytes), targetGenesisRoot: statement.targetGenesisRoot, targetSchemaHash: statement.targetSchemaHash, targetIndexCatalogHash: statement.targetIndexCatalogHash, rebuildEvidenceSha256: digest(rebuildBytes) };
     const sealBytes = canonicalMainCheckpointMigrationSeal({ ...sealStatement, sealMac: mac(targetKey, statement, 'seal', 'target', bytes(sealStatement)) });
-    const anchorBytes = canonicalMainCheckpointV2AnchorBytes({ ...targetAnchor, protocol: 'POSTA_INTAKE_MAIN_ANCHOR_V3', mainDev: statement.targetMainDev, mainIno: statement.targetMainIno, integrityKeySha256: statement.targetIntegrityKeySha256, genesis: statement.targetGenesis, checkpoint: { protocol: 'POSTA_MAIN_MERKLE_V2', genesisRoot: statement.targetGenesisRoot, schemaHash: statement.targetSchemaHash, indexCatalogHash: statement.targetIndexCatalogHash, migrationSealSha256: digest(sealBytes), migrationLinkSha256: digest(linkBytes) } });
-    const anchor = parseMainCheckpointV2Anchor(anchorBytes);
+    const anchorBytes = canonicalMainCheckpointV2AnchorBytes({ ...targetAnchor, protocol: targetAnchor.authFingerprintKeyId===undefined?'POSTA_INTAKE_MAIN_ANCHOR_V3':'POSTA_INTAKE_MAIN_ANCHOR_V4', mainDev: statement.targetMainDev, mainIno: statement.targetMainIno, integrityKeySha256: statement.targetIntegrityKeySha256, genesis: statement.targetGenesis, checkpoint: { protocol: 'POSTA_MAIN_MERKLE_V2', genesisRoot: statement.targetGenesisRoot, schemaHash: statement.targetSchemaHash, indexCatalogHash: statement.targetIndexCatalogHash, migrationSealSha256: digest(sealBytes), migrationLinkSha256: digest(linkBytes) } });
+    const anchor = parseMainCheckpointAnchor(anchorBytes);
     // Round-trip verification uses the same pure contract as the host loader,
     // including signed handover, GENV2 HMAC and historical finalization inspector.
     verifyMainCheckpointMigrationProvenance({ anchor, linkBytes, sealBytes, sourceManifestBytes, rebuildBytes, finalizationBytes, migrationPlanBytes, sourceKey, targetKey, verifiedHandover });

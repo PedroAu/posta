@@ -1,0 +1,11 @@
+{
+  "source": "server/intake/operational-main-coordinator-context-engine.mjs",
+  "sourceSha256": "11f6561c1309b0cf53b9d31c673a7dae9056c3b6337e56e98c0957ecc09f1595",
+  "overlay": "/tmp/posta-session-full-audit-control.mjs",
+  "overlaySha256": "c1da42e02e8904ff31870a4ad660a243bbf5a621cbab93616cdd2e629963a7bd",
+  "replacement": {
+    "before": "const indexedSession=request.operation==='auth.inspect'&&state.mainCheckpointV2;",
+    "after": "const indexedSession=false;"
+  },
+  "productionModified": false
+}

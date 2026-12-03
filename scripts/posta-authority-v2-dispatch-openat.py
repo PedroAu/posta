@@ -81,7 +81,7 @@ TABLE_ID = re.compile(
 OPERATION_TYPES = frozenset((
     "schema", "open", "nonce", "binding", "intent", "conflict",
     "quarantine", "replay-main", "replay-spool", "checkpoint",
-    "provider-completion", "consent-grant",
+    "provider-completion", "consent-grant", "auth-session", "schedule-operation", "schedule-stage", "schedule-publish", "queue-operation", "queue-resume",
 ))
 REMOTE_STATES = frozenset((
     "UNCERTAIN", "PREPARED", "CANCELLING", "REJECTED", "CONFIRMED",

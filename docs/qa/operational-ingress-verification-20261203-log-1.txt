@@ -1,0 +1,66 @@
+TAP version 13
+# Subtest: one-click requires precisely one RFC 8058 field in both encodings
+ok 1 - one-click requires precisely one RFC 8058 field in both encodings
+  ---
+  duration_ms: 4.453208
+  type: 'test'
+  ...
+# Subtest: strict SNS JSON rejects duplicate names at any depth, including escaped names
+ok 2 - strict SNS JSON rejects duplicate names at any depth, including escaped names
+  ---
+  duration_ms: 1.612916
+  type: 'test'
+  ...
+# Subtest: dedicated receiver never acknowledges before an operational coordinator exists
+ok 3 - dedicated receiver never acknowledges before an operational coordinator exists
+  ---
+  duration_ms: 34.404542
+  type: 'test'
+  ...
+# Subtest: experimental receiver gives the same public response for a rejected and persisted token
+ok 4 - experimental receiver gives the same public response for a rejected and persisted token
+  ---
+  duration_ms: 11.765041
+  type: 'test'
+  ...
+# Subtest: receiver requires explicit bounded deadlines
+ok 5 - receiver requires explicit bounded deadlines
+  ---
+  duration_ms: 0.180834
+  type: 'test'
+  ...
+# Subtest: a slow or aborted body is never accepted and does not block another request
+ok 6 - a slow or aborted body is never accepted and does not block another request
+  ---
+  duration_ms: 107.942458
+  type: 'test'
+  ...
+# Subtest: incomplete headers are closed by the configured server deadline
+ok 7 - incomplete headers are closed by the configured server deadline
+  ---
+  duration_ms: 122.181584
+  type: 'test'
+  ...
+# (node:21) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: normal GET token lookup authenticates main snapshot; manual and one-click syntax never imply durable acceptance
+ok 8 - normal GET token lookup authenticates main snapshot; manual and one-click syntax never imply durable acceptance
+  ---
+  duration_ms: 7923.939004
+  type: 'test'
+  ...
+# Subtest: token lookup refuses ambiguous/non-text identities and never crosses tenant or simulation modes
+ok 9 - token lookup refuses ambiguous/non-text identities and never crosses tenant or simulation modes
+  ---
+  duration_ms: 1.1175
+  type: 'test'
+  ...
+1..9
+# tests 9
+# suites 0
+# pass 9
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 8735.494337

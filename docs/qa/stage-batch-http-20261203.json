@@ -1,0 +1,52 @@
+{
+  "protocol": "POSTA_BATCH_HTTP_COMPARISON_V1",
+  "snapshot": "/var/folders/rp/m5lflbgn7x9fkf511pzh467h0000gn/T/posta-batch-http-20261203-4zkjxt1g",
+  "sourceManifestSha256": "370db7bd5e9b89932b8e5a8d8c93178d7656c439448a64b334dd55bb1ee716c6",
+  "node": "22.23.5",
+  "image": "node:22.23.5-bookworm",
+  "network": "none",
+  "pidsLimit": 128,
+  "memory": "3g",
+  "schemaProfile": "reviewed-0016",
+  "counts": [
+    3,
+    129
+  ],
+  "control": "Only original batch step selects full audit; compact and certificate paths unchanged. Executor overlay in disposable snapshot, no production mutation.",
+  "executorSha256": "56e111a317e0549f7199e4cf6dd7acada231c1541098fe39e7d8f5b00a3d2b08",
+  "controlExecutorSha256": "e07b5b228eedcdbdcbd00e52500b2075b684c3cd28ff439b6c754485cc49bad8",
+  "ac9Accepted": false,
+  "comparisonPending": false,
+  "imageId": "sha256:7c400d78797d8cbe3f6bb21d2227b86af4cd24b0014cc9f62ff989cc16de988e",
+  "architecture": "arm64",
+  "os": "linux",
+  "results": [
+    {
+      "count": 3,
+      "controlElapsedMs": 15275.171,
+      "afterElapsedMs": 15338.026,
+      "elapsedChangePercent": 0.41148475522794214,
+      "controlHeartbeatMaxMs": 2255.553543,
+      "afterHeartbeatMaxMs": 2278.8352520000008,
+      "heartbeatMaxChangePercent": 1.0321949160663646
+    },
+    {
+      "count": 129,
+      "controlElapsedMs": 133520.273,
+      "afterElapsedMs": 118535.473,
+      "elapsedChangePercent": -11.222865010169647,
+      "controlHeartbeatMaxMs": 38027.0216,
+      "afterHeartbeatMaxMs": 39775.094936,
+      "heartbeatMaxChangePercent": 4.596924140911418
+    }
+  ],
+  "limits": [
+    "one trial per mode/count",
+    "different synthetic UUIDs and timestamps",
+    "five HTTP samples per route for count129",
+    "application and coordinator share process",
+    "authority and supervisor transports synthetic",
+    "profile0016 excludes operational controls0017",
+    "full FK parent and initial/publish full audits retained"
+  ]
+}

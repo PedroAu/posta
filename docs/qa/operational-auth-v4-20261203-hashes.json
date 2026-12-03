@@ -1,0 +1,63 @@
+{
+  "scope": "auth V4 local functional snapshot; shared context may advance with parallel compact work; not production approval",
+  "sources": {
+    "server/auth-session-schema.mjs": "c5a6bcd8b7f70464987246671794b51c27fd6c9e2132bcb91811ec596257b3e4",
+    "server/intake/operational-auth-domain.mjs": "105645a93b578c4b6ecc533074d16143381aca590a9a350322ac26553dfa67f4",
+    "server/intake/main-checkpoint-v2-anchor.mjs": "927c49f00fb0fac8e925de95717e06c10a2d687e76c7b862224034f6c9d9ffc7",
+    "server/intake/main-checkpoint-migration-provenance.mjs": "74953aa0afb75789fa6f7a35443f9c1eeea8280b6a6ea21d3ec2eb341009b741",
+    "server/intake/operational-main-coordinator-context-engine.mjs": "51eba9c45a9f994c5c4bbd32478ff88b5bb20fd2efd9a101a86144360991b221",
+    "server/operational-application.mjs": "9549b2366f050aa3fea7949752a5dcc91d5f3730efe28db3d37e159e749cb30c",
+    "server/migrations/0014-operational-auth-sessions.mjs": "79d022281c0164218285a9f4c18a0f315e52f4761832862f9da89ac58f4585f8",
+    "server/migrations/0015-operational-auth-fingerprint-key.mjs": "3adf64c1e3c849e3a071f04b99b7c323528255ed82b1cc85463c900153f44709",
+    "server/migrations/runner.mjs": "d18f8d8a0c04ccb72fb41ff81fa68494ea10348c21dfecec59703f6663afe3ac",
+    "server/db.mjs": "0c8267e19265bd4938123c971d363199020b2cf1bbf844c9df0a615415ebdeab",
+    "server/supported-application-schema.mjs": "1ea809b4656ce3201f390d92d7dc69f77d9841771415a7a96a4da5cf2493fcdb",
+    "server/intake/token-reference-snapshot.mjs": "7b75fb7bb7db5b378c379e05d8904dff0f2b8d7bf1c358530729fb4fbf107b27",
+    "server/intake/operational-recovery-workspace-engine.mjs": "3b16b392d06961ae10a2d3c277d80ff8fa195085c5f93ab74d83173ebac3a99f",
+    "server/intake/operational-closed-recovery-replay-engine.mjs": "89868c03698f9aaac7903dacf11a32471c944e68f5d08e0744c93c18387bdcc9",
+    "scripts/main-checkpoint-migration-materializer.mjs": "7eb882497cbd19a41fa4ebf43f637f959410a7f73064ab7d63a9ea2696c2866e",
+    "scripts/main-checkpoint-administrative-worker.mjs": "0ac9d19dc55012d82be08a7ea33da0de0c5ace3a447e6738c48ce9537e77fedb",
+    "src/auth-operation.ts": "cab35088e7e3580621d2b77e5cbe368ff0a7ad7d0151f819b1cfcfd83413e80f",
+    "src/api.ts": "eca3177b71b7b586a6668052fac295c731660655fa5d1011452ae551e76bc46a",
+    "tests/operational-auth-api.test.mjs": "38c2e355aa2f38e8b58407f88dc127e087eada305bc69cc4d5e2ff9f963ccac9",
+    "tests/operational-auth-domain.test.mjs": "356d125286888e355078c18267dc6b09758f3888ba532d8de4c545be61101391",
+    "tests/auth-operation-client.test.mjs": "a5fb17abb485ba4bb1d1dabad2b6e0add8dd6f292aa5f60e8fb8701158053426",
+    "tests/helpers/operational-main-v3-fixture.mjs": "f79dbab96a3e5893d7e55db362b70f4e8c6ff5249d16bcb27eceb1dc326b92a8",
+    "tests/forward-recovery-drill.test.mjs": "530db6da77d0852d8e047262a3b81199763724e41cb4afd3f544f06fb73e049e",
+    "tests/migrations.test.mjs": "127a9016ef54fadc9d6cae42d415314e0aa8116bc6411b8b6fe94079d8d54b54",
+    "tests/validated-store-bootstrap.test.mjs": "b147f36962f12edd028cebe7eadc291de6444986f8ac3f5aa59d0f7fc0954df8",
+    "tests/operational-recovery-only.test.mjs": "e66e55082f46b0f5fbb51afea76ac1a7e61f7d2ed90106d5954b442668de9d9e",
+    "tests/campaign-schedule-staging-readers.test.mjs": "bc9e402e3716a2cc88b65bccc23ac37bf540fa72f6686cf3aa3573c4417f968b",
+    "tests/helpers/maintenance-exit-kernel-fixture.mjs": "c94d9c36fd7ee03611085d42d210c688af6f38490a9a4d15d93bd964b3758158"
+  },
+  "logs": {
+    "/tmp/posta-auth-v4-final.log": "d60173d82ffc276ecb77ea5a86b39cc9702ec2b542d3cc881dbef74debdaed8f",
+    "/tmp/posta-auth-migrations-final.log": "521453f320dea724d7b37adc57b8c780479c40e5058ff5a25c8dbd27d3093b67",
+    "/tmp/posta-auth-forward-regression.log": "bd02a501a77d339eea03dc22f1570d539eb63c67fa2fa83e814a737cec9e6492",
+    "/tmp/posta-auth-packages-final.log": "1f6c27fcfe143be090543f426cb0a9a794156a2fc682fd8854e24c6a05d61929",
+    "/tmp/posta-auth-final-lint.log": "bbca251a335d63b01c068258e72af64e4e49fa3a9a71a74ed3e966cf9c48d978",
+    "/tmp/posta-auth-final-typecheck.log": "809ef3abe4a6d21938a073d6e19ae7a489347937b99131a3ee1ed12ce36dadb5",
+    "/tmp/posta-auth-complete-full.log": "30b9813dcf7b0565777f20bebd0e0e04ac1d6d8f7203a981703577010d555456"
+  },
+  "results": {
+    "authLinuxNode22": {
+      "tests": 11,
+      "pass": 11
+    },
+    "migrationLinuxNode22": {
+      "tests": 58,
+      "pass": 58
+    },
+    "forward": {
+      "tests": 2,
+      "pass": 2
+    },
+    "fullIntermediate": {
+      "tests": 1762,
+      "pass": 1718,
+      "fail": 25,
+      "skip": 19
+    },
+    "productionReady": false
+  }
+}

@@ -186,6 +186,10 @@ function queryFor(state, root, input) {
     typeof input.queryContext !== "string" || Buffer.byteLength(input.queryContext) > 2048 || !Number.isSafeInteger(input.limit) || input.limit < 1 || input.limit > 256) fail();
   const query = { prefix: input.prefix, upper: input.upperExclusive ?? successor(input.prefix), limit: input.limit, queryContext: input.queryContext, after: null };
   if (query.upper <= query.prefix || query.upper > successor(query.prefix)) fail();
+  if(input.afterExclusive!==undefined){
+    if(!validKey(input.afterExclusive,state.maxKeyBytes)||input.afterExclusive<query.prefix||input.afterExclusive>=query.upper||input.cursor!==undefined)fail();
+    query.after=input.afterExclusive;
+  }
   if (input.cursor !== undefined && input.cursor !== null) {
     if (typeof input.cursor !== "string" || input.cursor.length > 65536) fail();
     const parts = input.cursor.split("."); if (parts.length !== 2 || !hash.test(parts[1])) fail();

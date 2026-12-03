@@ -65,7 +65,7 @@ async function prepareOrValidate(action){
    chmodSync(root+'/target.sqlite',0o444);fsyncSync(targetFd);
    return {built:true,handoverSha256:material.verified.digest,transactionDigests:Object.fromEntries(['close-predecessor','handover','finalize'].map(name=>[name,sha(Buffer.from(JSON.stringify(administrativeAuthorityTransaction(material.verified,name))+'\n'))])),admission:false,send:false};
   }
-  const targetAnchor=Object.fromEntries(['installationId','tenantId','storeId','generationId','epochId','policyVersion','mainPath','maxRows','maxBytes','maxJournalEntries','ownerEmail'].map(name=>[name,plan[name]]));
+  const targetAnchor=Object.fromEntries(['installationId','tenantId','storeId','generationId','epochId','policyVersion','mainPath','maxRows','maxBytes','maxJournalEntries','ownerEmail',...(plan.authFingerprintKeyId===undefined?[]:['authFingerprintKeyId','authFingerprintKeySha256'])].map(name=>[name,plan[name]]));
   const value=await materializeMainCheckpointMigration({source:options(null,false),target:options(null,true),sourceFd,targetFd,sourceGenesis:sourceAnchor.genesis,maxJournalEntries:sourceAnchor.maxJournalEntries,targetAnchor,verifiedHandover:material.verified,finalizationBytes:material.read('finalization-evidence.json',0o444,65536)});
   if(action==='validate'){
    for(const[name,raw]of Object.entries(value.materials))if(!raw.equals(material.read(name,0o444,65536)))fail();

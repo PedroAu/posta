@@ -546,6 +546,7 @@ class ReleaseVerifier:
             "--allow-fs-read=/proc/self/fdinfo/6",
             *(("--allow-fs-read=/proc/self/fdinfo/7",) if getattr(self, 'domain_enabled', False) and not getattr(self, 'recovery_only', False) else ()),
             *(("--allow-fs-read=/proc/self/fdinfo/8",) if getattr(self, 'diagnostics_enabled', False) and not getattr(self, 'recovery_only', False) else ()),
+            *(("--allow-fs-read=/proc/self/fdinfo/33",) if getattr(self, 'certificate_enabled', False) and not getattr(self, 'recovery_only', False) else ()),
             *(("--allow-fs-read=/proc/self/fd/9", "--allow-fs-read=/var/lib/posta-main-checkpoint-migration") if getattr(self, "main_checkpoint_v2", False) else ()),
             "--allow-fs-read=/etc/posta/intake/posta-intake-main-anchor.sha256",
             "--allow-fs-read=/proc/sys/kernel/random/boot_id",
@@ -688,9 +689,26 @@ class ReleaseVerifier:
     def requires_checkpoint_succession(self):
         raw, _ = self._open_read('/etc/posta/intake/posta-intake-main-anchor.json', 65536)
         anchor = _parse_json(raw)
-        if anchor.get('protocol') not in ('POSTA_INTAKE_MAIN_ANCHOR_V1', 'POSTA_INTAKE_MAIN_ANCHOR_V2', 'POSTA_INTAKE_MAIN_ANCHOR_V3'):
+        if anchor.get('protocol') not in ('POSTA_INTAKE_MAIN_ANCHOR_V1', 'POSTA_INTAKE_MAIN_ANCHOR_V2', 'POSTA_INTAKE_MAIN_ANCHOR_V3', 'POSTA_INTAKE_MAIN_ANCHOR_V4'):
             _fail()
-        return anchor['protocol'] == 'POSTA_INTAKE_MAIN_ANCHOR_V3'
+        return anchor['protocol'] in ('POSTA_INTAKE_MAIN_ANCHOR_V3', 'POSTA_INTAKE_MAIN_ANCHOR_V4')
+
+    def _verify_auth_key(self, anchor):
+        if anchor.get('protocol') != 'POSTA_INTAKE_MAIN_ANCHOR_V4':
+            if any(name in anchor for name in ('authFingerprintKeyId', 'authFingerprintKeySha256')):
+                _fail()
+            return
+        binding = self.launcher._auth_fingerprint_binding(anchor)
+        if binding is None:
+            return
+        raw, identity = self._open_read('/etc/posta/intake/posta-intake-auth-key', 32)
+        if (len(raw) != 32 or identity[2:4] != (0, 0) or stat.S_IMODE(identity[4]) != 0o400
+                or identity[5] != 1 or hashlib.sha256(raw).hexdigest() != binding[1]):
+            _fail()
+        pin = (binding, identity)
+        if getattr(self, '_auth_key_pin', pin) != pin:
+            _fail()
+        self._auth_key_pin = pin
 
     def operation_scope_material(self, pid):
         """Read root-authenticated identity and match the live writable FDs.
@@ -711,13 +729,14 @@ class ReleaseVerifier:
         self._regular_fd(pid, 5, expected_identity=pin_identity, mode=0o444)
         anchor = _parse_json(raw)
         names = ('installationId', 'generationId', 'epochId', 'storeId')
-        self.main_checkpoint_v2 = isinstance(anchor, dict) and anchor.get('protocol') == 'POSTA_INTAKE_MAIN_ANCHOR_V3'
-        expected_protocol = ('POSTA_INTAKE_MAIN_ANCHOR_V3' if self.main_checkpoint_v2 else 'POSTA_INTAKE_MAIN_ANCHOR_V2') if getattr(self, 'domain_enabled', False) else 'POSTA_INTAKE_MAIN_ANCHOR_V1'
+        self.main_checkpoint_v2 = isinstance(anchor, dict) and anchor.get('protocol') in ('POSTA_INTAKE_MAIN_ANCHOR_V3', 'POSTA_INTAKE_MAIN_ANCHOR_V4')
+        expected_protocol = (anchor['protocol'] if self.main_checkpoint_v2 else 'POSTA_INTAKE_MAIN_ANCHOR_V2') if getattr(self, 'domain_enabled', False) else 'POSTA_INTAKE_MAIN_ANCHOR_V1'
         if (not isinstance(anchor, dict) or anchor.get('protocol') != expected_protocol
                 or anchor.get('storeId') != 'main'
                 or anchor.get('mainPath') != '/var/lib/posta-intake-coordinator/main.sqlite'
                 or any(not isinstance(anchor.get(key), str) or re.fullmatch('[A-Za-z0-9._-]{1,128}', anchor[key]) is None for key in names)):
             _fail()
+        self._verify_auth_key(anchor)
         for fd, name in ((3, 'spool'), (4, 'main')):
             descriptor = self._open_proc_fd(pid, fd)
             try:
@@ -743,6 +762,10 @@ class ReleaseVerifier:
             self._socket_fd(pid, 7)
         if getattr(self, 'diagnostics_enabled', False) and not getattr(self, 'recovery_only', False):
             self._socket_fd(pid, 8)
+        if getattr(self, 'ingress_enabled', False) and not getattr(self, 'recovery_only', False):
+            self._socket_fd(pid, 32)
+        if getattr(self, 'certificate_enabled', False) and not getattr(self, 'recovery_only', False):
+            self._socket_fd(pid, 33)
         return dict({key: anchor[key] for key in names}, mainDev=anchor['mainDev'], mainIno=anchor['mainIno'],
                     releaseSha256=self._selection['value']['manifestSha256'])
 

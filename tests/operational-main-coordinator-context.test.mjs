@@ -488,15 +488,28 @@ test("CLI and normal HTTP consent routes reach private domain handler through ca
 			["closed", "closed"],
 		);
 		assert.equal(f.calls.filter((method) => method === "reserve").length, 2);
-		assert.equal(
-			(
-				await fetch(`${base}/api/auth/login`, {
-					method: "POST",
-					headers: { "x-posta-request": "1" },
-				})
-			).status,
-			503,
-		);
+		const malformedLogin = await fetch(`${base}/api/auth/login`, {
+			method: "POST",
+			headers: { "x-posta-request": "1" },
+		});
+		assert.equal(malformedLogin.status, 400);
+		assert.deepEqual(await malformedLogin.json(), { error: "Pedido inválido." });
+
+		const unavailableLogin = await fetch(`${base}/api/auth/login`, {
+			method: "POST",
+			headers: {
+				"x-posta-request": "1",
+				"content-type": "application/json",
+			},
+			body: JSON.stringify({
+				email: "owner@example.invalid",
+				password: "senha-sintetica-de-teste",
+			}),
+		});
+		assert.equal(unavailableLogin.status, 503);
+		assert.deepEqual(await unavailableLogin.json(), {
+			error: "Autenticação indisponível.",
+		});
 	} finally {
 		pair?.close();
 		if (loop) await loop;
@@ -1585,4 +1598,51 @@ test("QA scheduler skips an earlier expired intention and progresses the next va
   }finally{read.close();}
   assert.equal(f.calls.filter(x=>x==='reserve').length,2);
  }finally{if(provider)closeProviderDiagnosticsChannel(provider.channel);if(control)closeOperationalSupervisorSession(control.session);context?.close();await f.cleanup();}
+});
+
+test('V7 ingress mode is exact, authenticated and absent from legacy mode results', async () => {
+  const f=await fixture();const context=await loadOperationalMainCoordinatorContextFixture(f.config,f.client);const sessions=[];
+  try {
+    for(const mode of ['normal','recovery']){
+      const control=supervisor(context,{mode,modeReply:v=>({...v,protocol:'POSTA_SUPERVISOR_OPERATION_SCOPE_V3',providerDiagnosticsConfigured:mode==='normal',ingressConfigured:mode==='normal'})});sessions.push(control.session);
+      const result=await resolveOperationalSupervisorMode(control.session,context);
+      assert.equal(result.ingressConfigured,mode==='normal');
+      assert.deepEqual(await resolveOperationalSupervisorMode(control.session,context),result);
+    }
+    for(const modeReply of [
+      v=>({...v,protocol:'POSTA_SUPERVISOR_OPERATION_SCOPE_V2',providerDiagnosticsConfigured:true,ingressConfigured:true}),
+      v=>({...v,protocol:'POSTA_SUPERVISOR_OPERATION_SCOPE_V3',providerDiagnosticsConfigured:true,ingressConfigured:false}),
+      v=>({...v,protocol:'POSTA_SUPERVISOR_OPERATION_SCOPE_V3',providerDiagnosticsConfigured:true,ingressConfigured:1}),
+      v=>({...v,protocol:'POSTA_SUPERVISOR_OPERATION_SCOPE_V3',ingressConfigured:true}),
+      v=>({...v,protocol:'POSTA_SUPERVISOR_OPERATION_SCOPE_V3',providerDiagnosticsConfigured:true,ingressConfigured:true,ack:true}),
+    ]){const control=supervisor(context,{modeReply});sessions.push(control.session);await assert.rejects(resolveOperationalSupervisorMode(control.session,context));}
+    const legacy=supervisor(context);sessions.push(legacy.session);
+    assert.equal(Object.hasOwn(await resolveOperationalSupervisorMode(legacy.session,context),'ingressConfigured'),false);
+  } finally{for(const session of sessions)closeOperationalSupervisorSession(session);context.close();await f.cleanup();}
+});
+
+test('V8 certificate mode binds original FD6 session and refuses downgrade or recovery fetch', async () => {
+  const {operationalSupervisorCertificateSession}=await import('../server/intake/operational-supervisor-scope.mjs');
+  const f=await fixture();const context=await loadOperationalMainCoordinatorContextFixture(f.config,f.client);const sessions=[];
+  const reply=(v,mode='normal')=>({...v,protocol:'POSTA_SUPERVISOR_OPERATION_SCOPE_V4',providerDiagnosticsConfigured:mode==='normal',ingressConfigured:mode==='normal',certificateConfigured:mode==='normal'});
+  try {
+    const control=supervisor(context,{modeReply:reply});sessions.push(control.session);
+    const mode=await resolveOperationalSupervisorMode(control.session,context);
+    assert.equal(mode.certificateConfigured,true);
+    assert.deepEqual(await resolveOperationalSupervisorMode(control.session,context),mode);
+    const binding=operationalSupervisorCertificateSession(control.session,context);
+    assert.deepEqual(Object.keys(binding).sort(),['bootId','localGeneration','supervisorInvocationId']);
+    assert.equal(Object.isFrozen(binding),true);
+    assert.throws(()=>operationalSupervisorCertificateSession({...control.session},context));
+    assert.throws(()=>operationalSupervisorCertificateSession(control.session,{}));
+    for(const modeReply of [v=>({...reply(v),certificateConfigured:false}),v=>({...reply(v),certificateConfigured:1}),v=>({...reply(v),ingressConfigured:false}),v=>({...reply(v),protocol:'POSTA_SUPERVISOR_OPERATION_SCOPE_V3'}),v=>({...reply(v),ack:true})]){
+      const bad=supervisor(context,{modeReply});sessions.push(bad.session);await assert.rejects(resolveOperationalSupervisorMode(bad.session,context));
+    }
+    const recovery=supervisor(context,{mode:'recovery',modeReply:v=>reply(v,'recovery')});sessions.push(recovery.session);
+    assert.equal((await resolveOperationalSupervisorMode(recovery.session,context)).certificateConfigured,false);
+    assert.throws(()=>operationalSupervisorCertificateSession(recovery.session,context));
+    const legacy=supervisor(context);sessions.push(legacy.session);
+    assert.equal(Object.hasOwn(await resolveOperationalSupervisorMode(legacy.session,context),'certificateConfigured'),false);
+    assert.throws(()=>operationalSupervisorCertificateSession(legacy.session,context));
+  } finally{for(const session of sessions)closeOperationalSupervisorSession(session);context.close();await f.cleanup();}
 });

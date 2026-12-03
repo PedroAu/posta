@@ -7,6 +7,7 @@ the complete release contract passes.
 """
 
 import base64
+import errno
 import fcntl
 import hashlib
 import json
@@ -575,15 +576,19 @@ def _startup_supervisor_mode(scope_fd, contract):
         channel.sendall(_canonical(request))
         raw = channel.recv(4097)
         value = _strict_json(raw)
-        modern = isinstance(value, dict) and value.get('protocol') == 'POSTA_SUPERVISOR_OPERATION_SCOPE_V2'
-        fields = {*request, 'mode', 'recoveryRequestSha256', 'identity'} | ({'providerDiagnosticsConfigured'} if modern else set())
+        certificate = isinstance(value, dict) and value.get('protocol') == 'POSTA_SUPERVISOR_OPERATION_SCOPE_V4'
+        ingress = certificate or isinstance(value, dict) and value.get('protocol') == 'POSTA_SUPERVISOR_OPERATION_SCOPE_V3'
+        modern = certificate or isinstance(value, dict) and value.get('protocol') in ('POSTA_SUPERVISOR_OPERATION_SCOPE_V2', 'POSTA_SUPERVISOR_OPERATION_SCOPE_V3')
+        fields = {*request, 'mode', 'recoveryRequestSha256', 'identity'} | ({'providerDiagnosticsConfigured'} if modern else set()) | ({'ingressConfigured'} if ingress else set()) | ({'certificateConfigured'} if certificate else set())
         if (_canonical(value) != raw or len(raw) > 4096 or not isinstance(value, dict)
                 or set(value) != fields
-                or value.get('protocol') != ('POSTA_SUPERVISOR_OPERATION_SCOPE_V2' if modern else request['protocol'])
+                or value.get('protocol') != ('POSTA_SUPERVISOR_OPERATION_SCOPE_V4' if certificate else 'POSTA_SUPERVISOR_OPERATION_SCOPE_V3' if ingress else 'POSTA_SUPERVISOR_OPERATION_SCOPE_V2' if modern else request['protocol'])
                 or any(value.get(key) != item for key, item in request.items() if key != 'protocol')
                 or value['mode'] not in ('normal', 'recovery')
                 or (modern and (type(value['providerDiagnosticsConfigured']) is not bool
-                    or value['providerDiagnosticsConfigured'] != (value['mode'] == 'normal')))):
+                    or value['providerDiagnosticsConfigured'] != (value['mode'] == 'normal')))
+                or (ingress and (type(value['ingressConfigured']) is not bool or value['ingressConfigured'] != (value['mode'] == 'normal')))
+                or (certificate and (type(value['certificateConfigured']) is not bool or value['certificateConfigured'] != (value['mode'] == 'normal')))):
             raise _unavailable()
         identity = value['identity']
         with open('/proc/sys/kernel/random/boot_id', encoding='ascii') as stream:
@@ -601,6 +606,9 @@ def _startup_supervisor_mode(scope_fd, contract):
                 or (value['mode'] == 'recovery' and (not isinstance(digest, str) or HASH.fullmatch(digest) is None))):
             raise _unavailable()
         contract['provider_diagnostics_configured'] = value.get('providerDiagnosticsConfigured', False)
+        contract['ingress_configured'] = value.get('ingressConfigured', False)
+        contract['certificate_configured'] = value.get('certificateConfigured', False)
+        contract['supervisor_session_identity'] = dict(identity)
         return value['mode']
     finally:
         channel.setblocking(False)
@@ -617,9 +625,10 @@ def _open_domain_channel(contract, main_pin_fd, scope_fd):
         anchor = json.loads(anchor_raw)
         if anchor.get('protocol') == 'POSTA_INTAKE_MAIN_ANCHOR_V1':
             return None
-        if anchor.get('protocol') not in ('POSTA_INTAKE_MAIN_ANCHOR_V2', 'POSTA_INTAKE_MAIN_ANCHOR_V3') or not isinstance(anchor.get('ownerEmail'), str):
+        if anchor.get('protocol') not in ('POSTA_INTAKE_MAIN_ANCHOR_V2', 'POSTA_INTAKE_MAIN_ANCHOR_V3', 'POSTA_INTAKE_MAIN_ANCHOR_V4') or not isinstance(anchor.get('ownerEmail'), str):
             raise _unavailable()
-        contract['main_checkpoint_v2'] = anchor.get('protocol') == 'POSTA_INTAKE_MAIN_ANCHOR_V3'
+        contract['main_checkpoint_v2'] = anchor.get('protocol') in ('POSTA_INTAKE_MAIN_ANCHOR_V3', 'POSTA_INTAKE_MAIN_ANCHOR_V4')
+        _pin_auth_credential(contract, anchor)
         if contract['main_checkpoint_v2']:
             contract['migration_anchor'] = anchor
             contract['migration_anchor_sha256'] = hashlib.sha256(anchor_raw).hexdigest()
@@ -628,6 +637,38 @@ def _open_domain_channel(contract, main_pin_fd, scope_fd):
     if _startup_supervisor_mode(scope_fd, contract) == 'recovery':
         return None
     return _open_pinned_peer_channel(contract, ('posta_operational_domain_peer.py', 'posta-domain-peer-sha256'))
+
+
+def _auth_fingerprint_binding(anchor):
+    names = ('authFingerprintKeyId', 'authFingerprintKeySha256')
+    if anchor.get('protocol') != 'POSTA_INTAKE_MAIN_ANCHOR_V4':
+        if any(name in anchor for name in names):
+            raise _unavailable()
+        return None
+    key_id, digest = (anchor.get(name) for name in names)
+    if (not isinstance(key_id, str) or re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._:-]{0,127}', key_id) is None
+            or not isinstance(digest, str) or HASH.fullmatch(digest) is None):
+        raise _unavailable()
+    return key_id, digest
+
+
+def _pin_auth_credential(contract, anchor):
+    binding = _auth_fingerprint_binding(anchor)
+    if binding is None:
+        return
+    fd = _open_at(contract['credential_directory_fd'], 'posta-intake-auth-key', FILE_FLAGS)
+    try:
+        raw, identity = _read_file(fd, (os.geteuid(),), 0o400, 32)
+        if len(raw) != 32 or identity[3] not in (0, os.getegid()) or hashlib.sha256(raw).hexdigest() != binding[1]:
+            raise _unavailable()
+        pin = (binding, identity)
+        if 'auth_credential_pin' in contract and contract['auth_credential_pin'] != pin:
+            raise _unavailable()
+        if _identity(os.stat('posta-intake-auth-key', dir_fd=contract['credential_directory_fd'], follow_symlinks=False)) != identity:
+            raise _unavailable()
+        contract['auth_credential_pin'] = pin
+    finally:
+        os.close(fd)
 
 
 
@@ -828,11 +869,77 @@ def _open_diagnostics_channel(contract):
         ('posta_provider_diagnostics_peer.py', 'posta-diagnostics-peer-sha256'))
 
 
+def _open_ingress_channel(contract):
+    configured = contract.get('ingress_configured', False)
+    if type(configured) is not bool:
+        raise _unavailable()
+    if not configured:
+        return None
+    if _identity(os.fstat(32)) != contract.get('ingress_slot_identity'):
+        raise _unavailable()
+    source = '/opt/posta/libexec/posta_ingress_pair_peer.py'
+    fd = _open_absolute_file(source, (0,), 0o444, 1024 * 1024)
+    digest_fd = _open_at(contract['credential_directory_fd'], 'posta-ingress-pair-peer-sha256', FILE_FLAGS)
+    try:
+        raw, identity = _read_file(fd, (0,), 0o444, 1024 * 1024)
+        digest, _ = _read_file(digest_fd, (os.geteuid(),), 0o400, 65)
+        if re.fullmatch(rb'[a-f0-9]{64}\n?', digest) is None or hashlib.sha256(raw).hexdigest().encode() != digest.strip():
+            raise _unavailable()
+        helper = types.ModuleType('posta_ingress_pair_peer')
+        helper.__file__ = source
+        exec(compile(raw, source, 'exec'), helper.__dict__)
+        if _identity(os.fstat(fd)) != identity or _identity(os.lstat(source)) != identity:
+            raise _unavailable()
+        base = types.SimpleNamespace(_open_absolute_directory=_open_absolute_directory,
+            _scope_supervisor_identity=_scope_supervisor_identity, _identity=_identity)
+        os.close(32)
+        return helper.acquire_ingress_descriptor(base, 'coordinator', contract['release_name'].removeprefix('sha256-'))
+    finally:
+        os.close(fd); os.close(digest_fd)
+
+
+def _open_certificate_channel(contract):
+    configured = contract.get('certificate_configured', False)
+    if type(configured) is not bool:
+        raise _unavailable()
+    if not configured:
+        return None
+    if _identity(os.fstat(33)) != contract.get('certificate_slot_identity'):
+        raise _unavailable()
+    source = '/opt/posta/libexec/posta_sns_certificate_pair_peer.py'
+    fd = _open_absolute_file(source, (0,), 0o444, 1024 * 1024)
+    digest_fd = _open_at(contract['credential_directory_fd'], 'posta-sns-certificate-pair-sha256', FILE_FLAGS)
+    try:
+        raw, identity = _read_file(fd, (0,), 0o444, 1024 * 1024)
+        digest, _ = _read_file(digest_fd, (os.geteuid(),), 0o400, 65)
+        if re.fullmatch(rb'[a-f0-9]{64}\n?', digest) is None or hashlib.sha256(raw).hexdigest().encode() != digest.strip():
+            raise _unavailable()
+        helper = types.ModuleType('posta_sns_certificate_pair_peer')
+        helper.__file__ = source
+        exec(compile(raw, source, 'exec'), helper.__dict__)
+        if _identity(os.fstat(fd)) != identity or _identity(os.lstat(source)) != identity:
+            raise _unavailable()
+        base = types.SimpleNamespace(_open_absolute_directory=_open_absolute_directory,
+            _scope_supervisor_identity=_scope_supervisor_identity, _identity=_identity)
+        os.close(33)
+        descriptor, session = helper.acquire_certificate_descriptor(base, 'coordinator', contract['release_name'].removeprefix('sha256-'))
+        expected = contract['supervisor_session_identity']
+        if descriptor != 33 or session != {key: expected[key] for key in ('localGeneration', 'bootId', 'supervisorInvocationId')}:
+            os.close(descriptor)
+            raise _unavailable()
+        return descriptor
+    finally:
+        os.close(fd); os.close(digest_fd)
+
+
 def _close_unlisted_fds(allowed, descriptor_directory=None):
     if not isinstance(allowed, frozenset) or allowed not in (
         frozenset((0, 1, 2, 3, 19, 20, 21, 22, 23)),
         frozenset((0, 1, 2, 7, 19, 20, 21, 22)),
         frozenset((0, 1, 2, 8, 19, 20, 21, 22)),
+        frozenset((0, 1, 2, 3, 19, 20, 21, 22, 32)),
+        frozenset((0, 1, 2, 3, 4, 5, 6, 7, 8, 19, 20, 21, 22, 23, 24, 25, 32, 33)),
+        frozenset((0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 19, 20, 21, 22, 23, 24, 25, 32, 33)),
         frozenset((0, 1, 2, 23, 24, 25)),
         frozenset((0, 1, 2, 24, 26, 27)),
         frozenset((0, 1, 2, 3, 19, 20, 21, 22, 23, 24, 25)),
@@ -842,6 +949,8 @@ def _close_unlisted_fds(allowed, descriptor_directory=None):
         frozenset((0, 1, 2, 3, 4, 5, 6, 9, 19, 20, 21, 22, 23, 24, 25)),
         frozenset((0, 1, 2, 3, 4, 5, 6, 7, 9, 19, 20, 21, 22, 23, 24, 25)),
         frozenset((0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 19, 20, 21, 22, 23, 24, 25)),
+        frozenset((0, 1, 2, 3, 4, 5, 6, 7, 8, 19, 20, 21, 22, 23, 24, 25, 32)),
+        frozenset((0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 19, 20, 21, 22, 23, 24, 25, 32)),
     ):
         raise _unavailable()
     root = descriptor_directory or (
@@ -1034,7 +1143,7 @@ def _exec_contract_impl(
     helper_pids, main_fd, main_identity, main_pin_fd, main_pin_identity, scope_fd,
     anchor_pin_path=FIXED_AUTHORITY_V2_ANCHOR_PIN,
     anchor_pin_uid=0, anchor_pin_gid=0,
-    domain_fd=None, diagnostics_fd=None, migration_source_fd=None,
+    domain_fd=None, diagnostics_fd=None, migration_source_fd=None, ingress_fd=None, certificate_fd=None,
 ):
     revalidate_release_contract(contract, contract["credential_directory_fd"], contract["releases_root_fd"])
     loader_url = _loader_data_url(contract)
@@ -1076,6 +1185,14 @@ def _exec_contract_impl(
         sources += (diagnostics_fd,)
     if migration_source_fd is not None:
         sources += (migration_source_fd,)
+    if ingress_fd is not None:
+        if diagnostics_fd is None or domain_fd is None:
+            raise _unavailable()
+        sources += (ingress_fd,)
+    if certificate_fd is not None:
+        if ingress_fd is None:
+            raise _unavailable()
+        sources += (certificate_fd,)
     duplicates = []
     try:
         duplicates = [fcntl.fcntl(source, fcntl.F_DUPFD_CLOEXEC, 64) for source in sources]
@@ -1091,6 +1208,8 @@ def _exec_contract_impl(
             anchor_pin_uid, anchor_pin_gid,
         )
         _revalidate_main_migration_source(contract, migration_source_fd)
+        if contract.get('migration_anchor') is not None:
+            _pin_auth_credential(contract, contract['migration_anchor'])
         if migration_source_fd is not None:
             os.close(contract["migration_pins"][0])
         close_release_contract(contract)
@@ -1104,6 +1223,10 @@ def _exec_contract_impl(
             os.close(diagnostics_fd)
         if migration_source_fd is not None:
             os.close(migration_source_fd)
+        if ingress_fd is not None:
+            os.close(ingress_fd)
+        if certificate_fd is not None:
+            os.close(certificate_fd)
         os.close(spool_fd)
         os.close(spool_directory_fd)
         os.close(channel_fd)
@@ -1115,7 +1238,7 @@ def _exec_contract_impl(
             FD_SPOOL, FD_NODE, FD_BUNDLE, FD_LOADER, FD_BOOTSTRAP,
             FD_AUTHORITY_V2_CHANNEL, FD_WITNESS_OBSERVE_CHANNEL,
             FD_AUTHORITY_V2_ANCHOR_PIN,
-        ) + ((7,) if domain_fd is not None else ()) + ((8,) if diagnostics_fd is not None else ()) + ((FD_MAIN_MIGRATION_SOURCE,) if migration_source_fd is not None else ())
+        ) + ((7,) if domain_fd is not None else ()) + ((8,) if diagnostics_fd is not None else ()) + ((FD_MAIN_MIGRATION_SOURCE,) if migration_source_fd is not None else ()) + ((32,) if ingress_fd is not None else ()) + ((33,) if certificate_fd is not None else ())
         for source, target in zip(duplicates, targets):
             os.dup2(source, target, inheritable=True)
     finally:
@@ -1162,6 +1285,14 @@ def _exec_contract_impl(
                 or fcntl.fcntl(FD_MAIN_MIGRATION_SOURCE, fcntl.F_GETFL) & os.O_ACCMODE != os.O_RDONLY):
             raise _unavailable()
         inherited |= {FD_MAIN_MIGRATION_SOURCE}
+    if ingress_fd is not None:
+        if not stat.S_ISSOCK(os.fstat(32).st_mode):
+            raise _unavailable()
+        inherited |= {32}
+    if certificate_fd is not None:
+        if not stat.S_ISSOCK(os.fstat(33).st_mode):
+            raise _unavailable()
+        inherited |= {33}
     _close_unlisted_fds(inherited)
     node, bundle, loader, bootstrap = f"/proc/self/fd/{FD_NODE}", f"/proc/self/fd/{FD_BUNDLE}", f"/proc/self/fd/{FD_LOADER}", f"/proc/self/fd/{FD_BOOTSTRAP}"
     os.execve(node, (
@@ -1172,6 +1303,7 @@ def _exec_contract_impl(
         f"--allow-fs-read=/proc/self/fdinfo/{FD_OPERATION_SCOPE}",
         *(("--allow-fs-read=/proc/self/fdinfo/7",) if domain_fd is not None else ()),
         *(("--allow-fs-read=/proc/self/fdinfo/8",) if diagnostics_fd is not None else ()),
+        *(("--allow-fs-read=/proc/self/fdinfo/33",) if certificate_fd is not None else ()),
         *(("--allow-fs-read=/proc/self/fd/9", "--allow-fs-read=" + MIGRATION_DIRECTORY) if migration_source_fd is not None else ()),
         f"--allow-fs-read={FIXED_MAIN_ANCHOR_PIN}",
         "--allow-fs-read=/proc/sys/kernel/random/boot_id",
@@ -1228,13 +1360,19 @@ def _exec_contract(
         diagnostics_fd = _open_diagnostics_channel(contract)
         if diagnostics_fd is not None:
             owned.append(diagnostics_fd)
+        ingress_fd = _open_ingress_channel(contract)
+        if ingress_fd is not None:
+            owned.append(ingress_fd)
+        certificate_fd = _open_certificate_channel(contract)
+        if certificate_fd is not None:
+            owned.append(certificate_fd)
         return _exec_contract_impl(
             contract, spool_directory_fd, spool_fd, spool_identity,
             helper_fd, helper_identity, witness_peer_fd, witness_peer_identity,
             witness_core_fd, witness_core_identity, anchor_pin_fd,
             anchor_pin_identity, helper_pids, main_fd, main_identity,
             main_pin_fd, main_pin_identity, scope_fd, anchor_pin_path,
-            anchor_pin_uid, anchor_pin_gid, domain_fd=domain_fd, diagnostics_fd=diagnostics_fd, migration_source_fd=migration_source_fd,
+            anchor_pin_uid, anchor_pin_gid, domain_fd=domain_fd, diagnostics_fd=diagnostics_fd, migration_source_fd=migration_source_fd, ingress_fd=ingress_fd, certificate_fd=certificate_fd,
         )
     except BaseException:
         for pid in reversed(helper_pids):
@@ -1249,6 +1387,24 @@ def _exec_contract(
 def main():
     if sys.platform != "linux" or len(sys.argv) != 1 or os.geteuid() <= 0 or os.getuid() != os.geteuid() or os.getgid() != os.getegid() or os.environ.get("CREDENTIALS_DIRECTORY") != CREDENTIAL_DIRECTORY:
         raise _unavailable()
+    try:
+        os.fstat(32)
+    except OSError as error:
+        if error.errno != errno.EBADF:
+            raise
+    else:
+        raise _unavailable()
+    os.dup2(0, 32, inheritable=False)
+    ingress_slot_identity = _identity(os.fstat(32))
+    try:
+        os.fstat(33)
+    except OSError as error:
+        if error.errno != errno.EBADF:
+            raise
+    else:
+        raise _unavailable()
+    os.dup2(0, 33, inheritable=False)
+    certificate_slot_identity = _identity(os.fstat(33))
     owner = os.geteuid()
     credential_directory_fd = _open_absolute_directory(CREDENTIAL_DIRECTORY, (0, owner), (0o500, 0o700))
     releases_root_fd = _open_absolute_directory(RELEASES_ROOT, (0,), (0o555,))
@@ -1279,7 +1435,8 @@ def main():
             launcher_path=FIXED_LAUNCHER, python_path="/proc/self/exe",
             unit_path=FIXED_UNIT,
         )
-        contract.update({"credential_directory_fd": credential_directory_fd, "releases_root_fd": releases_root_fd})
+        contract.update({"credential_directory_fd": credential_directory_fd, "releases_root_fd": releases_root_fd,
+                         "ingress_slot_identity": ingress_slot_identity, "certificate_slot_identity": certificate_slot_identity})
         spool_directory_fd, spool_fd, spool_identity = _open_spool(owner)
         descriptors.extend((spool_directory_fd, spool_fd))
         _exec_contract(
@@ -1293,6 +1450,9 @@ def main():
             close_release_contract(contract)
         for fd in descriptors:
             try: os.close(fd)
+            except OSError: pass
+        for slot in (32,33):
+            try: os.close(slot)
             except OSError: pass
 
 

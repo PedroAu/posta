@@ -1,0 +1,54 @@
+"""Kill the staged-ingress process after persistence and replay in a new one."""
+import json
+import os
+from pathlib import Path
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+
+
+def main():
+    child = Path(__file__).resolve().parents[1] / 'helpers/ingress-spool-crash-replay-child.mjs'
+    left, right = socket.socketpair()
+    process = None
+    directory = None
+    try:
+        left.setblocking(False)
+        right.setblocking(False)
+        os.dup2(left.fileno(), 32, inheritable=True)
+        os.dup2(right.fileno(), 33, inheritable=True)
+        env = {**os.environ, 'NODE_ENV': 'test'}
+        process = subprocess.Popen(['node', str(child), 'write'], pass_fds=(32, 33), env=env,
+                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        import select
+        if not select.select([process.stdout], [], [], 30)[0]:
+            raise RuntimeError('writer did not confirm fixture persistence')
+        info = json.loads(process.stdout.readline())
+        directory = info['directory']
+        if not Path(directory).name.startswith('posta-async-coordinator-') or not info['persisted'] or info['httpStatus'] != 503:
+            raise RuntimeError('unexpected fixture marker')
+        os.kill(process.pid, signal.SIGKILL)
+        _, stderr = process.communicate(timeout=10)
+        if process.returncode != -signal.SIGKILL:
+            raise RuntimeError('writer was not killed')
+        result = subprocess.run(['node', str(child), 'replay', json.dumps(info)], env=env,
+                                capture_output=True, text=True, timeout=60)
+        if result.returncode != 0:
+            sys.stderr.write(result.stderr)
+            return result.returncode
+        print(result.stdout.strip())
+        return 0
+    finally:
+        if process is not None and process.poll() is None:
+            process.kill()
+            process.communicate()
+        left.close(); right.close()
+        os.close(32); os.close(33)
+        if directory and Path(directory).name.startswith('posta-async-coordinator-'):
+            shutil.rmtree(directory, ignore_errors=True)
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

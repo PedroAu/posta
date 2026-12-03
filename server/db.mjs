@@ -1,3 +1,4 @@
+import {effectiveCampaign,saveCampaignRuntimeStatus} from './campaign-runtime-status.mjs';
 import { supportedApplicationSchema } from "./supported-application-schema.mjs";
 import { DatabaseSync } from "node:sqlite";
 import { closeSync, mkdirSync, openSync } from "node:fs";
@@ -58,7 +59,7 @@ async function inspectConnectionForV2(db) {
     if (!supportedApplicationSchema(state)) throw new Error("Catálogo incompatível.");
     assertMainOnly(db);
     // Counter triggers must observe implicit REPLACE deletes on every writer.
-    if (["0012","0013","0014"].includes(state.schemaVersion)) db.exec("PRAGMA recursive_triggers=ON");
+    if (["0012","0013","0014", "0015", "0016", "0017", "0018"].includes(state.schemaVersion)) db.exec("PRAGMA recursive_triggers=ON");
     db.exec("COMMIT");
     started = false;
   } catch {
@@ -83,10 +84,11 @@ function storeFromOpenConnection(db, startupRelease) {
         "SELECT id,data,created FROM entities WHERE tenant=? AND kind=? ORDER BY created DESC",
       )
       .all(tenant, kind)
-      .map((r) => ({ ...JSON.parse(r.data), id: r.id, created: r.created }));
+      .map((r) => {const data={...JSON.parse(r.data),id:r.id,created:r.created};return kind==='campaigns'?effectiveCampaign(db,tenant,r.id,data):data;});
   const get = (tenant, kind, id) => list(tenant, kind).find((x) => x.id === id);
   const save = (tenant, kind, data, id = randomUUID()) => {
     const created = new Date().toISOString();
+    if(kind==='campaigns'){const prior=get(tenant,kind,id);if(prior&&saveCampaignRuntimeStatus(db,tenant,id,prior,data))return get(tenant,kind,id);}
     db.prepare(
       "INSERT INTO entities VALUES(?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data WHERE entities.tenant=excluded.tenant AND entities.kind=excluded.kind",
     ).run(id, tenant, kind, JSON.stringify(data), created);

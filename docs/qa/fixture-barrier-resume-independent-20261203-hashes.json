@@ -1,0 +1,31 @@
+{
+  "date": "2026-12-03",
+  "existingCases": 4,
+  "independentCases": 4,
+  "pass": 8,
+  "fail": 0,
+  "runtime": "Node22.23.5 Linux UID1000 network none",
+  "frozenHashes": {
+    "server/intake/private-async-spool.mjs": "a5fdcb9d2dbc2be9d9dcb3d4e76e92545fde5c35c861cce1f960d2f8bc610847",
+    "tests/helpers/ingress-fixture-barrier-resume-child.mjs": "bde197c1bb3854a47e33ee5502f21e6f8c508fc2f99c942965baa549f0c6c0bf",
+    "tests/linux/run-ingress-fixture-barrier-resume.py": "8270581369f37990694daac5a7881793cd7ce2c6090061500173825fcb1998fe"
+  },
+  "reviewedHashes": {
+    "tests/helpers/qa-fixture-barrier-resume-child.mjs": "8b4395014e11a69f511975e1a04a5dda31634b4c34fd2e775973774ca5896229",
+    "tests/linux/run-qa-fixture-barrier-resume.py": "137e7b46ad542c4567df2bd15dd48368c65c7dc888f51562b44a48c131921e1b",
+    "tests/linux/run-qa-ingress-bound-recovery-crash.py": "c2382ccf81e3e4e0976f57ec24d70af6a713c66a2d1c8bb6e9cc693a4553f284",
+    "tests/helpers/private-intake-fixture.mjs": "0b1e2329e85d23403d38f8f1a7d1f256a1fcd15103f7f3f331241491987beda4",
+    "server/intake/async-recovery-runner.mjs": "acadc62f14e5b96a07717abda7a9a5b3c7897954c568442cf549879f60fc2b20",
+    "server/intake/async-commit-executor-engine.mjs": "c1ff8568bc494e436d4fa71e76c3f5beb03f61921e5c18197bd8f4efc2a827c9",
+    "server/intake/replay.mjs": "326bfd21434727c55648729429f199e87cdde61ddaad1a3fdad550d1f7650e31",
+    "docs/qa/fixture-barrier-resume-independent-20261203.md": "6559f9b49d2e22a6efbaba984488f8c75771c6ed8d942f8b655061c237a74424"
+  },
+  "logHashes": {
+    "/tmp/posta-qa-barrier-resume-originals.log": "69bcc6ceaf85ec8528df253b9d03d87da1ff1587ddbc747b30c9bad1b437fcb8",
+    "/tmp/posta-qa-barrier-resume-independent-final.log": "8b52a9fc15a6be88ffad6842798bd37a51d216308d67dc49b0af6b2242dfc18c"
+  },
+  "tamperMarkerRerunByQa": false,
+  "barrierRemovalAuthorized": false,
+  "productionAdmission": false,
+  "send": false
+}

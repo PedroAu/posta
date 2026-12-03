@@ -1,0 +1,326 @@
+TAP version 13
+# Subtest: one-click requires precisely one RFC 8058 field in both encodings
+ok 1 - one-click requires precisely one RFC 8058 field in both encodings
+  ---
+  duration_ms: 4.131833
+  type: 'test'
+  ...
+# Subtest: strict SNS JSON rejects duplicate names at any depth, including escaped names
+ok 2 - strict SNS JSON rejects duplicate names at any depth, including escaped names
+  ---
+  duration_ms: 0.855208
+  type: 'test'
+  ...
+# Subtest: dedicated receiver never acknowledges before an operational coordinator exists
+ok 3 - dedicated receiver never acknowledges before an operational coordinator exists
+  ---
+  duration_ms: 37.309792
+  type: 'test'
+  ...
+# Subtest: experimental receiver gives the same public response for a rejected and persisted token
+ok 4 - experimental receiver gives the same public response for a rejected and persisted token
+  ---
+  duration_ms: 12.330667
+  type: 'test'
+  ...
+# Subtest: receiver requires explicit bounded deadlines
+ok 5 - receiver requires explicit bounded deadlines
+  ---
+  duration_ms: 0.239875
+  type: 'test'
+  ...
+# Subtest: a slow or aborted body is never accepted and does not block another request
+ok 6 - a slow or aborted body is never accepted and does not block another request
+  ---
+  duration_ms: 108.102292
+  type: 'test'
+  ...
+# Subtest: incomplete headers are closed by the configured server deadline
+ok 7 - incomplete headers are closed by the configured server deadline
+  ---
+  duration_ms: 126.3705
+  type: 'test'
+  ...
+# (node:21) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: SNS replay applies a large bounded message and remains idempotent
+ok 8 - SNS replay applies a large bounded message and remains idempotent
+  ---
+  duration_ms: 66.643083
+  type: 'test'
+  ...
+# Subtest: current HTTP identity and spool replay reconcile in either order
+ok 9 - current HTTP identity and spool replay reconcile in either order
+  ---
+  duration_ms: 122.948334
+  type: 'test'
+  ...
+# Subtest: legacy SNS marker without signed digest remains quarantined on replay
+ok 10 - legacy SNS marker without signed digest remains quarantined on replay
+  ---
+  duration_ms: 59.368625
+  type: 'test'
+  ...
+# Subtest: SNS replay never executes a retained or repeated global-attempt callback
+ok 11 - SNS replay never executes a retained or repeated global-attempt callback
+  ---
+  duration_ms: 43.62825
+  type: 'test'
+  ...
+# Subtest: SNS replay distinguishes delivery, transient bounce, permanent bounce and complaint
+ok 12 - SNS replay distinguishes delivery, transient bounce, permanent bounce and complaint
+  ---
+  duration_ms: 203.21675
+  type: 'test'
+  ...
+# Subtest: SNS complaint suppresses the current contact and pending job with different address casing
+ok 13 - SNS complaint suppresses the current contact and pending job with different address casing
+  ---
+  duration_ms: 50.887208
+  type: 'test'
+  ...
+# Subtest: SNS replay recusa endereço de job com bytes ocultos após NUL
+ok 14 - SNS replay recusa endereço de job com bytes ocultos após NUL
+  ---
+  duration_ms: 45.089125
+  type: 'test'
+  ...
+# Subtest: SNS replay põe em quarentena endereço histórico com UTF-8 inválido
+ok 15 - SNS replay põe em quarentena endereço histórico com UTF-8 inválido
+  ---
+  duration_ms: 40.911375
+  type: 'test'
+  ...
+# Subtest: SNS replay recusa tenant com bytes ocultos após NUL
+ok 16 - SNS replay recusa tenant com bytes ocultos após NUL
+  ---
+  duration_ms: 48.25325
+  type: 'test'
+  ...
+# Subtest: SNS replay recusa identificador de job com bytes ocultos após NUL
+ok 17 - SNS replay recusa identificador de job com bytes ocultos após NUL
+  ---
+  duration_ms: 51.991166
+  type: 'test'
+  ...
+# Subtest: SNS event remains pending until provider ID can be correlated
+ok 18 - SNS event remains pending until provider ID can be correlated
+  ---
+  duration_ms: 43.614792
+  type: 'test'
+  ...
+# Subtest: SNS job tag cannot resolve an unknown provider ID or contradict its mapping
+ok 19 - SNS job tag cannot resolve an unknown provider ID or contradict its mapping
+  ---
+  duration_ms: 224.203333
+  type: 'test'
+  ...
+# Subtest: Delivery and Bounce handle matching, empty and repeated job tags consistently
+ok 20 - Delivery and Bounce handle matching, empty and repeated job tags consistently
+  ---
+  duration_ms: 408.979458
+  type: 'test'
+  ...
+# Subtest: a single job tag cannot claim a provider event mapped to multiple jobs
+ok 21 - a single job tag cannot claim a provider event mapped to multiple jobs
+  ---
+  duration_ms: 94.387625
+  type: 'test'
+  ...
+# Subtest: SNS replay quarantines unclassified bounce types without consuming the event
+ok 22 - SNS replay quarantines unclassified bounce types without consuming the event
+  ---
+  duration_ms: 107.68275
+  type: 'test'
+  ...
+# Subtest: SNS replay quarantines an unknown prior feedback status before changing main state
+ok 23 - SNS replay quarantines an unknown prior feedback status before changing main state
+  ---
+  duration_ms: 32.366583
+  type: 'test'
+  ...
+# Subtest: SNS replay reverifies signed evidence using RSA v1 and v2 without network
+ok 24 - SNS replay reverifies signed evidence using RSA v1 and v2 without network
+  ---
+  duration_ms: 661.312875
+  type: 'test'
+  ...
+# Subtest: unverified, redacted and ambiguous cross-tenant SNS events quarantine without effects
+ok 25 - unverified, redacted and ambiguous cross-tenant SNS events quarantine without effects
+  ---
+  duration_ms: 393.522833
+  type: 'test'
+  ...
+# Subtest: temporary verifier failure leaves SNS evidence recoverable
+ok 26 - temporary verifier failure leaves SNS evidence recoverable
+  ---
+  duration_ms: 53.084626
+  type: 'test'
+  ...
+# Subtest: SNS replay rejects any verifier return other than the documented undefined success
+ok 27 - SNS replay rejects any verifier return other than the documented undefined success
+  ---
+  duration_ms: 460.995667
+  type: 'test'
+  ...
+# Subtest: main failure rolls back all effects; spool failure recovers via the main marker
+ok 28 - main failure rolls back all effects; spool failure recovers via the main marker
+  ---
+  duration_ms: 45.186791
+  type: 'test'
+  ...
+# Subtest: replay rechecks evidence under identity lock after asynchronous signature verification
+ok 29 - replay rechecks evidence under identity lock after asynchronous signature verification
+  ---
+  duration_ms: 38.57375
+  type: 'test'
+  ...
+# Subtest: SNS replay quarantines modified delivery identity or digest before applying effects
+ok 30 - SNS replay quarantines modified delivery identity or digest before applying effects
+  ---
+  duration_ms: 86.165875
+  type: 'test'
+  ...
+# Subtest: applied spool state without a principal marker is inconsistent and quarantined
+ok 31 - applied spool state without a principal marker is inconsistent and quarantined
+  ---
+  duration_ms: 48.496917
+  type: 'test'
+  ...
+# (node:30) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: SNS validates real RSA signatures for v1, v2 and subscription confirmations
+ok 32 - SNS validates real RSA signatures for v1, v2 and subscription confirmations
+  ---
+  duration_ms: 13.644
+  type: 'test'
+  ...
+# Subtest: SNS certificate response must contain exactly one canonical PEM certificate
+ok 33 - SNS certificate response must contain exactly one canonical PEM certificate
+  ---
+  duration_ms: 2.776875
+  type: 'test'
+  ...
+# Subtest: SNS rejects a signing certificate whose identity does not match the regional signing name
+ok 34 - SNS rejects a signing certificate whose identity does not match the regional signing name
+  ---
+  duration_ms: 15.501334
+  type: 'test'
+  ...
+# Subtest: SNS uses the regional signing identity in regions that require it
+ok 35 - SNS uses the regional signing identity in regions that require it
+  ---
+  duration_ms: 9.047959
+  type: 'test'
+  ...
+# Subtest: SNS rejects tampered payloads, topics, algorithms and future timestamps
+ok 36 - SNS rejects tampered payloads, topics, algorithms and future timestamps
+  ---
+  duration_ms: 3.883166
+  type: 'test'
+  ...
+# Subtest: SNS rejects ambiguous or oversized signature encoding before certificate fetch
+ok 37 - SNS rejects ambiguous or oversized signature encoding before certificate fetch
+  ---
+  duration_ms: 1.40275
+  type: 'test'
+  ...
+# Subtest: SNS bounds concurrent certificate fetches and shares a request for the same URL
+ok 38 - SNS bounds concurrent certificate fetches and shares a request for the same URL
+  ---
+  duration_ms: 9.586584
+  type: 'test'
+  ...
+# Subtest: SNS releases a certificate fetch slot after failure
+ok 39 - SNS releases a certificate fetch slot after failure
+  ---
+  duration_ms: 2.184958
+  type: 'test'
+  ...
+# Subtest: SNS defers a cached key mismatch and rechecks with freshly retrieved certificate
+ok 40 - SNS defers a cached key mismatch and rechecks with freshly retrieved certificate
+  ---
+  duration_ms: 346.436251
+  type: 'test'
+  ...
+# Subtest: SNS rechecks a cached certificate if the system clock moves backward
+ok 41 - SNS rechecks a cached certificate if the system clock moves backward
+  ---
+  duration_ms: 2.590292
+  type: 'test'
+  ...
+# Subtest: SNS never fetches untrusted, redirected or oversized certificates
+ok 42 - SNS never fetches untrusted, redirected or oversized certificates
+  ---
+  duration_ms: 5.4555
+  type: 'test'
+  ...
+# Subtest: SNS differentiates invalid envelopes from unavailable configuration and certificate
+ok 43 - SNS differentiates invalid envelopes from unavailable configuration and certificate
+  ---
+  duration_ms: 7.724083
+  type: 'test'
+  ...
+# Subtest: public unsubscribe origin rejects local, IP and credential-bearing URLs
+ok 44 - public unsubscribe origin rejects local, IP and credential-bearing URLs
+  ---
+  duration_ms: 4.04225
+  type: 'test'
+  ...
+# Subtest: unregistered SES identity preserves account diagnostics and blocks sending
+ok 45 - unregistered SES identity preserves account diagnostics and blocks sending
+  ---
+  duration_ms: 0.814083
+  type: 'test'
+  ...
+# Subtest: SES feedback requires its type-specific object and handles redacted recipients without effects
+ok 46 - SES feedback requires its type-specific object and handles redacted recipients without effects
+  ---
+  duration_ms: 2.859083
+  type: 'test'
+  ...
+# Subtest: SES feedback waits for complete, unambiguous correlation before any effect
+ok 47 - SES feedback waits for complete, unambiguous correlation before any effect
+  ---
+  duration_ms: 2.434834
+  type: 'test'
+  ...
+# Subtest: SNS retry refuses swapped legacy job recipients and version 1 mapping
+ok 48 - SNS retry refuses swapped legacy job recipients and version 1 mapping
+  ---
+  duration_ms: 1.189875
+  type: 'test'
+  ...
+# Subtest: SES feedback asks SNS to retry unsupported types and an early event
+ok 49 - SES feedback asks SNS to retry unsupported types and an early event
+  ---
+  duration_ms: 0.600667
+  type: 'test'
+  ...
+# Subtest: transport-explicit verifier preserves legacy error identity, RSA v1/v2 and exact signed strings
+ok 50 - transport-explicit verifier preserves legacy error identity, RSA v1/v2 and exact signed strings
+  ---
+  duration_ms: 14.636459
+  type: 'test'
+  ...
+# Subtest: partial, ambiguous, oversized and unsigned envelopes do not reach certificate transport
+ok 51 - partial, ambiguous, oversized and unsigned envelopes do not reach certificate transport
+  ---
+  duration_ms: 8.704375
+  type: 'test'
+  ...
+# Subtest: owned signed snapshot survives input mutation and shutdown during certificate await invalidates completion
+ok 52 - owned signed snapshot survives input mutation and shutdown during certificate await invalidates completion
+  ---
+  duration_ms: 5.223125
+  type: 'test'
+  ...
+1..52
+# tests 52
+# suites 0
+# pass 52
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 5013.776919

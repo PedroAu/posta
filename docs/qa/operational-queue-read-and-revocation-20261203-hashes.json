@@ -1,0 +1,16 @@
+{
+  "snapshot": "2026-12-03",
+  "scope": "report readonly, schedule FD6 revocation, atomic claim status",
+  "files": {
+    "server/campaign-report.mjs": "7cf5c5aa37c125c31a08012ea9a9c888d8be46db7903378121545883d95c34c2",
+    "server/intake/operational-queue-domain.mjs": "4f3f08a752d50dc123c4d521bbb56cba3803c250fa198b0665a09b98541a8d20",
+    "server/intake/operational-main-coordinator-context-engine.mjs": "c73ef8e5a5f92c4eb0fed4a7d7e02dd7aa09d710e89f4256a60c59a9465c2ca2",
+    "server/intake/operational-main-coordinator-context.mjs": "7582b53fc35de74c6dd15aa218d5054ef4734fba2328e95aae835e063bdbb83c",
+    "server/intake/operational-domain-coordinator.mjs": "4b8f49cbc22a03f0459048b093882bf9a13f09d73e7b2f37425ac7fba59a8ad3",
+    "server/operational-application.mjs": "4eb9448e628a019a99213b2a165cc756226d7ac477f2abe9e5f313865d9f64ad",
+    "server/published-job-visibility.mjs": "c5267d649bac9b90f73305acf606725e733b7ccd576d104f8e9330d987fc9f6c",
+    "tests/operational-queue-api.test.mjs": "eefb6ded1152e185c252f1d0e34391fc34c4eb5796654fe67172e1a070c1b2bc",
+    "tests/operational-schedule-supervisor-revocation.test.mjs": "a1e1dc263f54d53e1e764e29b4e013f9d0743893aa6778517f18a26e7e9bb763",
+    "tests/queue-claim-runtime-status.test.mjs": "048907767e9bdf393d24f995713c7a9572b89173548a1037b3c1615038b52824"
+  }
+}

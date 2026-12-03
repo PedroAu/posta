@@ -1,3 +1,7 @@
+import identityMigration from '../migrations/0018-campaign-revision-identity.mjs';
+import queueMigration from '../migrations/0017-campaign-queue-controls.mjs';
+import runtimeMigration from '../migrations/0016-campaign-runtime-status.mjs';
+import authKeyMigration from '../migrations/0015-operational-auth-fingerprint-key.mjs';
 import authMigration from '../migrations/0014-operational-auth-sessions.mjs';
 import compactMigration from "../migrations/0013-compact-approval-validation.mjs";
 import publicationMigration from "../migrations/0012-schedule-authenticated-publication.mjs";
@@ -42,6 +46,11 @@ function fieldsFrom(options, fields) {
 }
 function checkDatabase(db) {
   if (!db || db.isTransaction !== true || db.prepare('PRAGMA database_list').all().some(row => !['main', 'temp'].includes(row.name)) || db.prepare('SELECT 1 FROM temp.sqlite_schema LIMIT 1').get()) throw new Error();
+  // Recognition of an exact offline catalogue does not authorize migration or admission.
+  try { identityMigration.validateSchema(db); return; } catch {}
+  try { queueMigration.validateSchema(db); return; } catch {}
+  try { runtimeMigration.validateSchema(db); return; } catch {}
+  try { authKeyMigration.validateSchema(db); return; } catch {}
   try { authMigration.validateSchema(db); return; } catch {}
   try { compactMigration.validateSchema(db); return; } catch {}
   try { publicationMigration.validateSchema(db); return; } catch {}

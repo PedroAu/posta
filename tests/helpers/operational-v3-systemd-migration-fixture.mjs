@@ -13,6 +13,9 @@ export async function prepareSystemdCheckpointV3Fixture(main,identity,certificat
  if(process.env.POSTA_SYSTEMD_CHECKPOINT_V3_FIXTURE!=='1'||process.env.POSTA_FIXTURE_NETWORK_NONE!=='1'||process.geteuid()!==0)throw Error('V3 fixture unavailable');
  const directory='/var/lib/posta-main-checkpoint-migration',sourcePath=directory+'/source.sqlite',intake='/etc/posta/intake';
  mkdirSync(directory,{mode:0o700});
+ const authKey=process.env.POSTA_SYSTEMD_CHECKPOINT_V4_FIXTURE==='1'?randomBytes(32):null;
+ const authFields=authKey?{authFingerprintKeyId:'fixture-installation-auth-key',authFingerprintKeySha256:sha(authKey)}:{};
+ if(authKey)writeFileSync(intake+'/posta-intake-auth-key',authKey,{flag:'wx',mode:0o400});
  const sourceKey=readFileSync(intake+'/posta-intake-main-integrity-key'),targetKey=randomBytes(32);
  const options=(db,next)=>({db,installationId:identity.installationId,storeId:'main',generationId:next?identity.generationId:main.anchor.generationId,epochId:next?identity.epochId:main.anchor.epochId,policyVersion:main.anchor.policyVersion,integrityKey:next?targetKey:sourceKey,maxRows:main.anchor.maxRows,maxBytes:main.anchor.maxBytes,assertFence:()=>true});
  let sourceFd,targetFd;
@@ -28,7 +31,7 @@ export async function prepareSystemdCheckpointV3Fixture(main,identity,certificat
    db.prepare('INSERT INTO posta_freshness_head VALUES(1,?,?,?,?)').run(...Object.values(authority.verifiedHandover.payload.newGenesis));db.exec('COMMIT');
   }finally{db.close();}
   chmodSync(main.path,0o444);sourceFd=openSync(sourcePath,'r');targetFd=openSync(main.path,'r');
-  const material=await materializeMainCheckpointMigration({source:options(null,false),target:options(null,true),sourceFd,targetFd,sourceGenesis:main.genesis,maxJournalEntries:main.anchor.maxJournalEntries,targetAnchor:{installationId:identity.installationId,tenantId:'tenant',storeId:'main',generationId:identity.generationId,epochId:identity.epochId,policyVersion:main.anchor.policyVersion,mainPath:main.path,maxRows:main.anchor.maxRows,maxBytes:main.anchor.maxBytes,maxJournalEntries:main.anchor.maxJournalEntries,ownerEmail:'owner@example.invalid'},verifiedHandover:authority.verifiedHandover,finalizationBytes:mainCheckpointHistoricalFinalizationFixture(authority.verifiedHandover)});
+  const material=await materializeMainCheckpointMigration({source:options(null,false),target:options(null,true),sourceFd,targetFd,sourceGenesis:main.genesis,maxJournalEntries:main.anchor.maxJournalEntries,targetAnchor:{...authFields,installationId:identity.installationId,tenantId:'tenant',storeId:'main',generationId:identity.generationId,epochId:identity.epochId,policyVersion:main.anchor.policyVersion,mainPath:main.path,maxRows:main.anchor.maxRows,maxBytes:main.anchor.maxBytes,maxJournalEntries:main.anchor.maxJournalEntries,ownerEmail:'owner@example.invalid'},verifiedHandover:authority.verifiedHandover,finalizationBytes:mainCheckpointHistoricalFinalizationFixture(authority.verifiedHandover)});
   for(const [name,bytes]of Object.entries(material.materials)){writeFileSync(directory+'/'+name,bytes,{flag:'wx',mode:0o444});chownSync(directory+'/'+name,0,23101);}
   // Administrative SDK fixture reads the same live synthetic backend used by
   // the mTLS coordinator; no historical response is promoted to live proof.
@@ -50,5 +53,5 @@ export async function prepareSystemdCheckpointV3Fixture(main,identity,certificat
   chownSync(directory,0,23101);chmodSync(directory,0o550);
   chmodSync(main.path,0o600);const writable=new DatabaseSync(main.path);try{writable.exec('PRAGMA journal_mode=WAL;PRAGMA wal_checkpoint(TRUNCATE)');}finally{writable.close();}chownSync(main.path,23101,23101);
   return {authority,main:{anchor:JSON.parse(anchorBytes),genesis:authority.verifiedHandover.payload.newGenesis,path:main.path},evidence:{protocol:'POSTA_SYSTEMD_CHECKPOINT_V3_FIXTURE_V1',sourceSha256:sha(readFileSync(sourcePath)),anchorSha256:sha(anchorBytes),preparedOnly:true,authorityExternalVerified:false,send:false}};
- }finally{if(sourceFd!==undefined)closeSync(sourceFd);if(targetFd!==undefined)closeSync(targetFd);sourceKey.fill(0);targetKey.fill(0);}
+ }finally{if(sourceFd!==undefined)closeSync(sourceFd);if(targetFd!==undefined)closeSync(targetFd);sourceKey.fill(0);targetKey.fill(0);authKey?.fill(0);}
 }

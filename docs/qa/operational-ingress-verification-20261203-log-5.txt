@@ -1,0 +1,139 @@
+
+> posta-email-platform@0.1.0 lint
+> biome lint src server scripts tests vite.config.ts playwright.config.ts
+
+server/intake/operational-consent-domain.mjs:12:20 lint/complexity/noUselessEscapeInRegex  FIXABLE  ━━━━━━━━━━
+
+  i The character doesn't need to be escaped.
+  
+    10 │ // Keep the restricted coordinator bundle free of schema-library codegen.
+    11 │ const ownerEmail =
+  > 12 │ 	/^(?:[A-Za-z0-9_'+\-]+\.)*[A-Za-z0-9_'+\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\-]*\.)+[A-Za-z]{2,}$/;
+       │ 	                  ^^
+    13 │ const uuid =
+    14 │ 	/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+  
+  i Safe fix: Unescape the character.
+  
+    12 │ → /^(?:[A-Za-z0-9_'+\-]+\.)*[A-Za-z0-9_'+\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\-]*\.)+[A-Za-z]{2,}$/;
+       │                     -                                                                                      
+
+server/intake/protocol.mjs:36:83 lint/complexity/noUselessEscapeInRegex  FIXABLE  ━━━━━━━━━━━━━━━━━━
+
+  i The character doesn't need to be escaped.
+  
+    34 │     return;
+    35 │   }
+  > 36 │   const match = /^multipart\/form-data\s*;\s*boundary\s*=\s*(?:"([A-Za-z0-9'()+_,.\/:=?-]{1,70})"|([A-Za-z0-9'()+_,.\/:=?-]{1,70}))\s*$/i.exec(contentType);
+       │                                                                                   ^^
+    37 │   if (!match) invalid();
+    38 │   const boundary = match[1] || match[2];
+  
+  i The character should only be escaped if it is outside a character class or under the `v` flag.
+  
+  i Safe fix: Unescape the character.
+  
+    36 │ ··const·match·=·/^multipart\/form-data\s*;\s*boundary\s*=\s*(?:"([A-Za-z0-9'()+_,.\/:=?-]{1,70})"|([A-Za-z0-9'()+_,.\/:=?-]{1,70}))\s*$/i.exec(contentType);
+       │                                                                                   -                                                                         
+
+server/intake/provider-diagnostics-contract.mjs:8:33 lint/complexity/noUselessEscapeInRegex  FIXABLE  ━━━━━━━━━━
+
+  i The character doesn't need to be escaped.
+  
+     6 │   "topicArn", "subscriptionArn", "appUrl", "ownerEmail", "sendEnabled", "providerMode"];
+     7 │ const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
+   > 8 │ const email = /^(?:[A-Za-z0-9_'+\-]+\.)*[A-Za-z0-9_'+\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\-]*\.)+[A-Za-z]{2,}$/;
+       │                                 ^^
+     9 │ const unavailable = () => new Error("provider diagnostics unavailable");
+    10 │ function exact(value, keys) {
+  
+  i Safe fix: Unescape the character.
+  
+    8 │ const·email·=·/^(?:[A-Za-z0-9_'+\-]+\.)*[A-Za-z0-9_'+\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\-]*\.)+[A-Za-z]{2,}$/;
+      │                                 -                                                                                      
+
+src/ScheduleIntentPanel.tsx:27:136 lint/complexity/noExtraBooleanCast  FIXABLE  ━━━━━━━━━━━━━━━━━━━━
+
+  i Avoid redundant double-negation.
+  
+    25 │       typeof value.operationId !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(value.operationId) || !isRecord(value.payload)) return null;
+    26 │     const p = value.payload;
+  > 27 │     if (p.action === "create" && Object.keys(p).sort().join(",") === "action,dueAt,mode,revision" && typeof p.revision === "string" && !!p.revision && typeof p.dueAt === "string" && !!p.dueAt && (p.mode === "ses" || p.mode === "smtp")) return value as PendingOperation;
+       │                                                                                                                                        ^^^^^^^^^^^^
+    28 │     if (p.action === "cancel" && Object.keys(p).sort().join(",") === "action,intentId" && typeof p.intentId === "string" && !!p.intentId) return value as PendingOperation;
+    29 │   } catch { /* Preserve unrecognized or legacy markers. */ }
+  
+  i It is not necessary to use double-negation when a value will already be coerced to a boolean.
+  
+  i Safe fix: Remove redundant double-negation
+  
+    27 │ ····if·(p.action·===·"create"·&&·Object.keys(p).sort().join(",")·===·"action,dueAt,mode,revision"·&&·typeof·p.revision·===·"string"·&&·!!p.revision·&&·typeof·p.dueAt·===·"string"·&&·!!p.dueAt·&&·(p.mode·===·"ses"·||·p.mode·===·"smtp"))·return·value·as·PendingOperation;
+       │                                                                                                                                        --                                                                                                                                    
+
+src/ScheduleIntentPanel.tsx:27:183 lint/complexity/noExtraBooleanCast  FIXABLE  ━━━━━━━━━━━━━━━━━━━━
+
+  i Avoid redundant double-negation.
+  
+    25 │       typeof value.operationId !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(value.operationId) || !isRecord(value.payload)) return null;
+    26 │     const p = value.payload;
+  > 27 │     if (p.action === "create" && Object.keys(p).sort().join(",") === "action,dueAt,mode,revision" && typeof p.revision === "string" && !!p.revision && typeof p.dueAt === "string" && !!p.dueAt && (p.mode === "ses" || p.mode === "smtp")) return value as PendingOperation;
+       │                                                                                                                                                                                       ^^^^^^^^^
+    28 │     if (p.action === "cancel" && Object.keys(p).sort().join(",") === "action,intentId" && typeof p.intentId === "string" && !!p.intentId) return value as PendingOperation;
+    29 │   } catch { /* Preserve unrecognized or legacy markers. */ }
+  
+  i It is not necessary to use double-negation when a value will already be coerced to a boolean.
+  
+  i Safe fix: Remove redundant double-negation
+  
+    27 │ ····if·(p.action·===·"create"·&&·Object.keys(p).sort().join(",")·===·"action,dueAt,mode,revision"·&&·typeof·p.revision·===·"string"·&&·!!p.revision·&&·typeof·p.dueAt·===·"string"·&&·!!p.dueAt·&&·(p.mode·===·"ses"·||·p.mode·===·"smtp"))·return·value·as·PendingOperation;
+       │                                                                                                                                                                                       --                                                                                     
+
+src/ScheduleIntentPanel.tsx:28:125 lint/complexity/noExtraBooleanCast  FIXABLE  ━━━━━━━━━━━━━━━━━━━━
+
+  i Avoid redundant double-negation.
+  
+    26 │     const p = value.payload;
+    27 │     if (p.action === "create" && Object.keys(p).sort().join(",") === "action,dueAt,mode,revision" && typeof p.revision === "string" && !!p.revision && typeof p.dueAt === "string" && !!p.dueAt && (p.mode === "ses" || p.mode === "smtp")) return value as PendingOperation;
+  > 28 │     if (p.action === "cancel" && Object.keys(p).sort().join(",") === "action,intentId" && typeof p.intentId === "string" && !!p.intentId) return value as PendingOperation;
+       │                                                                                                                             ^^^^^^^^^^^^
+    29 │   } catch { /* Preserve unrecognized or legacy markers. */ }
+    30 │   return null;
+  
+  i It is not necessary to use double-negation when a value will already be coerced to a boolean.
+  
+  i Safe fix: Remove redundant double-negation
+  
+    28 │ ····if·(p.action·===·"cancel"·&&·Object.keys(p).sort().join(",")·===·"action,intentId"·&&·typeof·p.intentId·===·"string"·&&·!!p.intentId)·return·value·as·PendingOperation;
+       │                                                                                                                             --                                             
+
+tests/spool-key-registry-policy.test.mjs:20:120 lint/suspicious/noTemplateCurlyInString ━━━━━━━━━━━━
+
+  ! Unexpected template string placeholder.
+  
+    18 │   const write = statements.find(value => value.Sid === 'ReserveForPinnedInstallationOnly');
+    19 │   assert.deepEqual(write.Action, ['dynamodb:PutItem','dynamodb:UpdateItem']);
+  > 20 │   assert.deepEqual(write.Condition['ForAllValues:StringEquals']['dynamodb:LeadingKeys'], [{ 'Fn::Sub': 'SPOOLKEYGLOBAL#${AuthorityDomainId}' }, { 'Fn::Sub': 'SPOOLKEYREGISTRY#${AuthorityDomainId}#INSTALL#${InstallationId}' }]);
+       │                                                                                                                        ^^^^^^^^^^^^^^^^^^^^
+    21 │   assert.deepEqual(write.Condition['ForAnyValue:StringEquals']['dynamodb:EnclosingOperation'], ['TransactWriteItems']);
+    22 │   assert.equal(write.Condition.Null['dynamodb:LeadingKeys'], 'false');
+  
+  i Turn the string into a template string.
+  
+
+tests/spool-key-registry-policy.test.mjs:20:176 lint/suspicious/noTemplateCurlyInString ━━━━━━━━━━━━
+
+  ! Unexpected template string placeholder.
+  
+    18 │   const write = statements.find(value => value.Sid === 'ReserveForPinnedInstallationOnly');
+    19 │   assert.deepEqual(write.Action, ['dynamodb:PutItem','dynamodb:UpdateItem']);
+  > 20 │   assert.deepEqual(write.Condition['ForAllValues:StringEquals']['dynamodb:LeadingKeys'], [{ 'Fn::Sub': 'SPOOLKEYGLOBAL#${AuthorityDomainId}' }, { 'Fn::Sub': 'SPOOLKEYREGISTRY#${AuthorityDomainId}#INSTALL#${InstallationId}' }]);
+       │                                                                                                                                                                                ^^^^^^^^^^^^^^^^^^^^
+    21 │   assert.deepEqual(write.Condition['ForAnyValue:StringEquals']['dynamodb:EnclosingOperation'], ['TransactWriteItems']);
+    22 │   assert.equal(write.Condition.Null['dynamodb:LeadingKeys'], 'false');
+  
+  i Turn the string into a template string.
+  
+
+Checked 839 files in 356ms. No fixes applied.
+Found 2 warnings.
+Found 6 infos.

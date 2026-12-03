@@ -1,0 +1,96 @@
+{
+  "protocol": "POSTA_SPOOL_KEY_WITNESS_DO_LOCAL_EVIDENCE_V1",
+  "date": "2026-12-03",
+  "workerd": {
+    "passed": 4,
+    "failed": 0,
+    "actualDurableObjectStorage": true,
+    "regularEntryRefusesGenesis": true,
+    "bootstrapEntrySeparate": true,
+    "evictionIsNotRestore": true
+  },
+  "regressions": {
+    "passed": 27,
+    "failed": 0
+  },
+  "linuxNode22": {
+    "passed": 9,
+    "failed": 0
+  },
+  "dynamoLocal": {
+    "passed": true,
+    "realResponseLost": true,
+    "noAws": true
+  },
+  "gates": {
+    "lint": "PASS (6 existing infos)",
+    "typecheck": "PASS",
+    "normalDryRun": "PASS",
+    "bootstrapDryRun": "PASS",
+    "fullNpmTest": "coordinated by parent; not rerun in this cut"
+  },
+  "limits": {
+    "independentFloorCurrent": false,
+    "independentAuthorizationConsumption": false,
+    "coldStartRevocationCheck": false,
+    "realAdministrativeAwsObserver": false,
+    "deployed": false,
+    "authorityCurrent": false,
+    "materialUnique": false,
+    "productionPersistence": false,
+    "ack": false,
+    "send": false
+  },
+  "sourceSha256": {
+    "docs/architecture/nota-continuidade-testemunha-projecao-revisoes.md": "92acac49f4ee7928b79fc5c54969a3f1bf5719995cfac50b224c8634698d302a",
+    "infra/cloudflare/spool-key-witness/README.md": "efb0f1ad5c6f37ed18c119ca9b6953d6edcdecf9b59d60932ded2551b439d3bd",
+    "infra/cloudflare/spool-key-witness/src/bootstrap-index.mjs": "0e35a4ff214079252bd7fa0292a2d04de8e52edd30b46612b8c958557a995699",
+    "infra/cloudflare/spool-key-witness/src/index.mjs": "689c74ff789b52d39234209a0742c59ad37c8935b819455d26f9fed9bc3f1d46",
+    "infra/cloudflare/spool-key-witness/src/runtime.mjs": "0d56c27447c42dc88e7a120383b32fbbf8128f7a670fd6711a6aa3712edd973e",
+    "infra/cloudflare/spool-key-witness/wrangler.bootstrap.jsonc": "50a7426d2a3d8f4c0cfbf11e85b723b96abd6a25d16f103a279f0f6de67e99f1",
+    "infra/cloudflare/spool-key-witness/wrangler.jsonc": "07a6a2460b30ebbedce867b9bc796b02450135b67df752290ebdd4d7a9db6555",
+    "server/intake/envelope.mjs": "34a5a260be1f91d6017eb43e5673d1d49b97feca8674da8527e7549b4e476f63",
+    "server/intake/experimental-cloudflare-access-jwt.mjs": "eb8b28863811d6ff5e0ad7ba0611b827e3abe8c24185cd1d6df6b61cc38b9521",
+    "server/intake/freshness-table-anchor.mjs": "af0ebf434b86952eb934ca4675fa82320c99106302baf1d6b70f4b5b6e72170e",
+    "server/intake/operational-administrative-witness-mode.mjs": "36c092f7f45c6ef55401ded94f1de0371443e6c9658d584ce9f4bbe2ab1355c9",
+    "server/intake/operational-administrative-witness-v2-mode.mjs": "4645c733bf76304259cfbfcb5250b81bc2301a01b2179c0356a3e27d69bb1bfb",
+    "server/intake/operational-spool-key-index-audit.mjs": "e8c2d044ad8fafb09693e07003ee5a3188fa5630c11e02f63cede647dd995a67",
+    "server/intake/operational-spool-key-registry.mjs": "d7a37fd03a7de74143b5bfb93a8e7eff93deba5098c03a762f898b94fe420a98",
+    "server/intake/operational-spool-key-reservation.mjs": "f0cdc6e66d9a0040d6d8ca46da51e68225e8e3d61f9a5d87c79e5aa2665fc0ac",
+    "server/intake/operational-spool-key-witness-mode.mjs": "741d5571a7d869d8518e913b1e603f38532110a7e4dfc0793e5c5a55fc8cd9a6",
+    "server/intake/operational-spool-key-witness.mjs": "f0712c2b192d5017d44c7380302330bb67350ced47fb7bf8263a59e1253b0062",
+    "server/intake/spool-key-witness-admin-contract.mjs": "3ce99c225f90147fc92dd23557253f45e222f40680c6ca3d2b3d43570f8ae952",
+    "server/intake/spool-key-witness-store.mjs": "05c51f82a85b97f26841d7956418dc544a4b3731dcd2c5c40b12486a2e6dc375",
+    "server/intake/strict-json.mjs": "1cc16f05011ea3e30b8dbcb9436efeb21d29d387552ae05f74443b1f4d9e0b6c",
+    "server/intake/transaction-runner.mjs": "4e17942323da5c60ed66686314749da8e68b98fd72685e438c59042a5956cc33",
+    "server/intake/u64.mjs": "c9a1c5144e2da35c1c2695df45f604d4655e334cd1b0925ce8ed18dc004b1306",
+    "server/plain-data.mjs": "69de74c284f3c1e3ddad3010214a277008a5a55b32d671f2ee6bf41ecee4beae",
+    "tests/helpers/spool-key-registry-dynamo-local.mjs": "d62a9267e5ecc31373ecb26c148072eb166b7a1abcb29b889ca749d7cf9ae0bb",
+    "tests/helpers/spool-key-reservation-fixture.mjs": "e5ecedb1d6ce183fdbc3b53667ebd15bce4c3c8a662227ec0edef4ec1a4842d8",
+    "tests/helpers/spool-key-witness-bootstrap-workerd-fixture.mjs": "896a19d1329d402e2d26e4ddd831080eb775a0aaed7117012f77fe6f61b65471",
+    "tests/helpers/spool-key-witness-workerd-fixture.mjs": "17c32505e9dfd77a7ca3cc9388cc52b08afeb883a3b64db1f34d9e35e9905062",
+    "tests/linux/run-spool-key-registry-dynamo-local.py": "be4b1d5704c416679d900c5c3edef8eb8db06a9d9a9cff11087f697dd5163846",
+    "tests/linux/run-spool-key-witness.py": "706324abbde14e00679ea804a3e3d1ceba26294bbd2fedc5ec63ecac01f2accd",
+    "tests/spool-key-witness-workerd.test.mjs": "a17598c10b8ea3beee02d6f1a09298ebe84a33b4ceff5b2394574d6e124d9f0c"
+  },
+  "logSha256": {
+    "docs/qa/spool-key-witness-do-local-20261203-workerd.log": "6ff5a53e81e455b5412874884f6f910684a6573de4355b0f1877b4fe42e9fdee",
+    "docs/qa/spool-key-witness-do-local-20261203-regressions.log": "496aefab7b15f32ac9ba6f620bbce4ae8c6ba15ef9875324a1e03fc63ef6a637",
+    "docs/qa/spool-key-witness-do-local-20261203-node22.log": "bb9fda5c4bc495213da85150af727c98d2fb25c9183fec42de66635fdc5b823a",
+    "docs/qa/spool-key-witness-do-local-20261203-dynamo.log": "258941fb85dcb1d1c33997c58cb2ed81cf7bb8888345ac701b57c32eb77b5c6c",
+    "docs/qa/spool-key-witness-do-local-20261203-lint.log": "47f4d3d11075da14751b8d4302ceb02188ed33c889a4039a242425b3efea23a9",
+    "docs/qa/spool-key-witness-do-local-20261203-typecheck.log": "809ef3abe4a6d21938a073d6e19ae7a489347937b99131a3ee1ed12ce36dadb5",
+    "docs/qa/spool-key-witness-do-local-20261203-normal-dryrun.log": "30d7870b49d672bf3af2005d774f764ae86558b16368a6bc736c712f6e61e5a8",
+    "docs/qa/spool-key-witness-do-local-20261203-bootstrap-dryrun.log": "819641d67cfe35d95d42fbc5d8052e3e8d6b35280e7f199e1f720c5ebc1de69f"
+  },
+  "postReviewCommentCorrection": {
+    "file": "infra/cloudflare/spool-key-witness/src/bootstrap-index.mjs",
+    "reviewedBeforeCorrectionSha256": "e2629fae93ea1462898560a2ed9c66f10201bb2a8f55439a19a718540e4a2a72",
+    "correctedSha256": "0e35a4ff214079252bd7fa0292a2d04de8e52edd30b46612b8c958557a995699",
+    "behaviorChanged": false,
+    "independentGateImplemented": false,
+    "review": "docs/architecture/revisao-spool-key-witness-do-20261203.md",
+    "reviewSha256": "e5b213b0afa2e4e71289d541111654458e0b5579fda5a37e0ea7ccf62a720f2f",
+    "validation": "comment-only diff and git diff --check; functional logs predate this correction"
+  }
+}

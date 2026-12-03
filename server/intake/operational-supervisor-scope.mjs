@@ -15,7 +15,7 @@ import {
 
 const protocol = "POSTA_SUPERVISOR_OPERATION_SCOPE_V1";
 const kinds = new Set([
-	"consent-grant", "auth-session", "schedule-operation", "schedule-stage", "schedule-publish",
+	"consent-grant", "auth-session", "schedule-operation", "schedule-stage", "schedule-publish", "queue-operation", "queue-resume",
 	"reconcile-committed",
 	"reconcile-uncommitted",
 	"recovery-barrier",
@@ -213,10 +213,10 @@ export async function beginOperationalSupervisorScope(
 		!kinds.has(operationKind)
 	)
 		throw unavailable();
-	if (state.mode.mode === "recovery" && ["consent-grant", "auth-session", "schedule-operation", "schedule-stage", "schedule-publish"].includes(operationKind))
+	if (state.mode.mode === "recovery" && ["consent-grant", "auth-session", "schedule-operation", "schedule-stage", "schedule-publish", "queue-operation", "queue-resume"].includes(operationKind))
 		throw unavailable();
 	const main = assertOperationalMainCoordinatorContext(context);
-	const timed = ["schedule-stage", "schedule-publish"].includes(operationKind);
+	const timed = ["schedule-stage", "schedule-publish", "queue-resume"].includes(operationKind);
 	if (timed && (!decision || !state.mode.providerDiagnosticsConfigured)) throw unavailable();
 	const started = process.hrtime.bigint();
 	state.busy = true;
@@ -288,6 +288,36 @@ export async function beginOperationalSupervisorScope(
 	}
 }
 
+// Synchronous revalidation for read-only operations after asynchronous work.
+// The resolved mode is not a lasting capability: every use must still belong
+// to this original session/context and observe a live FD6 transport.
+export function assertOperationalSupervisorSession(session, context, expectedMode = "normal") {
+ const state=sessions.get(session);
+ try {
+  if(!state||state.closed||state.busy||state.active||!["normal","recovery"].includes(expectedMode)||!state.mode||state.mode.context!==context||state.mode.mode!==expectedMode)throw unavailable();
+  const main=assertOperationalMainCoordinatorContext(context),identity=state.mode.identity;
+  if(identity.bootId!==state.bootId||identity.coordinatorInvocationId!==state.invocationId||sameMain.some(name=>identity[name]!==main[name]))throw unavailable();
+  if(state.transport.poll()!==undefined||state.closed)throw unavailable();
+  const current=assertOperationalMainCoordinatorContext(context);
+  if(sameMain.some(name=>identity[name]!==current[name]))throw unavailable();
+  if(state.transport.poll()!==undefined||state.closed)throw unavailable();
+  return true;
+ } catch {
+  if(state&&!state.closed)invalidate(state);
+  throw unavailable();
+ }
+}
+// Only the original, currently valid FD6 session may provide certificate binding.
+// This is not transport provenance; the dedicated FD33 loader also pins its FD.
+export function operationalSupervisorCertificateSession(session, context) {
+ assertOperationalSupervisorSession(session, context);
+ const state=sessions.get(session);
+ if(state.mode.certificateConfigured!==true)throw unavailable();
+ const identity=state.mode.identity;
+ return Object.freeze({localGeneration:identity.localGeneration,bootId:identity.bootId,
+  supervisorInvocationId:identity.supervisorInvocationId});
+}
+
 export async function resolveOperationalSupervisorMode(session, context) {
 	const state = sessions.get(session);
 	if (!state || state.closed || state.busy || state.active) throw unavailable();
@@ -299,6 +329,8 @@ export async function resolveOperationalSupervisorMode(session, context) {
 			mode: state.mode.mode,
 			recoveryRequestSha256: state.mode.recoveryRequestSha256,
             providerDiagnosticsConfigured: state.mode.providerDiagnosticsConfigured,
+            ...(state.mode.ingressConfigured === undefined ? {} : {ingressConfigured:state.mode.ingressConfigured}),
+            ...(state.mode.certificateConfigured === undefined ? {} : {certificateConfigured:state.mode.certificateConfigured}),
 		});
 	}
 	state.busy = true;
@@ -311,18 +343,22 @@ export async function resolveOperationalSupervisorMode(session, context) {
 	try {
 		state.transport.poll();
 		const received = captureFrame(await state.transport.exchange(request));
-        const modern = received.protocol === "POSTA_SUPERVISOR_OPERATION_SCOPE_V2";
+        const certificate = received.protocol === "POSTA_SUPERVISOR_OPERATION_SCOPE_V4";
+        const ingress = certificate || received.protocol === "POSTA_SUPERVISOR_OPERATION_SCOPE_V3";
+        const modern = ingress || received.protocol === "POSTA_SUPERVISOR_OPERATION_SCOPE_V2";
         const response = exact(received, [...Object.keys(request), "mode", "recoveryRequestSha256", "identity",
-            ...(modern ? ["providerDiagnosticsConfigured"] : [])]);
+            ...(modern ? ["providerDiagnosticsConfigured"] : []), ...(ingress ? ["ingressConfigured"] : []), ...(certificate ? ["certificateConfigured"] : [])]);
         const diagnosticsConfigured = modern ? response.providerDiagnosticsConfigured : false;
 		const identity = exact(response.identity, identityFields);
 		const current = assertOperationalMainCoordinatorContext(context);
 		if (
 			state.closed ||
 			Object.keys(request).some((key) => key !== "protocol" && request[key] !== response[key]) ||
-            response.protocol !== (modern ? "POSTA_SUPERVISOR_OPERATION_SCOPE_V2" : protocol) ||
+            response.protocol !== (certificate ? "POSTA_SUPERVISOR_OPERATION_SCOPE_V4" : ingress ? "POSTA_SUPERVISOR_OPERATION_SCOPE_V3" : modern ? "POSTA_SUPERVISOR_OPERATION_SCOPE_V2" : protocol) ||
 			!["normal", "recovery"].includes(response.mode) ||
             (modern && (typeof diagnosticsConfigured !== "boolean" || diagnosticsConfigured !== (response.mode === "normal"))) ||
+            (ingress && (typeof response.ingressConfigured !== "boolean" || response.ingressConfigured !== (response.mode === "normal"))) ||
+            (certificate && (typeof response.certificateConfigured !== "boolean" || response.certificateConfigured !== (response.mode === "normal"))) ||
 			(response.mode === "normal"
 				? response.recoveryRequestSha256 !== null
 				: typeof response.recoveryRequestSha256 !== "string" ||
@@ -345,12 +381,16 @@ export async function resolveOperationalSupervisorMode(session, context) {
 			mode: response.mode,
 			recoveryRequestSha256: response.recoveryRequestSha256,
             providerDiagnosticsConfigured: diagnosticsConfigured,
+            ...(ingress ? {ingressConfigured:response.ingressConfigured} : {}),
+            ...(certificate ? {certificateConfigured:response.certificateConfigured} : {}),
 			identity: Object.freeze(identity),
 		});
 		return Object.freeze({
 			mode: response.mode,
 			recoveryRequestSha256: response.recoveryRequestSha256,
             providerDiagnosticsConfigured: diagnosticsConfigured,
+            ...(ingress ? {ingressConfigured:response.ingressConfigured} : {}),
+            ...(certificate ? {certificateConfigured:response.certificateConfigured} : {}),
 		});
 	} catch {
 		invalidate(state);

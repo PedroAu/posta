@@ -1,4 +1,9 @@
+import {loadOperationalSnsCertificateMaterial,closeOperationalSnsCertificateMaterial} from '../server/intake/operational-sns-certificate-material.mjs';
+import {loadOperationalSnsCertificateChannel,closeOperationalSnsCertificateChannel} from '../server/intake/operational-sns-certificate-channel.mjs';
+import {createOperationalSnsNotificationVerifier,closeSnsNotificationVerifier} from '../server/intake/sns-notification-verifier.mjs';
 import { loadProviderDiagnosticsMaterial } from "../server/intake/operational-provider-diagnostics-material.mjs";
+import {loadOperationalClosedIngressCoordinatorChannel,closeOperationalIngressChannel} from "../server/intake/operational-ingress-staging-channel.mjs";
+import {processOperationalIngressStagingClosed} from "../server/intake/operational-ingress-coordinator.mjs";
 import { loadProviderDiagnosticsCoordinatorChannel, closeProviderDiagnosticsChannel,
   refreshProviderDiagnostics } from "../server/intake/operational-provider-diagnostics-channel.mjs";
 import { assertOperationalMainProviderConfig } from "../server/intake/operational-main-coordinator-context-engine.mjs";
@@ -35,6 +40,16 @@ let domainChannel;
 let diagnosticsChannel;
 let diagnosticsConfig;
 let domainLoop;
+let ingressChannel;
+let ingressLoop;
+let certificateMaterial;
+let certificateChannel;
+let snsVerifier;
+const closeCertificates=()=>{
+ if(snsVerifier){closeSnsNotificationVerifier(snsVerifier);snsVerifier=undefined;}
+ if(certificateChannel)closeOperationalSnsCertificateChannel(certificateChannel);
+ if(certificateMaterial)closeOperationalSnsCertificateMaterial(certificateMaterial);
+};
 let stopping = false;
 let finish;
 let closingWitness;
@@ -43,6 +58,8 @@ const stopped = new Promise((resolve) => {
 });
 const stop = () => {
 	stopping = true;
+    closeCertificates();
+	if (ingressChannel) closeOperationalIngressChannel(ingressChannel);
 	if (domainChannel) closeOperationalDomainChannel(domainChannel);
     if (diagnosticsChannel) closeProviderDiagnosticsChannel(diagnosticsChannel);
 	if (supervisorSession) closeOperationalSupervisorSession(supervisorSession);
@@ -108,24 +125,45 @@ try {
             const observation = await refreshProviderDiagnostics(diagnosticsChannel);
             process.stdout.write(`${JSON.stringify({providerDiagnostics:{ready:observation.ready, reason:observation.reason}})}\n`);
         }
+        if(supervisorMode.certificateConfigured){
+            if(!supervisorMode.ingressConfigured||!diagnosticsConfig)throw new Error('SNS certificate configuration unavailable');
+            certificateMaterial=loadOperationalSnsCertificateMaterial();
+            certificateChannel=loadOperationalSnsCertificateChannel(mainContext,supervisorSession,certificateMaterial,diagnosticsConfig);
+            snsVerifier=createOperationalSnsNotificationVerifier(certificateChannel);
+        }
 		domainChannel = loadOperationalDomainCoordinatorChannel();
+		if (supervisorMode.ingressConfigured) {
+			ingressChannel = loadOperationalClosedIngressCoordinatorChannel();
+			ingressLoop = (async () => {
+				while (!stopping) {
+					// V7 has no certificate channel; V8 supplies only the fixed
+                    // authenticated transport. Neither variant acknowledges ingress.
+					const ingressResult = await processOperationalIngressStagingClosed(ingressChannel,mainContext,supervisorSession,snsVerifier);
+					process.stdout.write(`${JSON.stringify({ ingressClosed: ingressResult })}\n`);
+				}
+			})();
+		}
 		domainLoop = runOperationalDomainRequests(
 			domainChannel,
 			mainContext,
 			supervisorSession,
             diagnosticsChannel ? {channel:diagnosticsChannel,config:diagnosticsConfig} : undefined,
 		);
-		await Promise.race([stopped, domainLoop]);
+		await Promise.race([stopped, domainLoop, ...(ingressLoop ? [ingressLoop] : [])]);
 	} else await stopped;
 } catch {
 	process.exitCode = 1;
 } finally {
+	stopping = true;
+    closeCertificates();
+	if (ingressChannel) closeOperationalIngressChannel(ingressChannel);
 	clearInterval(keepAlive);
 	process.removeListener("SIGTERM", stop);
 	process.removeListener("SIGINT", stop);
 	if (domainChannel) closeOperationalDomainChannel(domainChannel);
     if (diagnosticsChannel) closeProviderDiagnosticsChannel(diagnosticsChannel);
 	if (domainLoop) await domainLoop.catch(() => {});
+	if (ingressLoop) await ingressLoop.catch(() => {});
 	try {
 		try {
 			if (supervisorSession)

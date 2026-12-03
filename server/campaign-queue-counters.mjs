@@ -80,7 +80,12 @@ export function initializeCampaignQueueCounters(db) {
 }
 export function auditCampaignQueueCounters(db) {
  assertInputs(db);
- const quota=db.prepare(CAMPAIGN_QUEUE_QUOTA_SQL).get(),physical=db.prepare("SELECT count(*) n FROM posta_visible_jobs WHERE mode='ses' AND status IN ('queued','processing')").get().n;
+ // 0017 cancellation projects pending rows as cancelled immediately, while
+ // retaining quota until bounded cleanup changes each physical pending row.
+ const hasControlMarker=!!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='campaign_queue_control_state'").get();
+ const quota=db.prepare(CAMPAIGN_QUEUE_QUOTA_SQL).get(),physical=db.prepare(hasControlMarker?
+ "SELECT count(*) n FROM jobs j WHERE j.mode='ses' AND j.status IN ('queued','staged','processing') AND EXISTS(SELECT 1 FROM posta_visible_jobs v WHERE v.id IS j.id AND v.tenant=j.tenant)":
+ "SELECT count(*) n FROM posta_visible_jobs WHERE mode='ses' AND status IN ('queued','processing')").get().n;
  if(!quota || quota.pending_ses!==physical || db.prepare('SELECT count(*) n FROM campaign_queue_quota').get().n!==1)fail();
  const terms=['total','queued','processing','staged'].map(field=>`c.${field}!=(SELECT count(*) FROM jobs j WHERE j.tenant=c.tenant AND j.campaign=c.campaign AND j.mode=c.mode${field==='total'?'':` AND j.status='${field}'`})`);
  if(db.prepare(`SELECT 1 FROM campaign_queue_campaign_counts c WHERE ${terms.join(' OR ')} LIMIT 1`).get())fail();

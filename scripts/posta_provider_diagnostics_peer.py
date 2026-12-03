@@ -59,6 +59,14 @@ def _identities(role):
             allowed_groups.add(grp.getgrnam('posta-domain').gr_gid)
         except KeyError:
             pass
+        try:
+            allowed_groups.add(grp.getgrnam('posta-ingress').gr_gid)
+        except KeyError:
+            pass
+        try:
+            allowed_groups.add(grp.getgrnam('posta-sns-certificate-channel').gr_gid)
+        except KeyError:
+            pass  # Only the certificate profile uses this group.
     if (coordinator.pw_uid == diagnostics.pw_uid or min(coordinator.pw_uid,
             diagnostics.pw_uid, coordinator.pw_gid, diagnostics.pw_gid, domain_gid) <= 0
             or os.getresuid() != (own.pw_uid,) * 3

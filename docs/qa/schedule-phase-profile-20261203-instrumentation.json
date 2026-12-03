@@ -1,0 +1,94 @@
+{
+  "protocol": "POSTA_SCHEDULE_PHASE_PROFILE_V1",
+  "modules": {
+    "server/intake/operational-main-coordinator-context-engine.mjs": {
+      "beforeSha256": "8888a82db1106ca60797075bddf2690a73e8f8e41b208cfd7ffb9c169ed30604",
+      "afterSha256": "a632063435861cced649c77bfb46428c77d4687045c903fb7749367b7d1dfb9b",
+      "functions": [
+        "executeOperationalScheduleTick"
+      ]
+    },
+    "server/intake/freshness-journal-verifier.mjs": {
+      "beforeSha256": "da108bc3a22fb6f8f0db0aaf2727e29254f7fcdd9e12b316945b98706626ce2b",
+      "afterSha256": "5c74ee1c52686aafed42b710d8ec9f67d5c05a9f8c4cc5b103868b72d997bf4e",
+      "functions": [
+        "inspectFreshnessJournal",
+        "inspectMainCheckpointV2IndexedHead"
+      ]
+    },
+    "server/intake/schedule-materialization-v2.mjs": {
+      "beforeSha256": "0112dde318f53a010866c0ac1f82a313713b7e92fcf63e0be2f7d7ea4faf69dd",
+      "afterSha256": "73feaad2157b3847b04ea4f209aedcb166766cb4a98dfa2a422388e582dcc125",
+      "functions": [
+        "prepareScheduleMaterializationV2",
+        "applyScheduleMaterializationV2",
+        "readScheduleMaterializationBatchV2"
+      ]
+    },
+    "server/intake/main-checkpoint-v2-gateway.mjs": {
+      "beforeSha256": "e14652330cabaab1049e337964e92459a3308a8792dec5e833aba71dbcb91098",
+      "afterSha256": "c16425a76002f753ec7dac462b047b3f133ce475d3423f66823329c2851c6c79",
+      "functions": [
+        "snapshot",
+        "withMainReadBatch",
+        "captureMainCheckpointV2ReadRoots",
+        "verifyMainCheckpointV2GatewayReadSet",
+        "proveMainCompactWriteReadSet",
+        "beginMutation",
+        "finishMutation",
+        "pageMainCheckpointV2ReadSet",
+        "pageScheduleIndex"
+      ]
+    },
+    "server/intake/main-checkpoint-v2.mjs": {
+      "beforeSha256": "ee02a8e034a1eda7b43987c156fbc5ab8dff663babb3bd9e5a56f342fdc29e30",
+      "afterSha256": "35583d66f213609cbfa48062b212c17ba5b65fd7e1dccb91357499ffdd355e93",
+      "functions": [
+        "rebuildInstalledMainCheckpointV2"
+      ]
+    },
+    "server/intake/persistent-row-multiset-v2.mjs": {
+      "beforeSha256": "d55923c2ed3d5daa15c6e76ef44001f81704757dad76111593a79d36920acc78",
+      "afterSha256": "e9994c56ef9650047b6f57868b6aec47573215011019cecadf4d8d843e51ef32",
+      "functions": [
+        "applyPersistentRowNetChangesV2",
+        "verifyPersistentRowMultisetRowsV2",
+        "auditPersistentRowMultisetV2"
+      ]
+    },
+    "server/intake/ordered-index-v2.mjs": {
+      "beforeSha256": "ac0d279332bb88e1cc093dd01cf6cbadf1c27f817586c79a75f4b1c6f86818a2",
+      "afterSha256": "b486d1478c19e3785f97098953d1b56a610909accf8048719795b71adc1371d9",
+      "functions": [
+        "applyOrderedIndexChangesV2",
+        "auditOrderedIndexV2",
+        "pageOrderedIndexV2",
+        "verifyOrderedIndexPageV2"
+      ]
+    },
+    "server/campaign-schedule-staging.mjs": {
+      "beforeSha256": "78562d006346c11125d7945503379ffa2942ddb01f0f43702583e59d2c37bfa4",
+      "afterSha256": "c094e2a5e85b6da33fbe3a54846bf619abab1cc000bce8b49226db25092f7ed9",
+      "functions": [
+        "stageValidatedScheduleBatch",
+        "publishValidatedScheduleStage"
+      ]
+    },
+    "server/intake/stage-batch-write-v2.mjs": {
+      "beforeSha256": "ee8580137729f24f437117b2f855daf0dae00df7c5255439de76cd22b2212a7d",
+      "afterSha256": "be2988bbf44cc54a8d56f32588c18df83e5f1dc064aa3af83b639194f0b8dc97",
+      "functions": [
+        "applyProvedStageBatchV2"
+      ]
+    },
+    "tests/bench/schedule-compact-http-workload.mjs": {
+      "beforeSha256": "491708731575519d28638ec1f4588a60d5003f38e3145bdcfa007d8274bfc6ea",
+      "afterSha256": "aef7fb483a060c72b05d84ea66390a1e473dd7f38e9f5b488b854052c22002c7"
+    },
+    "tests/bench/runtime-profile.mjs": {
+      "afterSha256": "eee94721b77706fe91879a4c1d0dadd3e92bdf798ad13d8071f851adc3622879"
+    }
+  },
+  "inclusiveTimings": true,
+  "synchronousSelfTimes": true
+}

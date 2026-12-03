@@ -1,3 +1,4 @@
+import {effectiveCampaignStatusSQL} from './campaign-runtime-status.mjs';
 import {hashPasswordCredential,verifyPasswordCredentialSync} from './password-credential.mjs';
 import { publishedJobsSource, claimPublishedJob, cancelPublishedJobs } from "./published-job-visibility.mjs";
 import { listRealScheduleIntents, inspectScheduleOperation, executeScheduleOperation, closeScheduleOperation, requireConsistentScheduleAudit } from "./campaign-schedule-intents.mjs";
@@ -1443,7 +1444,7 @@ export function createAppCore(options = {}, internal = {}) {
           }
         }
       const jobs = db
-        .prepare(`SELECT j.* FROM ${publishedJobsSource(db)} j JOIN entities c ON c.id=j.campaign AND c.tenant=j.tenant AND c.kind='campaigns' WHERE j.status='queued' AND json_extract(c.data,'$.status')='queued' ORDER BY j.created,j.id LIMIT 20`)
+        .prepare(`SELECT j.* FROM ${publishedJobsSource(db)} j JOIN entities c ON c.id=j.campaign AND c.tenant=j.tenant AND c.kind='campaigns' WHERE j.status='queued' AND (${effectiveCampaignStatusSQL(db)})='queued' ORDER BY j.created,j.id LIMIT 20`)
         .all();
       let sesProcessed = false,
         sesRefreshed = false;
@@ -1589,7 +1590,7 @@ export function createAppCore(options = {}, internal = {}) {
           if (!revision) throw fail(409, "Fila sem aprovação vinculada.");
           requireApprovedJob(store, { tenant: job.tenant, campaign: job.campaign, job: job.id, revision, status: "processing", appUrl });
         } catch {
-          db.prepare("UPDATE jobs SET status='queued' WHERE tenant=? AND id=? AND status='processing'").run(job.tenant, job.id);
+          db.prepare(`UPDATE jobs SET status=CASE WHEN EXISTS(SELECT 1 FROM entities c WHERE c.tenant=jobs.tenant AND c.id=jobs.campaign AND c.kind='campaigns' AND (${effectiveCampaignStatusSQL(db)})='cancelled') THEN 'cancelled' ELSE 'queued' END WHERE tenant=? AND id=? AND status='processing'`).run(job.tenant, job.id);
           pauseUnavailable();
           continue;
         }

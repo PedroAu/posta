@@ -1,0 +1,3 @@
+(node:8) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+{"cases":6,"realHttp":true,"realSocketpair":true,"realRsaVerification":true,"mainSnapshotRead":true,"fd6Revocation":true,"newReserves":0,"peerAuthenticated":false,"persistenceConfirmed":false,"ack":false,"send":false}

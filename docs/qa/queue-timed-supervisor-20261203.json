@@ -1,0 +1,40 @@
+{
+  "protocol": "POSTA_LOCAL_COMPONENT_EVIDENCE_V1",
+  "date": "2026-12-03",
+  "aws": false,
+  "deployment": false,
+  "ack": false,
+  "send": false,
+  "sources": {
+    "scripts/posta_supervisor_operation_scope.py": {
+      "sha256": "0df39a640835a813841af3868d7e0ac00ffa953097ed4d564278a2eb168dea2d",
+      "size": 15957
+    },
+    "scripts/posta-authority-v2-dispatch-openat.py": {
+      "sha256": "71f4d6a78700697fccde42d9816fe0fcc70bfc674fbaaece8107f1fee675affd",
+      "size": 53329
+    },
+    "tests/posta_supervisor_timed_scope_test.py": {
+      "sha256": "59e84d2d2f582160091e38de6fba9a703a236f5f18f1b8f61bf61b4db0cf3dd0",
+      "size": 6950
+    },
+    "tests/posta_authority_v2_dispatch_openat_test.py": {
+      "sha256": "691282358a703d0a2f4325c141de07bd84095faffb41bf3cb7d42ab068ceeaaf",
+      "size": 29380
+    }
+  },
+  "logs": {
+    "/tmp/posta-queue-timed-scope2.log": {
+      "sha256": "e586fc0f3bb2a05f4c80f07d1b4c6171e830592f6c7aaf70d4af3b0aa3ebd072",
+      "size": 105
+    },
+    "/tmp/posta-queue-timed-supervisor-all.log": {
+      "sha256": "039b91db170f92a8452fb76c298580e57155c5dca2a810824138d7d7a70e8046",
+      "size": 849
+    },
+    "/tmp/posta-queue-timed-dispatch.log": {
+      "sha256": "6ab9e4ba05233324e0ab370fc89a7e2e9a615054014415041127ff5c9aeff61b",
+      "size": 137
+    }
+  }
+}

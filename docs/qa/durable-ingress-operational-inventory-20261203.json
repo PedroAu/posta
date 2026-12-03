@@ -1,0 +1,32 @@
+{
+  "version": 1,
+  "scope": "read-only inventory and existing directed local tests",
+  "runtime": "Node v25.8.1 macOS",
+  "tests": {
+    "total": 31,
+    "passed": 31,
+    "failed": 0,
+    "skipped": 0,
+    "log": "/tmp/posta-durable-ingress-inventory-20261203.log",
+    "sha256": "addd69b938bc79fddd8952e4d57b38b24a68ab5512986ec199195e65b18cee08"
+  },
+  "sourcesAtInventory": {
+    "scripts/posta-intake-coordinator-context.mjs": "2f7a895bac09241b9cb2e29624a12c4ffe5779c2bcd2a3b97bcbceb4906eacf2",
+    "scripts/posta-authority-v2-dispatch-openat.py": "096fe9139cb3aec9c5add37c2826cab481a275b6e7f43c59acfc2790db0d2e60",
+    "scripts/posta_supervisor_operation_scope.py": "dd1a4c3295b092905a11b77c93d786df0d47d0b40dfefcec36f2aed0ed889e39",
+    "server/intake/operational-writable-coordinator-context-engine.mjs": "fc57311e8fd440a73646cfac7e9af9a98ef9756921460401330cf2eb2f0a28cc",
+    "server/intake/operational-v2-authority-protocol.mjs": "9ee74390764424fca5d360e16df1afa1496e54a7b8e031117c2267e9e8034204",
+    "server/intake/private-async-spool.mjs": "7e4eea3b1aa84e680291acd473ca4c22bf7397ca619cadc7c5ea375b2e252ada",
+    "server/intake/receiver.mjs": "7b86a4200afcc96559ab0ebbd67fc6be5a7031c5a65431fabdca7d9c21149f9d",
+    "server/intake/operational-closed-receiver.mjs": "bff6335af675b1b5f0a05b8d358141df5a421f7cdb58f8163238719feb8f6cc5",
+    "server/intake/durable-sns-ingress.mjs": "ba2b5f5e1b5a4183cc3773fee91c16145701a13b5f7d2e213cf509df2731d5a3",
+    "server/intake/durable-sqs-preserving-consumer.mjs": "da680d1dc100804af8f65441de1e8e4e7a87499b30f6109bbda8efdb84b0318d",
+    "server/intake/operational-preserving-sqs-source.mjs": "9af4054782aaacec1a845a2fbfee064a001ca35b23b031829d5cbd7c62327fa5",
+    "server/intake/operational-recovery-replay-v2-engine.mjs": "2d2016db81c31425fb3864c0c8661b5f203442c5da2acae0825da4f5928a401d"
+  },
+  "operationalPersistenceIntegrated": false,
+  "httpAcknowledgementPermitted": false,
+  "sqsDeletePermitted": false,
+  "awsExecuted": false,
+  "productionReady": false
+}

@@ -23,8 +23,12 @@ PROFILE = "RoleProfileV2"
 POLICY_VERSION = 4
 APPLICATION_POLICY_VERSION = 5
 DIAGNOSTICS_POLICY_VERSION = 6
+INGRESS_POLICY_VERSION = 7
+CERTIFICATE_POLICY_VERSION = 8
+CERTIFICATE_UNIT = "posta-sns-certificate.service"
 DIAGNOSTICS_UNIT = "posta-provider-diagnostics.service"
 APPLICATION_UNIT = 'posta-application.service'
+RECEIVER_UNIT = 'posta-receiver.service'
 GENERATION_SLICE = "system-posta.slice"
 GENERATION_SLICE_PATH = "/sys/fs/cgroup/system.slice/system-posta.slice"
 GENERATION_PREFIX = "/system.slice/system-posta.slice/"
@@ -43,9 +47,25 @@ ROLE_IDENTITIES = {
     "posta-witness-egress-dlq.service": ("posta-witness-egress-dlq", "posta-witness-egress-dlq"),
     APPLICATION_UNIT: ('posta-application', 'posta-application'),
     DIAGNOSTICS_UNIT: ('posta-provider-diagnostics', 'posta-provider-diagnostics'),
+    RECEIVER_UNIT: ('posta-receiver', 'posta-receiver'),
+    CERTIFICATE_UNIT: ('posta-sns-certificate', 'posta-sns-certificate'),
 }
 
 SANDBOX = {
+    CERTIFICATE_UNIT: {
+        "UMask": "0077", "CapabilityBoundingSet": "", "ReadWritePaths": "",
+        "InaccessiblePaths": "-/var/lib/posta-intake-coordinator -/var/lib/posta-coordinator -/opt/posta/data -/etc/posta/intake",
+        "PrivateTmp": "yes", "PrivateDevices": "yes", "ProtectControlGroups": "yes",
+        "PrivateNetwork": "no", "ProtectHome": "yes", "ProtectSystem": "strict",
+        "NoNewPrivileges": "yes", "RestrictAddressFamilies": "AF_UNIX AF_INET AF_INET6",
+    },
+    RECEIVER_UNIT: {
+        'UMask': '0077', 'CapabilityBoundingSet': '', 'ReadWritePaths': '',
+        'InaccessiblePaths': '-/var/lib/posta-intake-coordinator -/var/lib/posta-coordinator -/opt/posta/data -/etc/posta/intake',
+        'PrivateTmp': 'yes', 'PrivateDevices': 'yes', 'ProtectControlGroups': 'yes',
+        'PrivateNetwork': 'yes', 'ProtectHome': 'yes', 'ProtectSystem': 'strict',
+        'NoNewPrivileges': 'yes', 'RestrictAddressFamilies': 'AF_UNIX',
+    },
     DIAGNOSTICS_UNIT: {
         'UMask': '0077', 'CapabilityBoundingSet': '', 'ReadWritePaths': '',
         'InaccessiblePaths': '-/var/lib/posta-intake-coordinator -/var/lib/posta-coordinator -/opt/posta/data -/etc/posta/intake',
@@ -237,6 +257,12 @@ class RoleProfileV2:
         self.application_owner = None
         self.diagnostics_verifier = None
         self.diagnostics_owner = None
+        self.receiver_verifier = None
+        self.receiver_owner = None
+        self.ingress_pair = None
+        self.certificate_verifier = None
+        self.certificate_owner = None
+        self.certificate_pair = None
 
     def enable_application(self, verifier):
         _require(self.application_verifier is None and callable(getattr(verifier, 'verify_application_process', None)))
@@ -257,6 +283,24 @@ class RoleProfileV2:
         _require(getattr(self, 'recovery_request_bytes', None) is not None)
         self.allowed_generation_units = UNITS
         self.release_verifier.recovery_only = True
+
+    def enable_ingress(self, verifier):
+        _require(self.diagnostics_verifier is not None and self.receiver_verifier is None
+                 and callable(getattr(verifier, 'verify_receiver_process', None)))
+        self.receiver_verifier = verifier
+        self.ingress_policy_version = INGRESS_POLICY_VERSION
+        self.allowed_generation_units = (*UNITS, APPLICATION_UNIT, DIAGNOSTICS_UNIT, RECEIVER_UNIT)
+        self.configured_generation_units = self.allowed_generation_units
+        self.release_verifier.ingress_enabled = True
+
+    def enable_certificate(self, verifier):
+        _require(self.receiver_verifier is not None and self.certificate_verifier is None
+                 and callable(getattr(verifier, 'verify_certificate_process', None)))
+        self.certificate_verifier = verifier
+        self.certificate_policy_version = CERTIFICATE_POLICY_VERSION
+        self.allowed_generation_units = (*UNITS, APPLICATION_UNIT, DIAGNOSTICS_UNIT, RECEIVER_UNIT, CERTIFICATE_UNIT)
+        self.configured_generation_units = self.allowed_generation_units
+        self.release_verifier.certificate_enabled = True
 
     def verify_chain(self):
         """Run the already-pinned V2 source/manifest verifier."""
@@ -290,7 +334,7 @@ class RoleProfileV2:
         _require(isinstance(payload, dict) and set(payload) == {
             "version", "profile", "units", "helpers", "artifacts", "fragments"
         })
-        expected_version = DIAGNOSTICS_POLICY_VERSION if self.diagnostics_verifier is not None else APPLICATION_POLICY_VERSION if self.application_verifier is not None else POLICY_VERSION
+        expected_version = CERTIFICATE_POLICY_VERSION if self.certificate_verifier is not None else INGRESS_POLICY_VERSION if self.receiver_verifier is not None else DIAGNOSTICS_POLICY_VERSION if self.diagnostics_verifier is not None else APPLICATION_POLICY_VERSION if self.application_verifier is not None else POLICY_VERSION
         _require(payload["version"] == expected_version and payload["profile"] == PROFILE)
         units = payload["units"]
         _require(isinstance(units, dict) and set(units) == set(self.configured_generation_units))
@@ -323,7 +367,7 @@ class RoleProfileV2:
             "posta-coordinator-supervisor.service", "posta-authority-v2-dispatch.service",
             "posta-witness-observe.socket", "posta-witness-egress-main.socket",
             "posta-witness-egress-dlq.socket",
-        })
+        } | ({'posta-receiver.socket'} if self.receiver_verifier is not None else set()))
         _require(all(_valid_digest(value) for value in fragments.values()))
         checked_helpers = _validate_helpers(payload["helpers"])
         # The helper source path and digest must be the same root-pinned bytes
@@ -356,7 +400,7 @@ class RoleProfileV2:
 
     @staticmethod
     def _properties(unit):
-        _require(unit in (*UNITS, APPLICATION_UNIT, DIAGNOSTICS_UNIT))
+        _require(unit in (*UNITS, APPLICATION_UNIT, DIAGNOSTICS_UNIT, RECEIVER_UNIT, CERTIFICATE_UNIT))
         result = subprocess.run(
             ["/usr/bin/systemctl", "--system", "show", "--all",
              "--property=" + ",".join(SERVICE_PROPERTIES), unit],
@@ -431,21 +475,26 @@ class RoleProfileV2:
             _require(sandbox_property_matches(key, props[key], expected))
         _require(isinstance(policy, dict) and isinstance(policy.get("units"), dict))
         _require(self._effective_commands(unit) == policy["units"][unit])
-        if unit in (APPLICATION_UNIT, DIAGNOSTICS_UNIT):
-            verifier = self.application_verifier if unit == APPLICATION_UNIT else self.diagnostics_verifier
+        if unit in (APPLICATION_UNIT, DIAGNOSTICS_UNIT, RECEIVER_UNIT, CERTIFICATE_UNIT):
+            verifier = self.certificate_verifier if unit == CERTIFICATE_UNIT else self.application_verifier if unit == APPLICATION_UNIT else self.receiver_verifier if unit == RECEIVER_UNIT else self.diagnostics_verifier
             _require(verifier is not None)
             _require(main_pid > 1 and control_pid == 0 and cgroup_processes == frozenset((main_pid,)))
             _require(_proc_cgroup(main_pid).count('0::' + expected_cgroup) == 1)
-            starting = _proc_cmdline(main_pid) == list(policy['units'][unit]['ExecStart'][0][1])
+            starting = not bool(getattr(self.certificate_pair, 'established', False)) if unit == CERTIFICATE_UNIT else _proc_cmdline(main_pid) == list(policy['units'][unit]['ExecStart'][0][1])
             _require(not starting or allow_starting)
-            _require(verifier.verify_application_process(main_pid, starting=starting) is True)
+            verify_process = verifier.verify_certificate_process if unit == CERTIFICATE_UNIT else verifier.verify_receiver_process if unit == RECEIVER_UNIT else verifier.verify_application_process
+            _require(verify_process(main_pid, starting=starting) is True)
             if starting:
                 return None
             owner = (main_pid, _proc_starttime(main_pid), props['InvocationID'])
-            prior_owner = self.application_owner if unit == APPLICATION_UNIT else self.diagnostics_owner
+            prior_owner = self.certificate_owner if unit == CERTIFICATE_UNIT else self.application_owner if unit == APPLICATION_UNIT else self.receiver_owner if unit == RECEIVER_UNIT else self.diagnostics_owner
             _require(prior_owner is None or owner == prior_owner)
-            if unit == APPLICATION_UNIT:
+            if unit == CERTIFICATE_UNIT:
+                self.certificate_owner = owner
+            elif unit == APPLICATION_UNIT:
                 self.application_owner = owner
+            elif unit == RECEIVER_UNIT:
+                self.receiver_owner = owner
             else:
                 self.diagnostics_owner = owner
             return (unit, main_pid, props['InvocationID'], expected_cgroup, cgroup_processes)
@@ -580,6 +629,7 @@ class RoleProfileV2:
             "--allow-fs-read=/proc/self/fdinfo/6",
             *(("--allow-fs-read=/proc/self/fdinfo/7",) if self.application_verifier is not None and not getattr(self.release_verifier, 'recovery_only', False) else ()),
             *(("--allow-fs-read=/proc/self/fdinfo/8",) if self.diagnostics_verifier is not None and not getattr(self.release_verifier, 'recovery_only', False) else ()),
+            *(("--allow-fs-read=/proc/self/fdinfo/33",) if self.certificate_verifier is not None and not getattr(self.release_verifier, 'recovery_only', False) else ()),
             *(("--allow-fs-read=/proc/self/fd/9", "--allow-fs-read=/var/lib/posta-main-checkpoint-migration") if getattr(self.release_verifier, "main_checkpoint_v2", False) else ()),
             "--allow-fs-read=/etc/posta/intake/posta-intake-main-anchor.sha256",
             "--allow-fs-read=/proc/sys/kernel/random/boot_id",

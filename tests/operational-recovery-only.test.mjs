@@ -187,7 +187,7 @@ test("protected recovery copies are opaque and the root remains closed after ins
 				quarantined: 1,
 				conflicts: 1,
 				mainApplied: 1,
-				mainCatalogVersion: "0013",
+				mainCatalogVersion: "0018",
 				historicalKeyPairsRequired: 2,
 				authorityBindingVerified: false,
 				storeBindingVerified: false,
@@ -266,7 +266,7 @@ test("empty, partial and checksum-divergent main catalogs remain closed", async 
 			alterMain(path) {
 				const db = new DatabaseSync(path);
 				db.prepare(
-					"UPDATE schema_migrations SET checksum=? WHERE id='0010'",
+					"UPDATE schema_migrations SET checksum=? WHERE id='0018'",
 				).run("0".repeat(64));
 				db.close();
 			},

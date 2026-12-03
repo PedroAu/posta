@@ -74,7 +74,10 @@ test('published cancel includes physical staged rows and history survives schema
   const db=new DatabaseSync(path);try{
    applyUp({db,databasePath:path,backupDirectory:join(directory,'backup'),migrations:migrations.filter(m=>m.id<='0010'),env:{SEND_ENABLED:'false',TEST_SEND_ENABLED:'false'}});
    assert.equal(supportedApplicationSchema({databaseValid:true,schemaVersion:'0010',migrations:{pending:['0011']}}),false);
-   assert.equal(supportedApplicationSchema({databaseValid:true,schemaVersion:'0010',migrations:{pending:['0011','0012','0013']}}),true);
+   const pending=['0011','0012','0013','0014','0015','0016','0017','0018'];
+   assert.equal(supportedApplicationSchema({databaseValid:true,schemaVersion:'0010',migrations:{pending}}),true);
+   assert.equal(supportedApplicationSchema({databaseValid:true,schemaVersion:'0010',migrations:{pending:pending.slice(0,-1)}}),false);
+   assert.equal(supportedApplicationSchema({databaseValid:true,schemaVersion:'0010',migrations:{pending:[...pending,'0019']}}),false);
    db.exec("INSERT INTO jobs VALUES('old','tenant','campaign','contact','email','accepted','smtp','html','subject','sender','reply','token',NULL,NULL,'created')");
    const old=db.prepare('SELECT * FROM jobs').get();db.exec("UPDATE jobs SET status='staged'");assert.throws(()=>stagingMigration.preflight(db),/reconciliação/);db.exec("UPDATE jobs SET status='accepted'");stagingMigration.preflight(db);atomic(db,()=>stagingMigration.up(db));stagingMigration.validateSchema(db);
    assert.deepEqual(db.prepare('SELECT * FROM posta_visible_jobs').get(),old);

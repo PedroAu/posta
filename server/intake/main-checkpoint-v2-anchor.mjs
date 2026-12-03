@@ -31,12 +31,24 @@ export function parseMainCheckpointV2Anchor(bytes) {
     return Object.freeze({ ...anchor, genesis: Object.freeze(genesis), checkpoint: Object.freeze(checkpoint) });
   } catch { fail(); }
 }
+export function parseMainCheckpointV4Anchor(bytes) {
+  try {
+    const anchor=exact(parseStrictJson(bytes,{maxBytes:16384,maxDepth:4}),[...fields,'authFingerprintKeyId','authFingerprintKeySha256']);
+    if(anchor.protocol!=='POSTA_INTAKE_MAIN_ANCHOR_V4'||typeof anchor.authFingerprintKeyId!=='string'||!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(anchor.authFingerprintKeyId)||typeof anchor.authFingerprintKeySha256!=='string'||!hash.test(anchor.authFingerprintKeySha256))fail();
+    const legacy=Object.fromEntries(fields.map(name=>[name,name==='protocol'?'POSTA_INTAKE_MAIN_ANCHOR_V3':anchor[name]]));
+    const checked=parseMainCheckpointV2Anchor(Buffer.from(JSON.stringify(legacy)));
+    return Object.freeze({...checked,protocol:anchor.protocol,authFingerprintKeyId:anchor.authFingerprintKeyId,authFingerprintKeySha256:anchor.authFingerprintKeySha256});
+  }catch{fail();}
+}
+export function parseMainCheckpointAnchor(bytes) {
+  return parseStrictJson(bytes,{maxBytes:16384,maxDepth:4}).protocol==='POSTA_INTAKE_MAIN_ANCHOR_V4'?parseMainCheckpointV4Anchor(bytes):parseMainCheckpointV2Anchor(bytes);
+}
 export function canonicalMainCheckpointV2AnchorBytes(anchor) {
-  const parsed = parseMainCheckpointV2Anchor(Buffer.from(JSON.stringify(anchor)));
+  const parsed = parseMainCheckpointAnchor(Buffer.from(JSON.stringify(anchor)));
   return Buffer.from(`${JSON.stringify(parsed)}\n`);
 }
 export function assertMainCheckpointV2AnchorBinding(anchor, { mainDev, mainIno, integrityKey }) {
-  const checked = parseMainCheckpointV2Anchor(canonicalMainCheckpointV2AnchorBytes(anchor));
+  const checked = parseMainCheckpointAnchor(canonicalMainCheckpointV2AnchorBytes(anchor));
   if (!(integrityKey instanceof Uint8Array) || integrityKey.byteLength !== 32 || checked.mainDev !== String(mainDev) || checked.mainIno !== String(mainIno) ||
     checked.integrityKeySha256 !== createHash("sha256").update(integrityKey).digest("hex")) fail();
   return true;

@@ -1,0 +1,13 @@
+{
+  "$schema": "../../../node_modules/wrangler/config-schema.json",
+  "name": "posta-spool-key-witness-candidate",
+  "main": "src/index.mjs",
+  "compatibility_date": "2026-11-14",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": false,
+  "preview_urls": false,
+  "durable_objects": {"bindings": [{"name": "POSTA_SPOOL_KEY_WITNESS", "class_name": "PostaSpoolKeyWitness"}]},
+  "exports": {"PostaSpoolKeyWitness": {"type": "durable-object", "storage": "sqlite"}},
+  "vars": {"NODE_ENV": "production", "POSTA_SPOOL_WITNESS_MODE": "operational-spool-key-candidate-v1"},
+  "observability": {"enabled": false}
+}

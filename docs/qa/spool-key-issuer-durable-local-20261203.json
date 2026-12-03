@@ -1,0 +1,108 @@
+{
+  "protocol": "POSTA_LOCAL_COMPONENT_EVIDENCE_V1",
+  "date": "2026-12-03",
+  "aws": false,
+  "deployment": false,
+  "ack": false,
+  "send": false,
+  "sources": {
+    "scripts/posta_spool_key_issuer_ledger.py": {
+      "sha256": "a73f06a7c1b96bd49e91a7858fd9c058f7c30e7b6aad1b5b0fa58127ccd9c8f1",
+      "size": 14390
+    },
+    "server/intake/operational-spool-key-reconciliation.mjs": {
+      "sha256": "fa6eae6d484b50f00bc4e488843edc66b1a5ab536486eefeb7954f83dbe0c2d6",
+      "size": 3565
+    },
+    "server/intake/operational-spool-key-reservation.mjs": {
+      "sha256": "f0cdc6e66d9a0040d6d8ca46da51e68225e8e3d61f9a5d87c79e5aa2665fc0ac",
+      "size": 11183
+    },
+    "server/intake/operational-spool-key-index-audit.mjs": {
+      "sha256": "e8c2d044ad8fafb09693e07003ee5a3188fa5630c11e02f63cede647dd995a67",
+      "size": 7540
+    },
+    "server/intake/operational-spool-key-registry.mjs": {
+      "sha256": "d7a37fd03a7de74143b5bfb93a8e7eff93deba5098c03a762f898b94fe420a98",
+      "size": 8028
+    },
+    "tests/posta_spool_key_issuer_ledger_test.py": {
+      "sha256": "729a990ce3b22eeae74c4ca52533b6b20d9cdd66e6905b5d194583ba935aa91c",
+      "size": 7647
+    },
+    "tests/operational-spool-key-reconciliation.test.mjs": {
+      "sha256": "6d57d7c8b1a2b8770ce18b237671ca8b5794a464b459e7bb9427e241890f92b0",
+      "size": 3453
+    },
+    "tests/helpers/spool-key-issuer-ledger-probe.py": {
+      "sha256": "36ac5fc312c70f08390ee989558d96df928695fbc3bbebdef6271091da2b7b32",
+      "size": 1242
+    },
+    "tests/helpers/spool-key-registry-dynamo-local.mjs": {
+      "sha256": "e6712d965dcf8b3d9573aa77be4aa305c04145c42c97ae56f9500f6605964b00",
+      "size": 11200
+    },
+    "tests/linux/run-spool-key-registry-dynamo-local.py": {
+      "sha256": "be4b1d5704c416679d900c5c3edef8eb8db06a9d9a9cff11087f697dd5163846",
+      "size": 3654
+    }
+  },
+  "logs": {
+    "/tmp/posta-spool-issuer-ledger1.log": {
+      "sha256": "6adbebbdab709adcd03bb48be6a431178efe53ebcd66d97dad2b630af2489bd2",
+      "size": 106
+    },
+    "/tmp/posta-spool-reconciliation3.log": {
+      "sha256": "90c6c082d8c799a80d48576e92a7f09627913c5ad2999f973ced1e79525c0182",
+      "size": 408
+    },
+    "/tmp/posta-spool-issuer-dynamo1.log": {
+      "sha256": "dbfe747a1c8caf22c5856599682a7c1a930dad32247842ec1292fd4b51306b4c",
+      "size": 894
+    },
+    "/tmp/posta-spool-issuer-lint1.log": {
+      "sha256": "318239384ae999589bfdb24d9a434a130d6e19cc2d97e509d63d77c9b578718f",
+      "size": 10434
+    },
+    "/tmp/posta-spool-issuer-typecheck1.log": {
+      "sha256": "809ef3abe4a6d21938a073d6e19ae7a489347937b99131a3ee1ed12ce36dadb5",
+      "size": 81
+    },
+    "/tmp/posta-spool-issuer-directed1.log": {
+      "sha256": "3e290e43d56a023573ebe1252ab1670df4874179252807f505600a5fa8496b91",
+      "size": 3245
+    }
+  },
+  "fixtureFacts": [
+    {
+      "fixtureImages": {
+        "amazon/dynamodb-local:latest": "sha256:6ada631ec7aa5fc83446855eb17233e3dad184fec47477e8140c6c569cfe0c86",
+        "node:22.23.5-bookworm": "sha256:7c400d78797d8cbe3f6bb21d2227b86af4cd24b0014cc9f62ff989cc16de988e"
+      },
+      "networkInternal": true,
+      "publishedPorts": false
+    },
+    {
+      "protocol": "POSTA_SPOOL_KEY_REGISTRY_LOCAL_PROOF_V1",
+      "initialReservation": true,
+      "exactRetryNoDuplicate": true,
+      "sameMaterialCrossInstallationRefused": true,
+      "concurrentWinnerCount": 1,
+      "actualHttp200ResponseDropped": true,
+      "intentCustodyFsyncedBeforeDispatch": true,
+      "exactTransactionBytesFromLedger": true,
+      "globalHeadAdvancedBeforeReconciliation": true,
+      "freshProcessReobserved": true,
+      "reopenedIssuerDidNotRedispatch": true,
+      "historyAuditPassed": true,
+      "missingMaterialAuditRefused": true,
+      "divergentWitnessHeadRefused": true,
+      "aws": false,
+      "iamVerified": false,
+      "materialUnique": false,
+      "productionPersistence": false,
+      "ack": false,
+      "send": false
+    }
+  ]
+}

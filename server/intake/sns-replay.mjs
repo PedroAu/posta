@@ -51,6 +51,23 @@ function decode(bytes) {
   } catch { return null; }
 }
 
+function readCandidates(db, providerId) {
+  const rows = db.prepare(`SELECT typeof(id) AS id_type,CAST(id AS BLOB) AS id_bytes,typeof(tenant) AS tenant_type,CAST(tenant AS BLOB) AS tenant_bytes,typeof(email) AS email_type,CAST(email AS BLOB) AS email_bytes FROM ${publishedJobsSource(db)} WHERE provider_id=? AND mode IN ('ses','ses-test')`).all(providerId);
+  const candidates = [];
+  for (const row of rows) {
+    const values = {};
+    for (const field of ["id", "tenant", "email"]) {
+      const bytes = row[`${field}_bytes`];
+      if (row[`${field}_type`] !== "text" || !(bytes instanceof Uint8Array) || bytes.length < 1 || bytes.length > 1024 || bytes.includes(0)) return null;
+      try { values[field] = new TextDecoder("utf-8", { fatal: true }).decode(bytes); }
+      catch { return null; }
+      if (!Buffer.from(values[field], "utf8").equals(Buffer.from(bytes))) return null;
+    }
+    candidates.push(values);
+  }
+  return candidates;
+}
+
 function correlate(candidates, emails, tenantId) {
   const jobs = [];
   let missing = false;
@@ -86,19 +103,8 @@ export function createSnsReplay({ spoolDb, mainDb, spoolStore, installationId, t
             // An applied spool row without a corresponding principal marker is
             // inconsistent, not permission to reconstruct missing history.
             if (row.state === "applied" && !previous) return "quarantine";
-            const rawCandidates = tx.prepare(`SELECT typeof(id) AS id_type,CAST(id AS BLOB) AS id_bytes,typeof(tenant) AS tenant_type,CAST(tenant AS BLOB) AS tenant_bytes,typeof(email) AS email_type,CAST(email AS BLOB) AS email_bytes FROM ${publishedJobsSource(tx)} WHERE provider_id=? AND mode IN ('ses','ses-test')`).all(event.mail.messageId);
-            const candidates = [];
-            for (const candidate of rawCandidates) {
-              const values = {};
-              for (const field of ['id', 'tenant', 'email']) {
-                const bytes = candidate[`${field}_bytes`];
-                if (candidate[`${field}_type`] !== 'text' || !(bytes instanceof Uint8Array) || bytes.length < 1 || bytes.length > 1024 || bytes.includes(0)) return "quarantine";
-                try { values[field] = new TextDecoder('utf-8', { fatal: true }).decode(bytes); }
-                catch { return "quarantine"; }
-                if (!Buffer.from(values[field], 'utf8').equals(Buffer.from(bytes))) return "quarantine";
-              }
-              candidates.push(values);
-            }
+            const candidates = readCandidates(tx, event.mail.messageId);
+            if (!candidates) return "quarantine";
             const correlation = correlate(candidates, emails, tenantId);
             if (correlation.status === "ambiguous") return "quarantine";
             // A provider event may arrive before its message ID is committed.
@@ -252,10 +258,10 @@ export function createSnsReplay({ spoolDb, mainDb, spoolStore, installationId, t
       // the provider ID has not appeared. The guarded transaction below still
       // revalidates all state before any future effect.
       assertHeld();
-      const candidates = mainDb.prepare(`SELECT id,tenant,email FROM ${publishedJobsSource(mainDb)} WHERE provider_id=? AND mode IN ('ses','ses-test')`).all(decoded.event.mail.messageId);
+      const candidates = readCandidates(mainDb, decoded.event.mail.messageId);
       const prior = mainDb.prepare("SELECT 1 FROM intake_replay_applied WHERE installation=? AND intent_id=?").get(installationId, id);
       assertHeld();
-      if (row.state === "pending" && !prior && correlate(candidates, decoded.emails, tenantId).status === "missing") return { status: "deferred", reason: "provider_mapping_unavailable" };
+      if (row.state === "pending" && !prior && candidates && correlate(candidates, decoded.emails, tenantId).status === "missing") return { status: "deferred", reason: "provider_mapping_unavailable" };
       const outcome = await commit(mainDb, "replay-main", tx => {
         assertHeld();
         const latest = rowFor(id);

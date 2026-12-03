@@ -1,0 +1,5 @@
+{
+  "change": "Only initial uses full audit in control; original fixed writes and other steps unchanged",
+  "originalSha256": "c1ff8568bc494e436d4fa71e76c3f5beb03f61921e5c18197bd8f4efc2a827c9",
+  "controlSha256": "bcbf38ccdaddbebf4c0c6e11d6ce06f482e94e1c8d872db63aba648fd3b18d69"
+}

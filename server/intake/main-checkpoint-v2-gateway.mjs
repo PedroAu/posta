@@ -10,13 +10,22 @@ import { installOrderedIndexSchemaV2, applyOrderedIndexChangesV2, auditOrderedIn
 import { inspectScheduleIndexDefinitionsV2, buildScheduleIndexesV2, snapshotScheduleIndexesV2, openScheduleIndexV2, scheduleIndexEntryV2, decodeCanonicalRowV2, strictIndexTextV2, canonicalDueAtV2 } from "./schedule-index-catalogue-v2.mjs";
 import { requireSynchronousGuard } from "./guard-result.mjs";
 import { readSetPrefixV2 } from "./readset-index-catalogue-v2.mjs";
-import { readScheduleMaterializationBatchV2 } from "./schedule-materialization-v2.mjs";
+import { readScheduleMaterializationBatchV2, inspectScopedScheduleWriteSetV2, assertCompactScheduleWriteCompletedV2, takeStageBatchTransitionExpectationV2 } from "./schedule-materialization-v2.mjs";
+import { resolveOperationalCompactWriteDecision } from "./operational-main-coordinator-context-engine.mjs";
+import { inspectMainCheckpointV2IndexedHead } from "./freshness-journal-verifier.mjs";
+import { randomUUID } from "node:crypto";
+import {assertSchedulePublishSchemaV2} from './schedule-publish-schema-v2.mjs';
+import { assertStageBatchWriteSchemaV2 } from './stage-batch-write-schema-v2.mjs';
+import { assertStageInitialSchemaV2 } from './stage-initial-schema-v2.mjs';
+import { assertCompactWriteSchemaV2 } from "./compact-write-schema-v2.mjs";
+import { assertCompactCapturedChangesV2 } from "./compact-revision-validation.mjs";
 import { types } from "node:util";
 import { capturePlainData } from "../plain-data.mjs";
 
 const states = new WeakMap(), hashPattern = /^[0-9a-f]{64}$/;
 const readRootReceipts = new WeakMap();
 const readBatches = new WeakMap();
+const compactProofs=new WeakMap(),compactConclusions=new WeakMap();
 const readRootTables = Object.freeze(["contacts", "suppressions", "intake_subscription_epochs", "intake_revision_purpose", "campaign_revisions", "campaign_approvals", "campaign_revision_members", "entities", "users", "tenants", "meta", "campaign_queue_quota", "campaign_queue_campaign_counts", "campaign_queue_intent_counts"]);
 const fail = () => { throw new Error("Gateway do checkpoint V2 indisponível."); };
 function fence(options, transaction = true) {
@@ -85,7 +94,7 @@ export function assertMainCheckpointV2ReadBatch(capability, token) {
 // only before that scope has made any domain writes.
 export function withMainReadBatch(capability, receipt, input) {
   const state = stateFor(capability), evidence = readRootReceipts.get(receipt);
-  const request = capturePlainData(input, ["kind", "args", "assertFence"]);
+  const request = capturePlainData(input, ["kind", "args", "assertFence", "decision"]);
   if (state.readBatch || !evidence || evidence.capability !== capability || request?.kind !== "schedule-materialization" || (state.scope && changeCounter(state)!==state.scopeReadChanges)) fail();
   const current = snapshot(state.options);
   if (current.root !== evidence.root || current.schema !== state.schema) fail();
@@ -93,7 +102,7 @@ export function withMainReadBatch(capability, receipt, input) {
   const batch = { active: true, snapshot: current, changes: changeCounter(state), dataVersion: dataVersion(state), checks: 0 };
   readBatches.set(token, batch); state.readBatch = batch;
   try {
-    const result = readScheduleMaterializationBatchV2(state.options.db, request.args, { gateway: capability, receipt, batchToken: token, assertFence: request.assertFence });
+    const result = readScheduleMaterializationBatchV2(state.options.db, request.args, { gateway: capability, receipt, batchToken: token, assertFence: request.assertFence, decision: request.decision });
     if (types.isPromise(result)) { try { Promise.prototype.then.call(result, undefined, () => {}); } catch {} fail(); }
     if (!result || typeof result !== "object" || "then" in result) fail();
     checkReadBatch(state);
@@ -104,6 +113,73 @@ export function withMainReadBatch(capability, receipt, input) {
 }
 export function assertMainCheckpointV2GatewayDatabase(capability, db) {
   const state = stateFor(capability); if (state.options.db !== db) fail(); return true;
+}
+function compactRecord(capability,proof,phase){
+ const state=stateFor(capability),record=compactProofs.get(proof);
+ if(!record || state.compact!==record || record.phase!==phase)fail();
+ const selected=resolveOperationalCompactWriteDecision(record.context,record.decision,record.supervisorScope);
+ if(!selected || selected.gateway!==capability || selected.decision!==record.domainDecision || selected.root!==record.head.snapshot || selected.operationId!==record.operationId || selected.step!==record.step)fail();
+ return {state,record};
+}
+// Only an original context decision and live supervisor scope can request this
+// fixed readset. No external callback, SQL or supplied proof body is accepted.
+export function proveMainCompactWriteReadSet(capability,context,decision,supervisorScope,verifier){
+ const state=stateFor(capability);
+ if(state.compact || state.scope || state.readBatch)fail();
+ const selected=resolveOperationalCompactWriteDecision(context,decision,supervisorScope);
+ if(!selected || selected.gateway!==capability)fail();
+ const head=inspectMainCheckpointV2IndexedHead(verifier,capability);
+ if(head.snapshot!==selected.root)fail();
+ if(!state.compactSchemaProven){assertCompactWriteSchemaV2(state.options.db);state.compactSchemaProven=true;}
+ if(selected.step==='batch'&&!state.batchSchemaProven){assertStageBatchWriteSchemaV2(state.options.db);state.batchSchemaProven=true;}
+ if(selected.step==='initial'&&!state.initialSchemaProven){assertStageInitialSchemaV2(state.options.db);state.initialSchemaProven=true;}
+ if(selected.step==='publish'&&!state.publishSchemaProven){assertSchedulePublishSchemaV2(state.options.db);state.publishSchemaProven=true;}
+ const marker=`posta_compact_${randomUUID().replaceAll('-','')}`;
+ state.options.db.exec(`SAVEPOINT ${marker}`);
+ const proof=Object.freeze({}),record={context,decision,supervisorScope,domainDecision:selected.decision,operationId:selected.operationId,step:selected.step,head,marker,phase:'reading'};
+ state.compact=record;compactProofs.set(proof,record);
+ try {
+  const receipt=captureMainCheckpointV2ReadRoots(capability,{expectedGlobalRoot:head.snapshot});
+  const readset=inspectScopedScheduleWriteSetV2(state.options.db,selected.decision,{gateway:capability,receipt,assertFence:()=>{compactRecord(capability,proof,'reading');return true;}});
+  if(readset.step!==record.step)fail();record.expected=readset.changes;record.changes=changeCounter(state);record.phase='proved';
+  return Object.freeze({proof,head});
+ }catch(error){record.phase='revoked';state.compact=null;throw error;}
+}
+function checkCompactRead(capability,proof){
+ const {state,record}=compactRecord(capability,proof,'proved');
+ if(changeCounter(state)!==record.changes || computeMainCheckpointV2Gateway(capability).commitment!==record.head.snapshot)fail();
+ return {state,record};
+}
+export function consumeMainCompactReadProof(capability,proof){
+ const {state,record}=checkCompactRead(capability,proof);
+ state.options.db.exec(`RELEASE SAVEPOINT ${record.marker}`);
+ record.phase='consumed';state.compact=null;
+}
+export function beginMainCompactMutation(capability,proof){
+ const {record}=checkCompactRead(capability,proof);
+ beginMutation(capability,record.head.snapshot);record.phase='writing';
+}
+export function finishMainCompactMutation(capability,proof){
+ const {record}=compactRecord(capability,proof,'writing');
+ assertCompactScheduleWriteCompletedV2(record.domainDecision,capability,record.step);
+ const result=finishMutation(capability,record),conclusion=Object.freeze({});
+ record.phase='finished';record.nextRoot=result.commitment;compactConclusions.set(conclusion,record);
+ return conclusion;
+}
+export function consumeMainCompactConclusion(capability,proof,conclusion){
+ const {state,record}=compactRecord(capability,proof,'finished');
+ if(compactConclusions.get(conclusion)!==record || computeMainCheckpointV2Gateway(capability).commitment!==record.nextRoot)fail();
+ state.options.db.exec(`RELEASE SAVEPOINT ${record.marker}`);
+ record.phase='consumed';state.compact=null;compactConclusions.delete(conclusion);
+ return record.nextRoot;
+}
+// Additional transition assertion for both the full and original scoped batch.
+// This never issues a read proof or substitutes for the required admission.
+export function armMainStageBatchTransition(capability,decision){
+ const state=stateFor(capability);
+ if(!state.scope||state.readBatch||state.batchExpected)fail();
+ if(state.compact&&(state.compact.phase!=='writing'||state.compact.domainDecision!==decision||state.compact.step!=='batch'))fail();
+ state.batchExpected=takeStageBatchTransitionExpectationV2(decision,capability);
 }
 export function prepareMainCheckpointV2Migration({ source, target, expectedSourceCommitment }) {
   if (!hashPattern.test(expectedSourceCommitment) || source.db !== target.db ||
@@ -217,16 +293,26 @@ export function verifyMainCheckpointV2GatewayReadSet(capability) {
   } finally { closeMainCheckpointV2(rebuilt); }
 }
 export function beginMainCheckpointV2Mutation(capability, expectedRoot) {
+ if(stateFor(capability).compact)fail();
+ return beginMutation(capability,expectedRoot);
+}
+function beginMutation(capability,expectedRoot){
   const state = stateFor(capability);
   if (state.readBatch || state.scope || computeMainCheckpointV2Gateway(capability).commitment !== expectedRoot) fail();
   state.scope = state.capture.begin(); state.scopeRoot = expectedRoot; state.scopeReadChanges = changeCounter(state);
 }
 export function finishMainCheckpointV2Mutation(capability) {
+ if(stateFor(capability).compact)fail();
+ return finishMutation(capability);
+}
+function finishMutation(capability,compact) {
   const state = stateFor(capability); if (state.readBatch || !state.scope) fail();
   try {
     const before = snapshot(state.options);
     if (before.root !== state.scopeRoot) fail();
     const changes = state.capture.consume(state.scope); state.scope = null;
+    if(compact)assertCompactCapturedChangesV2(changes,compact.expected);
+    if(state.batchExpected){assertCompactCapturedChangesV2(changes,state.batchExpected);state.batchExpected=null;}
     const grouped = new Map();
     for (const change of changes) {
       if (!state.trees.has(change.table)) fail();
@@ -268,6 +354,8 @@ export function finishMainCheckpointV2Mutation(capability) {
 }
 export function abortMainCheckpointV2Mutation(capability) {
   const state = states.get(capability); if (!state || state.closed) return;
+  if(state.compact){state.compact.phase='revoked';state.compact=null;}
+  state.batchExpected=null;
   if (state.readBatch) fail();
   if (state.scope) { state.capture.abort(state.scope); state.scope = null; }
   state.poisoned = true;
@@ -301,6 +389,15 @@ function pageScheduleIndex(capability, indexId, expectedGlobalRoot, query) {
 export function pageMainCheckpointV2RevisionMembers(capability, { expectedGlobalRoot, tenant, revision, cursor, limit = 128 }) {
   if (typeof tenant !== "string" || typeof revision !== "string" || !tenant.isWellFormed() || !revision.isWellFormed()) fail();
   return pageScheduleIndex(capability, "revision_members_v1", expectedGlobalRoot, { prefix: encodeOrderedTextTupleV2([revision]), queryContext: JSON.stringify([tenant, revision]), cursor, limit });
+}
+// Fixed terminal-member proof: exact final row plus the complete empty suffix.
+export function proveMainCheckpointV2RevisionTail(capability,{expectedGlobalRoot,tenant,revision,contact}){
+ if([tenant,revision,contact].some(value=>typeof value!=='string'||!value.isWellFormed()))fail();
+ const key=encodeOrderedTextTupleV2([revision,contact]),queryContext=JSON.stringify(['tail',tenant,revision,contact]);
+ const exact=pageScheduleIndex(capability,'revision_members_v1',expectedGlobalRoot,{prefix:key,queryContext,limit:1});
+ if(exact.rows.length!==1||!exact.complete||exact.rows[0].revision!==revision||exact.rows[0].contact!==contact)fail();
+ const suffix=pageScheduleIndex(capability,'revision_members_v1',expectedGlobalRoot,{prefix:encodeOrderedTextTupleV2([revision]),afterExclusive:key,queryContext,limit:1});
+ if(suffix.rows.length||!suffix.complete)fail();return true;
 }
 export function pageMainCheckpointV2DueIntents(capability, { expectedGlobalRoot, tenant, cutoff, cursor, limit = 128 }) {
   if (typeof tenant !== "string" || !tenant.isWellFormed()) fail(); canonicalDueAtV2(cutoff);
@@ -350,5 +447,7 @@ export function pageMainCheckpointV2ReadSet(capability, { expectedGlobalRoot, in
 }
 export function closeMainCheckpointV2Gateway(capability) {
   const state = states.get(capability); if (!state || state.closed) return;
+  if(state.compact){state.compact.phase='revoked';state.compact=null;}
+  state.batchExpected=null;
   state.closed = true; state.capture.close(); for (const tree of state.trees.values()) closePersistentRowMultisetV2(tree); for (const { index } of state.indexes.values()) closeOrderedIndexV2(index); state.options.integrityKey.fill(0);
 }

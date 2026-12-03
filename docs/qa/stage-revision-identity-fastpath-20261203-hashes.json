@@ -1,0 +1,11 @@
+{
+  "server/intake/stage-revision-identity-schema-v2.mjs": "4b36d76172274eb481d21a1ba4dc6c1605c31d4cb866658b042b646ce49883e2",
+  "server/intake/stage-initial-schema-v2.mjs": "f7c403459ae8c29bbba1994756084dcec45993d2ca826a16fa1b4f1a6a86732b",
+  "server/intake/stage-batch-write-schema-v2.mjs": "af588238a4d7d57a223c18d4e313b965a7350ccf3b17dd446a4842b4b3ab43ed",
+  "server/intake/readset-index-catalogue-v2.mjs": "eeb6b888d5dcd209c5d59d1b3efbb43ebb512270d721604681d9afadb39d00c4",
+  "server/intake/schedule-materialization-v2.mjs": "b1f021a66670c3f3841d9122dbb301666d418815c0907a702bcd1a5862fbd22b",
+  "tests/helpers/operational-main-v3-fixture.mjs": "3b0a9d7f87c60640f1a52fd8c4cbb58b0017a6b6c8e187657f7858a2ccc797b4",
+  "tests/stage-revision-identity-fastpath-v2.test.mjs": "6dc7d7ac9efe8d99ecba660284e35df8f00ec9996934144218f4eb125b4e534c",
+  "tests/stage-revision-identity-readset-v2.test.mjs": "0a017d9c8b98337b6b622308bb0c0efe8f02a86380fc61731fb24ac6067c87c6",
+  "tests/campaign-revision-identity-migration.test.mjs": "8c170c18a47990140f77a7d797c5b06f2cf37e265bcffd6faacde307afb0a17c"
+}

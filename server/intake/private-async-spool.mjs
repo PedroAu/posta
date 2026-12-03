@@ -29,6 +29,10 @@ const operationCapabilities = new WeakMap();
 // supplied boolean or a copied result object.
 const confirmedIngressResults = new WeakMap();
 const confirmedPersistenceCapabilities = new WeakMap();
+// A local fixture may adopt only the barrier already owned by this spool. This
+// brand is never exposed, and cannot represent production authority/fencing.
+const fixtureBarrierResumption = Symbol('fixture barrier resumption');
+const fixtureBarrierCapabilities = new WeakMap();
 
 // Private composition functions: neither capabilities nor callbacks are part of
 // the spool's exposed fixed interface or accepted from a request.
@@ -271,8 +275,9 @@ function createPrivateSpool(options, orderedSpool) {
         if (closed || (globalLock && globalLock !== lock)) throw new Error("private spool unavailable");
         globalLock = lock;
       },
-      createRecovery({ mainDb, mainTransactionRunner, getMainRunner, policy, verifySns, batchSize, candidateProvenance = false }) {
+      createRecovery({ mainDb, mainTransactionRunner, getMainRunner, policy, verifySns, batchSize, candidateProvenance = false, fixtureResume }) {
         if (closed || recovery || !globalLock) throw new Error("private spool unavailable");
+        if (fixtureResume !== undefined && (fixtureResume !== fixtureBarrierResumption || process.env.NODE_ENV !== 'test' || process.env.AWS_LAMBDA_FUNCTION_NAME || !orderedSpool || !getMainRunner)) throw new Error('private spool unavailable');
         let activeMainRunner = null;
         // A journalled barrier in the spool survives process death while a
         // principal commit or its external confirmation is still uncertain.
@@ -304,13 +309,27 @@ function createPrivateSpool(options, orderedSpool) {
               assertCandidateSuppressionSchema(mainDb);
               checkFence(activeGuard);
             }
-            assertNoRecoveryBlockers();
-            await changeBarrier(true);
+            if (fixtureResume === fixtureBarrierResumption) {
+              if (process.env.NODE_ENV !== 'test' || process.env.AWS_LAMBDA_FUNCTION_NAME ||
+                  db.prepare("SELECT 1 FROM intake_spool_intents WHERE state='quarantine' LIMIT 1").get() ||
+                  db.prepare("SELECT 1 FROM intake_spool_conflicts WHERE delivery<>? OR detected_at<>'POSTA_INTERNAL_REPLAY_BARRIER_V1' LIMIT 1").get(barrier) ||
+                  !db.prepare("SELECT 1 FROM intake_spool_conflicts WHERE delivery=? AND detected_at='POSTA_INTERNAL_REPLAY_BARRIER_V1'").get(barrier)) throw new Error('private spool unavailable');
+              await executor.verifyOrderedSpoolHead();
+              checkFence(activeGuard);
+              const capability = Object.freeze(Object.create(null));
+              fixtureBarrierCapabilities.set(capability, { spool: api, mainDb, runner: activeMainRunner, guard: activeGuard, barrier });
+              const binding = fixtureBarrierCapabilities.get(capability);
+              fixtureBarrierCapabilities.delete(capability);
+              if (!binding || binding.spool !== api || binding.mainDb !== mainDb || binding.runner !== activeMainRunner || binding.guard !== activeGuard || binding.barrier !== barrier) throw new Error('private spool unavailable');
+            } else {
+              assertNoRecoveryBlockers();
+              await changeBarrier(true);
+            }
             checkFence(activeGuard);
             const result = await callback(capability);
             checkFence(activeGuard);
             if (result?.quarantined) markUncertain();
-            else await changeBarrier(false);
+            else if (fixtureResume !== fixtureBarrierResumption) await changeBarrier(false);
             checkFence(activeGuard);
             return result;
           } catch (error) {
@@ -598,4 +617,13 @@ export function createBoundPrivateAsyncRecovery({ spool, mainDb, getMainRunner, 
   const entry = guardedSpools.get(spool);
   if (!entry) throw new Error("private recovery unavailable");
   return entry.createRecovery({ mainDb, getMainRunner, policy, verifySns, batchSize, candidateProvenance });
+}
+
+// Fixture-only candidate. It cannot release the adopted barrier or authorize
+// HTTP, sends or production recovery; source coverage has not been proven.
+export function createFixtureBoundBarrierRecovery({ spool, mainDb, getMainRunner, policy, verifySns, batchSize }) {
+  if (process.env.NODE_ENV !== 'test' || process.env.AWS_LAMBDA_FUNCTION_NAME || typeof getMainRunner !== 'function' || types.isProxy(getMainRunner)) throw new Error('private recovery unavailable');
+  const entry = guardedSpools.get(spool);
+  if (!entry) throw new Error('private recovery unavailable');
+  return entry.createRecovery({ mainDb, getMainRunner, policy, verifySns, batchSize, fixtureResume: fixtureBarrierResumption });
 }

@@ -12,7 +12,7 @@ import {inspectFreshnessTable} from '../server/intake/freshness-table-inspection
 import {assertOperationalAuthorityHandoverClosed,verifyOperationalAuthorityHandoverClosed} from '../server/intake/operational-authority-handover-closed-contract.mjs';
 import {buildOperationalAuthorityHandoverClosedTransaction,buildOperationalAuthorityPredecessorCloseTransaction,inspectOperationalAuthorityPredecessorActiveObservation,buildOperationalAuthorityHandoverClosedObservation,inspectOperationalAuthorityHandoverClosedObservation,inspectOperationalAuthorityHandoverPredecessorObservation} from '../server/intake/operational-authority-handover-closed-transaction.mjs';
 import {buildOperationalAuthorityHandoverFinalizationV2Transaction,buildOperationalAuthorityHandoverFinalizationV2Observation,inspectOperationalAuthorityHandoverFinalizationV2Observation,buildOperationalAuthorityCurrentGenerationV2Observation,matchesOperationalAuthorityCurrentGenerationV2Observation} from '../server/intake/operational-authority-handover-finalization-v2.mjs';
-import {parseMainCheckpointV2Anchor} from '../server/intake/main-checkpoint-v2-anchor.mjs';
+import {parseMainCheckpointAnchor} from '../server/intake/main-checkpoint-v2-anchor.mjs';
 const directory='/var/lib/posta-main-checkpoint-migration';
 const sha=raw=>createHash('sha256').update(raw).digest('hex');
 const fail=()=>{throw Error('Checkpoint administrative authority unavailable.');};
@@ -25,8 +25,10 @@ function configValue(input){
 }
 function targetPlan(input){
  const names=['protocol','installationId','tenantId','storeId','generationId','epochId','policyVersion','mainPath','ownerEmail','maxRows','maxBytes','maxJournalEntries','genesis'];
- const value=exact(input,names),head=exact(value.genesis,['position','version','commitment','snapshot']);
- if(value.protocol!=='POSTA_MAIN_CHECKPOINT_TARGET_PLAN_V1'||value.storeId!=='main'||value.mainPath!=='/var/lib/posta-intake-coordinator/main.sqlite'||!['installationId','tenantId','generationId','epochId','policyVersion'].every(name=>typeof value[name]==='string'&&/^[A-Za-z0-9._-]{1,128}$/.test(value[name]))||typeof value.ownerEmail!=='string'||value.ownerEmail.length>254||!value.ownerEmail.includes('@')||!['maxRows','maxBytes','maxJournalEntries'].every(name=>Number.isSafeInteger(value[name])&&value[name]>0)||!['position','version'].every(name=>typeof head[name]==='string'&&/^(0|[1-9][0-9]{0,19})$/.test(head[name])&&BigInt(head[name])<(1n<<64n))||!['commitment','snapshot'].every(name=>typeof head[name]==='string'&&/^[a-f0-9]{64}$/.test(head[name])))fail();
+ const auth=input?.protocol==='POSTA_MAIN_CHECKPOINT_TARGET_PLAN_V2';
+ const value=exact(input,auth?[...names,'authFingerprintKeyId','authFingerprintKeySha256']:names),head=exact(value.genesis,['position','version','commitment','snapshot']);
+ if(auth&&(!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(value.authFingerprintKeyId)||typeof value.authFingerprintKeyId!=='string'||typeof value.authFingerprintKeySha256!=='string'||!/^[a-f0-9]{64}$/.test(value.authFingerprintKeySha256)))fail();
+ if(value.protocol!==(auth?'POSTA_MAIN_CHECKPOINT_TARGET_PLAN_V2':'POSTA_MAIN_CHECKPOINT_TARGET_PLAN_V1')||value.storeId!=='main'||value.mainPath!=='/var/lib/posta-intake-coordinator/main.sqlite'||!['installationId','tenantId','generationId','epochId','policyVersion'].every(name=>typeof value[name]==='string'&&/^[A-Za-z0-9._-]{1,128}$/.test(value[name]))||typeof value.ownerEmail!=='string'||value.ownerEmail.length>254||!value.ownerEmail.includes('@')||!['maxRows','maxBytes','maxJournalEntries'].every(name=>Number.isSafeInteger(value[name])&&value[name]>0)||!['position','version'].every(name=>typeof head[name]==='string'&&/^(0|[1-9][0-9]{0,19})$/.test(head[name])&&BigInt(head[name])<(1n<<64n))||!['commitment','snapshot'].every(name=>typeof head[name]==='string'&&/^[a-f0-9]{64}$/.test(head[name])))fail();
  return Object.freeze({...value,genesis:Object.freeze(head)});
 }
 function requireAnchor(anchor,verified,config){
@@ -98,7 +100,7 @@ export function loadMainCheckpointAdministrativeInputs(action='observe-current')
   const publicKeyBytes=read('administrative-authority-public-key.pem',0o444,16384);if(sha(publicKeyBytes)!==config.authorityKeySha256)fail();
   const envelope=read('authority-handover.json',0o444,65536);
   const verified=verifyOperationalAuthorityHandoverClosed({envelope:parseStrictJson(envelope,{maxBytes:65536,maxDepth:8}),publicKey:createPublicKey(publicKeyBytes),expectedDigest:config.handoverSha256});
-  const anchor=action==='observe-current'||action==='validate'?parseMainCheckpointV2Anchor(read('anchor.json',0o444,65536)):targetPlan(parseStrictJson(read('target-plan.json',0o400,65536),{maxBytes:65536,maxDepth:5}));requireAnchor(anchor,verified,config);
+  const anchor=action==='observe-current'||action==='validate'?parseMainCheckpointAnchor(read('anchor.json',0o444,65536)):targetPlan(parseStrictJson(read('target-plan.json',0o400,65536),{maxBytes:65536,maxDepth:5}));requireAnchor(anchor,verified,config);
   const intent=['close-predecessor','handover','finalize'].includes(action)?exact(parseStrictJson(read(action+'-intent.json',0o400,16384),{maxBytes:16384,maxDepth:4}),['protocol','migrationId','action','handoverSha256','requestSha256']):undefined;
   const credentials=exact(parseStrictJson(read('administrative-authority-credentials.json',0o400,16384),{maxBytes:16384,maxDepth:3}),['accessKeyId','secretAccessKey','sessionToken','expiration']);
   if(!Object.values(credentials).every(value=>typeof value==='string')||!/^ASIA[A-Z0-9]{16}$/.test(credentials.accessKeyId)||!/^[-A-Za-z0-9/+=]{40}$/.test(credentials.secretAccessKey)||!/^[-A-Za-z0-9/+=]{1,8192}$/.test(credentials.sessionToken)||!Number.isFinite(Date.parse(credentials.expiration)))fail();

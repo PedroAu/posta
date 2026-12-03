@@ -1152,6 +1152,8 @@ def _supervise_allowlisted(stop, notify, *, interval=1, startup_timeout=20, prof
     acquired = False
     pin = None
     scope_server = None
+    ingress_server = None
+    certificate_server = None
     succession = not recovery and getattr(profile, 'succession_adapter', None) is not None
     material = None
     try:
@@ -1205,6 +1207,18 @@ def _supervise_allowlisted(stop, notify, *, interval=1, startup_timeout=20, prof
         if pin.check() is not True or identity() != before:
             raise RuntimeError('supervisor unavailable')
         acquired = True
+        ingress_class = getattr(profile, 'ingress_pair_class', None)
+        if ingress_class is not None and not recovery:
+            ingress_server = ingress_class(bootstrap=sys.modules.get(__name__) or types.SimpleNamespace(
+                identity=identity, inspect_allowlisted_generation=inspect_allowlisted_generation),
+                profile=profile, generation=generation, before=before, pin=pin, stop=stop)
+            profile.ingress_pair = ingress_server
+        certificate_class = getattr(profile, 'certificate_pair_class', None)
+        if certificate_class is not None and not recovery:
+            certificate_server = certificate_class(bootstrap=sys.modules.get(__name__) or types.SimpleNamespace(
+                identity=identity, inspect_allowlisted_generation=inspect_allowlisted_generation),
+                profile=profile, generation=generation, before=before, pin=pin, stop=stop)
+            profile.certificate_pair = certificate_server
         scope_class = getattr(profile, 'operation_scope_server_class', None)
         if scope_class is not None:
             scope_server = scope_class(bootstrap=sys.modules.get(__name__) or types.SimpleNamespace(
@@ -1221,6 +1235,14 @@ def _supervise_allowlisted(stop, notify, *, interval=1, startup_timeout=20, prof
         while not stop.wait(interval):
             if pin.check() is not True:
                 raise RuntimeError('supervisor unavailable')
+            if ingress_server is not None:
+                ingress_server.poll(converged=converged)
+                if notify('WATCHDOG=1') is not True:
+                    raise RuntimeError('supervisor unavailable')
+            if certificate_server is not None:
+                certificate_server.poll(converged=converged)
+                if notify('WATCHDOG=1') is not True:
+                    raise RuntimeError('supervisor unavailable')
             # The first READY opens only the systemd dependency transaction.
             # During a bounded bootstrap window, the supervisor keeps its own
             # watchdog alive while rejecting every unexpected cgroup. This is
@@ -1265,6 +1287,10 @@ def _supervise_allowlisted(stop, notify, *, interval=1, startup_timeout=20, prof
     finally:
         try:
             try:
+                if certificate_server is not None:
+                    certificate_server.close()
+                if ingress_server is not None:
+                    ingress_server.close()
                 if scope_server is not None:
                     scope_server.close()
             finally:

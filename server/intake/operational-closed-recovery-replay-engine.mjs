@@ -316,7 +316,7 @@ export async function runOperationalClosedRecoveryReplay({
 			workspace.mainPath,
 		);
 		if (
-			!["0010", "0011", "0012", "0013", "0014"].includes(mainCatalog.catalogVersion) ||
+			!["0010", "0011", "0012", "0013", "0014", "0015", "0016", "0017", "0018"].includes(mainCatalog.catalogVersion) ||
 			mainCatalog.catalogVerified !== true ||
 			mainCatalog.operationalReady !== false
 		)

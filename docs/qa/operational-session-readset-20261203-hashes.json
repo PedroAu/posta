@@ -1,0 +1,28 @@
+{
+  "sourcesAndArtifacts": {
+    "server/intake/operational-session-readset.mjs": "75b5c1c2ed6c1f961818b0833c09777056f241c3b4ce8d111a743411b734abba",
+    "server/intake/operational-main-coordinator-context-engine.mjs": "11f6561c1309b0cf53b9d31c673a7dae9056c3b6337e56e98c0957ecc09f1595",
+    "tests/operational-session-readset.test.mjs": "c35af312f1d176f3fce0935c614beeba49241203a52d6b70fa7266e42e2c21d8",
+    "tests/operational-auth-api.test.mjs": "6de0cf814a568085d879fd17d2c9fb2769ba3cfb4ffd4f116d73e1560de489f0",
+    "tests/bench/session-readset.mjs": "aece1104c36f2a7b7b5b1f36d328403f85d437dcce0ebe1d91fe0fcadfa8d87b",
+    "tests/bench/schedule-compact-http-workload.mjs": "72d98647c6ab819b9eb9d3448aebb1594263d7213d34965d12b25a000eef9fa0",
+    "tests/bench/schedule-compact-http-child.mjs": "7b089b577ce3eb158ae2fe2f1868bfe95047a3e56c95ebab1394561296b1fb69",
+    "docs/qa/operational-session-readset-20261203-isolated-after.jsonl": "da38362286698822fa13ec1bf032d7c6851aa74bbe52c61b16fdaae616cbf632",
+    "docs/qa/operational-session-readset-20261203-isolated-before.jsonl": "5ee9b20a9e296e5f8bee7967362692f985b0ce767caa83f6a24d5862b61a1c5e",
+    "docs/qa/operational-session-readset-20261203-http-before.jsonl": "03f22670a758debd1eff0efbc7fc7fcd0da2bbee33e42637e9879d5e106f4473",
+    "docs/qa/operational-session-readset-20261203-http-after.jsonl": "00e7b7b78cb7193647261881937d743060a37303ccc19986cce1f93799d1b497",
+    "docs/qa/operational-session-readset-20261203-control.json": "c15559116e2012911d1378ba1c3825e9f151b022a7387c441ebf0dd5c59ae2a9"
+  },
+  "tests": {
+    "directedLinuxNode22": {
+      "tests": 16,
+      "pass": 16
+    },
+    "packages": {
+      "tests": 25,
+      "pass": 25
+    }
+  },
+  "fullFinalPending": true,
+  "ac9Accepted": false
+}

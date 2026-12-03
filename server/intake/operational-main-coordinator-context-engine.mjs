@@ -1,12 +1,17 @@
-import {captureOperationalAuthRequest,readOperationalLoginCandidate,verifyOperationalLoginPassword,discardOperationalAuthPassword,inspectOperationalAuthRequest,operationalAuthAuthorityId,newOperationalSessionMaterial,applyOperationalAuthRequest} from './operational-auth-domain.mjs';
-import { prepareScheduleMaterializationV2, applyScheduleMaterializationV2 } from "./schedule-materialization-v2.mjs";
+import {verifySnsNotificationBody} from './sns-notification-verifier.mjs';
+import {capturePublicTokenLookup,inspectPublicTokenInSnapshot} from './operational-public-token-domain.mjs';
+import {applyQueueControl,inspectQueueControl,queueAuthorityId} from './operational-queue-controls.mjs';
+import {captureOperationalQueueRequest,authorizeOperationalQueueRequest,inspectOperationalQueueRequest} from './operational-queue-domain.mjs';
+import {inspectOperationalSessionReadSet} from './operational-session-readset.mjs';
+import {captureOperationalAuthRequest,readOperationalLoginCandidate,verifyOperationalLoginPassword,discardOperationalAuthPassword,inspectOperationalAuthRequest,operationalAuthAuthorityId,newOperationalSessionMaterial,operationalLogoutFingerprint,applyOperationalAuthRequest} from './operational-auth-domain.mjs';
+import { prepareScheduleMaterializationV2, applyScheduleMaterializationV2, resolveScopedScheduleWriteStepV2 } from "./schedule-materialization-v2.mjs";
 import { captureMainCheckpointV2ReadRoots, describeMainCheckpointV2ReadRoots, pageMainCheckpointV2DueIntents } from "./main-checkpoint-v2-gateway.mjs";
 import { stageScheduleBatch, publishScheduleStage, inspectScheduleMaterialization, inspectScheduleStage, scheduleMaterializationIdentity, scheduleStepAuthorityId } from "../campaign-schedule-staging.mjs";
 import { refreshProviderDiagnostics, assertFreshProviderDiagnostics } from "./operational-provider-diagnostics-channel.mjs";
-import { resolveOperationalSupervisorMode, sampleOperationalSupervisorClock, assertOperationalSupervisorClock } from "./operational-supervisor-scope.mjs";
+import { assertOperationalSupervisorSession, resolveOperationalSupervisorMode, sampleOperationalSupervisorClock, assertOperationalSupervisorClock } from "./operational-supervisor-scope.mjs";
 import { captureProviderDiagnosticsConfig } from "./provider-diagnostics-contract.mjs";
 import { captureOperationalScheduleRequest, authorizeOperationalScheduleRequest, operationalScheduleAuthorityId, applyOperationalScheduleRequest } from "./operational-schedule-domain.mjs";
-import { createOperationalMainCommitExecutor } from "./async-commit-executor-engine.mjs";
+import { createOperationalMainCommitExecutor, inspectConfirmedCompactResult } from "./async-commit-executor-engine.mjs";
 import {
 	authorizeOperationalConsentRequest,
 	captureOperationalConsentRequest,
@@ -46,7 +51,7 @@ import {
 	inspectFreshnessJournal,
 	closeFreshnessJournalVerifier,
 } from "./freshness-journal-verifier.mjs";
-import { parseMainCheckpointV2Anchor, assertMainCheckpointV2AnchorBinding } from "./main-checkpoint-v2-anchor.mjs";
+import { parseMainCheckpointAnchor, assertMainCheckpointV2AnchorBinding } from "./main-checkpoint-v2-anchor.mjs";
 import { openMainCheckpointV2Gateway, describeMainCheckpointV2Gateway, closeMainCheckpointV2Gateway } from "./main-checkpoint-v2-gateway.mjs";
 import { openMainMigrationSourceForAnchor, verifyMainMigrationSourceLineage, auditMainMigrationSourceProjection, assertMainMigrationSource, closeMainMigrationSource, mainMigrationSourcePaths } from "./operational-main-migration-source.mjs";
 import { assertOperationalV2DispatchClient, inspectOperationalV2DispatchHandover } from "./operational-v2-dispatch-client.mjs";
@@ -178,8 +183,8 @@ function readPinned(fd, path, uid, gid, mode, limit) {
 
 function captureAnchor(bytes, config, mainPin, key) {
 	const parsed = parseStrictJson(bytes, { maxBytes: 16384, maxDepth: 4 });
- if (parsed.protocol === "POSTA_INTAKE_MAIN_ANCHOR_V3") {
-  const anchor = parseMainCheckpointV2Anchor(bytes);
+ if (["POSTA_INTAKE_MAIN_ANCHOR_V3","POSTA_INTAKE_MAIN_ANCHOR_V4"].includes(parsed.protocol)) {
+  const anchor = parseMainCheckpointAnchor(bytes);
   assertMainCheckpointV2AnchorBinding(anchor,{mainDev:mainPin.dev,mainIno:mainPin.ino,integrityKey:key});
   if (!config.fixture && anchor.mainPath !== config.mainPath) throw unavailable();
   return anchor;
@@ -263,7 +268,7 @@ async function load(config, client) {
 	ownedMainInodes.add(inode);
 	ownedDescriptors.add(config.mainFd);
 	ownedDescriptors.add(config.pinFd);
-	let db, verifier, key, mainCheckpointV2, migrationSource;
+	let db, verifier, key, authKey, mainCheckpointV2, migrationSource;
 	let context;
     let lineageRecoveryRequired = false;
 	const credentials = [];
@@ -281,6 +286,7 @@ async function load(config, client) {
 				db?.close();
 			} finally {
 				key?.fill(0);
+                authKey?.fill(0);
 				for (const entry of credentials) {
 					entry.bytes.fill(0);
 					if (!entry.borrowed) closeSync(entry.fd);
@@ -360,6 +366,14 @@ async function load(config, client) {
 			throw unavailable();
 		key = Buffer.from(keyEntry.bytes);
 		const anchor = captureAnchor(anchorEntry.bytes, config, mainPin, key);
+        if(anchor.protocol==='POSTA_INTAKE_MAIN_ANCHOR_V4'){
+            const path=join(config.credentialDirectory,'posta-intake-auth-key'),fd=openSync(path,constants.O_RDONLY|constants.O_NOFOLLOW);
+            try{const entry={...readPinned(fd,path,config.uid,[0,config.gid],0o400,32),fd,path};credentials.push(entry);
+              if(entry.bytes.length!==32||entry.sha256!==anchor.authFingerprintKeySha256)throw unavailable();
+              authKey=Buffer.from(entry.bytes);
+            }catch(error){if(!credentials.some(entry=>entry.fd===fd))closeSync(fd);throw error;}
+        }
+
 		if (identityFields.some((name) => anchor[name] !== remoteIdentity[name]))
 			throw unavailable();
 		const check = () => {
@@ -464,7 +478,7 @@ async function load(config, client) {
 			resourceKind: "main",
 			orderedSpool: false,
         };
-        if (anchor.protocol === "POSTA_INTAKE_MAIN_ANCHOR_V3") {
+        if (["POSTA_INTAKE_MAIN_ANCHOR_V3","POSTA_INTAKE_MAIN_ANCHOR_V4"].includes(anchor.protocol)) {
             migrationSource = openMainMigrationSourceForAnchor({fixture:config.fixture,
                 directory:config.fixture?join(dirname(config.mainPath),"migration"):mainMigrationSourcePaths.directory,
                 credentialDirectory:config.credentialDirectory,uid:config.uid,gid:config.gid,ownerUid:config.fixture?config.uid:0,
@@ -484,6 +498,10 @@ async function load(config, client) {
             }
             verifier=createMainCheckpointV2JournalVerifier(verifierConfig,mainCheckpointV2);
         } else verifier=createFreshnessJournalVerifier(verifierConfig);
+        if(authKey){
+            const columns=db.prepare('PRAGMA table_info(logout_operation_keys)').all();
+            if(!columns.some(row=>row.name==='key_id')||!columns.some(row=>row.name==='state')||db.prepare("SELECT 1 FROM logout_operations o LEFT JOIN logout_operation_keys k ON k.operation_id=o.operation_id WHERE k.key_id IS NULL OR k.key_id!=? OR k.state!='confirmed' LIMIT 1").get(anchor.authFingerprintKeyId)||db.prepare('SELECT 1 FROM logout_operation_keys k LEFT JOIN logout_operations o ON o.operation_id=k.operation_id WHERE o.operation_id IS NULL LIMIT 1').get())throw unavailable();
+        }
         db.exec("BEGIN");
 		let head;
 		try {
@@ -555,7 +573,7 @@ async function load(config, client) {
 					authorityHeadObserved: remote.remoteState === "CONFIRMED",
 					recoveryRequired: remote.remoteState !== "CONFIRMED",
 					domainOperationsConfigured:
-						["POSTA_INTAKE_MAIN_ANCHOR_V2","POSTA_INTAKE_MAIN_ANCHOR_V3"].includes(anchor.protocol),
+						["POSTA_INTAKE_MAIN_ANCHOR_V2","POSTA_INTAKE_MAIN_ANCHOR_V3","POSTA_INTAKE_MAIN_ANCHOR_V4"].includes(anchor.protocol),
 					writeScopeAvailable: false,
 					admission: false,
 					send: false,
@@ -565,11 +583,13 @@ async function load(config, client) {
 			close,
 		});
 		contexts.set(context, {
+            anchorSha256: anchorEntry.sha256,
 			db,
 			verifier,
             mainCheckpointV2,
             lineageRecoveryRequired,
 			key,
+            authKey,
 			client,
 			check,
 			anchor,
@@ -652,9 +672,18 @@ export function assertOperationalMainProviderConfig(context, input) {
   const identity = assertOperationalMainCoordinatorContext(context);
   const config = captureProviderDiagnosticsConfig(input);
   const state = contexts.get(context);
-  if (!["POSTA_INTAKE_MAIN_ANCHOR_V2","POSTA_INTAKE_MAIN_ANCHOR_V3"].includes(state.anchor.protocol) || config.ownerEmail !== state.anchor.ownerEmail ||
+  if (!["POSTA_INTAKE_MAIN_ANCHOR_V2","POSTA_INTAKE_MAIN_ANCHOR_V3","POSTA_INTAKE_MAIN_ANCHOR_V4"].includes(state.anchor.protocol) || config.ownerEmail !== state.anchor.ownerEmail ||
       ["installationId", "generationId", "epochId", "tenantId"].some((key) => config[key] !== identity[key])) throw unavailable();
   return config;
+}
+
+// Fixed certificate configuration must name the exact anchor already pinned by
+// FD5; equal generation IDs alone do not select a trusted certificate policy.
+export function assertOperationalMainCertificateConfig(context, config) {
+ const identity=assertOperationalMainCoordinatorContext(context),state=contexts.get(context);
+ if(!config||config.mainAnchorSha256!==state.anchorSha256||
+  ["installationId","tenantId","storeId","generationId","epochId","policyVersion"].some(key=>config[key]!==identity[key]))throw unavailable();
+ return true;
 }
 
 // The executor can verify ownership without obtaining any handle from this API.
@@ -702,9 +731,10 @@ async function executeMainOperation(
 		state.operationBusy ||
         (state.lineageRecoveryRequired && operationKind!=="reconcile-committed") ||
 		(state.domainBusy && !decision) ||
-		(state.recoveryRequired && ["consent-grant", "auth-session", "schedule-operation", "schedule-stage", "schedule-publish"].includes(operationKind))
+		(state.recoveryRequired && ["consent-grant", "auth-session", "schedule-operation", "schedule-stage", "schedule-publish", "queue-operation", "queue-resume"].includes(operationKind))
 	)
 		throw unavailable();
+	if(["queue-operation","queue-resume"].includes(operationKind)&&!decision)throw unavailable();
 	const input =
 		operationKind === "consent-grant"
 			? exact(payload, ["contact", "purpose", "actor", "evidence"])
@@ -751,14 +781,19 @@ async function executeMainOperation(
 		state.db.exec("PRAGMA query_only=ON");
 		state.db.exec("BEGIN");
 		try {
-			state.updateHead(await inspectFreshnessJournal(state.verifier));
+			const compactHead=inspectConfirmedCompactResult(result,context,decision,scope);
+            if(compactHead){
+              const current=inspectMainCheckpointV2IndexedHead(state.verifier,state.mainCheckpointV2);
+              if(['position','version','commitment','snapshot'].some(key=>current[key]!==compactHead[key]))throw unavailable();
+              state.updateHead(current);
+            }else state.updateHead(await inspectFreshnessJournal(state.verifier));
 		} finally {
 			if (state.db.isTransaction) state.db.exec("ROLLBACK");
 		}
 		assertOperationalSupervisorScope(scope, context, operationKind);
 		await endOperationalSupervisorScope(scope, context);
 		state.check();
-		if (!["consent-grant", "auth-session", "schedule-operation", "schedule-stage", "schedule-publish"].includes(operationKind)) context.close();
+		if (!["consent-grant", "auth-session", "schedule-operation", "schedule-stage", "schedule-publish", "queue-operation", "queue-resume"].includes(operationKind)) context.close();
 		return result;
 	} catch {
 		try {
@@ -793,6 +828,19 @@ export function assertOperationalConsentDecision(
 	return Object.freeze({ operationId: value.authorityId, ...(value.window ? {window:value.window} : {}) });
 }
 
+// Fixed internal issuer: public request data cannot select the compact path.
+export function resolveOperationalCompactWriteDecision(context,decision,scope){
+ const state=contexts.get(context),value=domainDecisions.get(decision);
+ if(!state || !value || value.context!==context || !value.active)throw unavailable();
+ if(!state.mainCheckpointV2 || !['schedule-stage','schedule-publish'].includes(value.kind) || !value.incremental)return null;
+ const step=resolveScopedScheduleWriteStepV2(value.incremental.decision,state.mainCheckpointV2);
+ if(!step || step!==value.incremental.step || (step==='publish')!==(value.kind==='schedule-publish'))return null;
+ assertOperationalConsentDecision(context,decision,value.kind);
+ const grant=assertOperationalSupervisorScope(scope,context,value.kind);
+ if(value.scope!==scope || !state.operationBusy || grant.operationId!==value.authorityId)throw unavailable();
+ return Object.freeze({gateway:state.mainCheckpointV2,decision:value.incremental.decision,root:value.incrementalRoot,operationId:value.authorityId,step});
+}
+
 // Only the original private decision can select a mutation. The executor
 // supplies its short-lived statement capability, never a connection handle.
 export function applyOperationalConsentDecision(context, decision, tx) {
@@ -810,7 +858,12 @@ export function applyOperationalConsentDecision(context, decision, tx) {
       // scope also bounds current time at every statement and before commit.
       return (value.kind === "schedule-stage" ? stageScheduleBatch : publishScheduleStage)(tx,args);
     }
-	if (value.kind === "auth-session") return applyOperationalAuthRequest(tx,state.anchor,value.request,value.candidate,value.sessionMaterial);
+	if (["queue-operation","queue-resume"].includes(value.kind)) {
+      const args=value.cleanupInternal?value.args:authorizeOperationalQueueRequest(tx,state.anchor,value.request);
+      if(queueAuthorityId(state.anchor,args,value.request,value.plan)!==value.authorityId)throw unavailable();
+      return applyQueueControl(tx,args,value.request,value.plan);
+    }
+	if (value.kind === "auth-session") return applyOperationalAuthRequest(tx,state.anchor,value.request,value.candidate,value.sessionMaterial,value.authFingerprint);
 	if (value.kind === "schedule-operation") return applyOperationalScheduleRequest(tx, state.anchor, value.request, value.authorityId);
 	const { args } = authorizeOperationalConsentRequest(
 		tx,
@@ -915,45 +968,185 @@ export async function executeOperationalConsentRequest(
 }
 
 export async function executeOperationalAuthRequest(context,session,input) {
- let request=captureOperationalAuthRequest(input),candidate,decision;
+ let request=captureOperationalAuthRequest(input),candidate,decision,authFingerprint;
  const state=contexts.get(context);
  if(!state||state.operationBusy||state.domainBusy||state.recoveryRequired)throw consentDomainFailure(503);
  state.domainBusy=true;
  try{
   assertOperationalMainCoordinatorContext(context);
   if((await resolveOperationalSupervisorMode(session,context)).mode!=='normal')throw consentDomainFailure(503);
+  assertOperationalSupervisorSession(session,context);
+  if(request.operation!=='auth.inspect'&&!state.authKey)throw consentDomainFailure(503);
+  if(request.operation==='auth.logout')authFingerprint=operationalLogoutFingerprint(request,state.anchor.authFingerprintKeyId,state.authKey);
+  const indexedSession=request.operation==='auth.inspect'&&state.mainCheckpointV2;
   let head;
   state.db.exec('BEGIN');
   try{
-   head=await inspectFreshnessJournal(state.verifier);
+   head=indexedSession?inspectMainCheckpointV2IndexedHead(state.verifier,state.mainCheckpointV2):await inspectFreshnessJournal(state.verifier);
+   assertOperationalSupervisorSession(session,context);
    if(request.operation==='auth.login')candidate=readOperationalLoginCandidate(state.db,state.anchor,request);
   }finally{if(state.db.isTransaction)state.db.exec('ROLLBACK');}
   if(request.operation==='auth.login'){
    if(state.db.isTransaction)throw unavailable();
    const verified=await verifyOperationalLoginPassword(request,candidate);
+   assertOperationalSupervisorSession(session,context);
    request=discardOperationalAuthPassword(request);
    if(!verified)throw consentDomainFailure(401);
   }
-  assertOperationalMainCoordinatorContext(context);
+  assertOperationalSupervisorSession(session,context);
   const remote=await state.client.observeHead({expectedVersion:head.version,previousPosition:head.position,previousCommitment:head.commitment});
-  assertOperationalMainCoordinatorContext(context);
+  assertOperationalSupervisorSession(session,context);
   if(remote.transport!=='RESPONSE_RECEIVED'||remote.remoteState!=='CONFIRMED'){state.recoveryRequired=true;throw consentDomainFailure(503);}
   let result;
   state.db.exec('BEGIN');
   try{
-   const current=await inspectFreshnessJournal(state.verifier);
+   const current=indexedSession?inspectMainCheckpointV2IndexedHead(state.verifier,state.mainCheckpointV2):await inspectFreshnessJournal(state.verifier);
+   assertOperationalSupervisorSession(session,context);
    if(['version','position','commitment','snapshot'].some(name=>current[name]!==head[name]))throw unavailable();
-   result=inspectOperationalAuthRequest(state.db,state.anchor,request,candidate);
+   if(indexedSession)result=inspectOperationalSessionReadSet(state.mainCheckpointV2,current.snapshot,state.anchor,request.session,Date.now());
+   if(result===undefined){
+    if(indexedSession){const full=await inspectFreshnessJournal(state.verifier);assertOperationalSupervisorSession(session,context);if(['version','position','commitment','snapshot'].some(name=>full[name]!==current[name]))throw unavailable();}
+    result=inspectOperationalAuthRequest(state.db,state.anchor,request,candidate,authFingerprint);
+   }
+   if(indexedSession){const final=inspectMainCheckpointV2IndexedHead(state.verifier,state.mainCheckpointV2);if(['version','position','commitment','snapshot'].some(name=>final[name]!==current[name]))throw unavailable();}
   }finally{if(state.db.isTransaction)state.db.exec('ROLLBACK');}
+  assertOperationalSupervisorSession(session,context);
   if(result!==null)return result;
   decision=Object.freeze({});
-  domainDecisions.set(decision,{kind:'auth-session',context,request,candidate,active:true,authorityId:operationalAuthAuthorityId(state.anchor,request),sessionMaterial:request.operation==='auth.login'?newOperationalSessionMaterial():null});
+  domainDecisions.set(decision,{kind:'auth-session',context,request,candidate,authFingerprint,active:true,authorityId:operationalAuthAuthorityId(state.anchor,request),sessionMaterial:request.operation==='auth.login'?newOperationalSessionMaterial():null});
   const committed=await executeMainOperation(context,session,'auth-session',{},decision);
+  assertOperationalSupervisorSession(session,context);
   return Object.freeze(committed.value);
  }finally{
   if(decision)domainDecisions.get(decision).active=false;
   candidate?.password_bytes.fill(0);state.domainBusy=false;
  }
+}
+
+// Fixed read-only queue/report handler. It retains the full physical audit
+// until this domain's complete aggregate readset has an approved indexed proof.
+// A GET validates a token under a fresh main snapshot; it never persists an
+// unsubscribe intent, exposes a contact, or supplies an acknowledgement receipt.
+export async function executeOperationalPublicTokenLookup(context,session,input){
+ const request=capturePublicTokenLookup(input),state=contexts.get(context);
+ if(!state||state.operationBusy||state.domainBusy||state.recoveryRequired)throw consentDomainFailure(503);
+ state.domainBusy=true;
+ try{
+  if((await resolveOperationalSupervisorMode(session,context)).mode!=='normal')throw consentDomainFailure(503);
+  assertOperationalSupervisorSession(session,context);
+  state.db.exec('BEGIN');let head;
+  try{head=await inspectFreshnessJournal(state.verifier);assertOperationalSupervisorSession(session,context);}
+  finally{if(state.db.isTransaction)state.db.exec('ROLLBACK');}
+  const remote=await state.client.observeHead({expectedVersion:head.version,previousPosition:head.position,previousCommitment:head.commitment});
+  assertOperationalSupervisorSession(session,context);
+  if(remote.transport!=='RESPONSE_RECEIVED'||remote.remoteState!=='CONFIRMED'){state.recoveryRequired=true;throw unavailable();}
+  state.db.exec('BEGIN');let result;
+  try{
+   const current=await inspectFreshnessJournal(state.verifier);assertOperationalSupervisorSession(session,context);
+   if(['version','position','commitment','snapshot'].some(key=>current[key]!==head[key]))throw unavailable();
+   result=inspectPublicTokenInSnapshot(state.db,state.anchor,request);assertOperationalSupervisorSession(session,context);
+  }finally{if(state.db.isTransaction)state.db.exec('ROLLBACK');}
+  assertOperationalSupervisorSession(session,context);return result;
+ }finally{state.domainBusy=false;}
+}
+
+// Hold only the domain mutex across certificate I/O: no SQLite transaction or
+// write scope is open, and another FD7 operation cannot replace the FD6 owner.
+export async function executeOperationalSnsVerification(context,session,verifier,body){
+ const state=contexts.get(context);
+ if(!state||state.operationBusy||state.domainBusy||state.recoveryRequired)throw consentDomainFailure(503);
+ state.domainBusy=true;
+ try{
+  if((await resolveOperationalSupervisorMode(session,context)).mode!=='normal')throw consentDomainFailure(503);
+  assertOperationalSupervisorSession(session,context);
+  const result=await verifySnsNotificationBody(verifier,body);
+  try{assertOperationalSupervisorSession(session,context);return result;}
+  catch(error){result.evidence.fill(0);throw error;}
+ }finally{state.domainBusy=false;}
+}
+
+export async function executeOperationalQueueRequest(context,session,input,diagnostics){
+ const request=captureOperationalQueueRequest(input),state=contexts.get(context);
+ if(!state||state.operationBusy||state.domainBusy||state.recoveryRequired)throw consentDomainFailure(503);
+ state.domainBusy=true;
+ let decision;
+ try{
+  assertOperationalMainCoordinatorContext(context);
+  if((await resolveOperationalSupervisorMode(session,context)).mode!=='normal')throw consentDomainFailure(503);
+  assertOperationalSupervisorSession(session,context);
+  let head;
+  state.db.exec('BEGIN');
+  try{head=await inspectFreshnessJournal(state.verifier);assertOperationalSupervisorSession(session,context);authorizeOperationalQueueRequest(state.db,state.anchor,request);}
+  finally{if(state.db.isTransaction)state.db.exec('ROLLBACK');}
+  const remote=await state.client.observeHead({expectedVersion:head.version,previousPosition:head.position,previousCommitment:head.commitment});
+  assertOperationalSupervisorSession(session,context);
+  if(remote.transport!=='RESPONSE_RECEIVED'||remote.remoteState!=='CONFIRMED'){state.recoveryRequired=true;throw consentDomainFailure(503);}
+  let result;
+  state.db.exec('BEGIN');
+  try{
+   const current=await inspectFreshnessJournal(state.verifier);assertOperationalSupervisorSession(session,context);
+   if(['version','position','commitment','snapshot'].some(key=>head[key]!==current[key]))throw unavailable();
+   result=inspectOperationalQueueRequest(state.db,state.anchor,request);
+   assertOperationalSupervisorSession(session,context);
+  }finally{if(state.db.isTransaction)state.db.exec('ROLLBACK');}
+  assertOperationalSupervisorSession(session,context);
+  if(['queue.report','queue.result'].includes(request.operation))return Object.freeze(result);
+  if(result.result)return Object.freeze(result.result);
+  const plan=result,args=authorizeOperationalQueueRequest(state.db,state.anchor,request);
+  const kind=request.operation==='queue.control'&&request.payload.action==='resume'&&plan.mode!=='local'?'queue-resume':'queue-operation';
+  let providerConfig,observation,window;
+  if(kind==='queue-resume'){
+   if(!diagnostics)throw consentDomainFailure(503);
+   providerConfig=assertOperationalMainProviderConfig(context,diagnostics.config);
+   if(!providerConfig.sendEnabled||providerConfig.providerMode!==plan.mode)throw consentDomainFailure(403);
+   observation=await refreshProviderDiagnostics(diagnostics.channel);assertOperationalSupervisorSession(session,context);
+   if(!observation.ready)throw consentDomainFailure(403);
+   const clock=await sampleOperationalSupervisorClock(session,context);assertOperationalSupervisorSession(session,context);
+   window=plan.window;assertOperationalSupervisorClock(session,context,clock,window);
+   assertFreshProviderDiagnostics(diagnostics.channel,observation,providerConfig);
+  }
+  decision=Object.freeze({});
+  domainDecisions.set(decision,{kind,context,request,plan,active:true,authorityId:queueAuthorityId(state.anchor,args,request,plan),window,channel:diagnostics?.channel,observation,providerConfig});
+  const committed=await executeMainOperation(context,session,kind,{},decision);
+  assertOperationalSupervisorSession(session,context);return Object.freeze(committed.value);
+ }finally{if(decision)domainDecisions.get(decision).active=false;state.domainBusy=false;}
+}
+
+// Fixed autonomous continuation: only an existing durable cancellation in the
+// pinned tenant can select this operation. No caller supplies SQL, row or actor.
+export async function executeOperationalQueueCleanupTick(context,session){
+ const state=contexts.get(context);
+ if(!state||state.operationBusy||state.domainBusy||state.recoveryRequired)throw unavailable();
+ state.domainBusy=true;let decision;
+ try{
+  if((await resolveOperationalSupervisorMode(session,context)).mode!=='normal')throw unavailable();
+  assertOperationalSupervisorSession(session,context);
+  // An unauthenticated absence can only defer harmless cleanup. Every selected
+  // row is reread under the full authenticated snapshot below before mutation.
+  if(!state.db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='campaign_queue_control_operations'").get()||!state.db.prepare("SELECT 1 FROM campaign_queue_control_operations WHERE tenant=? AND action='cancel' AND cleanup_done=0 LIMIT 1").get(state.anchor.tenantId))return {state:'idle'};
+  state.db.exec('BEGIN');let head;
+  try{head=await inspectFreshnessJournal(state.verifier);assertOperationalSupervisorSession(session,context);}
+  finally{if(state.db.isTransaction)state.db.exec('ROLLBACK');}
+  const remote=await state.client.observeHead({expectedVersion:head.version,previousPosition:head.position,previousCommitment:head.commitment});
+  assertOperationalSupervisorSession(session,context);
+  if(remote.transport!=='RESPONSE_RECEIVED'||remote.remoteState!=='CONFIRMED'){state.recoveryRequired=true;throw unavailable();}
+  state.db.exec('BEGIN');let request,args,plan;
+  try{
+   const current=await inspectFreshnessJournal(state.verifier);assertOperationalSupervisorSession(session,context);
+   if(['version','position','commitment','snapshot'].some(key=>head[key]!==current[key]))throw unavailable();
+   if(!state.db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='campaign_queue_control_operations'").get())return {state:'idle'};
+   const row=state.db.prepare("SELECT operation_id,actor,campaign FROM campaign_queue_control_operations WHERE tenant=? AND action='cancel' AND cleanup_done=0 ORDER BY created_at,operation_id LIMIT 1").get(state.anchor.tenantId);
+   if(!row)return {state:'idle'};
+   request=Object.freeze({operation:'queue.cleanup',operationId:row.operation_id,session:'',payload:Object.freeze({campaign:row.campaign})});
+   args=Object.freeze({tenant:state.anchor.tenantId,actor:row.actor,campaign:row.campaign});
+   plan=inspectQueueControl(state.db,args,request);
+  }finally{if(state.db.isTransaction)state.db.exec('ROLLBACK');}
+  if(plan.result)return {state:'idle'};
+  decision=Object.freeze({});
+  domainDecisions.set(decision,{kind:'queue-operation',context,request,args,plan,cleanupInternal:true,active:true,authorityId:queueAuthorityId(state.anchor,args,request,plan)});
+  const committed=await executeMainOperation(context,session,'queue-operation',{},decision);
+  assertOperationalSupervisorSession(session,context);return {state:'cleanup',value:committed.value};
+ }finally{if(decision)domainDecisions.get(decision).active=false;state.domainBusy=false;}
 }
 
 export async function executeOperationalScheduleRequest(
@@ -974,6 +1167,8 @@ export async function executeOperationalScheduleRequest(
 	let decision;
 	try {
 		assertOperationalMainCoordinatorContext(context);
+		if((await resolveOperationalSupervisorMode(session,context)).mode!=="normal")throw consentDomainFailure(503);
+		assertOperationalSupervisorSession(session,context);
 		// Check authorization before remote work, then revalidate it after every
 		// asynchronous head observation and again inside the write transaction.
 		authorizeOperationalScheduleRequest(state.db, state.anchor, request);
@@ -981,6 +1176,7 @@ export async function executeOperationalScheduleRequest(
 		let head;
 		try {
 			head = await inspectFreshnessJournal(state.verifier);
+			assertOperationalSupervisorSession(session,context);
 		} finally {
 			if (state.db.isTransaction) state.db.exec("ROLLBACK");
 		}
@@ -989,7 +1185,7 @@ export async function executeOperationalScheduleRequest(
 			previousPosition: head.position,
 			previousCommitment: head.commitment,
 		});
-		assertOperationalMainCoordinatorContext(context);
+		assertOperationalSupervisorSession(session,context);
 		if (
 			remote.transport !== "RESPONSE_RECEIVED" ||
 			remote.remoteState !== "CONFIRMED"
@@ -1000,6 +1196,7 @@ export async function executeOperationalScheduleRequest(
 		state.db.exec("BEGIN");
 		try {
 			const current = await inspectFreshnessJournal(state.verifier);
+			assertOperationalSupervisorSession(session,context);
 			if (
 				["version", "position", "commitment", "snapshot"].some(
 					(name) => current[name] !== head[name],
@@ -1014,6 +1211,7 @@ export async function executeOperationalScheduleRequest(
 			state.anchor,
 			request,
 		);
+		assertOperationalSupervisorSession(session,context);
 		if (request.operation === "schedule.inspect" || result !== null)
 			return Object.freeze(result);
 		decision = Object.freeze({});
@@ -1031,6 +1229,7 @@ export async function executeOperationalScheduleRequest(
 			{},
 			decision,
 		);
+		assertOperationalSupervisorSession(session,context);
 		return Object.freeze(committed.value);
 	} finally {
 		if (decision) domainDecisions.get(decision).active = false;

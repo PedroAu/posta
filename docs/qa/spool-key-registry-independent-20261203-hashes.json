@@ -1,0 +1,20 @@
+{
+  "server/intake/operational-spool-authority-protocol.mjs": "b867d77890dcbb25bbf8345aaee5076c4abd5281213074b9af8bc1a99952f7d6",
+  "server/intake/operational-spool-authority-transaction.mjs": "cc8650f7fcda91860cbdcf8cc5cc29471c3f74ff855cf595cd59f08d5c26a361",
+  "server/intake/operational-spool-key-registry.mjs": "d7a37fd03a7de74143b5bfb93a8e7eff93deba5098c03a762f898b94fe420a98",
+  "server/intake/operational-spool-key-reservation.mjs": "f0cdc6e66d9a0040d6d8ca46da51e68225e8e3d61f9a5d87c79e5aa2665fc0ac",
+  "server/intake/operational-spool-key-index-audit.mjs": "e8c2d044ad8fafb09693e07003ee5a3188fa5630c11e02f63cede647dd995a67",
+  "scripts/posta_spool_scope_protocol.py": "d769cc5612c34e9fe649902f5506a2df1d6adfe35f70ec3813b9458a706a51b9",
+  "tests/operational-spool-authority-protocol.test.mjs": "727cb6dccd5685ad02cbe5faedad7018bd01b9369c7312d1b3f0f702d61fdf7f",
+  "tests/operational-spool-key-registry.test.mjs": "065a92f865c6c8cdfb1de3a89639eea3b19e8f8e7fa361b347653f7e0258e7ea",
+  "tests/operational-spool-key-reservation.test.mjs": "f10a4af191510b529a500c9bf9962ada8bf7c1891d6c8bcad727ba73947d7637",
+  "tests/posta_spool_scope_protocol_test.py": "38f754c35561f79f93aed25708d3d27e7d03acf089c28d91f301d5cbece71327",
+  "tests/spool-key-registry-policy.test.mjs": "25da6b91a091220af6d9c6377eac8edeb5116db64d893a0e1227f408111a9fac",
+  "tests/helpers/spool-key-reservation-fixture.mjs": "87ee7d9b5e4edeb2f2bece15466490f566ba4ac33fec67e20b4911749e609732",
+  "tests/helpers/spool-key-registry-dynamo-local.mjs": "1ca9b348135bc491ab2dc01c6108a0fdf91dc91d377a0e8acf5a4847674d17b7",
+  "tests/linux/run-spool-key-registry-dynamo-local.py": "a724ec3fa4dbf6661d0b57e0782d1bd73cb0f7fa598a663f0b689e26cd3c5a8a",
+  "infra/aws/candidates/spool-key-registry-policy.json": "3458fae59fc5d13796066b60ff8af0bc933d764a2a8c41af4ac7470eccc21362",
+  "tests/qa-spool-key-registry-global.test.mjs": "a2356784e6f6cef32dcb795bacb0a67b38de413505197776722c148045d0b5cb",
+  "docs/qa/spool-key-registry-global-local-20261203.json": "8b007948b391341463ad05635bb52925b11a9bfefb605618ee796e529768684f",
+  "/tmp/posta-qa-spool-registry-global.log": "29bed39ae102dd08110d5f42e662e2ea9408d7d6d9c011138f07d12976b587f0"
+}

@@ -254,6 +254,28 @@ class Workflow:
         return {'selected':True,'replayed':False,'admission':False,'send':False}
 
 class FixedHost:
+    def auth_binding(self):
+        source = strict(self._source('source-anchor.json', INTAKE+'/posta-intake-main-anchor.json', 0o444 if Path(ROOT+'/source-anchor.json').exists() else 0o400))
+        target = strict(read(ROOT+'/target-plan.json',0o400))
+        names = ('authFingerprintKeyId','authFingerprintKeySha256')
+        def binding(anchor):
+            if anchor.get('protocol') not in ('POSTA_INTAKE_MAIN_ANCHOR_V4','POSTA_MAIN_CHECKPOINT_TARGET_PLAN_V2'):
+                if any(name in anchor for name in names): fail()
+                return None
+            value = tuple(anchor.get(name) for name in names)
+            if not isinstance(value[0],str) or re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._:-]{0,127}',value[0]) is None or not isinstance(value[1],str) or HASH.fullmatch(value[1]) is None: fail()
+            return value
+        old,new = binding(source),binding(target)
+        # No automatic key retirement/rotation exists. Preserve even when a
+        # caller believes the current tombstone set is empty.
+        if old is not None and new != old: fail()
+        if new is None: return {}
+        key=read(INTAKE+'/posta-intake-auth-key',0o400,32)
+        info=os.lstat(INTAKE+'/posta-intake-auth-key')
+        if len(key)!=32 or info.st_gid!=0 or sha(key)!=new[1]: fail()
+        return {'authFingerprintKeyId':new[0],'authFingerprintKeySha256':new[1],
+                'authFingerprintKeyDev':str(info.st_dev),'authFingerprintKeyIno':str(info.st_ino)}
+
     def normal_manifest(self):
         raw = read(SUPERVISOR+'/posta-supervisor-v2-integrity.json',0o600)
         value = self.entry.validate_manifest(strict(raw))
@@ -319,6 +341,7 @@ class FixedHost:
         }
         for name, mode in [('administrative-authority.json',0o400),('administrative-authority.sha256',0o444),('administrative-authority-public-key.pem',0o444),('authority-handover.json',0o444),('target-plan.json',0o400),('target-integrity-key',0o400)]:
             fixed[name] = sha(read(ROOT+'/'+name,mode))
+        fixed.update(self.auth_binding())
         return fixed
 
     def archive_source_inputs(self, flow):
@@ -449,6 +472,9 @@ class FixedHost:
             flow._guard();self._replace(path,old,new,mode);flow.phase('credential-installed',{'name':Path(path).name,'sha256':sha(new)})
 
     def verify_installed(self, selection):
+        binding=self.auth_binding()
+        anchor=strict(read(INTAKE+'/posta-intake-main-anchor.json',0o400))
+        if binding and any(anchor.get(name)!=binding[name] for name in ('authFingerprintKeyId','authFingerprintKeySha256')): fail()
         info=os.lstat(MAIN)
         if (str(info.st_dev),str(info.st_ino))!=(selection['target']['dev'],selection['target']['ino']) or info.st_uid!=self.uid or info.st_gid!=self.gid or stat.S_IMODE(info.st_mode)!=0o600 or info.st_nlink!=1: fail()
         if sha(read(INTAKE+'/posta-intake-main-anchor.json',0o400))!=selection['mainAnchorSha256'] or read(INTAKE+'/posta-intake-main-anchor.sha256',0o444)!=(selection['mainAnchorSha256']+'\n').encode(): fail()

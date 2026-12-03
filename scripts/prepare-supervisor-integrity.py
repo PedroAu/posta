@@ -130,16 +130,19 @@ def _load_v2_contract():
     return module, hashlib.sha256(raw).hexdigest()
 
 
-def build_v2_manifest(*, application=False, diagnostics=False, succession=False):
-    if succession and not diagnostics:
+def build_v2_manifest(*, application=False, diagnostics=False, succession=False, ingress=False, certificate=False):
+    if certificate and not ingress:
+        raise RuntimeError("integrity manifest unavailable")
+    if (succession or ingress) and not diagnostics:
         raise RuntimeError('integrity manifest unavailable')
     contract, entry_digest = _load_v2_contract()
     interpreter = os.path.realpath(PYTHON)
+    version = 8 if certificate else 7 if ingress else 6 if diagnostics else 5 if application else 4
     payload = {
-        'version': 1, 'profile': 'RoleProfileV2', 'policyVersion': 6 if diagnostics else 5 if application else 4,
+        'version': 1, 'profile': 'RoleProfileV2', 'policyVersion': version,
         'interpreter': {'path': interpreter, 'sha256': _digest(interpreter)},
-        'sources': {path: _digest(path) for path in contract.sources_for_policy(6 if diagnostics else 5 if application else 4, **({'succession': True} if succession else {}))},
-        'fragments': {path: _digest(path) for path in contract.fragments_for_policy(6 if diagnostics else 5 if application else 4, **({'succession': True} if succession else {}))},
+        'sources': {path: _digest(path) for path in contract.sources_for_policy(version, **({'succession': True} if succession else {}))},
+        'fragments': {path: _digest(path) for path in contract.fragments_for_policy(version, **({'succession': True} if succession else {}))},
         'rolePolicy': {'path': contract.POLICY, 'sha256': _digest(contract.POLICY)},
     }
     if succession:
@@ -149,19 +152,27 @@ def build_v2_manifest(*, application=False, diagnostics=False, succession=False)
     return contract.validate_manifest(payload)
 
 
-def build_v2_policy(*, application=False, diagnostics=False):
+def build_v2_policy(*, application=False, diagnostics=False, ingress=False, certificate=False):
     """Measure fixed commands and identities; never learn an allowlist from /proc.
 
     Must run during administrative maintenance before the V2 manifest is
     measured. Effective systemd commands/properties are still checked by the
     supervisor. Writing policy does not authorize activation or sending.
     """
+    if certificate and not ingress:
+        raise RuntimeError("integrity manifest unavailable")
+    if ingress and not diagnostics:
+        raise RuntimeError('integrity manifest unavailable')
     units, artifacts, identities = {}, {}, {}
     roles = dict(V2_ROLES)
     if application or diagnostics:
         roles['posta-application.service'] = ('posta-application', 'posta-operational-application-openat.py')
     if diagnostics:
         roles['posta-provider-diagnostics.service'] = ('posta-provider-diagnostics', 'posta-provider-diagnostics-openat.py')
+    if ingress:
+        roles['posta-receiver.service'] = ('posta-receiver', 'posta-operational-receiver-openat.py')
+    if certificate:
+        roles['posta-sns-certificate.service'] = ('posta-sns-certificate', 'posta-sns-certificate-service.py')
     for unit, (user, script) in roles.items():
         uid, gid = pwd.getpwnam(user).pw_uid, grp.getgrnam(user).gr_gid
         if (type(uid) is not int or type(gid) is not int or uid <= 0 or gid <= 0 or
@@ -191,7 +202,9 @@ def build_v2_policy(*, application=False, diagnostics=False):
     fragments = (*roles, 'posta-coordinator-supervisor.service',
                  'posta-authority-v2-dispatch.service', 'posta-witness-observe.socket',
                  'posta-witness-egress-main.socket', 'posta-witness-egress-dlq.socket')
-    return {'version': 6 if diagnostics else 5 if application else 4, 'profile': 'RoleProfileV2', 'units': units, 'helpers': helpers,
+    if ingress:
+        fragments += ('posta-receiver.socket',)
+    return {'version': 8 if certificate else 7 if ingress else 6 if diagnostics else 5 if application else 4, 'profile': 'RoleProfileV2', 'units': units, 'helpers': helpers,
             'artifacts': artifacts,
             'fragments': {unit: _digest('/etc/systemd/system/' + unit) for unit in fragments}}
 
@@ -238,9 +251,17 @@ def write_manifest(payload, output=OUTPUT, *, owner=0):
 
 
 def main():
-    if sys.platform != 'linux' or os.geteuid() != 0 or sys.argv[1:] not in ([], ['--v2'], ['--v2-policy'], ['--v2-domain'], ['--v2-domain-policy'], ['--v2-diagnostics'], ['--v2-diagnostics-policy'], ['--v3-succession']):
+    if sys.platform != 'linux' or os.geteuid() != 0 or sys.argv[1:] not in ([], ['--v2'], ['--v2-policy'], ['--v2-domain'], ['--v2-domain-policy'], ['--v2-diagnostics'], ['--v2-diagnostics-policy'], ['--v2-ingress'], ['--v2-ingress-policy'], ['--v2-certificate'], ['--v2-certificate-policy'], ['--v3-succession']):
         raise RuntimeError('integrity manifest unavailable')
-    if sys.argv[1:] == ['--v3-succession']:
+    if sys.argv[1:] == ['--v2-certificate-policy']:
+        output, payload = V2_POLICY, build_v2_policy(diagnostics=True, ingress=True, certificate=True)
+    elif sys.argv[1:] == ['--v2-certificate']:
+        output, payload = V2_OUTPUT, build_v2_manifest(diagnostics=True, ingress=True, certificate=True)
+    elif sys.argv[1:] == ['--v2-ingress-policy']:
+        output, payload = V2_POLICY, build_v2_policy(diagnostics=True, ingress=True)
+    elif sys.argv[1:] == ['--v2-ingress']:
+        output, payload = V2_OUTPUT, build_v2_manifest(diagnostics=True, ingress=True)
+    elif sys.argv[1:] == ['--v3-succession']:
         output, payload = V2_OUTPUT, build_v2_manifest(diagnostics=True, succession=True)
     elif sys.argv[1:] == ['--v2-diagnostics-policy']:
         output, payload = V2_POLICY, build_v2_policy(diagnostics=True)

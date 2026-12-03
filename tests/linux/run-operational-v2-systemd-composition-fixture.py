@@ -67,6 +67,10 @@ def _preflight_unit_credentials():
     extra = ("posta-application.service",) if os.environ.get("POSTA_SYSTEMD_APPLICATION_FIXTURE") == "1" else ()
     if os.environ.get('POSTA_SYSTEMD_DIAGNOSTICS_FIXTURE') == '1':
         extra += ('posta-provider-diagnostics.service',)
+    if os.environ.get('POSTA_SYSTEMD_INGRESS_FIXTURE') == '1':
+        extra += ('posta-receiver.service',)
+    if os.environ.get('POSTA_SYSTEMD_CERTIFICATE_FIXTURE') == '1':
+        extra += ('posta-sns-certificate.service',)
     for unit in (*POSTA_UNITS[1:], "posta-authority-v2-dispatch.service", *extra):
         path = Path("/etc/systemd/system") / unit
         for line in path.read_text(encoding="utf-8").splitlines():
@@ -109,6 +113,7 @@ def _start_materializer():
             "POSTA_SYSTEMD_COMPOSITION_MATERIALIZER": "1",
             "POSTA_SYSTEMD_RECOVERY_FIXTURE": os.environ.get('POSTA_SYSTEMD_RECOVERY_FIXTURE', '0'),
             "POSTA_SYSTEMD_CHECKPOINT_V3_FIXTURE": os.environ.get("POSTA_SYSTEMD_CHECKPOINT_V3_FIXTURE", "0"),
+            "POSTA_SYSTEMD_CHECKPOINT_V4_FIXTURE": os.environ.get("POSTA_SYSTEMD_CHECKPOINT_V4_FIXTURE", "0"),
             "POSTA_SYSTEMD_CHECKPOINT_REFUSE_AUTHORITY": os.environ.get("POSTA_SYSTEMD_CHECKPOINT_REFUSE_AUTHORITY", "0"),
             "POSTA_SYSTEMD_APPLICATION_FIXTURE": os.environ.get('POSTA_SYSTEMD_APPLICATION_FIXTURE', '0'),
         },
@@ -224,6 +229,41 @@ def _prepare_application(selected):
     return {'build': json.loads(result.stdout), 'install': json.loads(installed.stdout)}
 
 
+def _prepare_receiver(selected):
+    build = Path('/var/lib/posta-receiver-release-build')
+    build.mkdir(mode=0o755)
+    for directory in ('inputs', 'releases'):
+        (build / directory).mkdir(mode=0o700)
+        os.chown(build / directory, selected.BUILDER_UID, selected.BUILDER_GID)
+    for source, name, mode in (
+        (Path('/fixture-deps/node'), 'node', 0o555),
+        (ROOT / 'scripts/posta-operational-receiver.mjs', 'posta-operational-receiver.mjs', 0o444),
+        (ROOT / 'scripts/posta-operational-receiver-openat.py', 'posta-operational-receiver-openat.py', 0o555),
+        (ROOT / 'infra/aws/candidates/ingress/posta-receiver.service', 'posta-receiver.service', 0o644),
+        (ROOT / 'infra/aws/candidates/ingress/posta-receiver.socket', 'posta-receiver.socket', 0o644)):
+        selected._copy_owned(source, build / 'inputs' / name, mode, selected.BUILDER_UID, selected.BUILDER_GID)
+    selected._copy_tree_owned(ROOT / 'server', build / 'server', selected.BUILDER_UID, selected.BUILDER_GID)
+    selected._write(Path('/etc/posta/intake/posta-receiver-release-builder-identity.json'), selected._canonical({
+        'version': 1, 'protocol': 'POSTA_RECEIVER_RELEASE_BUILDER_IDENTITY_V1',
+        'uid': selected.BUILDER_UID, 'gid': selected.BUILDER_GID, 'groups': [selected.BUILDER_GID]}), 0o444)
+    result = _run(['/usr/bin/setpriv', f'--reuid={selected.BUILDER_UID}', f'--regid={selected.BUILDER_GID}',
+        f'--groups={selected.BUILDER_GID}', '--bounding-set=-all', '--inh-caps=-all', '--ambient-caps=-all',
+        '--no-new-privs', '/usr/bin/python3', '-I', '-B', str(ROOT / 'scripts/package-operational-receiver-release.py')],
+        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=90,
+        env={'PATH': '/usr/bin:/bin', 'LC_ALL': 'C', 'TZ': 'UTC'})
+    if result.stderr:
+        raise RuntimeError('receiver build unavailable')
+    Path('/opt/posta/releases/operational-receiver').mkdir(mode=0o755)
+    installed = _run(['/usr/bin/python3', '-I', '-B', str(ROOT / 'scripts/install-operational-receiver-release.py')],
+        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=60,
+        env={'PATH': '/usr/bin:/bin', 'LC_ALL': 'C', 'TZ': 'UTC'})
+    if installed.stderr:
+        raise RuntimeError('receiver install unavailable')
+    _run(['groupadd', '--gid', '23110', 'posta-receiver'])
+    _run(['useradd', '--uid', '23110', '--gid', 'posta-receiver', '--no-create-home', '--no-log-init', 'posta-receiver'])
+    return {'build': json.loads(result.stdout), 'install': json.loads(installed.stdout)}
+
+
 def _prepare_diagnostics(selected):
     build = Path('/var/lib/posta-provider-diagnostics-release-build')
     build.mkdir(mode=0o755)
@@ -272,6 +312,34 @@ def _prepare_diagnostics(selected):
     _run(['groupadd', '--gid', '23108', 'posta-provider-diagnostics'])
     _run(['useradd', '--uid', '23108', '--gid', 'posta-provider-diagnostics', '--no-create-home', '--no-log-init', 'posta-provider-diagnostics'])
     return {'build': json.loads(result.stdout), 'install': json.loads(installed.stdout), 'adaptation': adaptation}
+
+
+def _prepare_certificate_material(selected):
+    _run(['groupadd', '--gid', '23112', 'posta-sns-certificate'])
+    _run(['useradd', '--uid', '23112', '--gid', 'posta-sns-certificate', '--no-create-home', '--no-log-init', 'posta-sns-certificate'])
+    _run(['groupadd', '--gid', '23113', 'posta-sns-certificate-channel'])
+    for name in ('posta_supervisor_sns_certificate_pair.py', 'posta_supervisor_certificate_release.py'):
+        selected._copy_owned(ROOT/'scripts'/name, Path('/opt/posta-supervisor/lib')/name, 0o444, 0, 0)
+    for name, pin in (('posta-sns-certificate-service.py','posta-sns-certificate-service-sha256'),
+            ('posta_sns_certificate_transport.py','posta-sns-certificate-transport-sha256'),
+            ('posta_sns_certificate_pair_peer.py','posta-sns-certificate-pair-sha256')):
+        source=ROOT/'scripts'/name
+        selected._copy_owned(source, Path('/opt/posta/libexec')/name, 0o444, 0, 0)
+        selected._write(Path('/etc/posta/intake')/pin, (hashlib.sha256(source.read_bytes()).hexdigest()+'\n').encode(), 0o400)
+    selected._copy_owned(ROOT/'infra/aws/candidates/ingress/posta-sns-certificate.service', Path('/etc/systemd/system/posta-sns-certificate.service'), 0o644, 0, 0)
+    anchor_raw=Path('/etc/posta/intake/posta-intake-main-anchor.json').read_bytes()
+    anchor=json.loads(anchor_raw)
+    diagnostics=json.loads(Path('/etc/posta/intake/posta-provider-diagnostics-config.json').read_bytes())
+    config=dict(protocol='POSTA_SNS_CERTIFICATE_CONFIG_V1', **{key:anchor[key] for key in ('installationId','tenantId','storeId','generationId','epochId','policyVersion')}, region=diagnostics['region'], mainAnchorSha256=hashlib.sha256(anchor_raw).hexdigest())
+    raw=selected._canonical(config)
+    selected._write(Path('/etc/posta/intake/posta-sns-certificate-config.json'), raw, 0o400)
+    selected._write(Path('/etc/posta/intake/posta-sns-certificate-config-sha256'), (hashlib.sha256(raw).hexdigest()+'\n').encode(), 0o400)
+    tls_fixture = None
+    if os.environ.get('POSTA_SYSTEMD_CERTIFICATE_TLS_FIXTURE') == '1':
+        spec=importlib.util.spec_from_file_location('systemd_sns_tls_fixture', ROOT/'tests/linux/systemd-sns-tls-fixture.py')
+        module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
+        tls_fixture=module.prepare(diagnostics)
+    return {'configSha256':hashlib.sha256(raw).hexdigest(), 'awsCredentials':False, 'tlsExternalVerified':False, 'tlsFixture':tls_fixture}
 
 
 def _prepare_diagnostics_material(selected):
@@ -364,10 +432,11 @@ def _prepare_and_init():
             "posta-release-builder",
         ]
     )
+    sys.stderr.write("fixture-phase:coordinator-build\n"); sys.stderr.flush()
     node_digest = selected._prepare_release_inputs(Path("/fixture-deps/node"))
     if os.environ.get('POSTA_SYSTEMD_DIAGNOSTICS_FIXTURE') == '1':
         Path('/var/lib/posta-intake-release-build/inputs/posta-intake-coordinator.service').unlink()
-        selected._copy_owned(ROOT / ('infra/aws/candidates/checkpoint-v3/posta-intake-coordinator.service' if os.environ.get('POSTA_SYSTEMD_CHECKPOINT_V3_FIXTURE') == '1' else 'infra/aws/candidates/diagnostics/posta-intake-coordinator.service'),
+        selected._copy_owned(ROOT / ('infra/aws/candidates/certificate/posta-intake-coordinator.service' if os.environ.get('POSTA_SYSTEMD_CERTIFICATE_FIXTURE') == '1' else 'infra/aws/candidates/ingress/posta-intake-coordinator.service' if os.environ.get('POSTA_SYSTEMD_INGRESS_FIXTURE') == '1' else 'infra/aws/candidates/checkpoint-v4/posta-intake-coordinator.service' if os.environ.get('POSTA_SYSTEMD_CHECKPOINT_V4_FIXTURE') == '1' else 'infra/aws/candidates/checkpoint-v3/posta-intake-coordinator.service' if os.environ.get('POSTA_SYSTEMD_CHECKPOINT_V3_FIXTURE') == '1' else 'infra/aws/candidates/diagnostics/posta-intake-coordinator.service'),
             Path('/var/lib/posta-intake-release-build/inputs/posta-intake-coordinator.service'),
             0o644, selected.BUILDER_UID, selected.BUILDER_GID)
     if os.environ.get("POSTA_SYSTEMD_DOMAIN_FIXTURE") == "1":
@@ -396,8 +465,13 @@ def _prepare_and_init():
     if install_result.stderr:
         raise RuntimeError("operational V2 systemd composition unavailable")
     install_fact = json.loads(install_result.stdout)
+    sys.stderr.write("fixture-phase:application-build\n"); sys.stderr.flush()
     application_fact = _prepare_application(selected) if os.environ.get('POSTA_SYSTEMD_APPLICATION_FIXTURE') == '1' else None
+    sys.stderr.write("fixture-phase:diagnostics-build\n"); sys.stderr.flush()
     diagnostics_fact = _prepare_diagnostics(selected) if os.environ.get('POSTA_SYSTEMD_DIAGNOSTICS_FIXTURE') == '1' else None
+    sys.stderr.write("fixture-phase:receiver-build\n"); sys.stderr.flush()
+    receiver_fact = _prepare_receiver(selected) if os.environ.get('POSTA_SYSTEMD_INGRESS_FIXTURE') == '1' else None
+    sys.stderr.write("fixture-phase:integrity-chain\n"); sys.stderr.flush()
     selected._install_integrity_chain()
     if application_fact:
         provision = selected._module('fixture_application_provision', ROOT / 'scripts/prepare-supervisor-integrity.py')
@@ -406,8 +480,17 @@ def _prepare_and_init():
     _run(['groupadd', '--gid', '23107', 'posta-domain'])
     if diagnostics_fact:
         _run(['groupadd', '--gid', '23109', 'posta-diagnostics'])
+    if receiver_fact:
+        _run(['groupadd', '--gid', '23111', 'posta-ingress'])
+        for name in ('posta_supervisor_ingress_pair.py', 'posta_supervisor_receiver_release.py'):
+            selected._copy_owned(ROOT / 'scripts' / name, Path('/opt/posta-supervisor/lib') / name, 0o444, 0, 0)
+        peer = ROOT / 'scripts/posta_ingress_pair_peer.py'
+        selected._copy_owned(peer, Path('/opt/posta/libexec/posta_ingress_pair_peer.py'), 0o444, 0, 0)
+        selected._write(Path('/etc/posta/intake/posta-ingress-pair-peer-sha256'), (hashlib.sha256(peer.read_bytes()).hexdigest()+'\n').encode(), 0o400)
     selected._copy_owned(ROOT / 'scripts/publish-supervisor-recovery.py',
         Path('/opt/posta-supervisor/lib/publish-supervisor-recovery.py'), 0o444, 0, 0)
+    selected._copy_owned(ROOT / 'scripts/provision-intake-auth-key.py',
+        Path('/opt/posta-supervisor/lib/provision-intake-auth-key.py'), 0o555, 0, 0)
     if selected._interpreter_alias_snapshot() != interpreter_before:
         raise RuntimeError("operational V2 systemd composition unavailable")
 
@@ -436,11 +519,15 @@ def _prepare_and_init():
     state.mkdir(parents=True, mode=0o700)
     os.chown(state, 0, 0)
     os.chmod(state, 0o700)
+    sys.stderr.write("fixture-phase:materializer\n"); sys.stderr.flush()
     materializer_pid, materializer_ready = _start_materializer()
+    certificate_fact = None
     if diagnostics_fact:
         _prepare_diagnostics_material(selected)
-        provision.write_manifest(provision.build_v2_policy(diagnostics=True), provision.V2_POLICY)
-        provision.write_manifest(provision.build_v2_manifest(diagnostics=True), provision.V2_OUTPUT)
+        if os.environ.get('POSTA_SYSTEMD_CERTIFICATE_FIXTURE') == '1':
+            certificate_fact = _prepare_certificate_material(selected)
+        provision.write_manifest(provision.build_v2_policy(diagnostics=True, ingress=bool(receiver_fact), certificate=bool(certificate_fact)), provision.V2_POLICY)
+        provision.write_manifest(provision.build_v2_manifest(diagnostics=True, ingress=bool(receiver_fact), certificate=bool(certificate_fact)), provision.V2_OUTPUT)
     ledger_directory = Path('/var/lib/posta-authority-v2-dispatch')
     ledger_directory.mkdir(mode=0o700, exist_ok=True)
     os.chown(ledger_directory, dispatch_uid, dispatch_uid)
@@ -465,12 +552,15 @@ def _prepare_and_init():
         os.setegid(previous_gid)
         key = b'\0' * len(key)
     succession_fact = _prepare_checkpoint_succession(selected, provision) if os.environ.get('POSTA_SYSTEMD_CHECKPOINT_V3_FIXTURE') == '1' else None
+    sys.stderr.write("fixture-phase:credential-preflight\n"); sys.stderr.flush()
     credentials = _preflight_unit_credentials()
     prepared = {
         "build": build_fact,
         "succession": succession_fact,
         "application": application_fact,
         "diagnostics": diagnostics_fact,
+        "receiver": receiver_fact,
+        "certificate": certificate_fact,
         "supervisorManifest": json.loads(Path("/opt/posta-supervisor/lib/posta-supervisor-v2-integrity.json").read_text()),
         "install": install_fact,
         "interpreterAliasIntact": True,
@@ -494,7 +584,7 @@ def _docker(arguments, **options):
 
 
 def _wait_systemd(name):
-    for _attempt in range(40):
+    for _attempt in range(480):
         result = _docker(
             ["exec", name, "systemctl", "is-system-running"],
             check=False,
@@ -505,6 +595,9 @@ def _wait_systemd(name):
         )
         if result.stdout.strip() in ("running", "degraded"):
             return result.stdout.strip()
+        state = _docker(["inspect", "--format", "{{.State.Running}}", name], check=False, capture_output=True, text=True, timeout=5)
+        if state.stdout.strip() != "true":
+            break
         time.sleep(0.25)
     raise RuntimeError("operational V2 systemd composition unavailable")
 
@@ -732,12 +825,14 @@ value={'dirtySha256':hashlib.sha256((base/'generation.dirty').read_bytes()).hexd
  'claims':sorted(p.name for p in base.glob('recovery-*.claim.json')),
  'results':[json.loads(p.read_text()) for p in sorted(base.glob('recovery-*.result.json'))],
  'authority':json.loads(pathlib.Path('/run/posta-systemd-authority-status.json').read_text())}
+auth=pathlib.Path('/etc/posta/intake/posta-intake-auth-key')
+value['authKey']=({'sha256':hashlib.sha256(auth.read_bytes()).hexdigest(),'dev':str(auth.stat().st_dev),'ino':str(auth.stat().st_ino),'size':auth.stat().st_size,'mode':oct(auth.stat().st_mode&0o777)} if auth.exists() else None)
 db.close();print(json.dumps(value))
 """], check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=5)
     return json.loads(result.stdout)
 
 
-def _run_recovery_composition(name, refuse_mutation=False, application=False, refuse_application=False):
+def _run_recovery_composition(name, refuse_mutation=False, application=False, refuse_application=False, diagnostics=False, checkpoint_v3=False):
     deadline = time.monotonic() + 20
     while time.monotonic() < deadline:
         state = _unit_state(name, 'posta-intake-coordinator.service')
@@ -746,7 +841,7 @@ def _run_recovery_composition(name, refuse_mutation=False, application=False, re
         time.sleep(.1)
     else:
         raise RuntimeError('first coordinator invocation unavailable')
-    extra_units = ('posta-application.service',) if application else ()
+    extra_units = (('posta-application.service',) if application else ()) + (('posta-provider-diagnostics.service',) if diagnostics else ())
     first_invocations = {}
     for unit in (*POSTA_UNITS, *extra_units):
         observed = _docker(["exec", name, "systemctl", "show", "--value", "--property=InvocationID", unit],
@@ -810,9 +905,9 @@ def _run_recovery_composition(name, refuse_mutation=False, application=False, re
     final_units = {unit: _unit_state(name, unit) for unit in
                    (*POSTA_UNITS, *extra_units, *DEPENDENCY_UNITS, 'posta-authority-v2-dispatch.service')}
     successor = _recovery_snapshot(name)
-    fields = ('dirtySha256', 'mainIno', 'mainDev', 'auditRows', 'epochRows', 'head')
+    fields = ('dirtySha256', 'mainIno', 'mainDev', 'auditRows', 'epochRows', 'head', 'authKey')
     if (not all(predecessor[key] == successor[key] for key in fields)
-            or len(successor['claims']) != 1 or len(successor['results']) != (0 if refuse_mutation or refuse_application else 1)
+            or len(successor['claims']) != len(predecessor['claims']) + 1 or len(successor['results']) != (0 if refuse_mutation or refuse_application else 1)
             or successor['authority']['methods'].get('/v2/authority/reserve') != 1
             or successor['authority']['methods'].get('/v2/authority/confirm') != 1
             or successor['authority']['state'] != 'CONFIRMED'
@@ -825,7 +920,23 @@ def _run_recovery_composition(name, refuse_mutation=False, application=False, re
                    for unit in final_units.values())
             or (((('\"coordinatorRecovery\"' if application else 'POSTA_DOMAIN_RECOVERED') in journal.stdout)) == (refuse_mutation or refuse_application))):
         raise RuntimeError('contained recovery proof unavailable')
-    return {'recoveryConfirmed': not refuse_mutation and not refuse_application, 'recoveryMutationRefused': refuse_mutation,
+    selected_proof = None
+    if checkpoint_v3:
+        proof = _docker(['exec',name,'/usr/bin/python3','-I','-B','-c',"import pathlib,hashlib,json;r=pathlib.Path('/var/lib/posta-main-checkpoint-migration');s=(r/'selection.json').read_bytes();n=(r/'normal-supervisor-manifest.json').read_bytes();m=json.loads(pathlib.Path('/opt/posta-supervisor/lib/posta-supervisor-v2-integrity.json').read_bytes());claims=[json.loads(p.read_bytes()) for p in pathlib.Path('/var/lib/posta-supervisor').glob('recovery-*.claim.json')];print(json.dumps({'manifest':m,'selectionSha256':hashlib.sha256(s).hexdigest(),'normalManifestSha256':hashlib.sha256(n).hexdigest(),'selectedNormalSha256':json.loads(s)['supervisorManifestSha256'],'claimProtocols':sorted(c['protocol']for c in claims)}))"],check=True,capture_output=True,text=True)
+        selected_proof=json.loads(proof.stdout)
+        if (selected_proof['manifest'].get('protocol')!='POSTA_SUPERVISOR_V3_RECOVERY_V1'
+                or selected_proof['manifest']['selectionSha256']!=selected_proof['selectionSha256']
+                or selected_proof['manifest']['normalManifestSha256']!=selected_proof['normalManifestSha256']
+                or selected_proof['normalManifestSha256']!=selected_proof['selectedNormalSha256']
+                or len(predecessor['claims'])!=1):
+            raise RuntimeError('V3 selected recovery binding unavailable')
+    auth_reuse = None
+    if successor['authKey'] is not None:
+        reused = _docker(['exec',name,'/usr/bin/python3','-I','-B','/opt/posta-supervisor/lib/provision-intake-auth-key.py','--provision'],check=True,capture_output=True,text=True,timeout=30)
+        auth_reuse = json.loads(reused.stdout)
+        if auth_reuse['authFingerprintKeySha256'] != successor['authKey']['sha256'] or _recovery_snapshot(name)['authKey'] != successor['authKey']:
+            raise RuntimeError('auth key reuse unavailable')
+    return {'authKeyReusedAfterRecovery':auth_reuse,'recoveryConfirmed': not refuse_mutation and not refuse_application, 'recoveryMutationRefused': refuse_mutation,
         'recoveryUnexpectedApplicationRefused': refuse_application,
         'predecessor': predecessor, 'successor': successor,
         'firstInvocations': first_invocations, 'newInvocations': new_invocations,
@@ -833,6 +944,7 @@ def _run_recovery_composition(name, refuse_mutation=False, application=False, re
         'publisher': json.loads(published.stdout), 'fixtureEntrypointAdapted': not application,
         'applicationLostResponse': lost_response, 'applicationExcludedFromRecoveryPolicy': application,
         'applicationStartAttemptedInRecovery': refuse_application,
+        'diagnosticsExcludedFromRecoveryPolicy': diagnostics, 'checkpointV3': selected_proof,
         'networkMode': 'none', 'awsUsed': False, 'authorityExternalVerified': False,
         'productionReady': False}
 
@@ -867,6 +979,57 @@ print(json.dumps(outcome))
     return json.loads(result.stdout)
 
 
+def _ingress_closed_probe(name, states, certificate=False, tls_positive=False):
+    value = _docker(['exec', name, '/usr/bin/python3', '-I', '-B', '-c', """
+import http.client,json,os,socket,stat
+from pathlib import Path
+class UnixHTTP(http.client.HTTPConnection):
+    def connect(self):
+        self.sock=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM)
+        self.sock.settimeout(15)
+        self.sock.connect('/run/posta-public-intake/http.sock')
+statuses=[]
+tls_positive=os.environ.get('POSTA_SYSTEMD_CERTIFICATE_TLS_FIXTURE')=='1'
+sns_body=Path('/run/posta-sns-tls-fixture/envelope.json').read_bytes() if tls_positive else b'{}'
+requests=[('/u/synthetic-unknown/one-click',b'List-Unsubscribe=One-Click','application/x-www-form-urlencoded'),('/webhooks/ses',sns_body,'application/json')]
+if tls_positive:requests.append(('/webhooks/ses',sns_body,'application/json'))
+for path,body,kind in requests:
+    client=UnixHTTP('localhost',timeout=15)
+    client.request('POST',path,body=body,headers={'Content-Type':kind})
+    response=client.getresponse();statuses.append(response.status);response.read();client.close()
+if statuses != [503]*len(requests):raise RuntimeError('closed ingress HTTP status unavailable')
+print(json.dumps({'httpStatuses':statuses,'ack':False,'deletePermitted':False,'send':False,'persistenceConfirmed':False,'snsTlsVerificationConfigured':False}))
+"""], check=True, capture_output=True, text=True, timeout=40)
+    proof=json.loads(value.stdout)
+    proof['snsTlsVerificationConfigured']=certificate
+    proof['snsTlsFetchExercised']=False
+    if certificate:
+        for role in ('posta-intake-coordinator.service','posta-sns-certificate.service'):
+            pid=states[role]['MainPID']
+            checked=_docker(['exec',name,'/usr/bin/python3','-I','-B','-c',
+                "import os,stat,json;v=os.stat('/proc/"+pid+"/fd/33');print(json.dumps({'socket':stat.S_ISSOCK(v.st_mode),'inode':str(v.st_ino)}))"],check=True,capture_output=True,text=True)
+            proof[role+'-fd33']=json.loads(checked.stdout)
+            if not proof[role+'-fd33']['socket']:raise RuntimeError('certificate descriptor unavailable')
+    journal=_docker(['exec',name,'journalctl','--no-pager','-u','posta-intake-coordinator.service'],check=True,capture_output=True,text=True)
+    completed=[line for line in journal.stdout.splitlines() if '"ingressClosed":' in line]
+    if len(completed)!=(3 if tls_positive else 2):raise RuntimeError('closed ingress coordinator completion unavailable')
+    if tls_positive:
+        valid=[line for line in completed if '"verification":"valid"' in line]
+        observed=_docker(['exec',name,'cat','/run/posta-sns-tls-fixture/status.json'],check=True,capture_output=True,text=True)
+        tls=json.loads(observed.stdout)
+        if len(valid)!=2 or tls['paths']!=['/SimpleNotificationService-fixture.pem'] or 'system-posta.slice' in tls['cgroup']:
+            raise RuntimeError('integrated SNS TLS/RSA fixture verification unavailable')
+        proof.update(snsTlsFetchExercised=True,snsSignatureVerified=True,validSnsStages=2,certificateFetches=1,fixtureCA=True,fixtureDNS=True,tlsServerOutsidePostaSlice=True,tlsExternalVerified=False)
+    proof['coordinatorCompletedStages']=len(completed)
+    for role in ('posta-intake-coordinator.service','posta-receiver.service'):
+        pid=states[role]['MainPID']
+        checked=_docker(['exec',name,'/usr/bin/python3','-I','-B','-c',
+            "import os,stat,json;v=os.stat('/proc/"+pid+"/fd/32');print(json.dumps({'socket':stat.S_ISSOCK(v.st_mode),'inode':str(v.st_ino)}))"],check=True,capture_output=True,text=True)
+        proof[role]=json.loads(checked.stdout)
+        if not proof[role]['socket']:raise RuntimeError('ingress descriptor unavailable')
+    return proof
+
+
 def _application_probe(name):
     observed = _docker(["exec", name, "/usr/bin/python3", "-I", "-B", "-c", """
 import json,time,urllib.request,urllib.error
@@ -897,14 +1060,14 @@ print(json.dumps({'first':first,'retry':retry,'inspect':inspect,'conflict':confl
     return value
 
 
-def _application_shutdown_probe(name, diagnostics=False, stop_diagnostics=False):
+def _application_shutdown_probe(name, diagnostics=False, stop_diagnostics=False, ingress=False, certificate=False):
     dirty = _docker(['exec', name, 'sha256sum', '/var/lib/posta-supervisor/generation.dirty'],
         check=True, capture_output=True, text=True, timeout=5).stdout.split()[0]
-    target = 'posta-provider-diagnostics.service' if stop_diagnostics else 'posta-application.service'
+    target = 'posta-sns-certificate.service' if certificate else 'posta-receiver.service' if ingress else 'posta-provider-diagnostics.service' if stop_diagnostics else 'posta-application.service'
     _docker(['exec', name, 'systemctl', 'kill', '--signal=TERM', target],
         check=True, capture_output=True, text=True, timeout=5)
     deadline = time.monotonic() + 20
-    units = (*POSTA_UNITS, 'posta-application.service', *(('posta-provider-diagnostics.service',) if diagnostics else ()))
+    units = (*POSTA_UNITS, 'posta-application.service', *(('posta-provider-diagnostics.service',) if diagnostics else ()), *(('posta-receiver.service',) if ingress else ()), *(('posta-sns-certificate.service',) if certificate else ()))
     while True:
         observed = {unit: _unit_state(name, unit) for unit in units}
         if all(state.get('MainPID') == '0' and state.get('ActiveState') in ('inactive', 'failed')
@@ -922,13 +1085,54 @@ def _application_shutdown_probe(name, diagnostics=False, stop_diagnostics=False)
     return {'triggerUnit': target, 'allGenerationPidsGone': True, 'dirtyPreserved': True, 'finalUnits': observed}
 
 
-def _outer(domain=False, recovery=False, refuse_mutation=False, application=False, refuse_application=False, diagnostics=False, diagnostics_positive=False, diagnostics_loss=False, checkpoint_v3=False, checkpoint_refuse=False):
+def _application_auth_proof(name):
+    value=_docker(['exec',name,'/usr/bin/python3','-I','-B','-c',r"""
+import json,urllib.request,urllib.error,time,sys
+base='http://127.0.0.1:4311'
+login_id='11111111-1111-4111-8111-111111111111';logout_id='22222222-2222-4222-8222-222222222222'
+def request(path,body=None,cookie=None,operation=login_id):
+    headers={'Content-Type':'application/json','Origin':'https://posta.rhcursos.com.br','X-Posta-Request':'1','X-Posta-Operation-Id':operation}
+    if cookie:headers['Cookie']=cookie
+    req=urllib.request.Request(base+path,data=None if body is None else json.dumps(body).encode(),headers=headers)
+    try:response=urllib.request.urlopen(req,timeout=30)
+    except urllib.error.HTTPError as error:response=error
+    with response:return response.status,json.load(response),response.headers.get('Set-Cookie')
+deadline=time.monotonic()+20
+while True:
+    try:
+        if request('/api/session')[0]==200:break
+    except urllib.error.URLError:pass
+    if time.monotonic()>=deadline:raise RuntimeError('auth HTTP readiness unavailable')
+    time.sleep(.1)
+payload={'email':'owner@example.invalid','password':'senha-sintetica-de-teste'}
+status,body,cookie=request('/api/auth/login',payload)
+print(json.dumps({'authFixtureStep':'login','status':status,'cookiePresent':cookie is not None}),file=sys.stderr)
+if status!=200 or body!={'ok':True} or not all(s in cookie for s in ('HttpOnly','Secure','SameSite=Strict')):raise RuntimeError('auth login fixture failed')
+session=cookie.split(';')[0]
+retry=request('/api/auth/login',payload)
+if retry[0]!=200 or retry[2].split(';')[0]!=session:raise RuntimeError('auth login retry fixture failed')
+if request('/api/auth/login',{**payload,'password':'errada'})[0]!=401:raise RuntimeError('auth password fixture failed')
+current=request('/api/session',cookie=session)
+if current[0]!=200 or current[1]['user']['email']!=payload['email']:raise RuntimeError('auth session fixture failed')
+logout=request('/api/auth/logout',{},session,logout_id)
+if logout[0]!=200 or 'Expires=Thu, 01 Jan 1970' not in logout[2]:raise RuntimeError('auth logout fixture failed')
+if request('/api/auth/logout',{},session,logout_id)[0]!=200 or request('/api/session',cookie=session)[1]['user'] is not None:raise RuntimeError('auth revocation fixture failed')
+if request('/api/auth/login',payload)[0]!=409:raise RuntimeError('auth resurrection fixture failed')
+print(json.dumps({'login':200,'loginRetrySameSession':True,'wrongPassword':401,'session':200,'logout':200,'logoutRetry':200,'revokedSessionAbsent':True,'oldLoginReplay':409,'cookieAttributesVerified':True,'secretsPrinted':False}))
+"""],check=False,capture_output=True,text=True,timeout=75)
+    if value.returncode:
+        sys.stderr.write(value.stderr)
+        raise RuntimeError('auth HTTP fixture unavailable')
+    return json.loads(value.stdout)
+
+
+def _outer(domain=False, recovery=False, refuse_mutation=False, application=False, refuse_application=False, diagnostics=False, diagnostics_positive=False, diagnostics_loss=False, checkpoint_v3=False, checkpoint_refuse=False, checkpoint_v4=False, auth_only=False, ingress=False, certificate=False, certificate_tls=False):
     if sys.platform != "darwin" or os.geteuid() == 0:
         raise RuntimeError("operational V2 systemd composition unavailable")
     selected = _selected()
     architecture = selected._docker_architecture()
     name = "posta-v2-systemd-composition-" + uuid.uuid4().hex
-    extra_units = (('posta-application.service',) if application else ()) + (('posta-provider-diagnostics.service',) if diagnostics else ())
+    extra_units = (('posta-application.service',) if application else ()) + (('posta-provider-diagnostics.service',) if diagnostics else ()) + (('posta-receiver.service',) if ingress else ()) + (('posta-sns-certificate.service',) if certificate else ())
     with tempfile.TemporaryDirectory(prefix="posta-v2-systemd-composition-") as temporary:
         dependencies = Path(temporary)
         esbuild, esbuild_sha256 = selected._prepare_esbuild(dependencies, architecture)
@@ -972,6 +1176,10 @@ def _outer(domain=False, recovery=False, refuse_mutation=False, application=Fals
             "POSTA_SYSTEMD_APPLICATION_FIXTURE=" + ("1" if application else "0"),
             "-e",
             "POSTA_SYSTEMD_DIAGNOSTICS_FIXTURE=" + ("1" if diagnostics else "0"),
+            "-e", "POSTA_SYSTEMD_INGRESS_FIXTURE=" + ("1" if ingress else "0"),
+            "-e", "POSTA_SYSTEMD_CERTIFICATE_FIXTURE=" + ("1" if certificate else "0"),
+            "-e", "POSTA_SYSTEMD_CERTIFICATE_TLS_FIXTURE=" + ("1" if certificate_tls else "0"),
+            "-e", "POSTA_SYSTEMD_CHECKPOINT_V4_FIXTURE=" + ("1" if checkpoint_v4 else "0"),
             "-e", "POSTA_SYSTEMD_CHECKPOINT_V3_FIXTURE=" + ("1" if checkpoint_v3 else "0"),
             "-e", "POSTA_SYSTEMD_CHECKPOINT_REFUSE_AUTHORITY=" + ("1" if checkpoint_refuse else "0"),
             "-e",
@@ -1017,7 +1225,7 @@ def _outer(domain=False, recovery=False, refuse_mutation=False, application=Fals
                 timeout=10,
             )
             if recovery:
-                result = _run_recovery_composition(name, refuse_mutation, application, refuse_application)
+                result = _run_recovery_composition(name, refuse_mutation, application, refuse_application, diagnostics, checkpoint_v3)
                 preparation = _docker(['exec', name, 'cat', '/run/posta-systemd-composition-prepared.json'],
                     check=True, capture_output=True, text=True, timeout=5)
                 prepared_recovery = json.loads(preparation.stdout)
@@ -1026,6 +1234,20 @@ def _outer(domain=False, recovery=False, refuse_mutation=False, application=Fals
                 print(json.dumps(result, sort_keys=True))
                 return
             states, dependencies = _observe_until_settled(name, extra_units=extra_units)
+            if auth_only:
+                if not _all_active(states,dependencies):raise RuntimeError('auth composition unavailable')
+                auth_proof=_application_auth_proof(name)
+                shutdown=_application_shutdown_probe(name,diagnostics=True)
+                snapshot=_recovery_snapshot(name)
+                if snapshot['head']['position']!='2' or snapshot['authority']['methods'].get('/v2/authority/reserve')!=2 or snapshot['authority']['methods'].get('/v2/authority/confirm')!=2:raise RuntimeError('auth authority count unavailable')
+                rows=_docker(['exec',name,'/usr/bin/python3','-I','-B','-c',"import sqlite3,json;db=sqlite3.connect('file:/var/lib/posta-intake-coordinator/main.sqlite?mode=ro',uri=True);print(json.dumps({'loginStates':db.execute('SELECT state,session_token IS NULL FROM login_operations').fetchall(),'logoutCount':db.execute('SELECT count(*) FROM logout_operations').fetchone()[0],'logoutKeys':db.execute('SELECT key_id,state FROM logout_operation_keys').fetchall(),'sessions':db.execute('SELECT count(*) FROM sessions').fetchone()[0]}));db.close()"],check=True,capture_output=True,text=True)
+                counts=json.loads(rows.stdout)
+                if counts!={'loginStates':[['revoked',1]],'logoutCount':1,'logoutKeys':[['fixture-installation-auth-key','confirmed']],'sessions':1}:raise RuntimeError('auth tombstone count unavailable')
+                journal=_docker(['exec',name,'journalctl','--no-pager','-n','350'],check=True,capture_output=True,text=True)
+                Path('/tmp/posta-checkpoint-v4-auth-journal.log').write_text(journal.stdout)
+                prepared=json.loads(_docker(['exec',name,'cat','/run/posta-systemd-composition-prepared.json'],check=True,capture_output=True,text=True).stdout)
+                print(json.dumps({'auth':auth_proof,'rows':counts,'snapshot':snapshot,'shutdown':shutdown,'prepared':prepared,'awsUsed':False,'productionReady':False},sort_keys=True))
+                return
             if checkpoint_refuse:
                 material=json.loads(_docker(['exec',name,'cat','/run/posta-systemd-composition-prepared.json'],check=True,capture_output=True,text=True).stdout)
                 proof=_docker(['exec',name,'/usr/bin/python3','-I','-B','-c',"import json,pathlib,hashlib;root=pathlib.Path('/var/lib/posta-supervisor');print(json.dumps({'dirtySha256':hashlib.sha256((root/'generation.dirty').read_bytes()).hexdigest(),'claims':len(list(root.glob('recovery-*.claim.json'))),'authority':json.loads(pathlib.Path('/run/posta-systemd-authority-status.json').read_bytes())}))"],check=True,capture_output=True,text=True)
@@ -1035,6 +1257,7 @@ def _outer(domain=False, recovery=False, refuse_mutation=False, application=Fals
                 if denied['claims']!=0 or not denied['dirtyPreserved'] or not denied['allGenerationPidsGone'] or denied['authority']['position']!='0' or denied['authority']['administrativeReads']['sts']<1 or denied['authority']['administrativeReads']['describe']!=0:raise RuntimeError('authority mismatch was not contained')
                 denied['authorityMismatchRefused']=True;print(json.dumps(denied,sort_keys=True));return
             application_proof = _application_probe(name) if application and _all_active(states, dependencies) else None
+            ingress_proof = _ingress_closed_probe(name, states, certificate=certificate, tls_positive=certificate_tls) if ingress and _all_active(states, dependencies) else None
             diagnostics_credential_proof = None  # Separate isolation probe causes expected containment; never add peer processes to this active-generation proof.
             initial_pids = {unit: state.get("MainPID") for unit, state in states.items()}
             sustained = False
@@ -1142,7 +1365,7 @@ print(json.dumps({'observedTimestamps':len(values),'maxObservedGapMicroseconds':
                 proof = _docker(['exec', name, 'cat', '/run/posta-provider-diagnostics-http-status.json'],
                     check=True, capture_output=True, text=True, timeout=5)
                 diagnostic_http_proof = json.loads(proof.stdout)
-            shutdown_proof = _application_shutdown_probe(name, diagnostics=diagnostics, stop_diagnostics=diagnostics_loss) if application and sustained and application_proof else None
+            shutdown_proof = _application_shutdown_probe(name, diagnostics=diagnostics, stop_diagnostics=diagnostics_loss, ingress=ingress, certificate=certificate) if application and sustained and application_proof else None
             succession_proof = None
             if checkpoint_v3:
                 proof = _docker(['exec', name, '/usr/bin/python3', '-I', '-B', '-c', "import pathlib,json,hashlib;root=pathlib.Path('/var/lib/posta-supervisor');claims=[json.loads(p.read_bytes())for p in root.glob('recovery-*.claim.json')];print(json.dumps({'claims':claims,'dirtySha256':hashlib.sha256((root/'generation.dirty').read_bytes()).hexdigest()}))"],check=True,capture_output=True,text=True,timeout=5)
@@ -1154,6 +1377,9 @@ print(json.dumps({'observedTimestamps':len(values),'maxObservedGapMicroseconds':
                 succession_proof['administrativeReads']=authority_proof.get('administrativeReads') if authority_proof else None
                 succession_proof['helperState']=_unit_state(name,'posta-main-checkpoint-preauthorize.service')
             result = {
+                        "ingressProof": ingress_proof,
+                        "preparedReceiverRelease": prepared.get("receiver"),
+                        "preparedCertificate": prepared.get("certificate"),
                         "successionProof": succession_proof,
                         "preparedSuccession": prepared.get('succession'),
                         "applicationShutdownProof": shutdown_proof,
@@ -1210,6 +1436,8 @@ print(json.dumps({'observedTimestamps':len(values),'maxObservedGapMicroseconds':
                     diagnostic_http_proof['operations'] != ['GetCallerIdentity', 'GetAccount', 'GetEmailIdentity',
                         'GetConfigurationSetEventDestinations', 'GetSubscriptionAttributes']):
                 raise RuntimeError('diagnostic synthetic HTTP positive proof missing')
+            if ingress and not ingress_proof:
+                raise RuntimeError("closed ingress proof missing")
             if not sustained or role_start.returncode != 0 or dac.get("denied") is not True or ((domain or application) and (
                 not result["dispatchDataPathExercised"] or not main_proof
                 or main_proof["consentAuditRows"] != 1 or main_proof["currentEpochRows"] != 1
@@ -1274,8 +1502,24 @@ def main():
         _outer(application=True, diagnostics=True, diagnostics_positive=True)
     elif sys.argv[1:] == ["--checkpoint-v3-refuse-authority"]:
         _outer(application=True, diagnostics=True, checkpoint_v3=True, checkpoint_refuse=True)
+    elif sys.argv[1:] == ["--checkpoint-v3-recovery"]:
+        _outer(application=True, diagnostics=True, checkpoint_v3=True, recovery=True)
+    elif sys.argv[1:] == ["--checkpoint-v3-recovery-refuses-app"]:
+        _outer(application=True, diagnostics=True, checkpoint_v3=True, recovery=True, refuse_application=True)
+    elif sys.argv[1:] == ["--checkpoint-v4"]:
+        _outer(application=True, diagnostics=True, checkpoint_v3=True, checkpoint_v4=True)
+    elif sys.argv[1:] == ["--checkpoint-v4-auth"]:
+        _outer(application=True, diagnostics=True, checkpoint_v3=True, checkpoint_v4=True, auth_only=True)
+    elif sys.argv[1:] == ["--checkpoint-v4-recovery"]:
+        _outer(application=True, diagnostics=True, checkpoint_v3=True, checkpoint_v4=True, recovery=True)
     elif sys.argv[1:] == ["--checkpoint-v3"]:
         _outer(application=True, diagnostics=True, checkpoint_v3=True)
+    elif sys.argv[1:] == ["--certificate-tls-positive"]:
+        _outer(application=True, diagnostics=True, ingress=True, certificate=True, certificate_tls=True)
+    elif sys.argv[1:] == ["--certificate-closed"]:
+        _outer(application=True, diagnostics=True, ingress=True, certificate=True)
+    elif sys.argv[1:] == ["--ingress-closed"]:
+        _outer(application=True, diagnostics=True, ingress=True)
     elif sys.argv[1:] == ["--provider-diagnostics"]:
         _outer(application=True, diagnostics=True)
     elif sys.argv[1:] == ["--application-operation"]:

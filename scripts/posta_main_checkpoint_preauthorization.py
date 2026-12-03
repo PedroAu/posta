@@ -188,7 +188,7 @@ class SuccessionMaterial:
                 raw,identity=protected(path,1048576,gid,mode);self.files[path]=(raw,identity,mode,gid);return raw
             self.anchor_raw=capture('/etc/posta/intake/posta-intake-main-anchor.json',0o400)
             anchor=json.loads(self.anchor_raw)
-            if anchor.get('protocol')!='POSTA_INTAKE_MAIN_ANCHOR_V3':fail()
+            if anchor.get('protocol') not in ('POSTA_INTAKE_MAIN_ANCHOR_V3','POSTA_INTAKE_MAIN_ANCHOR_V4'):fail()
             if capture('/etc/posta/intake/posta-intake-main-anchor.sha256',0o444)!=(digest(self.anchor_raw)+'\n').encode():fail()
             material={name:capture(self.root+'/'+name,0o444,self.gid)for name in ('source-manifest.json','link.json','seal.json','rebuild-evidence.json','finalization-evidence.json','anchor.json','prepared-selection.json','selection.json')}
             selected=profile.release_verifier.launcher._checkpoint_selection_value(material['selection.json'],anchor,material,digest(self.anchor_raw))
@@ -212,6 +212,12 @@ class SuccessionMaterial:
                 key,identity=protected(path,32,0,0o400)
                 if len(key)!=32 or digest(key)!=expected:fail()
                 self.secret_files[path]=(expected,identity)
+            auth_binding=profile.release_verifier.launcher._auth_fingerprint_binding(anchor)
+            if auth_binding is not None:
+                path='/etc/posta/intake/posta-intake-auth-key'
+                key,identity=protected(path,32,0,0o400)
+                if len(key)!=32 or digest(key)!=auth_binding[1]:fail()
+                self.secret_files[path]=(auth_binding[1],identity)
             self.source_identity=tuple(getattr(os.lstat(self.root+'/source.sqlite'),k)for k in FIELDS)
             info=os.lstat(self.root+'/source.sqlite')
             if not stat.S_ISREG(info.st_mode) or info.st_uid!=0 or info.st_gid!=self.gid or stat.S_IMODE(info.st_mode)!=0o444 or info.st_nlink!=1 or (str(info.st_dev),str(info.st_ino),str(info.st_size))!=(source['sourceArtifactDev'],source['sourceArtifactIno'],source['sourceArtifactSize']):fail()

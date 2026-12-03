@@ -1,0 +1,21 @@
+{
+  "sources": {
+    "server/intake/operational-supervisor-scope.mjs": "98762bc02c025e61a36505c1589cae68850fbc38bb59b3a2185882979c0151a0",
+    "server/intake/operational-main-coordinator-context-engine.mjs": "0633a3a78365f7d85400772a14ce30ec12de3ff11de852acffc82fcb309836df",
+    "tests/qa-session-supervisor-revocation.test.mjs": "7afb8c00ea707d9c3a34dc1dd94b2d7668fe336b58b2f94d3eb19711690a6d5c",
+    "tests/operational-supervisor-session.test.mjs": "098aa83798ef62d41fe76edbd2798f0aba682eb5514bd82953bbc976ef5211ec",
+    "tests/operational-main-coordinator-context.test.mjs": "12d9d1eeefad643588375da3a30239627794ef60c4f7e0aa7ff36515cf28abaa",
+    "tests/helpers/operational-main-v3-fixture.mjs": "ff9afc38ee0936e3cd8ad6c2d4052eae07dd8041895605fd70444f338003be9f"
+  },
+  "logs": {
+    "/tmp/posta-session-revocation-fix.log": "177f5ae793fbdffee91bb83761a67bdae015f86f57f7d32dec2002b5988909e9",
+    "/tmp/posta-session-revocation-regression-final.log": "26dd6ecd3f3d266a5998946d42f4417097f99dfdf9220374c4574a1042c305c3",
+    "/tmp/posta-session-revocation-guards-final.log": "9f4093ec0fafd5d37fbfb076fd253511bfc7321bf8956fc5340957ce54a5672f",
+    "/tmp/posta-session-revocation-packages.log": "193053c38de56f578c015e98153082a90c53ffe31a228467889148f4bf49b61c",
+    "/tmp/posta-session-revocation-final-lint.log": "03c5efb8fc72e819599ada429e106ffef9cda0a8b6fdb85b2a62f1e0bfc09b09",
+    "/tmp/posta-session-revocation-final-typecheck.log": "809ef3abe4a6d21938a073d6e19ae7a489347937b99131a3ee1ed12ce36dadb5",
+    "/tmp/posta-session-revocation-guards-lint.log": "64aafdf38b19757056d13c8a90e40fa5d39dd5595a13f94ff19b0951a8c8f6aa"
+  },
+  "productionReady": false,
+  "fullFinalPending": true
+}

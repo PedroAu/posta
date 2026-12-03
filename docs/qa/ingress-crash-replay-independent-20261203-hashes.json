@@ -1,0 +1,26 @@
+{
+  "date": "2026-12-03",
+  "originalRun": "PASS",
+  "independentRun": "PASS",
+  "runtime": "Node22.23.5 Linux UID1000 network none",
+  "frozenHashes": {
+    "tests/helpers/ingress-spool-crash-replay-child.mjs": "0463440914504e0cf9260f72dda8065024bf454574f7f27578cb82e2dfc4d72d",
+    "tests/linux/run-ingress-spool-crash-replay.py": "cb4084b3d64b24139c440e5c61951ace054f0a9b45d7cf80a7a43fa924866018"
+  },
+  "reviewedHashes": {
+    "tests/linux/run-qa-ingress-spool-crash-replay.py": "ac478ccfd90d94e2da4053ef1b3cda5787a0321f8ac22a4cc243d366357a1ba2",
+    "tests/helpers/private-intake-fixture.mjs": "0b1e2329e85d23403d38f8f1a7d1f256a1fcd15103f7f3f331241491987beda4",
+    "server/intake/private-async-spool.mjs": "7e4eea3b1aa84e680291acd473ca4c22bf7397ca619cadc7c5ea375b2e252ada",
+    "server/intake/async-recovery-runner.mjs": "acadc62f14e5b96a07717abda7a9a5b3c7897954c568442cf549879f60fc2b20",
+    "server/intake/replay.mjs": "326bfd21434727c55648729429f199e87cdde61ddaad1a3fdad550d1f7650e31",
+    "docs/qa/ingress-crash-replay-independent-20261203.md": "cde61411bc17d7dcce4af121410efd4b60a71d854230c988473d8b24015c3db1"
+  },
+  "logHashes": {
+    "/tmp/posta-qa-crash-replay-original.log": "e35f5d1737640abbf0d24d53bf089a34bbb9e598e4bc965a8f5486714e881ceb",
+    "/tmp/posta-qa-crash-replay-independent-final.log": "59b4456fa2bb2fb16fcc9be01603e38005f4e4ac42d4f60f4fa266d9ea5c7067"
+  },
+  "postCommitCrashOnly": true,
+  "httpServerTested": false,
+  "productionAdmission": false,
+  "send": false
+}

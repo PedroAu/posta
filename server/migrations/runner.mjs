@@ -49,6 +49,9 @@ const essentialGroups = {
 };
 
 const securityGroups = {
+  campaignRuntime: [{table:'campaign_runtime_status',orderBy:'tenant,campaign',emptyColumns:['tenant','campaign','revision','materialization_id','authority_generation','version','status','scheduled_at','send_mode','approval_revision','base_version_hash','overrides_json','updated_at']}],
+  scheduleStageScope: [{table:'campaign_schedule_stage_scope',orderBy:'singleton',emptyColumns:['singleton','intent_id','materialization_id','tenant','campaign','revision','phase','global_root','dependency_roots','validation_id','nonce']}],
+  logoutOperationKeys: [{table:"logout_operation_keys",orderBy:"operation_id",emptyColumns:["operation_id","key_id","state"]}],
   loginOperations: [{table:"login_operations",orderBy:"operation_id",emptyColumns:["operation_id","tenant","user_id","request_fingerprint","session_token","state","expires","created"]}],
   logoutOperations: [{table:"logout_operations",orderBy:"operation_id",emptyColumns:["operation_id","request_fingerprint","tenant","user_id","created"]}],
   compactRevisions: [{ table: "campaign_revision_compact", orderBy: "revision", emptyColumns: ["revision", "tenant", "campaign", "approval_id", "projection_version", "projection_json", "projection_sha256", "dependency_roots", "source_global_root", "created_at", "invalidated_at", "invalidation_reason"] }],
