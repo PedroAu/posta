@@ -124,17 +124,17 @@ function projectToken(read, anchor, request) {
     const status = field(job, 'status', 'text'), campaign = field(job, 'campaign', 'text'), contact = field(job, 'contact', 'text');
     const bindings = id === null ? [] : read('bindings', [id]);
     for (const bindingEntry of bindings.length ? bindings : [{ row: null, count: 1 }]) {
-      const binding = bindingEntry.row;
-      if (binding && field(binding, 'job', 'text') !== id) fail();
-      const intent = binding ? field(binding, 'intent_id', 'text') : null;
+      const jobBindingRow = bindingEntry.row;
+      if (jobBindingRow && field(jobBindingRow, 'job', 'text') !== id) fail();
+      const intent = jobBindingRow ? field(jobBindingRow, 'intent_id', 'text') : null;
       const stages = intent === null ? [] : read('staging', [intent]);
       for (const stageEntry of stages.length ? stages : [{ row: null, count: 1 }]) {
         const stage = stageEntry.row;
         if (stage && field(stage, 'intent_id', 'text') !== intent) fail();
         let admitted = false;
-        if (!binding) admitted = status !== null && status !== 'staged';
-        else if (stage && sqlEqual(field(binding, 'tenant', 'text'), tenant) &&
-          sqlEqual(field(binding, 'contact', 'text'), contact) &&
+        if (!jobBindingRow) admitted = status !== null && status !== 'staged';
+        else if (stage && sqlEqual(field(jobBindingRow, 'tenant', 'text'), tenant) &&
+          sqlEqual(field(jobBindingRow, 'contact', 'text'), contact) &&
           sqlEqual(field(stage, 'tenant', 'text'), tenant) &&
           sqlEqual(field(stage, 'campaign', 'text'), campaign) &&
           field(stage, 'state', 'text') === 'published') {

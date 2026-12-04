@@ -130,6 +130,10 @@ class IntakeReleaseTest(unittest.TestCase):
         self.assertNotIn(b"SESv2Client", bundle)
         self.assertEqual(loader, PACKAGER._loader_source(builtins))
 
+    def test_process_binding_remains_forbidden_by_source_policy(self):
+        with self.assertRaisesRegex(RuntimeError, "unavailable"):
+            PACKAGER._strict_source_policy(b'process.binding("fs");\n')
+
     def test_witness_channel_and_signature_verifier_keep_the_restricted_bundle_policy(self):
         entry = self.root / "witness-entry.mjs"
         channel = ROOT / "server/intake/operational-v2-witness-channel.mjs"
