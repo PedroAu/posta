@@ -10,6 +10,8 @@ Para cada caso, o futuro harness cria **nova** cópia V0 sintética e destino em
 
 `P0` é contraprova necessária antes de propor `Ready`; `P1` amplia cobertura da matriz sem reduzir os bloqueios P0. As linhas abaixo são **especificações**, não testes implementados ou resultados PASS.
 
+**Execução parcial posterior (04/12):** o [manifesto e harness sintéticos](story-1-1-2-v0-synthetic-manifest-state-oracles-20261204.md) exercitam pins locais V02 e recusas de amostra V06/V08/V10. Esses testes não implementam os oráculos positivos das linhas abaixo, não cobrem todos os valores de estado e não qualificam P1. A coluna “prova ainda ausente” continua válida para o aceite dos casos completos.
+
 | ID / AC / prioridade | Preparação e falha injetada na fixture | Oráculo esperado | Prova ainda ausente |
 | --- | --- | --- | --- |
 | **V01 / AC1,3,6 / P0** | Fixture exata; variar um objeto, coluna, tipo SQLite, trigger/índice e valor fora do contrato, um de cada vez. Repetir com ledger/head V1 ou V2 e com fonte desconhecida. | Só a classe V0 exata pode entrar na rota local; V1/V2 não são reclassificados por digest de catálogo. Variante bloqueia antes da transformação, sem fallback ou destino selecionado. | Classificador V0 versionado e comparação de layout/tipos/linhas independente, com recibo de recusa. |

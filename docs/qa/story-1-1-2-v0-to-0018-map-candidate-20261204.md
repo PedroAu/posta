@@ -14,6 +14,8 @@ Receita de auditoria local: abrir `tests/fixtures/legacy-v0.sql` em SQLite desca
 
 Identificador candidato: `POSTA_LEGACY_V0_TO_MAIN_0018_MAP_V1`. A admissão requer o catálogo V0 exato, ausência de ledger/head/journal autenticado e um contrato explícito de **cada coluna, tipo SQLite, nulidade, relação, enum e linha**. Na fixture conhecida, as dez tabelas mantiveram nome, coluna e valor no ensaio do runner. Isso é referência para especificar tratamentos explícitos por campo, inclusive retenção histórica, invalidação ou recusa; não obriga a nova rota a copiar credenciais operacionais. O inventário JSON contém a lista exata de colunas e os valores falsos, sem transcrever os dados aqui.
 
+O [manifesto sintético posterior](story-1-1-2-v0-synthetic-evidence-manifest-20261204.json) fixa os bytes de fixture/inventário/mapa e mantém `planSealed:false`. O [harness de estados](story-1-1-2-v0-synthetic-manifest-state-oracles-20261204.md) recusa valores fora das seis amostras conhecidas mesmo com catálogo V0 igual; é fechamento conservador da **fixture**, não política para linhas reais. O digest P1 igual ao catálogo da fixture não equivale a igualdade de dados nem a ausência de head, e não habilita a rota.
+
 | Tabela V0 / destino candidato | Linha sintética da fixture | Tratamento proposto, não aprovado |
 | --- | --- | --- |
 | `tenants` → `tenants` | Um tenant; `demo=0`, settings JSON de modo local | Copiar todos os quatro campos exatamente; JSON não autoriza canal/provedor. |

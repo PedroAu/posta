@@ -1,0 +1,18 @@
+{
+  "protocol": "POSTA_LEGACY_V0_SYNTHETIC_EVIDENCE_V1",
+  "sourceClass": "LEGACY_UNANCHORED",
+  "sourceFixtureSha256": "7e931d95f31383a300d5d4034555366e385838a56b3e2e26ac4ab028d4e7ed82",
+  "sourceCatalogueSha256": "b88b7cf1264a755c0d749abadc128926a246eaff2572dd1ef6fe80d2721f6215",
+  "inventorySha256": "4b5ad23f381c4e6823c4e708c51346ba438b75cbfdfd7e1c663db9f0b41e9d38",
+  "columnMapSha256": "c2aafce64cbdb94016c965c89cec2d76c727ac2680c0c628475dd535e6eab10b",
+  "destinationCataloguePin": "73448b5fa1f7817f11bb7e3cf4f335429775e4da535b9c798aeea03ec942e4af",
+  "migrationCount": 18,
+  "sourceRowsObserved": "synthetic-fixture-only",
+  "planSealed": false,
+  "gates": {
+    "migrationSourceEligible": false,
+    "activationPermitted": false,
+    "ack": false,
+    "send": false
+  }
+}

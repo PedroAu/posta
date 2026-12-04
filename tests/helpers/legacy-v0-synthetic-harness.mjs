@@ -86,6 +86,23 @@ export function inspectSyntheticV0(db, inventory, columns) {
       }
     }
   }
+  // This is deliberately a fixture-only subset, not a V0 domain allowlist.
+  // Other historical values need a reviewed per-value policy before a route
+  // can classify them; matching the physical catalogue alone is insufficient.
+  if (!reasons.length) {
+    const sample = [
+      ['meta', 'key', 'signing_key'],
+      ['contacts', 'status', 'unsubscribed'],
+      ['jobs', 'status', 'suppressed'],
+      ['entities', 'kind', 'campaigns'],
+      ['job_feedback', 'status', 'complained'],
+      ['provider_events', 'type', 'Complaint'],
+    ];
+    for (const [table, column, expected] of sample) {
+      const row = db.prepare(`SELECT COUNT(*) AS total, SUM(CASE WHEN ${identifier(column)} IS NOT ? THEN 1 ELSE 0 END) AS unmatched FROM ${identifier(table)}`).get(expected);
+      if (row.total === 0 || row.unmatched !== 0) reasons.push('fixture_value_unmapped');
+    }
+  }
   // Values in D/H? groups have no approved operational disposition. Even the
   // exact fixture is a historical candidate, never an eligible source.
   if (!reasons.length) reasons.push('operational_policy_pending');

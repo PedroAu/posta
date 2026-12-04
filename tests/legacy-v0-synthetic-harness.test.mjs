@@ -8,6 +8,7 @@ import { inspectSyntheticV0, parseColumnMap, typedSyntheticBags } from './helper
 const fixture = readFileSync(new URL('./fixtures/legacy-v0.sql', import.meta.url), 'utf8');
 const inventory = JSON.parse(readFileSync(new URL('../docs/qa/story-1-1-2-v0-0018-inventory-20261204.json', import.meta.url)));
 const map = parseColumnMap(readFileSync(new URL('../docs/qa/story-1-1-2-v0-column-map-candidate-20261204.csv', import.meta.url), 'utf8'));
+const manifest = JSON.parse(readFileSync(new URL('../docs/qa/story-1-1-2-v0-synthetic-evidence-manifest-20261204.json', import.meta.url)));
 const hash = value => createHash('sha256').update(value).digest('hex');
 
 function withFixture(callback, sql = fixture) {
@@ -55,6 +56,40 @@ test('V02 static pins: all 53 addresses exist in 0018 and migrations 0001-0018 r
   // This is a static pin check, not a sealed V0 conversion plan or a live
   // source head. The 0018 destination is never selected by this harness.
   assert.match(inventory.destinationCataloguePin, /^[0-9a-f]{64}$/);
+});
+
+test('V02 synthetic evidence manifest pins only local inputs and keeps every operational gate closed', () => {
+  assert.equal(manifest.protocol, 'POSTA_LEGACY_V0_SYNTHETIC_EVIDENCE_V1');
+  assert.equal(manifest.sourceClass, 'LEGACY_UNANCHORED');
+  assert.equal(manifest.sourceFixtureSha256, hash(fixture));
+  assert.equal(manifest.inventorySha256, hash(readFileSync(new URL('../docs/qa/story-1-1-2-v0-0018-inventory-20261204.json', import.meta.url))));
+  assert.equal(manifest.columnMapSha256, hash(readFileSync(new URL('../docs/qa/story-1-1-2-v0-column-map-candidate-20261204.csv', import.meta.url))));
+  assert.equal(manifest.sourceCatalogueSha256, inventory.sourceCatalogSha256);
+  assert.equal(manifest.destinationCataloguePin, inventory.destinationCataloguePin);
+  assert.equal(manifest.migrationCount, 18);
+  assert.deepEqual(manifest.gates, {migrationSourceEligible:false, activationPermitted:false, ack:false, send:false});
+  assert.equal(manifest.planSealed, false);
+  assert.equal(manifest.sourceRowsObserved, 'synthetic-fixture-only');
+});
+
+test('V06/V08/V10 fixture-only values outside reviewed samples stay UNKNOWN without disclosing bytes', () => {
+  const variants = [
+    db => db.prepare("INSERT INTO meta VALUES('posta_maintenance_lease:fake','secret@example.invalid')").run(),
+    db => db.exec('DELETE FROM meta'),
+    db => db.prepare("UPDATE jobs SET status='queued'").run(),
+    db => db.prepare("UPDATE contacts SET status='subscribed'").run(),
+    db => db.prepare("UPDATE job_feedback SET status='delivered'").run(),
+  ];
+  for (const mutate of variants) withFixture(db => {
+    mutate(db);
+    const result = inspectSyntheticV0(db, inventory, map);
+    assert.equal(result.sourceClass, 'UNKNOWN');
+    assert.ok(result.reasons.includes('fixture_value_unmapped'));
+    assert.equal(result.migrationSourceEligible, false);
+    assert.equal(result.ack, false);
+    assert.equal(result.send, false);
+    assert.equal(JSON.stringify(result).includes('secret@example.invalid'), false);
+  });
 });
 
 test('V01: extra object, extra column, altered declaration and V1/V2 marker never enter the V0 route', () => {
