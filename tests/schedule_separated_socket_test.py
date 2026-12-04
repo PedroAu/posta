@@ -2,6 +2,7 @@
 import json
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -9,8 +10,14 @@ ROOT = Path(__file__).resolve().parents[1]
 
 @unittest.skipUnless(sys.platform == 'linux', 'AF_UNIX FD7 workload fixture is Linux-only')
 class SeparatedSocketTest(unittest.TestCase):
+    def test_loader_rejects_source_drift(self):
+        script = "import {load} from './tests/bench/ac9-schedule-phase-loader.mjs'; await load('file:///workspace/server/intake/schedule-materialization-v2.mjs', {}, async()=>({source:'drift'}));"
+        proc = subprocess.run(['node', '--input-type=module', '-e', script], cwd=ROOT, capture_output=True, text=True)
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn('source hash drift', proc.stderr)
+
     def test_separate_processes_and_closed_ingress(self):
-        proc = subprocess.run([sys.executable, 'tests/bench/run-schedule-separated.py', '--reviewed-identity-0018', '1'], cwd=ROOT, capture_output=True, text=True, timeout=200)
+        proc = subprocess.run([sys.executable, 'tests/bench/run-schedule-separated.py', '--reviewed-identity-0018', '3'], cwd=ROOT, capture_output=True, text=True, timeout=200)
         self.assertEqual(proc.returncode, 0, proc.stderr)
         result = json.loads(proc.stdout)
         self.assertTrue(result['completed'])
@@ -25,7 +32,7 @@ class SeparatedSocketTest(unittest.TestCase):
         self.assertGreater(result['metrics']['heartbeatSamples'], 0)
         self.assertGreater(result['applicationMetrics']['heartbeatSamples'], 0)
         phases = result['fd7Phases']
-        self.assertTrue(phases)
+        self.assertEqual(len(phases), 80)
         self.assertTrue(any(row['role'] == 'application' for row in phases))
         self.assertTrue(any(row['role'] == 'coordinator' for row in phases))
         for row in phases:
@@ -45,6 +52,35 @@ class SeparatedSocketTest(unittest.TestCase):
             self.assertNotIn('200', probes[name]['statuses'])
             for sample in (row for row in result['samples'] if row['name'] == name and row['status'] in (404, 503)):
                 self.assertEqual(sample['classification'], 'ingress-absent')
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'diagnostic.json'
+            path.write_text(proc.stdout)
+            checked = subprocess.run([sys.executable, 'tests/bench/qa-check-fd7-diagnostic.py', str(path)], cwd=ROOT, capture_output=True, text=True)
+            self.assertEqual(checked.returncode, 0, checked.stderr)
+            malformed = json.loads(proc.stdout)
+            malformed['fd7Phases'].pop()
+            path.write_text(json.dumps(malformed))
+            missing = subprocess.run([sys.executable, 'tests/bench/qa-check-fd7-diagnostic.py', str(path)], cwd=ROOT, capture_output=True, text=True)
+            self.assertNotEqual(missing.returncode, 0)
+            malformed = json.loads(proc.stdout)
+            malformed['fd7Phases'][0]['token'] = 'forbidden'
+            path.write_text(json.dumps(malformed))
+            sensitive = subprocess.run([sys.executable, 'tests/bench/qa-check-fd7-diagnostic.py', str(path)], cwd=ROOT, capture_output=True, text=True)
+            self.assertNotEqual(sensitive.returncode, 0)
+
+    def test_diagnostic_callback_failure_invalidates_result(self):
+        proc = subprocess.run([sys.executable, 'tests/bench/run-schedule-separated.py', '--reviewed-identity-0018', '--inject-fd7-callback-failure', '3'], cwd=ROOT, capture_output=True, text=True, timeout=200)
+        self.assertNotEqual(proc.returncode, 0)
+        result = json.loads(proc.stdout)
+        self.assertTrue(result['completed'])
+        self.assertFalse(result['diagnosticValid'])
+        self.assertEqual(result['externalMessagesSent'], 0)
+        self.assertFalse(result['ac9Accepted'])
+        self.assertEqual(result['metrics']['commits']['schedule'], 5)
+        self.assertEqual(len(result['fd7Phases']), 79)
+        app = next(row for row in result['diagnosticStates'] if row['role'] == 'application')
+        self.assertFalse(app['ok'])
+        self.assertEqual(app['reason'], 'phase-callback-failed')
 
 if __name__ == '__main__':
     unittest.main()

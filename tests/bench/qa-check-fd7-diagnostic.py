@@ -15,6 +15,10 @@ def check(path):
     assert result['processSeparationVerified']
     assert result['metrics']['commits']['schedule'] == (5 if result['count'] == 3 else 7)
     assert result['metrics']['commits']['other'] == 4
+    assert result['diagnosticValid'] is True
+    assert {row['role'] for row in result['diagnosticStates']} == {'application', 'coordinator'}
+    assert len(result['diagnosticStates']) == 2
+    assert all(row['ok'] is True and row['reason'] is None for row in result['diagnosticStates'])
 
     allowed = {'event', 'phase', 'role', 'direction', 'sequence', 'operation',
                'operationDigest', 'status', 'startedAtMs', 'endedAtMs',
@@ -46,6 +50,34 @@ def check(path):
             ('coordinator', 'read'), ('coordinator', 'write')}
         assert len({(row['operation'], row['operationDigest']) for row in rows}) == 1
         assert sorted(row['status'] is None for row in rows) == [False, False, True, True]
+
+    phase_fields = {'event', 'phase', 'startedAtMs', 'endedAtMs', 'durationMs',
+                    'step', 'kind', 'operationDigest', 'observedHead',
+                    'headSource', 'remoteState', 'indexCount'}
+    internal = result['schedulePhases']
+    assert internal
+    steps = collections.defaultdict(list)
+    for row in internal:
+        assert set(row).issubset(phase_fields)
+        assert row['event'] == 'schedule-phase'
+        assert row['phase'] in {'selection-read', 'observeHead', 'readset-roots',
+                                'readset-catalog', 'readset-materialization',
+                                'step-prepare', 'step-execute-inclusive'}
+        assert row['startedAtMs'] <= row['endedAtMs']
+        assert row['durationMs'] >= 0
+        if 'operationDigest' in row:
+            assert re.fullmatch(r'[0-9a-f]{64}', row['operationDigest'])
+        if row['phase'] == 'observeHead':
+            assert row['headSource'] == 'pre-observation-read'
+            assert row['remoteState'] == 'CONFIRMED'
+        if row['phase'] in ('step-prepare', 'step-execute-inclusive'):
+            steps[row['step']].append(row)
+    for step in (('initial', 'publish', 'batch') if result['count'] == 129
+                 else ('initial', 'publish')):
+        assert {row['phase'] for row in steps[step]} == {
+            'step-prepare', 'step-execute-inclusive'}
+        assert len({row['operationDigest'] for row in steps[step]}) == 1
+    assert any(row['phase'] == 'readset-materialization' for row in internal)
 
     probes = {row['name']: row for row in result['probes']}
     for name, status in (('unsubscribe', 404), ('feedback', 503)):
