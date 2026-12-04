@@ -12,21 +12,55 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 from posta_supervisor_spool_closed_inventory import InventoryUnavailable, compare_exact_inventory
 
 
+def watch(fd, inode=31, device=7):
+    return dict(fd=fd, device=device, inode=inode)
+
+
 def observed(fd, kind='socket', inode=31, flags='2', watches=()):
     return dict(fd=fd, kind=kind, device=7, inode=inode,
-                flagsOctal=flags, epollWatchFds=list(watches))
+                flagsOctal=flags, epollWatchTargets=list(watches))
 
 
 def policy(row, role, *, dynamic=False, watches=()):
-    result = {key: value for key, value in row.items() if key != 'epollWatchFds'}
+    result = {key: value for key, value in row.items() if key != 'epollWatchTargets'}
     result.update(role=role, fd=None if dynamic else row['fd'], epollWatchRoles=list(watches))
     return result
 
 
 class ArchitectInventoryTest(unittest.TestCase):
+    @unittest.skipUnless(sys.platform == 'linux', 'real epoll fdinfo requires Linux')
+    def test_stable_linux_watch_record_matches_live_target(self):
+        left, peer = socket.socketpair()
+        epoll = select.epoll()
+        try:
+            epoll.register(left.fileno(), select.EPOLLIN)
+            line = next(line for line in Path(f'/proc/self/fdinfo/{epoll.fileno()}').read_text(encoding='ascii').splitlines()
+                        if line.startswith('tfd:'))
+            target = int(re.search(r'tfd:\s*(\d+)', line)[1])
+            inode = int(re.search(r'\bino:\s*([0-9a-fA-F]+)', line)[1], 16)
+            raw_sdev = int(re.search(r'\bsdev:\s*([0-9a-fA-F]+)', line)[1], 16)
+            device = os.makedev(raw_sdev >> 20, raw_sdev & 0xfffff)
+            self.assertEqual((target, device, inode),
+                             (left.fileno(), os.fstat(left.fileno()).st_dev, os.fstat(left.fileno()).st_ino))
+            rows, rules = [], []
+            for fd, kind, role in ((left.fileno(), 'socket', 'left'),
+                                   (peer.fileno(), 'socket', 'peer'),
+                                   (epoll.fileno(), 'anon:eventpoll', 'poll')):
+                st = os.fstat(fd)
+                info = Path(f'/proc/self/fdinfo/{fd}').read_text(encoding='ascii')
+                flags = format(int(re.search(r'^flags:\s*([0-7]+)$', info, re.M)[1], 8), 'o')
+                item = dict(fd=fd, kind=kind, device=st.st_dev, inode=st.st_ino,
+                            flagsOctal=flags,
+                            epollWatchTargets=[watch(target, inode, device)] if role == 'poll' else [])
+                rows.append(item)
+                rules.append(policy(item, role, watches=('left',) if role == 'poll' else ()))
+            compare_exact_inventory(rows, rules)
+        finally:
+            epoll.close(); left.close(); peer.close()
+
     def test_dynamic_permutation_resolves_identity_and_rejects_watch_swap(self):
         rows = [observed(29), observed(40, inode=32), observed(41, inode=33),
-                observed(11, 'anon:eventpoll', 51, watches=(29, 40))]
+                observed(11, 'anon:eventpoll', 51, watches=(watch(29), watch(40, 32)))]
         rules = [policy(rows[0], 'fixed'), policy(rows[1], 'watched', dynamic=True),
                  policy(rows[2], 'unwatched', dynamic=True),
                  policy(rows[3], 'poll', dynamic=True, watches=('fixed', 'watched'))]
@@ -34,9 +68,9 @@ class ArchitectInventoryTest(unittest.TestCase):
         compare_exact_inventory(list(reversed(rows)), list(reversed(rules)))
         self.assertEqual((rows, rules), before)
         rows[1]['fd'], rows[2]['fd'] = 41, 40
-        with self.assertRaisesRegex(InventoryUnavailable, 'watch role mismatch'):
+        with self.assertRaisesRegex(InventoryUnavailable, 'watch identity mismatch'):
             compare_exact_inventory(rows, rules)
-        rows[3]['epollWatchFds'] = [29, 41]
+        rows[3]['epollWatchTargets'] = [watch(29), watch(41, 32)]
         compare_exact_inventory(rows, rules)
 
     def test_fixed_slot_cannot_be_consumed_by_dynamic_role_or_repeated(self):
@@ -76,7 +110,7 @@ class ArchitectInventoryTest(unittest.TestCase):
             compare_exact_inventory(rows, rules)
 
     @unittest.skipUnless(sys.platform == 'linux', 'real epoll fdinfo requires Linux')
-    def test_numeric_epoll_watch_schema_does_not_prove_live_target_after_slot_reuse(self):
+    def test_fdinfo_identity_rejects_reused_numeric_watch_slot(self):
         old, peer = socket.socketpair()
         epoll = select.epoll()
         held = None
@@ -99,9 +133,15 @@ class ArchitectInventoryTest(unittest.TestCase):
             self.assertEqual(len(watches), 1)
             target = int(re.search(r'tfd:\s*(\d+)', watches[0])[1])
             watched_inode = int(re.search(r'\bino:\s*([0-9a-fA-F]+)', watches[0])[1], 16)
+            raw_sdev = int(re.search(r'\bsdev:\s*([0-9a-fA-F]+)', watches[0])[1], 16)
+            watched_device = os.makedev(raw_sdev >> 20, raw_sdev & 0xfffff)
             self.assertEqual(target, slot)
             self.assertEqual(watched_inode, old_inode)
             self.assertNotEqual(watched_inode, new_inode)
+            # Explicit Linux fdinfo encoding: sdev is hex raw dev_t, not
+            # necessarily an st_dev integer. Product collection remains absent.
+            self.assertEqual((os.major(watched_device) << 20) | os.minor(watched_device), raw_sdev)
+            self.assertEqual(watched_device, os.fstat(held).st_dev)
             rows = []
             resources = [(slot, 'socket', 'replacement'), (held, 'socket', 'oldHeld'),
                          (peer.fileno(), 'socket', 'oldPeer'),
@@ -113,13 +153,15 @@ class ArchitectInventoryTest(unittest.TestCase):
                 fdinfo = Path(f'/proc/self/fdinfo/{fd}').read_text(encoding='ascii')
                 flags = format(int(re.search(r'^flags:\s*([0-7]+)$', fdinfo, re.M)[1], 8), 'o')
                 row = dict(fd=fd, kind=kind, device=stat.st_dev, inode=stat.st_ino,
-                           flagsOctal=flags, epollWatchFds=[slot] if kind == 'anon:eventpoll' else [])
+                           flagsOctal=flags,
+                           epollWatchTargets=[watch(slot, watched_inode, watched_device)]
+                           if kind == 'anon:eventpoll' else [])
                 rows.append(row)
                 rules.append(policy(row, role, watches=('replacement',) if role == 'poll' else ()))
-            # This ACCEPTANCE documents a representation limit, not V5 safety:
-            # the supplied numeric snapshot names the replacement, but Linux
-            # still watches the original open-file-description held elsewhere.
-            compare_exact_inventory(rows, rules)
+            # The fdinfo identity now rejects the replacement even though
+            # its numeric slot still matches the watched tfd.
+            with self.assertRaisesRegex(InventoryUnavailable, 'watch identity mismatch'):
+                compare_exact_inventory(rows, rules)
             peer.send(b'x')
             self.assertTrue(any(fd == slot for fd, _ in epoll.poll(0)))
             with self.assertRaises(BlockingIOError):

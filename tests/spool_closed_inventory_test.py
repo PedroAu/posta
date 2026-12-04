@@ -9,14 +9,18 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 from posta_supervisor_spool_closed_inventory import InventoryUnavailable, compare_exact_inventory
 
 
+def watch(fd, inode=31, device=7):
+    return {'fd': fd, 'device': device, 'inode': inode}
+
+
 def row(fd, kind='socket', *, inode=31, flags='2', watches=None):
     return {'fd': fd, 'kind': kind, 'device': 7, 'inode': inode,
-            'flagsOctal': flags, 'epollWatchFds': [] if watches is None else watches}
+            'flagsOctal': flags, 'epollWatchTargets': [] if watches is None else watches}
 
 
 def policy(fd, role, kind='socket', *, inode=31, flags='2', watch_roles=None):
     item = row(fd, kind, inode=inode, flags=flags)
-    del item['epollWatchFds']
+    del item['epollWatchTargets']
     item['role'] = role
     item['epollWatchRoles'] = [] if watch_roles is None else watch_roles
     return item
@@ -24,7 +28,8 @@ def policy(fd, role, kind='socket', *, inode=31, flags='2', watch_roles=None):
 
 class ClosedInventoryTest(unittest.TestCase):
     def setUp(self):
-        self.observed = [row(29), row(30, inode=32), row(11, 'anon:eventpoll', inode=51, watches=[29, 30])]
+        self.observed = [row(29), row(30, inode=32), row(11, 'anon:eventpoll', inode=51,
+                             watches=[watch(29), watch(30, 32)])]
         self.expected = [policy(29, 'spoolAuthority'),
                          policy(30, 'spoolWitness', inode=32),
                          policy(None, 'nodePoll', 'anon:eventpoll', inode=51,
@@ -44,7 +49,7 @@ class ClosedInventoryTest(unittest.TestCase):
 
     def test_identity_flags_watch_and_kind_drift_fail(self):
         for index, key, value in ((0, 'inode', 99), (0, 'flagsOctal', '4002'),
-                                  (0, 'kind', 'pipe'), (2, 'epollWatchFds', [29]),
+                                  (0, 'kind', 'pipe'), (2, 'epollWatchTargets', [watch(29)]),
                                   (2, 'device', 9), (2, 'kind', 'anon:other')):
             changed = copy.deepcopy(self.observed)
             changed[index][key] = value
@@ -53,17 +58,17 @@ class ClosedInventoryTest(unittest.TestCase):
 
     def test_phantom_watch_and_unapproved_role_fail(self):
         changed = copy.deepcopy(self.observed)
-        changed[2]['epollWatchFds'] = [29, 99]
+        changed[2]['epollWatchTargets'] = [watch(29), watch(99)]
         with self.assertRaisesRegex(InventoryUnavailable, 'watch target unavailable'):
             compare_exact_inventory(changed, self.expected)
         changed = copy.deepcopy(self.expected)
         changed[2]['epollWatchRoles'] = ['phantom', 'spoolAuthority']
         with self.assertRaisesRegex(InventoryUnavailable, 'watch role mismatch'):
             compare_exact_inventory(self.observed, changed)
-        for watch_fds in ([11], [29, 29]):
+        for watch_targets in ([watch(11, 51)], [watch(29), watch(29)]):
             changed = copy.deepcopy(self.observed)
-            changed[2]['epollWatchFds'] = watch_fds
-            with self.subTest(watch_fds=watch_fds), self.assertRaises(InventoryUnavailable):
+            changed[2]['epollWatchTargets'] = watch_targets
+            with self.subTest(watch_targets=watch_targets), self.assertRaises(InventoryUnavailable):
                 compare_exact_inventory(changed, self.expected)
         changed = copy.deepcopy(self.expected)
         changed[2]['epollWatchRoles'] = ['spoolAuthority', 'spoolAuthority']
@@ -78,23 +83,43 @@ class ClosedInventoryTest(unittest.TestCase):
 
     def test_dynamic_watch_resolves_role_after_fd_reallocation(self):
         observed = [row(29), row(40, inode=72),
-                    row(11, 'anon:eventpoll', inode=51, watches=[29, 40])]
+                    row(11, 'anon:eventpoll', inode=51, watches=[watch(29), watch(40, 72)])]
         expected = [policy(29, 'fixed'), policy(None, 'dynamic', inode=72),
                     policy(None, 'poll', 'anon:eventpoll', inode=51,
                            watch_roles=['dynamic', 'fixed'])]
         compare_exact_inventory(observed, expected)
         moved = copy.deepcopy(observed)
         moved[1]['fd'] = 41
-        moved[2]['epollWatchFds'] = [29, 41]
+        moved[2]['epollWatchTargets'] = [watch(29), watch(41, 72)]
         compare_exact_inventory(moved, expected)
-        moved[2]['epollWatchFds'] = [29, 40]
+        moved[2]['epollWatchTargets'] = [watch(29), watch(40, 72)]
         with self.assertRaisesRegex(InventoryUnavailable, 'watch target unavailable'):
             compare_exact_inventory(moved, expected)
+
+    def test_watch_identity_and_complete_schema_are_required(self):
+        for target in (watch(29, 99), watch(29, device=99),
+                       {'fd': 29, 'inode': 31},
+                       {'fd': 29, 'device': 7, 'inode': 31, 'path': '/tmp/untrusted'},
+                       {'fd': 29, 'device': True, 'inode': 31},
+                       {'fd': 29, 'device': 7, 'inode': -1}):
+            changed = copy.deepcopy(self.observed)
+            changed[2]['epollWatchTargets'][0] = target
+            with self.subTest(target=target), self.assertRaises(InventoryUnavailable):
+                compare_exact_inventory(changed, self.expected)
+        changed = copy.deepcopy(self.observed)
+        changed[2]['epollWatchTargets'] = [watch(29), watch(29, 99)]
+        with self.assertRaisesRegex(InventoryUnavailable, 'watch set unavailable'):
+            compare_exact_inventory(changed, self.expected)
+        changed = copy.deepcopy(self.observed)
+        changed[2]['epollWatchFds'] = [29, 30]
+        del changed[2]['epollWatchTargets']
+        with self.assertRaisesRegex(InventoryUnavailable, 'inventory schema unavailable'):
+            compare_exact_inventory(changed, self.expected)
 
     def test_schema_and_policy_ambiguity_fail(self):
         for key, value in (('path', '/tmp/private'), ('fd', True), ('flagsOctal', '02'),
                            ('flagsOctal', '8'),
-                           ('epollWatchFds', [30, 29]), ('kind', 'unknown'),
+                           ('epollWatchTargets', [watch(30, 32), watch(29)]), ('kind', 'unknown'),
                            ('kind', 'anon:other')):
             changed = copy.deepcopy(self.observed)
             changed[0][key] = value

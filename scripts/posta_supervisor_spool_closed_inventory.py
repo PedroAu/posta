@@ -8,9 +8,10 @@ from collections import Counter
 import re
 
 
-FIELDS = frozenset({'fd', 'kind', 'device', 'inode', 'flagsOctal', 'epollWatchFds'})
-IDENTITY_FIELDS = FIELDS - {'fd', 'epollWatchFds'}
+FIELDS = frozenset({'fd', 'kind', 'device', 'inode', 'flagsOctal', 'epollWatchTargets'})
+IDENTITY_FIELDS = FIELDS - {'fd', 'epollWatchTargets'}
 ROLE_FIELDS = IDENTITY_FIELDS | {'fd', 'role', 'epollWatchRoles'}
+WATCH_FIELDS = frozenset({'fd', 'device', 'inode'})
 KINDS = frozenset({'socket', 'pipe', 'regular', 'character', 'directory',
                    'anon:eventfd', 'anon:eventpoll'})
 OCTAL = re.compile(r'[0-7]+\Z', re.ASCII)
@@ -36,15 +37,22 @@ def _row(value, *, expected):
     flags = value['flagsOctal']
     if type(flags) is not str or OCTAL.fullmatch(flags) is None or flags != format(int(flags, 8), 'o'):
         raise InventoryUnavailable('FD flags unavailable')
-    watches = value['epollWatchRoles' if expected else 'epollWatchFds']
+    watches = value['epollWatchRoles' if expected else 'epollWatchTargets']
     if type(watches) is not list:
         raise InventoryUnavailable('FD watch set unavailable')
     if expected and any(not _valid_role(item) for item in watches):
         raise InventoryUnavailable('FD watch set unavailable')
-    if not expected and any(type(item) is not int or item < 0 for item in watches):
-        raise InventoryUnavailable('FD watch set unavailable')
-    if watches != sorted(set(watches)):
-        raise InventoryUnavailable('FD watch set unavailable')
+    if expected:
+        if watches != sorted(set(watches)):
+            raise InventoryUnavailable('FD watch set unavailable')
+    else:
+        for item in watches:
+            if (type(item) is not dict or set(item) != WATCH_FIELDS
+                    or any(type(item[key]) is not int or item[key] < 0 for key in WATCH_FIELDS)):
+                raise InventoryUnavailable('FD watch target unavailable')
+        fds = [item['fd'] for item in watches]
+        if fds != sorted(set(fds)):
+            raise InventoryUnavailable('FD watch set unavailable')
     if value['kind'] != 'anon:eventpoll' and watches:
         raise InventoryUnavailable('unexpected FD watches')
 
@@ -61,8 +69,11 @@ def compare_exact_inventory(observed, expected):
     """Require one-to-one equality, including number unless a role declares it dynamic.
 
     Dynamic number means only the integer slot may vary. Type, flags and
-    identity remain exact; eventpoll watch targets resolve to reviewed roles
-    in the same complete snapshot. There are no wildcards or learned roles.
+    identity remain exact; eventpoll watch records resolve to reviewed roles
+    and must match each target's device/inode in the same complete snapshot.
+    Watch records must come from each epoll fdinfo tfd line after explicit
+    device normalization; this function does not collect or normalize them.
+    There are no wildcards or learned roles.
     A successful comparison is not a V5 process verifier.
     """
     if type(observed) is not list or type(expected) is not list or not expected:
@@ -110,8 +121,12 @@ def compare_exact_inventory(observed, expected):
     roles_by_fd = {item['fd']: role for role, item in assigned.items()}
     for role in expected:
         item = assigned[role['role']]
-        watched = item['epollWatchFds']
-        if any(fd not in roles_by_fd or fd == item['fd'] for fd in watched):
+        watched = item['epollWatchTargets']
+        if any(target['fd'] not in roles_by_fd or target['fd'] == item['fd'] for target in watched):
             raise InventoryUnavailable('epoll watch target unavailable')
-        if sorted(roles_by_fd[fd] for fd in watched) != role['epollWatchRoles']:
+        if any((target['device'], target['inode']) !=
+               (assigned[roles_by_fd[target['fd']]]['device'], assigned[roles_by_fd[target['fd']]]['inode'])
+               for target in watched):
+            raise InventoryUnavailable('epoll watch identity mismatch')
+        if sorted(roles_by_fd[target['fd']] for target in watched) != role['epollWatchRoles']:
             raise InventoryUnavailable('epoll watch role mismatch')
