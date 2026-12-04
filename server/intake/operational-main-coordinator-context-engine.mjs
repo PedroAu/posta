@@ -1084,9 +1084,13 @@ export async function executeOperationalPublicTokenLookupCandidateFixture(contex
    }else{head=await inspectFreshnessJournal(state.verifier);fence();}
   }finally{if(state.db.isTransaction)state.db.exec('ROLLBACK');}
   fence();
-  const remote=await state.client.observeHead({expectedVersion:head.version,previousPosition:head.position,previousCommitment:head.commitment});
+  let remote;
+  try{remote=await state.client.observeHead({expectedVersion:head.version,previousPosition:head.position,previousCommitment:head.commitment});}
+  catch{state.recoveryRequired=true;throw unavailable();}
+  const confirmed=remote?.transport==='RESPONSE_RECEIVED'&&remote.remoteState==='CONFIRMED';
+  if(!confirmed)state.recoveryRequired=true;
   fence();
-  if(remote.transport!=='RESPONSE_RECEIVED'||remote.remoteState!=='CONFIRMED'){state.recoveryRequired=true;throw unavailable();}
+  if(!confirmed)throw unavailable();
   state.db.exec('BEGIN');let result;
   try{
    const current=proof?inspectMainCheckpointV2IndexedHead(state.verifier,state.mainCheckpointV2):await inspectFreshnessJournal(state.verifier);
@@ -1105,6 +1109,15 @@ export async function executeOperationalPublicTokenLookupCandidateFixture(contex
   return Object.freeze({found:result.found});
  }catch{throw consentDomainFailure(503);}
  finally{closeOperationalUnsubscribeInspect(proof);state.domainBusy=false;}
+}
+
+// Boolean-only fixture observation; context.status() reflects loader state and
+// may close an invalidated client before this mutable latch can be inspected.
+export function inspectOperationalPublicTokenLookupRecoveryLatchFixture(context){
+ if(process.platform!=='linux'||process.env.NODE_ENV!=='test'||process.env.POSTA_TEST_SLICE!=='1'||process.env.AWS_LAMBDA_FUNCTION_NAME!==undefined)throw unavailable();
+ const state=contexts.get(context);
+ if(!state?.config.fixture)throw unavailable();
+ return state.recoveryRequired===true;
 }
 
 // Hold only the domain mutex across certificate I/O: no SQLite transaction or

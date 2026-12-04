@@ -4,7 +4,7 @@ import { once } from 'node:events';
 import { randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { createMainV3Fixture, createMainV3Supervisor, createMainV3Diagnostics } from './helpers/operational-main-v3-fixture.mjs';
-import { executeOperationalPublicTokenLookupCandidateFixture, executeOperationalScheduleTick } from '../server/intake/operational-main-coordinator-context-engine.mjs';
+import { executeOperationalPublicTokenLookupCandidateFixture, inspectOperationalPublicTokenLookupRecoveryLatchFixture, executeOperationalScheduleTick } from '../server/intake/operational-main-coordinator-context-engine.mjs';
 import { closeOperationalSupervisorSession } from '../server/intake/operational-supervisor-scope.mjs';
 import { closeProviderDiagnosticsChannel } from '../server/intake/operational-provider-diagnostics-channel.mjs';
 import { runOperationalDomainRequestLoop } from '../server/intake/operational-domain-channel.mjs';
@@ -35,6 +35,25 @@ test('UNKNOWN observeHead makes the candidate unavailable and blocks another loo
     context = await f.load(); session = createMainV3Supervisor(context, 'normal', true);
     f.forceUnknownObserveHead();
     await assert.rejects(executeOperationalPublicTokenLookupCandidateFixture(context, session, request('absent-token')), error => error.status === 503);
+    assert.equal(inspectOperationalPublicTokenLookupRecoveryLatchFixture(context), true);
+    const observations = f.calls.filter(method => method === 'observeHead').length;
+    await assert.rejects(executeOperationalPublicTokenLookupCandidateFixture(context, session, request('absent-token')), error => error.status === 503);
+    assert.equal(f.calls.filter(method => method === 'observeHead').length, observations);
+  } finally { if (session) closeOperationalSupervisorSession(session); context?.close(); await f.close(); }
+});
+
+test('transport failure marks recovery latch before a broken-client fence can throw', { skip: !enabled }, async () => {
+  let breakTransport = false;
+  const f = await createMainV3Fixture({ ...options(true), beforeObserveHead() {
+    if (breakTransport) throw new Error('synthetic transport interruption');
+  } });
+  let context, session;
+  try {
+    context = await f.load(); session = createMainV3Supervisor(context, 'normal', true);
+    assert.equal(inspectOperationalPublicTokenLookupRecoveryLatchFixture(context), false);
+    breakTransport = true;
+    await assert.rejects(executeOperationalPublicTokenLookupCandidateFixture(context, session, request('absent-token')), error => error.status === 503);
+    assert.equal(inspectOperationalPublicTokenLookupRecoveryLatchFixture(context), true);
     const observations = f.calls.filter(method => method === 'observeHead').length;
     await assert.rejects(executeOperationalPublicTokenLookupCandidateFixture(context, session, request('absent-token')), error => error.status === 503);
     assert.equal(f.calls.filter(method => method === 'observeHead').length, observations);
