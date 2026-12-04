@@ -58,6 +58,8 @@ O parecer arquitetural de P2 exige ainda exclusão contínua de writers/relaunch
 
 **Re-review @architect/@qa em 04/12:** GO somente para prosseguir com coletor, manifesto e pacote de aprovação futuro após corrigir acesso ao ambiente, escopo IAM versus pins de request, privacidade S3 e sequência de ausência do documento. Ambos mantêm `executionReady:false`; nenhum gate de execução foi marcado concluído.
 
+**Incremento local do coletor:** [metadados e fixtures sintéticas](post-p1-host-collector-local-20261204.md) implementam a projeção host sem abrir DB/backup ou ambiente. Os bytes SSM/IAM/request não foram gerados: quota inline e permissões AWS atuais ainda precisam de preflight, e o coletor depende de wrapper/QA antes de qualquer execução. `executionReady:false` permanece.
+
 ### File List
 
 - `docs/qa/post-p1-readonly-inspection-candidate-20261204.md`
