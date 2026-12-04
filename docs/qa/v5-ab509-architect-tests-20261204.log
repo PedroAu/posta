@@ -1,0 +1,18 @@
+test_exact_framing_vectors_and_no_grants (tests.spool_closed_peer_test.ClosedPeerCodecTest.test_exact_framing_vectors_and_no_grants) ... ok
+test_accepted_waits_for_terminal_close_and_rejects_extra_rights (tests.spool_closed_peer_test.ClosedPeerProcessTest.test_accepted_waits_for_terminal_close_and_rejects_extra_rights) ... ok
+test_bootstrap_acquire_ack_with_synthetic_process_verifier (tests.spool_closed_peer_test.ClosedPeerProcessTest.test_bootstrap_acquire_ack_with_synthetic_process_verifier) ... ok
+test_broker_never_hands_off_when_topology_verification_fails (tests.spool_closed_peer_test.ClosedPeerProcessTest.test_broker_never_hands_off_when_topology_verification_fails) ... ok
+test_broker_offer_decoder_uses_four_ordered_endpoints (tests.spool_closed_peer_test.ClosedPeerProcessTest.test_broker_offer_decoder_uses_four_ordered_endpoints) ... ok
+test_monitor_probes_both_then_revokes_on_late_idle_data (tests.spool_closed_peer_test.ClosedPeerProcessTest.test_monitor_probes_both_then_revokes_on_late_idle_data) ... ok
+test_monitor_rejects_duplicated_endpoint_before_probe (tests.spool_closed_peer_test.ClosedPeerProcessTest.test_monitor_rejects_duplicated_endpoint_before_probe) ... ok
+test_offer_decoder_requires_exact_rights_and_closes_rejected_fds (tests.spool_closed_peer_test.ClosedPeerProcessTest.test_offer_decoder_requires_exact_rights_and_closes_rejected_fds) ... ok
+test_peer_emits_nothing_without_a_supervisor_probe (tests.spool_closed_peer_test.ClosedPeerProcessTest.test_peer_emits_nothing_without_a_supervisor_probe) ... ok
+test_rejected_ancillary_rights_are_closed_by_supervisor (tests.spool_closed_peer_test.ClosedPeerProcessTest.test_rejected_ancillary_rights_are_closed_by_supervisor) ... ok
+test_supervisor_credentials_split_frames_and_replay_for_both_roles (tests.spool_closed_peer_test.ClosedPeerProcessTest.test_supervisor_credentials_split_frames_and_replay_for_both_roles) ... ok
+test_wrong_sender_pid_and_extra_ancillary_or_frames_fail (tests.spool_closed_peer_test.ClosedPeerProcessTest.test_wrong_sender_pid_and_extra_ancillary_or_frames_fail) ... ok
+test_synthetic_phases_are_redacted_and_never_enable_selection (tests.spool_v5_fd_diagnostic_test.SpoolFdDiagnosticTest.test_synthetic_phases_are_redacted_and_never_enable_selection) ... ok
+
+----------------------------------------------------------------------
+Ran 13 tests in 0.603s
+
+OK
