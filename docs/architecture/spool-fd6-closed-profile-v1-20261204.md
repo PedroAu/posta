@@ -19,7 +19,7 @@ Todas as mensagens são objetos JSON ASCII canônicos (`sort_keys`, separadores 
 
 O único request spool reconhecido é o `begin`/`end` **exato** de `scripts/posta_spool_scope_protocol.py`: `protocol=POSTA_SUPERVISOR_SPOOL_SCOPE_V1`, `requestId` hex32, `operationId` hex64; `begin` tem `operationKind` de `spool-persist`, `spool-reconcile-committed`, `spool-reconcile-uncommitted`, `spool-recovery-barrier`; em recovery `spool-persist` falha. Não há kind SourceCut, `storeId`, path, head, chave, autoridade ou witness no request. O codec valida bytes, sem autenticar o peer.
 
-Após `mode` V5 runtime e validação do frame, **todo** `begin` spool recebe somente o frame fechado abaixo, se o supervisor ainda consegue responder. Isto é recusa, não grant:
+Após `mode` V5 runtime convergido, inspeção vigente de release/peer/FDs/pin/geração, ausência de escopo concorrente e ID inédito, **todo `begin` spool válido e admissível à fase** recebe somente o frame fechado abaixo, se o supervisor ainda consegue responder. Isto é recusa, não grant:
 
 ```json
 {"op":"refuse","operationId":"<hex64 ecoado>","protocol":"POSTA_SUPERVISOR_SPOOL_SCOPE_V1","reason":"spool-unavailable","requestId":"<hex32 ecoado>"}
