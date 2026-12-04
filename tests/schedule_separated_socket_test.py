@@ -57,6 +57,8 @@ class SeparatedSocketTest(unittest.TestCase):
             path.write_text(proc.stdout)
             checked = subprocess.run([sys.executable, 'tests/bench/qa-check-fd7-diagnostic.py', str(path)], cwd=ROOT, capture_output=True, text=True)
             self.assertEqual(checked.returncode, 0, checked.stderr)
+            internal_checked = subprocess.run([sys.executable, 'tests/bench/qa-check-schedule-ac2-phases.py', str(path)], cwd=ROOT, capture_output=True, text=True)
+            self.assertEqual(internal_checked.returncode, 0, internal_checked.stderr)
             malformed = json.loads(proc.stdout)
             malformed['fd7Phases'].pop()
             path.write_text(json.dumps(malformed))
@@ -67,6 +69,16 @@ class SeparatedSocketTest(unittest.TestCase):
             path.write_text(json.dumps(malformed))
             sensitive = subprocess.run([sys.executable, 'tests/bench/qa-check-fd7-diagnostic.py', str(path)], cwd=ROOT, capture_output=True, text=True)
             self.assertNotEqual(sensitive.returncode, 0)
+            malformed = json.loads(proc.stdout)
+            malformed['schedulePhases'].pop(next(i for i, row in enumerate(malformed['schedulePhases']) if row['phase'] == 'selection-read'))
+            path.write_text(json.dumps(malformed))
+            missing_internal = subprocess.run([sys.executable, 'tests/bench/qa-check-schedule-ac2-phases.py', str(path)], cwd=ROOT, capture_output=True, text=True)
+            self.assertNotEqual(missing_internal.returncode, 0)
+            malformed = json.loads(proc.stdout)
+            next(row for row in malformed['schedulePhases'] if row['phase'] == 'step-execute-inclusive')['operationDigest'] = '0' * 64
+            path.write_text(json.dumps(malformed))
+            wrong_digest = subprocess.run([sys.executable, 'tests/bench/qa-check-schedule-ac2-phases.py', str(path)], cwd=ROOT, capture_output=True, text=True)
+            self.assertNotEqual(wrong_digest.returncode, 0)
 
     def test_diagnostic_callback_failure_invalidates_result(self):
         proc = subprocess.run([sys.executable, 'tests/bench/run-schedule-separated.py', '--reviewed-identity-0018', '--inject-fd7-callback-failure', '3'], cwd=ROOT, capture_output=True, text=True, timeout=200)
