@@ -1,0 +1,6258 @@
+{
+  "format": 1,
+  "fixtureSha256": "7e931d95f31383a300d5d4034555366e385838a56b3e2e26ac4ab028d4e7ed82",
+  "node": "v26.14.0",
+  "sqlite": "3.54.1",
+  "applied": [
+    "0001",
+    "0002",
+    "0003",
+    "0004",
+    "0005",
+    "0006",
+    "0007",
+    "0008",
+    "0009",
+    "0010",
+    "0011",
+    "0012",
+    "0013",
+    "0014",
+    "0015",
+    "0016",
+    "0017",
+    "0018"
+  ],
+  "source": {
+    "objectCount": 27,
+    "objects": [
+      {
+        "type": "index",
+        "name": "entity_scope",
+        "table": "entities",
+        "sqlSha256": "0ce5eaed7072fd9cc387abd94dbaa3d7f302ac35c99ae1fcd91941942d6acf60"
+      },
+      {
+        "type": "index",
+        "name": "job_provider",
+        "table": "jobs",
+        "sqlSha256": "087fb93619ca750f0bfed6dd0c3f40b6aea89d5657c400c1c4ea29ab4fd226f6"
+      },
+      {
+        "type": "index",
+        "name": "job_scope",
+        "table": "jobs",
+        "sqlSha256": "625d308e93af2687ac92bba938d9370502aa5defc428d7b272c69aabb8b9f1a0"
+      },
+      {
+        "type": "index",
+        "name": "sqlite_autoindex_contacts_1",
+        "table": "contacts",
+        "sqlSha256": null
+      },
+      {
+        "type": "index",
+        "name": "sqlite_autoindex_contacts_2",
+        "table": "contacts",
+        "sqlSha256": null
+      },
+      {
+        "type": "index",
+        "name": "sqlite_autoindex_entities_1",
+        "table": "entities",
+        "sqlSha256": null
+      },
+      {
+        "type": "index",
+        "name": "sqlite_autoindex_job_feedback_1",
+        "table": "job_feedback",
+        "sqlSha256": null
+      },
+      {
+        "type": "index",
+        "name": "sqlite_autoindex_jobs_1",
+        "table": "jobs",
+        "sqlSha256": null
+      },
+      {
+        "type": "index",
+        "name": "sqlite_autoindex_jobs_2",
+        "table": "jobs",
+        "sqlSha256": null
+      },
+      {
+        "type": "index",
+        "name": "sqlite_autoindex_jobs_3",
+        "table": "jobs",
+        "sqlSha256": null
+      },
+      {
+        "type": "index",
+        "name": "sqlite_autoindex_meta_1",
+        "table": "meta",
+        "sqlSha256": null
+      },
+      {
+        "type": "index",
+        "name": "sqlite_autoindex_provider_events_1",
+        "table": "provider_events",
+        "sqlSha256": null
+      },
+      {
+        "type": "index",
+        "name": "sqlite_autoindex_sessions_1",
+        "table": "sessions",
+        "sqlSha256": null
+      },
+      {
+        "type": "index",
+        "name": "sqlite_autoindex_suppressions_1",
+        "table": "suppressions",
+        "sqlSha256": null
+      },
+      {
+        "type": "index",
+        "name": "sqlite_autoindex_tenants_1",
+        "table": "tenants",
+        "sqlSha256": null
+      },
+      {
+        "type": "index",
+        "name": "sqlite_autoindex_users_1",
+        "table": "users",
+        "sqlSha256": null
+      },
+      {
+        "type": "index",
+        "name": "sqlite_autoindex_users_2",
+        "table": "users",
+        "sqlSha256": null
+      },
+      {
+        "type": "table",
+        "name": "contacts",
+        "table": "contacts",
+        "sqlSha256": "8fed34bc2b03f2fa52c94f41c520391c69c48478f72f24432cb33e6b40671918"
+      },
+      {
+        "type": "table",
+        "name": "entities",
+        "table": "entities",
+        "sqlSha256": "ba592258e1a171657e0cf619b089f4fd39f252d2143540b9f5ccd22eb37a4e59"
+      },
+      {
+        "type": "table",
+        "name": "job_feedback",
+        "table": "job_feedback",
+        "sqlSha256": "48cfa45a177ba7434e50483ba740f335877f1a91d7c7aa2d40d283bbcab31f60"
+      },
+      {
+        "type": "table",
+        "name": "jobs",
+        "table": "jobs",
+        "sqlSha256": "a47ddaa3fd90266e64c3a7479d9564810177aa8b4b1f27aabe5b066df4ade3ee"
+      },
+      {
+        "type": "table",
+        "name": "meta",
+        "table": "meta",
+        "sqlSha256": "dc29f34bcb8f3d623d2cbb05d01dc7124d2eff29a10f35bef47f10bdd1f86625"
+      },
+      {
+        "type": "table",
+        "name": "provider_events",
+        "table": "provider_events",
+        "sqlSha256": "5439b12b80645e54d81bc861f9bd2a8da4ea82fa4a4a72c61e9df1c82b9b7686"
+      },
+      {
+        "type": "table",
+        "name": "sessions",
+        "table": "sessions",
+        "sqlSha256": "c6c2d5852dfe6b807d710d506499db5223982a34b0e2c28844dfddbf4dc422db"
+      },
+      {
+        "type": "table",
+        "name": "suppressions",
+        "table": "suppressions",
+        "sqlSha256": "4025f395fcf8e40301147623f7d6a7bd8938cdbe5e4b918599dcf90ab6bf17f8"
+      },
+      {
+        "type": "table",
+        "name": "tenants",
+        "table": "tenants",
+        "sqlSha256": "780c02c14de9df1be27825973caee0e46eb6d228f463f2119adee9497b7649a3"
+      },
+      {
+        "type": "table",
+        "name": "users",
+        "table": "users",
+        "sqlSha256": "28eb1d07e256ad0383de4faa9a300cafd6f9dcdf3d361c8a747df9a5dbc3a171"
+      }
+    ],
+    "tables": [
+      {
+        "name": "contacts",
+        "columns": [
+          {
+            "name": "id",
+            "type": "TEXT",
+            "notnull": 0,
+            "pk": 1,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "tenant",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "email",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "name",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "tag",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "status",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "consent",
+            "type": "INTEGER",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "source",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "created",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          }
+        ],
+        "foreignKeys": [
+          {
+            "from": "tenant",
+            "to": "id",
+            "table": "tenants",
+            "onUpdate": "NO ACTION",
+            "onDelete": "NO ACTION"
+          }
+        ],
+        "rowCount": 1,
+        "syntheticRows": [
+          {
+            "id": "contact-fixture",
+            "tenant": "tenant-fixture",
+            "email": "contact@example.invalid",
+            "name": "Contato Fixture",
+            "tag": "Curso",
+            "status": "unsubscribed",
+            "consent": 1,
+            "source": "fixture",
+            "created": "2026-10-25T12:00:00.000Z"
+          }
+        ]
+      },
+      {
+        "name": "entities",
+        "columns": [
+          {
+            "name": "id",
+            "type": "TEXT",
+            "notnull": 0,
+            "pk": 1,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "tenant",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "kind",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "data",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "created",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          }
+        ],
+        "foreignKeys": [
+          {
+            "from": "tenant",
+            "to": "id",
+            "table": "tenants",
+            "onUpdate": "NO ACTION",
+            "onDelete": "NO ACTION"
+          }
+        ],
+        "rowCount": 1,
+        "syntheticRows": [
+          {
+            "id": "campaign-fixture",
+            "tenant": "tenant-fixture",
+            "kind": "campaigns",
+            "data": "{\"name\":\"Campanha Fixture\",\"status\":\"paused\",\"sendMode\":\"local\"}",
+            "created": "2026-10-25T12:02:00.000Z"
+          }
+        ]
+      },
+      {
+        "name": "job_feedback",
+        "columns": [
+          {
+            "name": "job",
+            "type": "TEXT",
+            "notnull": 0,
+            "pk": 1,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "status",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "created",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          }
+        ],
+        "foreignKeys": [
+          {
+            "from": "job",
+            "to": "id",
+            "table": "jobs",
+            "onUpdate": "NO ACTION",
+            "onDelete": "NO ACTION"
+          }
+        ],
+        "rowCount": 1,
+        "syntheticRows": [
+          {
+            "job": "job-fixture",
+            "status": "complained",
+            "created": "2026-10-25T12:04:00.000Z"
+          }
+        ]
+      },
+      {
+        "name": "jobs",
+        "columns": [
+          {
+            "name": "id",
+            "type": "TEXT",
+            "notnull": 0,
+            "pk": 1,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "tenant",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "campaign",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "contact",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "email",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "status",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "mode",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "html",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "subject",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "sender",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "reply_to",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "token",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "provider_id",
+            "type": "TEXT",
+            "notnull": 0,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "error",
+            "type": "TEXT",
+            "notnull": 0,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "created",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          }
+        ],
+        "foreignKeys": [],
+        "rowCount": 1,
+        "syntheticRows": [
+          {
+            "id": "job-fixture",
+            "tenant": "tenant-fixture",
+            "campaign": "campaign-fixture",
+            "contact": "contact-fixture",
+            "email": "contact@example.invalid",
+            "status": "suppressed",
+            "mode": "local",
+            "html": "<p>fixture</p>",
+            "subject": "Fixture",
+            "sender": "fixture@example.invalid",
+            "reply_to": "reply@example.invalid",
+            "token": "token-fixture",
+            "provider_id": null,
+            "error": null,
+            "created": "2026-10-25T12:03:00.000Z"
+          }
+        ]
+      },
+      {
+        "name": "meta",
+        "columns": [
+          {
+            "name": "key",
+            "type": "TEXT",
+            "notnull": 0,
+            "pk": 1,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "value",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          }
+        ],
+        "foreignKeys": [],
+        "rowCount": 1,
+        "syntheticRows": [
+          {
+            "key": "signing_key",
+            "value": "fixture-not-a-secret"
+          }
+        ]
+      },
+      {
+        "name": "provider_events",
+        "columns": [
+          {
+            "name": "id",
+            "type": "TEXT",
+            "notnull": 0,
+            "pk": 1,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "provider_id",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "type",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "created",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          }
+        ],
+        "foreignKeys": [],
+        "rowCount": 1,
+        "syntheticRows": [
+          {
+            "id": "event-fixture",
+            "provider_id": "provider-fixture",
+            "type": "Complaint",
+            "created": "2026-10-25T12:04:00.000Z"
+          }
+        ]
+      },
+      {
+        "name": "sessions",
+        "columns": [
+          {
+            "name": "token",
+            "type": "TEXT",
+            "notnull": 0,
+            "pk": 1,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "user",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "expires",
+            "type": "INTEGER",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          }
+        ],
+        "foreignKeys": [
+          {
+            "from": "user",
+            "to": "id",
+            "table": "users",
+            "onUpdate": "NO ACTION",
+            "onDelete": "NO ACTION"
+          }
+        ],
+        "rowCount": 1,
+        "syntheticRows": [
+          {
+            "token": "session-fixture",
+            "user": "user-fixture",
+            "expires": 1792969200
+          }
+        ]
+      },
+      {
+        "name": "suppressions",
+        "columns": [
+          {
+            "name": "tenant",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 1,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "email",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 2,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "created",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          }
+        ],
+        "foreignKeys": [],
+        "rowCount": 1,
+        "syntheticRows": [
+          {
+            "tenant": "tenant-fixture",
+            "email": "contact@example.invalid",
+            "created": "2026-10-25T12:01:00.000Z"
+          }
+        ]
+      },
+      {
+        "name": "tenants",
+        "columns": [
+          {
+            "name": "id",
+            "type": "TEXT",
+            "notnull": 0,
+            "pk": 1,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "name",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "demo",
+            "type": "INTEGER",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": "0"
+          },
+          {
+            "name": "settings",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          }
+        ],
+        "foreignKeys": [],
+        "rowCount": 1,
+        "syntheticRows": [
+          {
+            "id": "tenant-fixture",
+            "name": "Workspace sintético",
+            "demo": 0,
+            "settings": "{\"senderEmail\":\"fixture@example.invalid\",\"sendMode\":\"local\"}"
+          }
+        ]
+      },
+      {
+        "name": "users",
+        "columns": [
+          {
+            "name": "id",
+            "type": "TEXT",
+            "notnull": 0,
+            "pk": 1,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "tenant",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "email",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "name",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "password",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          }
+        ],
+        "foreignKeys": [
+          {
+            "from": "tenant",
+            "to": "id",
+            "table": "tenants",
+            "onUpdate": "NO ACTION",
+            "onDelete": "NO ACTION"
+          }
+        ],
+        "rowCount": 1,
+        "syntheticRows": [
+          {
+            "id": "user-fixture",
+            "tenant": "tenant-fixture",
+            "email": "owner@example.invalid",
+            "name": "Operador Fixture",
+            "password": "!"
+          }
+        ]
+      }
+    ]
+  },
+  "destination": {
+    "objectCount": 315,
+    "objects": [
+      {
+        "type": "index",
+        "name": "campaign_schedule_staged_contact",
+        "table": "campaign_schedule_staged_jobs",
+        "sqlSha256": "50daad37213813146f484c71949d4e1053d0a9b7d49f33568f747aee53cd418e"
+      },
+      {
+        "type": "index",
+        "name": "campaign_schedule_validation_scope",
+        "table": "campaign_schedule_validations",
+        "sqlSha256": "cd40ca097f00a118d7ea104a4d8ab21ff5a3afdc729275632274eadbd3363319"
+      },
+      {
+        "type": "index",
+        "name": "entity_scope",
+        "table": "entities",
+        "sqlSha256": "0ce5eaed7072fd9cc387abd94dbaa3d7f302ac35c99ae1fcd91941942d6acf60"
+      },
+      {
+        "type": "index",
+        "name": "intake_one_current_epoch",
+        "table": "intake_subscription_epochs",
+        "sqlSha256": "59bd87844b7d308948e6ccf099da7ea9eaada586570e61961865b4a94e2ffb49"
+      },
+      {
+        "type": "index",
+        "name": "job_provider",
+        "table": "jobs",
+        "sqlSha256": "087fb93619ca750f0bfed6dd0c3f40b6aea89d5657c400c1c4ea29ab4fd226f6"
+      },
+      {
+        "type": "index",
+        "name": "job_scope",
+        "table": "jobs",
+        "sqlSha256": "625d308e93af2687ac92bba938d9370502aa5defc428d7b272c69aabb8b9f1a0"
+      },
+      {
+        "type": "index",
+        "name": "maintenance_attempt_job",
+        "table": "maintenance_send_attempts",
+        "sqlSha256": "7ed27b7f414552aa0324694b984e5ae0d14e8819a873f65bada4a632acf75221"
+      },
+      {
+        "type": "index",
+        "name": "maintenance_attempt_operation",
+        "table": "maintenance_send_attempts",
+        "sqlSha256": "e4cd2c8f8a01a9868a9314e53fa222c2f1edff61234ed033b814768101ed12e0"
+      },
+      {
+        "type": "index",
+        "name": "maintenance_one_prepared_job",
+        "table": "maintenance_send_attempts",
+        "sqlSha256": "c2d7a17846c7b7d86bebbe5deb089576fc44c7e4598359165e80008183e2816e"
+      },
+      {
+        "type": "index",
+        "name": "sqlite_autoindex_campaign_approvals_1",
+        "table": "campaign_approvals",
+        "sqlSha256": null
+      },
+      {
+        "type": "index",
+        "name": "sqlite_autoindex_campaign_approvals_2",
+        "table": "campaign_approvals",
+        "sqlSha256": null
+      },
+      {
+        "type": "index",
+        "name": "sqlite_autoindex_campaign_job_approvals_1",
+        "table": "campaign_job_approvals",
+        "sqlSha256": null
+      },
+      {
+        "type": "index",
+        "name": "sqlite_autoindex_campaign_queue_campaign_counts_1",
+        "table": "campaign_queue_campaign_counts",
+        "sqlSha256": null
+      },
+      {
+        "type": "index",
+        "name": "sqlite_autoindex_campaign_queue_control_operations_1",
+        "table": "campaign_queue_control_operations",
+        "sqlSha256": null
+      },
+      {
+        "type": "index",
+        "name": "sqlite_autoindex_campaign_queue_control_state_1",
+        "table": "campaign_queue_control_state",
+        "sqlSha256": null
+      },
+      {
+        "type": "index",
+        "name": "sqlite_autoindex_campaign_queue_intent_counts_1",
+        "table": "campaign_queue_intent_counts",
+        "sqlSha256": null
+      },
+      {
+        "type": "index",
+        "name": "sqlite_autoindex_campaign_queue_quota_1",
+        "table": "campaign_queue_quota",
+        "sqlSha256": null
+      },
+      {
+        "type": "index",
+        "name": "sqlite_autoindex_campaign_revision_compact_1",
+        "table": "campaign_revision_compact",
+        "sqlSha256": null
+      },
+      {
+        "type": "index",
+        "name": "sqlite_autoindex_campaign_revision_compact_2",
+        "table": "campaign_revision_compact",
+        "sqlSha256": null
+      },
+      {
+        "type": "index",
+        "name": "sqlite_autoindex_campaign_revision_compact_state_1",
+        "table": "campaign_revision_compact_state",
+        "sqlSha256": null
+      },
+      {
+        "type": "index",
+        "name": "sqlite_autoindex_campaign_revision_identity_1",
+        "table": "campaign_revision_identity",
+        "sqlSha256": null
+      },
+      {
+        "type": "index",
+        "name": "sqlite_autoindex_campaign_revision_members_1",
+        "table": "campaign_revision_members",
+        "sqlSha256": null
+      },
+      {
+        "type": "index",
+        "name": "sqlite_autoindex_campaign_revision_members_2",
+        "table": "campaign_revision_members",
+        "sqlSha256": null
+      },
+      {
+        "type": "index",
+        "name": "sqlite_autoindex_campaign_revision_validation_active_1",
+        "table": "campaign_revision_validation_active",
+        "sqlSha256": null
+      },
+      {
+        "type": "index",
+        "name": "sqlite_autoindex_campaign_revision_validation_pages_1",
+        "table": "campaign_revision_validation_pages",
+        "sqlSha256": null
+      },
+      {
+        "type": "index",
+        "name": "sqlite_autoindex_campaign_revision_validation_tip_1",
+        "table": "campaign_revision_validation_tip",
+        "sqlSha256": null
+      },
+      {
+        "type": "index",
+        "name": "sqlite_autoindex_campaign_revision_validations_1",
+        "table": "campaign_revision_validations",
+        "sqlSha256": null
+      },
+      {
+        "type": "index",
+        "name": "sqlite_autoindex_campaign_revisions_1",
+        "table": "campaign_revisions",
+        "sqlSha256": null
+      },
+      {
+        "type": "index",
+        "name": "sqlite_autoindex_campaign_runtime_status_1",
+        "table": "campaign_runtime_status",
+        "sqlSha256": null
+      },
+      {
+        "type": "index",
+        "name": "sqlite_autoindex_campaign_runtime_status_2",
+        "table": "campaign_runtime_status",
+        "sqlSha256": null
+      },
+      {
+        "type": "index",
+        "name": "sqlite_autoindex_campaign_schedule_audit_1",
+        "table": "campaign_schedule_audit",
+        "sqlSha256": null
+      },
+      {
+        "type": "index",
+        "name": "sqlite_autoindex_campaign_schedule_auto_attempts_1",
+        "table": "campaign_schedule_auto_attempts",
+        "sqlSha256": null
+      },
+      {
+        "type": "index",
+        "name": "sqlite_autoindex_campaign_schedule_intents_1",
+        "table": "campaign_schedule_intents",
+        "sqlSha256": null
+      },
+      {
+        "type": "index",
+        "name": "sqlite_autoindex_campaign_schedule_materializations_1",
+        "table": "campaign_schedule_materializations",
+        "sqlSha256": null
+      },
+      {
+        "type": "index",
+        "name": "sqlite_autoindex_campaign_schedule_operations_1",
+        "table": "campaign_schedule_operations",
+        "sqlSha256": null
+      },
+      {
+        "type": "index",
+        "name": "sqlite_autoindex_campaign_schedule_staged_jobs_1",
+        "table": "campaign_schedule_staged_jobs",
+        "sqlSha256": null
+      },
+      {
+        "type": "index",
+        "name": "sqlite_autoindex_campaign_schedule_staged_jobs_2",
+        "table": "campaign_schedule_staged_jobs",
+        "sqlSha256": null
+      },
+      {
+        "type": "index",
+        "name": "sqlite_autoindex_campaign_schedule_staging_1",
+        "table": "campaign_schedule_staging",
+        "sqlSha256": null
+      },
+      {
+        "type": "index",
+        "name": "sqlite_autoindex_campaign_schedule_staging_2",
+        "table": "campaign_schedule_staging",
+        "sqlSha256": null
+      },
+      {
+        "type": "index",
+        "name": "sqlite_autoindex_campaign_schedule_validations_1",
+        "table": "campaign_schedule_validations",
+        "sqlSha256": null
+      },
+      {
+        "type": "index",
+        "name": "sqlite_autoindex_contacts_1",
+        "table": "contacts",
+        "sqlSha256": null
+      },
+      {
+        "type": "index",
+        "name": "sqlite_autoindex_contacts_2",
+        "table": "contacts",
+        "sqlSha256": null
+      },
+      {
+        "type": "index",
+        "name": "sqlite_autoindex_entities_1",
+        "table": "entities",
+        "sqlSha256": null
+      },
+      {
+        "type": "index",
+        "name": "sqlite_autoindex_intake_consent_audit_1",
+        "table": "intake_consent_audit",
+        "sqlSha256": null
+      },
+      {
+        "type": "index",
+        "name": "sqlite_autoindex_intake_consent_operations_1",
+        "table": "intake_consent_operations",
+        "sqlSha256": null
+      },
+      {
+        "type": "index",
+        "name": "sqlite_autoindex_intake_job_consent_1",
+        "table": "intake_job_consent",
+        "sqlSha256": null
+      },
+      {
+        "type": "index",
+        "name": "sqlite_autoindex_intake_replay_applied_1",
+        "table": "intake_replay_applied",
+        "sqlSha256": null
+      },
+      {
+        "type": "index",
+        "name": "sqlite_autoindex_intake_replay_effects_1",
+        "table": "intake_replay_effects",
+        "sqlSha256": null
+      },
+      {
+        "type": "index",
+        "name": "sqlite_autoindex_intake_revision_purpose_1",
+        "table": "intake_revision_purpose",
+        "sqlSha256": null
+      },
+      {
+        "type": "index",
+        "name": "sqlite_autoindex_intake_subscription_epochs_1",
+        "table": "intake_subscription_epochs",
+        "sqlSha256": null
+      },
+      {
+        "type": "index",
+        "name": "sqlite_autoindex_job_feedback_1",
+        "table": "job_feedback",
+        "sqlSha256": null
+      },
+      {
+        "type": "index",
+        "name": "sqlite_autoindex_jobs_1",
+        "table": "jobs",
+        "sqlSha256": null
+      },
+      {
+        "type": "index",
+        "name": "sqlite_autoindex_jobs_2",
+        "table": "jobs",
+        "sqlSha256": null
+      },
+      {
+        "type": "index",
+        "name": "sqlite_autoindex_jobs_3",
+        "table": "jobs",
+        "sqlSha256": null
+      },
+      {
+        "type": "index",
+        "name": "sqlite_autoindex_login_operations_1",
+        "table": "login_operations",
+        "sqlSha256": null
+      },
+      {
+        "type": "index",
+        "name": "sqlite_autoindex_login_operations_2",
+        "table": "login_operations",
+        "sqlSha256": null
+      },
+      {
+        "type": "index",
+        "name": "sqlite_autoindex_logout_operation_keys_1",
+        "table": "logout_operation_keys",
+        "sqlSha256": null
+      },
+      {
+        "type": "index",
+        "name": "sqlite_autoindex_logout_operations_1",
+        "table": "logout_operations",
+        "sqlSha256": null
+      },
+      {
+        "type": "index",
+        "name": "sqlite_autoindex_maintenance_operations_1",
+        "table": "maintenance_operations",
+        "sqlSha256": null
+      },
+      {
+        "type": "index",
+        "name": "sqlite_autoindex_maintenance_operations_2",
+        "table": "maintenance_operations",
+        "sqlSha256": null
+      },
+      {
+        "type": "index",
+        "name": "sqlite_autoindex_maintenance_send_attempts_1",
+        "table": "maintenance_send_attempts",
+        "sqlSha256": null
+      },
+      {
+        "type": "index",
+        "name": "sqlite_autoindex_meta_1",
+        "table": "meta",
+        "sqlSha256": null
+      },
+      {
+        "type": "index",
+        "name": "sqlite_autoindex_provider_events_1",
+        "table": "provider_events",
+        "sqlSha256": null
+      },
+      {
+        "type": "index",
+        "name": "sqlite_autoindex_queue_reconciliation_decisions_1",
+        "table": "queue_reconciliation_decisions",
+        "sqlSha256": null
+      },
+      {
+        "type": "index",
+        "name": "sqlite_autoindex_queue_reconciliation_decisions_2",
+        "table": "queue_reconciliation_decisions",
+        "sqlSha256": null
+      },
+      {
+        "type": "index",
+        "name": "sqlite_autoindex_schema_migrations_1",
+        "table": "schema_migrations",
+        "sqlSha256": null
+      },
+      {
+        "type": "index",
+        "name": "sqlite_autoindex_sessions_1",
+        "table": "sessions",
+        "sqlSha256": null
+      },
+      {
+        "type": "index",
+        "name": "sqlite_autoindex_suppressions_1",
+        "table": "suppressions",
+        "sqlSha256": null
+      },
+      {
+        "type": "index",
+        "name": "sqlite_autoindex_tenants_1",
+        "table": "tenants",
+        "sqlSha256": null
+      },
+      {
+        "type": "index",
+        "name": "sqlite_autoindex_users_1",
+        "table": "users",
+        "sqlSha256": null
+      },
+      {
+        "type": "index",
+        "name": "sqlite_autoindex_users_2",
+        "table": "users",
+        "sqlSha256": null
+      },
+      {
+        "type": "index",
+        "name": "suppression_tenant_email_nocase",
+        "table": "suppressions",
+        "sqlSha256": "71e7369a9d92dff5f5d14536071e99f54608972becf400cc3748313c76843aad"
+      },
+      {
+        "type": "table",
+        "name": "campaign_approvals",
+        "table": "campaign_approvals",
+        "sqlSha256": "7817e791f77ca42371d3aed8097678e9ef19cf146c8621c5f76d478cfb72fdd1"
+      },
+      {
+        "type": "table",
+        "name": "campaign_job_approvals",
+        "table": "campaign_job_approvals",
+        "sqlSha256": "5d5bb1c163f3882d067bc2cb0cd308e993845bdfa08104e38b957235d8938606"
+      },
+      {
+        "type": "table",
+        "name": "campaign_queue_campaign_counts",
+        "table": "campaign_queue_campaign_counts",
+        "sqlSha256": "989d562a872bbf55268ec966a12a7918b91e9ea12bb4a4159e5abd391d17afef"
+      },
+      {
+        "type": "table",
+        "name": "campaign_queue_control_operations",
+        "table": "campaign_queue_control_operations",
+        "sqlSha256": "55c568337fc2f0e6d7375ceb8b6d8b2f7af633fd0014c211419449badff82d1d"
+      },
+      {
+        "type": "table",
+        "name": "campaign_queue_control_state",
+        "table": "campaign_queue_control_state",
+        "sqlSha256": "38cca06bec850bed758cb85c3671b43865e129bd5182e3b2a83505244b4682b8"
+      },
+      {
+        "type": "table",
+        "name": "campaign_queue_intent_counts",
+        "table": "campaign_queue_intent_counts",
+        "sqlSha256": "6f71c15cdf898a9929cd5c7f30f56dacd4c1bf9d0f440d5a146bdc57b5480199"
+      },
+      {
+        "type": "table",
+        "name": "campaign_queue_quota",
+        "table": "campaign_queue_quota",
+        "sqlSha256": "9c09de0a373a510f442f66a39281ba6d06d895bca638fdce53cc1a5e47ea63d7"
+      },
+      {
+        "type": "table",
+        "name": "campaign_revision_compact",
+        "table": "campaign_revision_compact",
+        "sqlSha256": "d027f6f93efa968e17e0c5a0445ae3c5d1793f6d1f7bdf51e80508ca0f52b505"
+      },
+      {
+        "type": "table",
+        "name": "campaign_revision_compact_state",
+        "table": "campaign_revision_compact_state",
+        "sqlSha256": "248e421083f708b2d5e07602dc8848b25e353ae9bfe31c31c1d71f5d6735a670"
+      },
+      {
+        "type": "table",
+        "name": "campaign_revision_identity",
+        "table": "campaign_revision_identity",
+        "sqlSha256": "bdfe0b7cac60e0e4c0df54c00a6c91a4e2787fff1873b9d79bc0d189bb8994ce"
+      },
+      {
+        "type": "table",
+        "name": "campaign_revision_members",
+        "table": "campaign_revision_members",
+        "sqlSha256": "8a794aa716a875b12bbff189e0f00bb55765be493b3da7f3ec8b9638c1dba369"
+      },
+      {
+        "type": "table",
+        "name": "campaign_revision_validation_active",
+        "table": "campaign_revision_validation_active",
+        "sqlSha256": "1ca5f982f83be5591042a733b0c842c0fb544ad980c7b13a14ff939739492e69"
+      },
+      {
+        "type": "table",
+        "name": "campaign_revision_validation_pages",
+        "table": "campaign_revision_validation_pages",
+        "sqlSha256": "4876b13e819bbf635270dfcaa68b9d8be04a1dafaa667cbe7f18e7fd7dd5958c"
+      },
+      {
+        "type": "table",
+        "name": "campaign_revision_validation_tip",
+        "table": "campaign_revision_validation_tip",
+        "sqlSha256": "72eba3f48a64cf0320a25267c27328629620fd2ad8a26b334b6c615248381a94"
+      },
+      {
+        "type": "table",
+        "name": "campaign_revision_validations",
+        "table": "campaign_revision_validations",
+        "sqlSha256": "344e387c1db85b56d7f7be78a38e3e486fd3f4b5ae43e1139b0ffb9b6100652f"
+      },
+      {
+        "type": "table",
+        "name": "campaign_revisions",
+        "table": "campaign_revisions",
+        "sqlSha256": "b210e1b649df0bb1bcf1395323bfee80952d6227e8ad44cbec15d294fd441faa"
+      },
+      {
+        "type": "table",
+        "name": "campaign_runtime_status",
+        "table": "campaign_runtime_status",
+        "sqlSha256": "54dcc28e735bdf323d4b5e68ae13f5c2675566dcb8aa3082c4ac1b41bd64da98"
+      },
+      {
+        "type": "table",
+        "name": "campaign_schedule_audit",
+        "table": "campaign_schedule_audit",
+        "sqlSha256": "a223fd08f7fba573de6e07ed9e1b211824d30cb362ac132567e76ac8aa8ee00c"
+      },
+      {
+        "type": "table",
+        "name": "campaign_schedule_auto_attempts",
+        "table": "campaign_schedule_auto_attempts",
+        "sqlSha256": "7d412d5b735b4b53cbd69cb42eff120aecad1e099fb433c41154e9b831e4f079"
+      },
+      {
+        "type": "table",
+        "name": "campaign_schedule_intents",
+        "table": "campaign_schedule_intents",
+        "sqlSha256": "fbf7e6375fe5a4018eec38e5109ed64da661624bba178e403b04a4a9889aea96"
+      },
+      {
+        "type": "table",
+        "name": "campaign_schedule_materializations",
+        "table": "campaign_schedule_materializations",
+        "sqlSha256": "7b0ccea435ab052136fbb2ee0f27a2a1052debe03656dcd5b22c2f1a777b8132"
+      },
+      {
+        "type": "table",
+        "name": "campaign_schedule_operations",
+        "table": "campaign_schedule_operations",
+        "sqlSha256": "b2724390e237636c6981659ebe5da34e9a2b6b67a300e5213156b0853a0d12dc"
+      },
+      {
+        "type": "table",
+        "name": "campaign_schedule_publish_scope",
+        "table": "campaign_schedule_publish_scope",
+        "sqlSha256": "076d1b768c3be77c90e8eac0c311de4582408394dba49219d08fd3db6de0b081"
+      },
+      {
+        "type": "table",
+        "name": "campaign_schedule_stage_scope",
+        "table": "campaign_schedule_stage_scope",
+        "sqlSha256": "2ebf50879511f52d0f18bd6890ed67901d74721eb3b95b4bd8e9916776a65a53"
+      },
+      {
+        "type": "table",
+        "name": "campaign_schedule_staged_jobs",
+        "table": "campaign_schedule_staged_jobs",
+        "sqlSha256": "010cab67049a905af48bc08e6516689859d331c768d0f732ea421293087f85e4"
+      },
+      {
+        "type": "table",
+        "name": "campaign_schedule_staging",
+        "table": "campaign_schedule_staging",
+        "sqlSha256": "f742cde039e0b82449c67c234774ff1d8cd38b6f5975c14363286a88a792fb8a"
+      },
+      {
+        "type": "table",
+        "name": "campaign_schedule_validations",
+        "table": "campaign_schedule_validations",
+        "sqlSha256": "713727eee7486deb6b61e3761c9479089c0e0115eb3f080329567b1caa8bb588"
+      },
+      {
+        "type": "table",
+        "name": "contacts",
+        "table": "contacts",
+        "sqlSha256": "8fed34bc2b03f2fa52c94f41c520391c69c48478f72f24432cb33e6b40671918"
+      },
+      {
+        "type": "table",
+        "name": "entities",
+        "table": "entities",
+        "sqlSha256": "ba592258e1a171657e0cf619b089f4fd39f252d2143540b9f5ccd22eb37a4e59"
+      },
+      {
+        "type": "table",
+        "name": "intake_consent_audit",
+        "table": "intake_consent_audit",
+        "sqlSha256": "5d2a7ed864ce029356bfff1aa923ad80f616e8699fa5058052d58845dffa8ea1"
+      },
+      {
+        "type": "table",
+        "name": "intake_consent_operations",
+        "table": "intake_consent_operations",
+        "sqlSha256": "8319f52226f17575686c6e9490219e47c9d6cb935f077074a9801d7a96c085cf"
+      },
+      {
+        "type": "table",
+        "name": "intake_job_consent",
+        "table": "intake_job_consent",
+        "sqlSha256": "30d04d6c97135b9513a4cd2033f9bee4f7a298acc9f551b9704c0baf85345c6f"
+      },
+      {
+        "type": "table",
+        "name": "intake_replay_applied",
+        "table": "intake_replay_applied",
+        "sqlSha256": "81d19818fb5c90bfe97b967d2131edf8b550c62598ede1888c4f8a50f4bbe897"
+      },
+      {
+        "type": "table",
+        "name": "intake_replay_effects",
+        "table": "intake_replay_effects",
+        "sqlSha256": "a2f9a59805e09e77a200d171122f69651b54f7fe7fb98c2025e932ad7d2e3c4f"
+      },
+      {
+        "type": "table",
+        "name": "intake_revision_purpose",
+        "table": "intake_revision_purpose",
+        "sqlSha256": "3637774faf15f2b7cb36e257b7127a99695483653051b83f3c20066bf8f4a506"
+      },
+      {
+        "type": "table",
+        "name": "intake_subscription_epochs",
+        "table": "intake_subscription_epochs",
+        "sqlSha256": "0bbed6de2fc12e8d96177f33b692df2b974fc80880597cbc11efaa48978728fe"
+      },
+      {
+        "type": "table",
+        "name": "job_feedback",
+        "table": "job_feedback",
+        "sqlSha256": "48cfa45a177ba7434e50483ba740f335877f1a91d7c7aa2d40d283bbcab31f60"
+      },
+      {
+        "type": "table",
+        "name": "jobs",
+        "table": "jobs",
+        "sqlSha256": "a47ddaa3fd90266e64c3a7479d9564810177aa8b4b1f27aabe5b066df4ade3ee"
+      },
+      {
+        "type": "table",
+        "name": "login_operations",
+        "table": "login_operations",
+        "sqlSha256": "027516b314a37c054588ca407b7346e41a0acaa42dad69aa0fc8d2ca8f25c6ac"
+      },
+      {
+        "type": "table",
+        "name": "logout_operation_keys",
+        "table": "logout_operation_keys",
+        "sqlSha256": "8db75b664e5ebed21a62e4ebfbc77ef10e9555048bfeafc21310d3d0ccf96938"
+      },
+      {
+        "type": "table",
+        "name": "logout_operations",
+        "table": "logout_operations",
+        "sqlSha256": "6627be79c0108f6b3ec66a094031c15945883d7bfe4b2ca4b30cbaf4b5c4787b"
+      },
+      {
+        "type": "table",
+        "name": "maintenance_operations",
+        "table": "maintenance_operations",
+        "sqlSha256": "ad24207b67b20e86a3f67c51ed775d82b4b9dc2b25918ea3bfbdc3d93bff0f42"
+      },
+      {
+        "type": "table",
+        "name": "maintenance_send_attempts",
+        "table": "maintenance_send_attempts",
+        "sqlSha256": "fe4e255b1a53d4e4b1e111897e2493e9356c7d47d6056e64a41a3f4c90fb3711"
+      },
+      {
+        "type": "table",
+        "name": "meta",
+        "table": "meta",
+        "sqlSha256": "dc29f34bcb8f3d623d2cbb05d01dc7124d2eff29a10f35bef47f10bdd1f86625"
+      },
+      {
+        "type": "table",
+        "name": "provider_events",
+        "table": "provider_events",
+        "sqlSha256": "5439b12b80645e54d81bc861f9bd2a8da4ea82fa4a4a72c61e9df1c82b9b7686"
+      },
+      {
+        "type": "table",
+        "name": "queue_reconciliation_decisions",
+        "table": "queue_reconciliation_decisions",
+        "sqlSha256": "dd806599ca4b312c60ce3b5a6595d5a160f3d2e4b977dde0e64c9217214588f8"
+      },
+      {
+        "type": "table",
+        "name": "schema_migrations",
+        "table": "schema_migrations",
+        "sqlSha256": "b960e28985660979d55f4338b60f09f5e145a42c0465fab4695d101f8a3cbd0a"
+      },
+      {
+        "type": "table",
+        "name": "sessions",
+        "table": "sessions",
+        "sqlSha256": "c6c2d5852dfe6b807d710d506499db5223982a34b0e2c28844dfddbf4dc422db"
+      },
+      {
+        "type": "table",
+        "name": "sns_event_identities",
+        "table": "sns_event_identities",
+        "sqlSha256": "4fe9167176fa81cdeb617ac0d8e61ef4bd7ee78e56037570a6ead1b8a5d2c33b"
+      },
+      {
+        "type": "table",
+        "name": "suppressions",
+        "table": "suppressions",
+        "sqlSha256": "4025f395fcf8e40301147623f7d6a7bd8938cdbe5e4b918599dcf90ab6bf17f8"
+      },
+      {
+        "type": "table",
+        "name": "tenants",
+        "table": "tenants",
+        "sqlSha256": "780c02c14de9df1be27825973caee0e46eb6d228f463f2119adee9497b7649a3"
+      },
+      {
+        "type": "table",
+        "name": "users",
+        "table": "users",
+        "sqlSha256": "28eb1d07e256ad0383de4faa9a300cafd6f9dcdf3d361c8a747df9a5dbc3a171"
+      },
+      {
+        "type": "trigger",
+        "name": "approval_campaign_before_update_collision",
+        "table": "entities",
+        "sqlSha256": "f15db63aee517ecf7b5d6c68fd860916d2e994fe7ddeaa83bc20549f071ba9a3"
+      },
+      {
+        "type": "trigger",
+        "name": "approval_campaign_delete",
+        "table": "entities",
+        "sqlSha256": "4ed4df478e9a8a8c8f77faf30c0b5389ffe6240d0b6c384be4e2981b8bf23888"
+      },
+      {
+        "type": "trigger",
+        "name": "approval_campaign_insert",
+        "table": "entities",
+        "sqlSha256": "e8b16b346dbd9a02b5a7b7aa041cb5c4cbe44bc55eae9be2b0e93de8f15bce2f"
+      },
+      {
+        "type": "trigger",
+        "name": "approval_campaign_update",
+        "table": "entities",
+        "sqlSha256": "26dcb4ef54d3852e2c9dd79a8cedf4ccf03091c32655ee6dfa861c85dfe09fe1"
+      },
+      {
+        "type": "trigger",
+        "name": "approval_contacts_before_insert",
+        "table": "contacts",
+        "sqlSha256": "dd23acb86ab9d99e502213a95c4eb3318da21cca4aa5ab10f4ebd2a044d1941d"
+      },
+      {
+        "type": "trigger",
+        "name": "approval_contacts_before_update_collision",
+        "table": "contacts",
+        "sqlSha256": "ea28d95b9b02bce10f90db26df8eca2134b378284030730bfdcbb0370e8cb6bd"
+      },
+      {
+        "type": "trigger",
+        "name": "approval_contacts_delete",
+        "table": "contacts",
+        "sqlSha256": "78c8bd33bb6de995cdf03a83aaabf810c1d8633d1c6be464b5790a64c5f578af"
+      },
+      {
+        "type": "trigger",
+        "name": "approval_contacts_insert",
+        "table": "contacts",
+        "sqlSha256": "54c9610bed3e94c67e8f81ab7402f7c4f4a2a88b5854cd3775ab771c40a1bda9"
+      },
+      {
+        "type": "trigger",
+        "name": "approval_contacts_update",
+        "table": "contacts",
+        "sqlSha256": "b07410553bc493e3f12adb9f64e0f8c72ab8c9715de87f9e7d38f43955d59697"
+      },
+      {
+        "type": "trigger",
+        "name": "approval_job_content_immutable",
+        "table": "jobs",
+        "sqlSha256": "1bc8541d2095e69e596389931e74a89531a5f9075876a696510b8cd6b9ab33dc"
+      },
+      {
+        "type": "trigger",
+        "name": "approval_job_membership",
+        "table": "campaign_job_approvals",
+        "sqlSha256": "c3814604edd24f401502be11d17ec049ca6422ee4084e3f98cb217d502301fd9"
+      },
+      {
+        "type": "trigger",
+        "name": "approval_job_no_delete",
+        "table": "campaign_job_approvals",
+        "sqlSha256": "7912308e90932be9e8813dc198d6f6385efb060a1abc4cb4176314b2b7157918"
+      },
+      {
+        "type": "trigger",
+        "name": "approval_job_no_delete_content",
+        "table": "jobs",
+        "sqlSha256": "b4d669ff6efcd5bf906163e78b6d8d062c5ad70dbbfb0859367a006174999046"
+      },
+      {
+        "type": "trigger",
+        "name": "approval_job_no_replace",
+        "table": "campaign_job_approvals",
+        "sqlSha256": "624ddc5d684b0fb9b057841f0e423fc80d612738d64450e0fcea36d6c8a6119e"
+      },
+      {
+        "type": "trigger",
+        "name": "approval_job_no_replace_content",
+        "table": "jobs",
+        "sqlSha256": "59c8be9fa68f56ec3a7bd54a4ccf7fb30cf8a134fb676766da3aadcfe003bfeb"
+      },
+      {
+        "type": "trigger",
+        "name": "approval_job_no_update",
+        "table": "campaign_job_approvals",
+        "sqlSha256": "65ad2d8aca95ce3c5fb75d2066de697c7d3dcd42af4201cc6119ef0229bbf39b"
+      },
+      {
+        "type": "trigger",
+        "name": "approval_job_no_update_collision",
+        "table": "jobs",
+        "sqlSha256": "eab85478d9395cc1918b631011401b8c03d70e3c2a65df108dbd0b8fc2599c0d"
+      },
+      {
+        "type": "trigger",
+        "name": "approval_members_insert_lock",
+        "table": "campaign_revision_members",
+        "sqlSha256": "3e8b589dc34cad06265539f51040105e2635d85c80984b251de18fd79b4ea26c"
+      },
+      {
+        "type": "trigger",
+        "name": "approval_members_no_delete",
+        "table": "campaign_revision_members",
+        "sqlSha256": "c5f7f007b5383a375e1c25ae034a0125267fcaaa4c685036bccc669f6fc149cc"
+      },
+      {
+        "type": "trigger",
+        "name": "approval_members_no_update",
+        "table": "campaign_revision_members",
+        "sqlSha256": "5cf4273a46fbdd25b9d7bc1d840c3c31582dcf1ea1f0e91c24a79e23d785393e"
+      },
+      {
+        "type": "trigger",
+        "name": "approval_members_populate",
+        "table": "campaign_revisions",
+        "sqlSha256": "947a9f1104e36bacfebb504fbfb4ebaef1d49293a63a069614b02b475cbf73db"
+      },
+      {
+        "type": "trigger",
+        "name": "approval_members_validate",
+        "table": "campaign_approvals",
+        "sqlSha256": "b4af68ccff59906a89c64c13f4009588a231f92495f7dfa0a37fcd982625e9b0"
+      },
+      {
+        "type": "trigger",
+        "name": "approval_record_immutable",
+        "table": "campaign_approvals",
+        "sqlSha256": "dc6cb7775b5f7ba3967fbde822caab9660b3e9957d44856a36e366fe1712b9b2"
+      },
+      {
+        "type": "trigger",
+        "name": "approval_record_no_delete",
+        "table": "campaign_approvals",
+        "sqlSha256": "6fe463ca4565ebee5a8998ccd8fccd5ee408c06b048dbb245d76ffebdf31b5da"
+      },
+      {
+        "type": "trigger",
+        "name": "approval_record_no_replace",
+        "table": "campaign_approvals",
+        "sqlSha256": "6c68e5fddfd487060516fab41607f69edebe3723630feedd01e8e66e64304143"
+      },
+      {
+        "type": "trigger",
+        "name": "approval_revision_immutable",
+        "table": "campaign_revisions",
+        "sqlSha256": "d36aeb0d4064059851eb917f28c10f341c45dfa4501fd8d15c027e4822d8847a"
+      },
+      {
+        "type": "trigger",
+        "name": "approval_revision_no_delete",
+        "table": "campaign_revisions",
+        "sqlSha256": "48cec0be2a9e3d9c4dbd90155f5c84980c6bf55ca8a8d382ff3af0cb93f1e5db"
+      },
+      {
+        "type": "trigger",
+        "name": "approval_revision_no_replace",
+        "table": "campaign_revisions",
+        "sqlSha256": "7519419d61a9675d657784e21c05b8b307c1e5e3de26effa061817cc098f2317"
+      },
+      {
+        "type": "trigger",
+        "name": "approval_suppressions_delete",
+        "table": "suppressions",
+        "sqlSha256": "862d9e6b62431e57bbf44b0059cf7f25cb472a10a3000eecac04152a67580d92"
+      },
+      {
+        "type": "trigger",
+        "name": "approval_suppressions_insert",
+        "table": "suppressions",
+        "sqlSha256": "c1008aaf6905e5f88a016b1882c268fc25d4e18b38bd446d5b97edbbb85ca3ea"
+      },
+      {
+        "type": "trigger",
+        "name": "approval_suppressions_update",
+        "table": "suppressions",
+        "sqlSha256": "64b4d33cd5ae0e2a5922e26d2f9466fcdcd7b49668cab76b0fc387a78b6a3726"
+      },
+      {
+        "type": "trigger",
+        "name": "approval_tenant_before_insert",
+        "table": "tenants",
+        "sqlSha256": "3fcda9d641bbd03c2e423b212e64a43ed7542acb4ace497417f8725770be8d6b"
+      },
+      {
+        "type": "trigger",
+        "name": "approval_tenant_before_update_id",
+        "table": "tenants",
+        "sqlSha256": "a4ca5b53f554d1674f5ccb495c7b540dba5c1e857c9c31ea8af7405430bb8939"
+      },
+      {
+        "type": "trigger",
+        "name": "approval_tenant_delete",
+        "table": "tenants",
+        "sqlSha256": "d331b6ca0b7f8e6506a0ab8a17ee31bc4d080c509e938a5ed2517f8ae055cf91"
+      },
+      {
+        "type": "trigger",
+        "name": "approval_tenant_settings",
+        "table": "tenants",
+        "sqlSha256": "dc1ce3987c62e0a4a5e7cc6e03d2468f6ecadc976fb0953d4e073a451a7c0471"
+      },
+      {
+        "type": "trigger",
+        "name": "campaign_queue_claim_marker",
+        "table": "jobs",
+        "sqlSha256": "2149e6f6cf4e291e5916e7d688842fb97433688391f9f67cd7222f4f1d736c31"
+      },
+      {
+        "type": "trigger",
+        "name": "campaign_queue_operation_no_delete",
+        "table": "campaign_queue_control_operations",
+        "sqlSha256": "6eba5351b0b0a0547a985236cc15b0dcaf059960d2821084492aa6d55dab334f"
+      },
+      {
+        "type": "trigger",
+        "name": "campaign_queue_operation_update",
+        "table": "campaign_queue_control_operations",
+        "sqlSha256": "4f82719769d87bc4b8e3f530712d3e912540c31a0e1ae8c318b76d80f659a260"
+      },
+      {
+        "type": "trigger",
+        "name": "campaign_queue_state_entity_delete",
+        "table": "entities",
+        "sqlSha256": "b1f579c47eaa9f678326f44a34658405c3467d049511eea31f8090b74c531054"
+      },
+      {
+        "type": "trigger",
+        "name": "campaign_queue_state_entity_insert",
+        "table": "entities",
+        "sqlSha256": "c8f941a10b5a792d96ed16c94c23fa3cfe1bacbec1270201b198ad9269d745be"
+      },
+      {
+        "type": "trigger",
+        "name": "campaign_queue_state_entity_move",
+        "table": "entities",
+        "sqlSha256": "2cf0bfa9a101f86e4916a7222f871e77fe83d42a677cc7de6787a28b54ac21d0"
+      },
+      {
+        "type": "trigger",
+        "name": "campaign_queue_state_entity_update",
+        "table": "entities",
+        "sqlSha256": "118fab01a463ef35a7734288e5acc90bdf4bd8aff1f25091727a6c2d82fdaeec"
+      },
+      {
+        "type": "trigger",
+        "name": "campaign_queue_state_no_delete",
+        "table": "campaign_queue_control_state",
+        "sqlSha256": "c5e2c696fc6359c0fcd55afb84f0f1391371b9b5399832e11576feee69e047c9"
+      },
+      {
+        "type": "trigger",
+        "name": "campaign_queue_state_runtime_insert",
+        "table": "campaign_runtime_status",
+        "sqlSha256": "cf551ebe48e85edf462bef9437f0376dacf33c0842db821e8c2eca95392c4fd6"
+      },
+      {
+        "type": "trigger",
+        "name": "campaign_queue_state_runtime_update",
+        "table": "campaign_runtime_status",
+        "sqlSha256": "7467e9bc38dccf139a70b2a6b5b5d13cbbeaf8aafc91dceda32f333b2d092a22"
+      },
+      {
+        "type": "trigger",
+        "name": "campaign_quota_audit_delete",
+        "table": "campaign_schedule_audit",
+        "sqlSha256": "a366ab9714d4ca7887860f739a70fa21df1533257354f1f34a27dd0087e224b9"
+      },
+      {
+        "type": "trigger",
+        "name": "campaign_quota_audit_insert",
+        "table": "campaign_schedule_audit",
+        "sqlSha256": "67cba7661a14932612d2ba6c1f95e6f09c825c4edc44cfac3fe70da2fd5aef11"
+      },
+      {
+        "type": "trigger",
+        "name": "campaign_quota_audit_update",
+        "table": "campaign_schedule_audit",
+        "sqlSha256": "5b5e0bfef1085e89d007c253e33a05475211a1320c66bf3acbb9015669a3e978"
+      },
+      {
+        "type": "trigger",
+        "name": "campaign_quota_binding_0_after_update",
+        "table": "intake_job_consent",
+        "sqlSha256": "e2631c25a24850d3593f7e734de8097978a10e2f5b558da8deae17b0a8ea3fc3"
+      },
+      {
+        "type": "trigger",
+        "name": "campaign_quota_binding_0_before_update",
+        "table": "intake_job_consent",
+        "sqlSha256": "eca3323e6fe40378f97f10d4d3918937f8e0feb7a95d53850fb83dfda3616c36"
+      },
+      {
+        "type": "trigger",
+        "name": "campaign_quota_binding_0_delete",
+        "table": "intake_job_consent",
+        "sqlSha256": "9836bf50f390bd2b5f03da417719c116ab87ee7c44dc5dc80a7c16dc57a0e658"
+      },
+      {
+        "type": "trigger",
+        "name": "campaign_quota_binding_0_insert",
+        "table": "intake_job_consent",
+        "sqlSha256": "63d73d9b68e42f4400b057762855636804a17d7a414e31d8439a3a9cd7b7d674"
+      },
+      {
+        "type": "trigger",
+        "name": "campaign_quota_binding_1_after_update",
+        "table": "campaign_job_approvals",
+        "sqlSha256": "836f1fca3c7b55b179de516442b07d4b5332cf60ea86fbcf39997b5012663473"
+      },
+      {
+        "type": "trigger",
+        "name": "campaign_quota_binding_1_before_update",
+        "table": "campaign_job_approvals",
+        "sqlSha256": "1f8a433028dd2325164a90a691b6455f18692ee0241f9e9173626633f3771c65"
+      },
+      {
+        "type": "trigger",
+        "name": "campaign_quota_binding_1_delete",
+        "table": "campaign_job_approvals",
+        "sqlSha256": "0216bf77a669955ffafe0d1ba28412a72d0b41ddf9ad518014a39a98322cc7e6"
+      },
+      {
+        "type": "trigger",
+        "name": "campaign_quota_binding_1_insert",
+        "table": "campaign_job_approvals",
+        "sqlSha256": "a5daacc322a5c85b000ea7a4ce42957d72b04542f26fdbfd5569724494206e89"
+      },
+      {
+        "type": "trigger",
+        "name": "campaign_quota_header_insert",
+        "table": "campaign_schedule_staging",
+        "sqlSha256": "38b33864c5de1eb6f234c6c66627e2cfdbebb25b4391d21646ad9433114fbf81"
+      },
+      {
+        "type": "trigger",
+        "name": "campaign_quota_header_update",
+        "table": "campaign_schedule_staging",
+        "sqlSha256": "f7ec6626292bb58bf4f259963358441ce8065a2f9860cf35f26d48e43ef5590b"
+      },
+      {
+        "type": "trigger",
+        "name": "campaign_quota_intent_delete",
+        "table": "campaign_queue_intent_counts",
+        "sqlSha256": "8df070e48b67777c6a7592211ec1610066d914bd5c44ecab99faf84b716e733d"
+      },
+      {
+        "type": "trigger",
+        "name": "campaign_quota_intent_insert",
+        "table": "campaign_queue_intent_counts",
+        "sqlSha256": "d75b60ccbaa018b867c3561255a80286aad17ee8111f902174cbebc89859ed18"
+      },
+      {
+        "type": "trigger",
+        "name": "campaign_quota_intent_update",
+        "table": "campaign_queue_intent_counts",
+        "sqlSha256": "cbaa36f0b346a52cfb5d619da0e45514d3b18e7219fca86dba384e30c3213092"
+      },
+      {
+        "type": "trigger",
+        "name": "campaign_quota_job_after_update",
+        "table": "jobs",
+        "sqlSha256": "14d1c9905c51ee23845c38da38e0f3e76ed043b75fd3cade477ba1635ccdd334"
+      },
+      {
+        "type": "trigger",
+        "name": "campaign_quota_job_before_update",
+        "table": "jobs",
+        "sqlSha256": "5440836f3871d1ed497ee3196f5da1a3e8c3f572ce4c885b0c64be6000cb78d5"
+      },
+      {
+        "type": "trigger",
+        "name": "campaign_quota_job_delete",
+        "table": "jobs",
+        "sqlSha256": "6d3e171c3c8b4b21fd181215aa2a1e2acf8a4e1bd389901a281488393cb467b6"
+      },
+      {
+        "type": "trigger",
+        "name": "campaign_quota_job_insert",
+        "table": "jobs",
+        "sqlSha256": "f723c7c01a1684593d7665e3a324fb78951ccc8726d1889daa42ce11106990ec"
+      },
+      {
+        "type": "trigger",
+        "name": "campaign_quota_marker_delete",
+        "table": "campaign_schedule_materializations",
+        "sqlSha256": "0d1fa7a285ac07d2e7f57fe8c73edafde2cf23c146e094b71a92fb6567e6f692"
+      },
+      {
+        "type": "trigger",
+        "name": "campaign_quota_marker_insert",
+        "table": "campaign_schedule_materializations",
+        "sqlSha256": "e917d423948d672174e58f58c1fc6ee7eb80b24a54eaa98f43e9b7ccc1f38abe"
+      },
+      {
+        "type": "trigger",
+        "name": "campaign_quota_marker_update",
+        "table": "campaign_schedule_materializations",
+        "sqlSha256": "aa968d1b9a3f5fd94a0e2f89c99db90a195847b9de283ff26e84549663f54334"
+      },
+      {
+        "type": "trigger",
+        "name": "campaign_runtime_compact_insert",
+        "table": "campaign_runtime_status",
+        "sqlSha256": "264756786d4239f922576e20bc853225bf1fa095dd9658777bce8c0282d2d39c"
+      },
+      {
+        "type": "trigger",
+        "name": "campaign_runtime_compact_update",
+        "table": "campaign_runtime_status",
+        "sqlSha256": "ce5972bb591ab967a405ef4a24950acd06a3a0d822dba6aec5d847c1c69f27d8"
+      },
+      {
+        "type": "trigger",
+        "name": "campaign_runtime_entity_delete",
+        "table": "entities",
+        "sqlSha256": "26ebbcc7fb79b7452b3fdc521ea017986266f789b4df146d5da000dc1a1deb57"
+      },
+      {
+        "type": "trigger",
+        "name": "campaign_runtime_entity_insert",
+        "table": "entities",
+        "sqlSha256": "f1e6095c822000b4f780adc3f5c44b7ae17993dc26b93ede0227557a02923a21"
+      },
+      {
+        "type": "trigger",
+        "name": "campaign_runtime_entity_update",
+        "table": "entities",
+        "sqlSha256": "22225ce4469099f54f09ed48ccc6caa934f6e2bfa9ddb16a091e53065dc40a11"
+      },
+      {
+        "type": "trigger",
+        "name": "campaign_runtime_insert_guard",
+        "table": "campaign_runtime_status",
+        "sqlSha256": "8a61d2ff058fdfca02d296e19fd4e32532c6921cb907a4b70c31df9700a136e3"
+      },
+      {
+        "type": "trigger",
+        "name": "campaign_runtime_no_delete",
+        "table": "campaign_runtime_status",
+        "sqlSha256": "0220e05c0abc02f779c423da0c4076fa1254c72d8854d3455ddccbf1a68f0d5a"
+      },
+      {
+        "type": "trigger",
+        "name": "campaign_runtime_update_guard",
+        "table": "campaign_runtime_status",
+        "sqlSha256": "9af9844681d3f438710c0f8dd9c013c7e843e22388d3a340a2e4ec0de335ad08"
+      },
+      {
+        "type": "trigger",
+        "name": "campaign_schedule_audit_no_delete",
+        "table": "campaign_schedule_audit",
+        "sqlSha256": "4577b4c1f695b76ebfb3151135b4f4819b98edce5d3cd8197ea8be41ce35fac4"
+      },
+      {
+        "type": "trigger",
+        "name": "campaign_schedule_audit_no_replace",
+        "table": "campaign_schedule_audit",
+        "sqlSha256": "c66aae2077e895978cfba0b6527bad4851fd6f22c55c39c726b0f0937be3d80d"
+      },
+      {
+        "type": "trigger",
+        "name": "campaign_schedule_audit_no_update",
+        "table": "campaign_schedule_audit",
+        "sqlSha256": "2717b8c187e4052982a8fa45e960111a216f6100f13a7c96219f90951579fd50"
+      },
+      {
+        "type": "trigger",
+        "name": "campaign_schedule_audit_scope",
+        "table": "campaign_schedule_audit",
+        "sqlSha256": "493a54259fc00c9ff64aba8cdf6e197e9216f9dc9d5e42ff553442e076fbed22"
+      },
+      {
+        "type": "trigger",
+        "name": "campaign_schedule_auto_attempt_guard",
+        "table": "campaign_schedule_auto_attempts",
+        "sqlSha256": "03e9e66d5f3db30a0a46b90a7e98d3ba462684f30e8e9ea875c39a462a7acec4"
+      },
+      {
+        "type": "trigger",
+        "name": "campaign_schedule_auto_attempt_no_delete",
+        "table": "campaign_schedule_auto_attempts",
+        "sqlSha256": "66925fcda81472e6aa521a6e929494720bed7829227ddaa8a97e09bc1009db45"
+      },
+      {
+        "type": "trigger",
+        "name": "campaign_schedule_auto_attempt_no_update",
+        "table": "campaign_schedule_auto_attempts",
+        "sqlSha256": "b0ec6ccdebedc9590c2c10daa14c9fab4a61f04a146bf0f6c9f2ab5b3203889c"
+      },
+      {
+        "type": "trigger",
+        "name": "campaign_schedule_intents_no_delete",
+        "table": "campaign_schedule_intents",
+        "sqlSha256": "b7781be58bda95873b2b1ef795549e74f4a6d48dfc836cfa5f64a55d813757a4"
+      },
+      {
+        "type": "trigger",
+        "name": "campaign_schedule_intents_no_replace",
+        "table": "campaign_schedule_intents",
+        "sqlSha256": "b2b313b4d18f16cbab27d8c6e40722c1e511ba22a5cc05ae09111eaebb42c6a6"
+      },
+      {
+        "type": "trigger",
+        "name": "campaign_schedule_intents_no_update",
+        "table": "campaign_schedule_intents",
+        "sqlSha256": "fe36dab5009194103ebe08fba352a066452fb6bc9d69282deca1e51b8b87c865"
+      },
+      {
+        "type": "trigger",
+        "name": "campaign_schedule_intents_scope",
+        "table": "campaign_schedule_intents",
+        "sqlSha256": "20711321b34aa270bed71e808e4157701b2c21c0582a19fee608c9859654b99a"
+      },
+      {
+        "type": "trigger",
+        "name": "campaign_schedule_materialization_no_delete",
+        "table": "campaign_schedule_materializations",
+        "sqlSha256": "e10d5c66121192118092cf7e559c222c9af276c24f082897ca6f13c1069db227"
+      },
+      {
+        "type": "trigger",
+        "name": "campaign_schedule_materialization_no_update",
+        "table": "campaign_schedule_materializations",
+        "sqlSha256": "faa88988d54f5daa8a1adc4d197df577f93dc8f656e5c83300e63f280e149d91"
+      },
+      {
+        "type": "trigger",
+        "name": "campaign_schedule_materialization_scope",
+        "table": "campaign_schedule_materializations",
+        "sqlSha256": "269653a53cd6d074a627fdfc1d606c3287e0723fc91efe80946fa49434eca02d"
+      },
+      {
+        "type": "trigger",
+        "name": "campaign_schedule_materialization_v2_scope",
+        "table": "campaign_schedule_materializations",
+        "sqlSha256": "f00e0690fccca4edcf1e39ed2a65396e1225819d4ddb616c691ffbc51ce63f33"
+      },
+      {
+        "type": "trigger",
+        "name": "campaign_schedule_publish_scope_no_update",
+        "table": "campaign_schedule_publish_scope",
+        "sqlSha256": "4d20455884a46333429b92cbf4bc34ad7107c36f4edce4f780ab6a9cdb776fb9"
+      },
+      {
+        "type": "trigger",
+        "name": "campaign_schedule_stage_scope_no_update",
+        "table": "campaign_schedule_stage_scope",
+        "sqlSha256": "838b811fd726af83f02ca9003f96651927e4c696eebdb7ac3b045d435e349f43"
+      },
+      {
+        "type": "trigger",
+        "name": "campaign_schedule_staged_binding_guard",
+        "table": "campaign_schedule_staged_jobs",
+        "sqlSha256": "75ca925589993871e722716ee7c67c501a2367caa9d3ed4fd1857b7ccb4dd82a"
+      },
+      {
+        "type": "trigger",
+        "name": "campaign_schedule_staged_binding_no_delete",
+        "table": "campaign_schedule_staged_jobs",
+        "sqlSha256": "7a0bbc119d07b6e2cf536d8ca6597c836122ff420f8cc97ce29a1061d81b9c59"
+      },
+      {
+        "type": "trigger",
+        "name": "campaign_schedule_staged_binding_no_update",
+        "table": "campaign_schedule_staged_jobs",
+        "sqlSha256": "91cdd31db0b733dadd44464503edfc444d06b8442843f509879cc38d3b64ac91"
+      },
+      {
+        "type": "trigger",
+        "name": "campaign_schedule_staged_job_claim",
+        "table": "jobs",
+        "sqlSha256": "9fb83b459a8f544a722dd88c3ad95b5fef7275ef9846b485d3877b425f87e3a9"
+      },
+      {
+        "type": "trigger",
+        "name": "campaign_schedule_staged_job_insert",
+        "table": "jobs",
+        "sqlSha256": "e581090ed469004b7d629462544e386ac66a0e3e0b9b0d56c03a557b85a039ed"
+      },
+      {
+        "type": "trigger",
+        "name": "campaign_schedule_staging_insert_guard",
+        "table": "campaign_schedule_staging",
+        "sqlSha256": "295688deb8117e6b231660cb74f3809e276e7494cb8b737c22ae89b48d560374"
+      },
+      {
+        "type": "trigger",
+        "name": "campaign_schedule_staging_no_delete",
+        "table": "campaign_schedule_staging",
+        "sqlSha256": "3fd2b45c8c6a38ebb758ad9c821147724c687a79a61ab9d08a4355ca7de55cd2"
+      },
+      {
+        "type": "trigger",
+        "name": "campaign_schedule_staging_update_guard",
+        "table": "campaign_schedule_staging",
+        "sqlSha256": "887badcd8c9cc3ad601cc5f2ab230a2b20de806320ad542b033d75e4d8cf8982"
+      },
+      {
+        "type": "trigger",
+        "name": "campaign_schedule_validation_delete",
+        "table": "campaign_schedule_validations",
+        "sqlSha256": "cc1897c844fc86a93d0827d4b8e32c784d99de0f28710315a9f6a94cf525a760"
+      },
+      {
+        "type": "trigger",
+        "name": "campaign_schedule_validation_insert",
+        "table": "campaign_schedule_validations",
+        "sqlSha256": "7e0388b1fdc9e9ed1bdacf792d325fb41966f1bd35900e971a834bf239ba1bc9"
+      },
+      {
+        "type": "trigger",
+        "name": "campaign_schedule_validation_update",
+        "table": "campaign_schedule_validations",
+        "sqlSha256": "ffd74439d3f4e5d7b06531e897c6167642aa6e36d9614efc3c7e4ec43a899bc7"
+      },
+      {
+        "type": "trigger",
+        "name": "compact_approval_invalidation",
+        "table": "campaign_approvals",
+        "sqlSha256": "5bcd00cb738276d2bba4af1d29ab9426d10c79746c7caf3d2fd218308ba9da3e"
+      },
+      {
+        "type": "trigger",
+        "name": "compact_revision_immutable",
+        "table": "campaign_revision_compact",
+        "sqlSha256": "4871e70420a80072db9ef3d1d38161f9ae1ae781dbfddfc8594893bbe6a357a2"
+      },
+      {
+        "type": "trigger",
+        "name": "compact_revision_insert_guard",
+        "table": "campaign_revision_compact",
+        "sqlSha256": "2c10f271df5769ca002c9e2990175904efd0c2d2c29e68c84a00fe61f1a73a53"
+      },
+      {
+        "type": "trigger",
+        "name": "compact_revision_invalidation",
+        "table": "campaign_revisions",
+        "sqlSha256": "dab17aef32b92b0e0425dd8c189271fe16277a43ff0460fe04cc0e81c2cf4773"
+      },
+      {
+        "type": "trigger",
+        "name": "compact_revision_no_delete",
+        "table": "campaign_revision_compact",
+        "sqlSha256": "50233fb793db5138701b0d7bb0f12cef96d949df57905f7f5200a58fbe371033"
+      },
+      {
+        "type": "trigger",
+        "name": "compact_revision_no_replace",
+        "table": "campaign_revision_compact",
+        "sqlSha256": "f54057855ff61b1628af8ce06c203ad6dc7258ce6ae74ae15e002d9ee998e4e8"
+      },
+      {
+        "type": "trigger",
+        "name": "compact_state_campaign_status",
+        "table": "entities",
+        "sqlSha256": "f097f14921c2ce7a316c731ebde567986c1528bfdc13b7f4f1f08a71a1e36dd3"
+      },
+      {
+        "type": "trigger",
+        "name": "compact_state_insert_guard",
+        "table": "campaign_revision_compact_state",
+        "sqlSha256": "427d8527eb2f441421c7b6c3ac22d98ff700e540e6b6c5747430560a00345eb9"
+      },
+      {
+        "type": "trigger",
+        "name": "compact_state_no_delete",
+        "table": "campaign_revision_compact_state",
+        "sqlSha256": "e8917169ed82452a6a3f3e3a4835ca05c0f5b2b4675a0ca295e75c2ec1d0655c"
+      },
+      {
+        "type": "trigger",
+        "name": "compact_state_populate",
+        "table": "campaign_revision_compact",
+        "sqlSha256": "74d87af8db41e7988c1532f02ded11d8f8a193489f49b61ba26a76a819c2fffa"
+      },
+      {
+        "type": "trigger",
+        "name": "compact_state_revision_invalidation",
+        "table": "campaign_revision_compact",
+        "sqlSha256": "eda229f78c93a89dd1f91b351c5a8f5cd511e8ab67559956c36122add435af08"
+      },
+      {
+        "type": "trigger",
+        "name": "compact_state_update_guard",
+        "table": "campaign_revision_compact_state",
+        "sqlSha256": "215b3fb62724531ecf7f38763015aa1dd24db6f51c2212f7dbeb8d0a736cc7ca"
+      },
+      {
+        "type": "trigger",
+        "name": "compact_validation_active_insert_guard",
+        "table": "campaign_revision_validation_active",
+        "sqlSha256": "d8069c0c3d58311fc45c46d924f09879ebba0cacf40a21cabe26adf79b613a3b"
+      },
+      {
+        "type": "trigger",
+        "name": "compact_validation_active_no_delete",
+        "table": "campaign_revision_validation_active",
+        "sqlSha256": "0a1d8c815f82981572a287c137fe96daf5bea8a4af502110cee53d268d6ac222"
+      },
+      {
+        "type": "trigger",
+        "name": "compact_validation_active_update_guard",
+        "table": "campaign_revision_validation_active",
+        "sqlSha256": "552a815a9a41a0d8c72dd436a9aac1f15b8e16142e12eb2be5fca335d6c0c7a5"
+      },
+      {
+        "type": "trigger",
+        "name": "compact_validation_insert_guard",
+        "table": "campaign_revision_validations",
+        "sqlSha256": "09e01dd746fb738da1ad69162f6074e22443dbf27eb68bacf6fe9f8fd69726db"
+      },
+      {
+        "type": "trigger",
+        "name": "compact_validation_no_delete",
+        "table": "campaign_revision_validations",
+        "sqlSha256": "119fe19db0dbe6f05e0e719fb05fad2640eaab224002c30569aa6371f31ba2d4"
+      },
+      {
+        "type": "trigger",
+        "name": "compact_validation_no_update",
+        "table": "campaign_revision_validations",
+        "sqlSha256": "3d0fbbeac6da6ad34eb6f0e1f9ec9db74ad217010f16f1af456f9be5372939e0"
+      },
+      {
+        "type": "trigger",
+        "name": "compact_validation_page_guard",
+        "table": "campaign_revision_validation_pages",
+        "sqlSha256": "487afc78f5341269dc3c163a6fb8e0d5e397601a54971fe8f73c030fceda0b72"
+      },
+      {
+        "type": "trigger",
+        "name": "compact_validation_page_no_delete",
+        "table": "campaign_revision_validation_pages",
+        "sqlSha256": "1b25d5cc1c4ade2208f80c44aaf476b341b62373bf73c06f232ad1dc4564ff0f"
+      },
+      {
+        "type": "trigger",
+        "name": "compact_validation_page_no_update",
+        "table": "campaign_revision_validation_pages",
+        "sqlSha256": "6d59e934e3ef9b30c1c09d8de22d8478d94e7ec0edce5a4a952a6b5ff699dc3e"
+      },
+      {
+        "type": "trigger",
+        "name": "compact_validation_tip_insert_guard",
+        "table": "campaign_revision_validation_tip",
+        "sqlSha256": "e7883ead4756c0b1c3ea69197095cb38262572bd04a9853a475ccc8289bcfe9c"
+      },
+      {
+        "type": "trigger",
+        "name": "compact_validation_tip_no_delete",
+        "table": "campaign_revision_validation_tip",
+        "sqlSha256": "8b6599cba51740f36a5a398c6f2a3d1b8d9e0a9e4158b16b4ffbb794f3f035f9"
+      },
+      {
+        "type": "trigger",
+        "name": "compact_validation_tip_update_guard",
+        "table": "campaign_revision_validation_tip",
+        "sqlSha256": "31af43465866e3ddd26577eb8cb808ab0e7dbdb0dd19233f29816892fa2a40d3"
+      },
+      {
+        "type": "trigger",
+        "name": "intake_bound_job_identity_no_update",
+        "table": "jobs",
+        "sqlSha256": "51ba82420f2e27ca806d2fc490d81a58e365e7ec2a3d4971f6f942e07c5cd6e1"
+      },
+      {
+        "type": "trigger",
+        "name": "intake_bound_job_no_delete",
+        "table": "jobs",
+        "sqlSha256": "230ac018b4cadcf97ff977501f709aff4ff454fa8598048df996d2a102572dbd"
+      },
+      {
+        "type": "trigger",
+        "name": "intake_bound_job_no_replace",
+        "table": "jobs",
+        "sqlSha256": "d2917b9e9f1e1f8c998f2d8c678d3e92af0cea7fd638b70dc2966a89d65ab405"
+      },
+      {
+        "type": "trigger",
+        "name": "intake_bound_job_no_replace_on_update",
+        "table": "jobs",
+        "sqlSha256": "c82928a14fe0a7afa4ec3fca8740c5e4f12d1e4b4c3b438af631e5b80caf7064"
+      },
+      {
+        "type": "trigger",
+        "name": "intake_consent_audit_no_delete",
+        "table": "intake_consent_audit",
+        "sqlSha256": "83a808cd4c3b0980b20787095d7283d1121f86b659a45d06493a6a990639fa0a"
+      },
+      {
+        "type": "trigger",
+        "name": "intake_consent_audit_no_replace",
+        "table": "intake_consent_audit",
+        "sqlSha256": "e52c136a005b84062ac53cca34a17b647d508d8133b3962919533e6a72f20492"
+      },
+      {
+        "type": "trigger",
+        "name": "intake_consent_audit_no_update",
+        "table": "intake_consent_audit",
+        "sqlSha256": "c5a873c2f72a6b93567461e18b3b1e517f2f640012bb150f8c4b8e33f8586906"
+      },
+      {
+        "type": "trigger",
+        "name": "intake_consent_operation_no_delete",
+        "table": "intake_consent_operations",
+        "sqlSha256": "e0f49aa5138306a5be036a475b4b1845b15b00c9e406ad68ba91250adae32b58"
+      },
+      {
+        "type": "trigger",
+        "name": "intake_consent_operation_no_replace",
+        "table": "intake_consent_operations",
+        "sqlSha256": "5d8737f79bcc757a68772bd824c2be9159374b1326d54ef0552bbb9706a1bfe1"
+      },
+      {
+        "type": "trigger",
+        "name": "intake_consent_operation_update_guard",
+        "table": "intake_consent_operations",
+        "sqlSha256": "8038475e4d2bfbf7f2dd0d64bd569dfd41fb2a30c9cadbaa57f6e2441bf0cdad"
+      },
+      {
+        "type": "trigger",
+        "name": "intake_epoch_contact_identity_no_update",
+        "table": "contacts",
+        "sqlSha256": "11ec02210bdb355e6c25ddf76db02eb1e7cdbfa2638072e68f58c2fd1510ae3b"
+      },
+      {
+        "type": "trigger",
+        "name": "intake_epoch_contact_no_delete",
+        "table": "contacts",
+        "sqlSha256": "bdb0b53b0b083081f0d6e2de3b17d77aeb24aaed011476b15e0fca96891e448e"
+      },
+      {
+        "type": "trigger",
+        "name": "intake_epoch_contact_no_replace",
+        "table": "contacts",
+        "sqlSha256": "5cae154f0708dbcfae39e8a5209c7d151df026174c1010aeaa59ce17f519e4c1"
+      },
+      {
+        "type": "trigger",
+        "name": "intake_epoch_contact_no_replace_update",
+        "table": "contacts",
+        "sqlSha256": "b8ec058446a0e3c5eecd50a75ffe967be46e15410524ab4afde23ed5a2c5c0d1"
+      },
+      {
+        "type": "trigger",
+        "name": "intake_epoch_no_delete",
+        "table": "intake_subscription_epochs",
+        "sqlSha256": "7fce8e5cc80d6c6a7147dc22d2bff5494a53dfde0c9836f14792f4cb0886f2fe"
+      },
+      {
+        "type": "trigger",
+        "name": "intake_epoch_no_replace",
+        "table": "intake_subscription_epochs",
+        "sqlSha256": "6a9bccd17c5184395bb7ecc79fe18c18df55b5c6133ccbbc5912ba0416d7fdfe"
+      },
+      {
+        "type": "trigger",
+        "name": "intake_epoch_transition",
+        "table": "intake_subscription_epochs",
+        "sqlSha256": "2e9984e1bf63ee61137d68ece8201cedaef81dcddb465d2a86f01aa87d89ede3"
+      },
+      {
+        "type": "trigger",
+        "name": "intake_job_consent_insert_guard",
+        "table": "intake_job_consent",
+        "sqlSha256": "5a5da9dee580c962812d9c6e43fea55fbc41383ac5004ecad57214e094c36156"
+      },
+      {
+        "type": "trigger",
+        "name": "intake_job_consent_no_delete",
+        "table": "intake_job_consent",
+        "sqlSha256": "7b4d6c4f0459a394d97c4e576c7697924e5a04aaa0244b2b4a88087ff49c01a7"
+      },
+      {
+        "type": "trigger",
+        "name": "intake_job_consent_no_replace",
+        "table": "intake_job_consent",
+        "sqlSha256": "52566b56389c3d9be03f1c1ce751877754794dc7a3e5c06d0d4c291a824fe4d8"
+      },
+      {
+        "type": "trigger",
+        "name": "intake_job_consent_no_update",
+        "table": "intake_job_consent",
+        "sqlSha256": "92471d39df73d258b013cdde8fccdca12ebb909498a36b64eec5604796c1f07b"
+      },
+      {
+        "type": "trigger",
+        "name": "intake_job_consent_suppression_nocase",
+        "table": "intake_job_consent",
+        "sqlSha256": "8a84a572a155c256576ba32b3c0bc6ee435081490a00bcbd871ebd7f18d882ee"
+      },
+      {
+        "type": "trigger",
+        "name": "intake_revision_purpose_insert_guard",
+        "table": "intake_revision_purpose",
+        "sqlSha256": "83fe7a936ce5e570c0c21745646731c9b4bdb431646468e72a5d24c2ebe817d2"
+      },
+      {
+        "type": "trigger",
+        "name": "intake_revision_purpose_no_delete",
+        "table": "intake_revision_purpose",
+        "sqlSha256": "f0ac98880c2f1ec1e91082cb829467a17ab7bde30d456f186bc056ef8e8891b0"
+      },
+      {
+        "type": "trigger",
+        "name": "intake_revision_purpose_no_update",
+        "table": "intake_revision_purpose",
+        "sqlSha256": "6ed93cb8995774b0f245abb66bb1888cf58cbd59d2b1503d2d7822944e56733a"
+      },
+      {
+        "type": "trigger",
+        "name": "login_operation_insert_guard",
+        "table": "login_operations",
+        "sqlSha256": "d42b036c4fcbcb8dc4c30c29dece6df252675386501226edf4a1dee345cd0874"
+      },
+      {
+        "type": "trigger",
+        "name": "login_operation_no_delete",
+        "table": "login_operations",
+        "sqlSha256": "d4696b47bc6c29c8ea118d395143abfa82aafb7a3b376c75e69e933bc51f6a5c"
+      },
+      {
+        "type": "trigger",
+        "name": "login_operation_session_delete",
+        "table": "sessions",
+        "sqlSha256": "6d8a1e84529579c445b6c2d2da6111d3babe162710fbe69c52a41591b1251010"
+      },
+      {
+        "type": "trigger",
+        "name": "login_operation_session_update",
+        "table": "sessions",
+        "sqlSha256": "844273567a6ae25d8eb37db7482171b1bf863fbb6abc2068a26c5f57af0b8875"
+      },
+      {
+        "type": "trigger",
+        "name": "login_operation_update_guard",
+        "table": "login_operations",
+        "sqlSha256": "bc309d0f2bd3da12c194752c584ce49b3ab47b6261ee06336ee6f63a3c0eec44"
+      },
+      {
+        "type": "trigger",
+        "name": "logout_operation_key_insert_guard",
+        "table": "logout_operation_keys",
+        "sqlSha256": "5d2ce9bf46106831711ea8c653ed23b2e23ab4b5f88f2a71c6d7c953f5fe66ec"
+      },
+      {
+        "type": "trigger",
+        "name": "logout_operation_key_no_delete",
+        "table": "logout_operation_keys",
+        "sqlSha256": "aac88d4cca34baeeb3de0d105b42a1b3a132de3d53273cf962879385ac69886c"
+      },
+      {
+        "type": "trigger",
+        "name": "logout_operation_key_no_update",
+        "table": "logout_operation_keys",
+        "sqlSha256": "e5989931bce63d3add74069c55ef171318862db3423170a7c83d6eefcfc44f57"
+      },
+      {
+        "type": "trigger",
+        "name": "logout_operation_no_delete",
+        "table": "logout_operations",
+        "sqlSha256": "c8d780909a8ccb58a3473fcd02487094ca6962b74b291b2ad1df2e8de12a56dd"
+      },
+      {
+        "type": "trigger",
+        "name": "logout_operation_no_update",
+        "table": "logout_operations",
+        "sqlSha256": "21297777314b3eb43cb33e806aab66ae3c94aa57fd20741f4a46ea11966a4f80"
+      },
+      {
+        "type": "trigger",
+        "name": "maintenance_attempt_delete_guard",
+        "table": "maintenance_send_attempts",
+        "sqlSha256": "e8eaccaed0c8636645d4330bb639b9efb07c7e3e83b6194c54f8426dc6c8c8c0"
+      },
+      {
+        "type": "trigger",
+        "name": "maintenance_attempt_insert_guard",
+        "table": "maintenance_send_attempts",
+        "sqlSha256": "1baf2280293382da867831caf58e4daf362ae6c73dcf1100efb42aeaee9f297b"
+      },
+      {
+        "type": "trigger",
+        "name": "maintenance_attempt_update_guard",
+        "table": "maintenance_send_attempts",
+        "sqlSha256": "80f0b18932ef62454d681d7e7b0eadcf921c73d12411432a462040a69ec51eec"
+      },
+      {
+        "type": "trigger",
+        "name": "maintenance_job_delete_guard",
+        "table": "jobs",
+        "sqlSha256": "b5b8f884a1ef322305c1be052f5f9915cb4b02e11827c158e039a949f4ccc86c"
+      },
+      {
+        "type": "trigger",
+        "name": "maintenance_job_insert_guard",
+        "table": "jobs",
+        "sqlSha256": "a30f4fae6a43ae67d1789be52471f4b7c1eb012fe1c46b2074ca8c57fd7f21d6"
+      },
+      {
+        "type": "trigger",
+        "name": "maintenance_job_update_collision_guard",
+        "table": "jobs",
+        "sqlSha256": "c6150d28592af11658a2a6d27351d9a14a8bdfbc92cc390d7510158aa08fa818"
+      },
+      {
+        "type": "trigger",
+        "name": "maintenance_job_update_guard",
+        "table": "jobs",
+        "sqlSha256": "728527b25d4bd00665af4906cba6a320ae74f832f593fd46d436bf0fb7690f27"
+      },
+      {
+        "type": "trigger",
+        "name": "maintenance_operation_delete_guard",
+        "table": "maintenance_operations",
+        "sqlSha256": "8f1f754dc816aeabbe94a716b934ad243a33a4e8b6db068a940d68809b6a3592"
+      },
+      {
+        "type": "trigger",
+        "name": "maintenance_operation_insert_guard",
+        "table": "maintenance_operations",
+        "sqlSha256": "bb89e1f698f711e9463a00143c418c923374e08596db92e33085d6e6b090993b"
+      },
+      {
+        "type": "trigger",
+        "name": "maintenance_operation_update_guard",
+        "table": "maintenance_operations",
+        "sqlSha256": "cb64bcb7a6fcbcbb20205587132ea4e7ea42db9cbfef5ab1a9e82765ecfd0abb"
+      },
+      {
+        "type": "trigger",
+        "name": "maintenance_tenant_delete_guard",
+        "table": "tenants",
+        "sqlSha256": "ccf2dde8204d6703a418c929f7c66e6b380cd5761e5737f0b32a474132b85599"
+      },
+      {
+        "type": "trigger",
+        "name": "maintenance_tenant_insert_guard",
+        "table": "tenants",
+        "sqlSha256": "d2cff95356ac45e8df27df51a337447e8892d5bb2d229d552bd9b6053fd35049"
+      },
+      {
+        "type": "trigger",
+        "name": "maintenance_tenant_update_guard",
+        "table": "tenants",
+        "sqlSha256": "dcebd955f05ed756fcda4e403b5a7e6348043b8339a961771660805c3801a47f"
+      },
+      {
+        "type": "trigger",
+        "name": "queue_reconciliation_delete_guard",
+        "table": "queue_reconciliation_decisions",
+        "sqlSha256": "38afbf5568dd0cae3aa220ca2d1eccf692e57c49cc7ca6305a67f009de0c5171"
+      },
+      {
+        "type": "trigger",
+        "name": "queue_reconciliation_insert_guard",
+        "table": "queue_reconciliation_decisions",
+        "sqlSha256": "bf39ac3587ded531a493f20b5f44c2300838e47913b12acc4cc3dc5872fe6038"
+      },
+      {
+        "type": "trigger",
+        "name": "queue_reconciliation_update_guard",
+        "table": "queue_reconciliation_decisions",
+        "sqlSha256": "09f63e3821967a07eb249c4187b981c028501358943b8a678735ee59be113be7"
+      },
+      {
+        "type": "trigger",
+        "name": "revision_identity_insert_guard",
+        "table": "campaign_revision_identity",
+        "sqlSha256": "df9bd3fc14b7444d3006239504a6b35f81d3e7c4bf69ad79b346da0016ca63dc"
+      },
+      {
+        "type": "trigger",
+        "name": "revision_identity_no_delete",
+        "table": "campaign_revision_identity",
+        "sqlSha256": "fadee1133827ee10ae14b9620b6879d38e2d6a17f3273f91139e5842337a91e8"
+      },
+      {
+        "type": "trigger",
+        "name": "revision_identity_no_replace",
+        "table": "campaign_revision_identity",
+        "sqlSha256": "612ad50a2092ce76090af9f3696334039bc6412759eac540dfda13e4c6e8fb55"
+      },
+      {
+        "type": "trigger",
+        "name": "revision_identity_no_update",
+        "table": "campaign_revision_identity",
+        "sqlSha256": "1d6ac36da07e4d2e4cdd19708e1edb92d827c54f4399644cfc6b19e6c663bc42"
+      },
+      {
+        "type": "trigger",
+        "name": "revision_identity_populate",
+        "table": "campaign_revisions",
+        "sqlSha256": "a3054c821894ba20a59a0404b14a674b51bfaa7cf4b182fdafeb38c73712c7af"
+      },
+      {
+        "type": "trigger",
+        "name": "schedule_operations_delete_guard",
+        "table": "campaign_schedule_operations",
+        "sqlSha256": "5e31fc30e7d0df6a7044f66358c62ff034a446e05e66317af56ff0cd69b306a2"
+      },
+      {
+        "type": "trigger",
+        "name": "schedule_operations_insert_guard",
+        "table": "campaign_schedule_operations",
+        "sqlSha256": "3449b7ce0d88dd9eb79d86aba87d06d2d03415e94407cc2239bd392f9643e3db"
+      },
+      {
+        "type": "trigger",
+        "name": "schedule_operations_update_guard",
+        "table": "campaign_schedule_operations",
+        "sqlSha256": "998b2baf37984067ef16f6acae129ddb2c6f928cd3b3830b840f85fbbc3e95c1"
+      },
+      {
+        "type": "trigger",
+        "name": "sns_event_identity_no_delete",
+        "table": "sns_event_identities",
+        "sqlSha256": "21219c6124641aeb74bb3249d8c4ceb6b9884af45ef61e26caaf77e4eea18f2d"
+      },
+      {
+        "type": "trigger",
+        "name": "sns_event_identity_no_replace",
+        "table": "sns_event_identities",
+        "sqlSha256": "f9181137e075b632232de6c55d84c1b29ddcbc868b38158e02521816f24d6bc7"
+      },
+      {
+        "type": "trigger",
+        "name": "sns_event_identity_no_update",
+        "table": "sns_event_identities",
+        "sqlSha256": "626a697ecf94b0520563b7e37e4190582d21da72b85e596b64af8d33838c9398"
+      },
+      {
+        "type": "view",
+        "name": "posta_visible_jobs",
+        "table": "posta_visible_jobs",
+        "sqlSha256": "ed54c6b69c573094b141601e9a0e6fa0163ab84240972fd9f980fe9c42d62d0c"
+      }
+    ],
+    "tables": [
+      {
+        "name": "campaign_approvals",
+        "columns": [
+          {
+            "name": "id",
+            "type": "TEXT",
+            "notnull": 0,
+            "pk": 1,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "tenant",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "campaign",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "revision",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "actor",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "approved_at",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "invalidated_at",
+            "type": "TEXT",
+            "notnull": 0,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "invalidation_reason",
+            "type": "TEXT",
+            "notnull": 0,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          }
+        ],
+        "foreignKeys": [
+          {
+            "from": "revision",
+            "to": "id",
+            "table": "campaign_revisions",
+            "onUpdate": "NO ACTION",
+            "onDelete": "NO ACTION"
+          }
+        ],
+        "rowCount": 0
+      },
+      {
+        "name": "campaign_job_approvals",
+        "columns": [
+          {
+            "name": "job",
+            "type": "TEXT",
+            "notnull": 0,
+            "pk": 1,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "tenant",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "campaign",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "revision",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          }
+        ],
+        "foreignKeys": [
+          {
+            "from": "revision",
+            "to": "id",
+            "table": "campaign_revision_identity",
+            "onUpdate": "NO ACTION",
+            "onDelete": "NO ACTION"
+          },
+          {
+            "from": "job",
+            "to": "id",
+            "table": "jobs",
+            "onUpdate": "NO ACTION",
+            "onDelete": "NO ACTION"
+          }
+        ],
+        "rowCount": 0
+      },
+      {
+        "name": "campaign_queue_campaign_counts",
+        "columns": [
+          {
+            "name": "tenant",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 1,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "campaign",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 2,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "mode",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 3,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "total",
+            "type": "INTEGER",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "queued",
+            "type": "INTEGER",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "processing",
+            "type": "INTEGER",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "staged",
+            "type": "INTEGER",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          }
+        ],
+        "foreignKeys": [],
+        "rowCount": 1
+      },
+      {
+        "name": "campaign_queue_control_operations",
+        "columns": [
+          {
+            "name": "operation_id",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 1,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "tenant",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "actor",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "campaign",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "action",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "fingerprint",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "version",
+            "type": "INTEGER",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "base_digest",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "result_fields",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "result_keys",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "result_digest",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "result_bytes",
+            "type": "INTEGER",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "created_at",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "cleanup_count",
+            "type": "INTEGER",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": "0"
+          },
+          {
+            "name": "cleanup_done",
+            "type": "INTEGER",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": "0"
+          }
+        ],
+        "foreignKeys": [],
+        "rowCount": 0
+      },
+      {
+        "name": "campaign_queue_control_state",
+        "columns": [
+          {
+            "name": "tenant",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 1,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "campaign",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 2,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "version",
+            "type": "INTEGER",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "status",
+            "type": "TEXT",
+            "notnull": 0,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          }
+        ],
+        "foreignKeys": [],
+        "rowCount": 1
+      },
+      {
+        "name": "campaign_queue_intent_counts",
+        "columns": [
+          {
+            "name": "intent_id",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 1,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "total",
+            "type": "INTEGER",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "matching_mode",
+            "type": "INTEGER",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "fully_bound",
+            "type": "INTEGER",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "staged",
+            "type": "INTEGER",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "queued",
+            "type": "INTEGER",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "processing",
+            "type": "INTEGER",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "pending_ses",
+            "type": "INTEGER",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "visible",
+            "type": "INTEGER",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          }
+        ],
+        "foreignKeys": [],
+        "rowCount": 0
+      },
+      {
+        "name": "campaign_queue_quota",
+        "columns": [
+          {
+            "name": "scope",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 1,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "pending_ses",
+            "type": "INTEGER",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          }
+        ],
+        "foreignKeys": [],
+        "rowCount": 1
+      },
+      {
+        "name": "campaign_revision_compact",
+        "columns": [
+          {
+            "name": "revision",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 1,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "tenant",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "campaign",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "approval_id",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "projection_version",
+            "type": "INTEGER",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "projection_json",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "projection_sha256",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "dependency_roots",
+            "type": "TEXT",
+            "notnull": 0,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "source_global_root",
+            "type": "TEXT",
+            "notnull": 0,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "created_at",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "invalidated_at",
+            "type": "TEXT",
+            "notnull": 0,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "invalidation_reason",
+            "type": "TEXT",
+            "notnull": 0,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          }
+        ],
+        "foreignKeys": [
+          {
+            "from": "approval_id",
+            "to": "id",
+            "table": "campaign_approvals",
+            "onUpdate": "NO ACTION",
+            "onDelete": "NO ACTION"
+          },
+          {
+            "from": "revision",
+            "to": "id",
+            "table": "campaign_revisions",
+            "onUpdate": "NO ACTION",
+            "onDelete": "NO ACTION"
+          }
+        ],
+        "rowCount": 0
+      },
+      {
+        "name": "campaign_revision_compact_state",
+        "columns": [
+          {
+            "name": "revision",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 1,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "tenant",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "campaign",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "approval_id",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "campaign_status",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "invalidated_at",
+            "type": "TEXT",
+            "notnull": 0,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "invalidation_reason",
+            "type": "TEXT",
+            "notnull": 0,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          }
+        ],
+        "foreignKeys": [
+          {
+            "from": "revision",
+            "to": "revision",
+            "table": "campaign_revision_compact",
+            "onUpdate": "NO ACTION",
+            "onDelete": "NO ACTION"
+          }
+        ],
+        "rowCount": 0
+      },
+      {
+        "name": "campaign_revision_identity",
+        "columns": [
+          {
+            "name": "id",
+            "type": "TEXT",
+            "notnull": 0,
+            "pk": 1,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "tenant",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "campaign",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          }
+        ],
+        "foreignKeys": [],
+        "rowCount": 0
+      },
+      {
+        "name": "campaign_revision_members",
+        "columns": [
+          {
+            "name": "revision",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 1,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "contact",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 2,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "email",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "name",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          }
+        ],
+        "foreignKeys": [],
+        "rowCount": 0
+      },
+      {
+        "name": "campaign_revision_validation_active",
+        "columns": [
+          {
+            "name": "revision",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 1,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "validation_id",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "position",
+            "type": "INTEGER",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          }
+        ],
+        "foreignKeys": [],
+        "rowCount": 0
+      },
+      {
+        "name": "campaign_revision_validation_pages",
+        "columns": [
+          {
+            "name": "validation_id",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 1,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "position",
+            "type": "INTEGER",
+            "notnull": 1,
+            "pk": 2,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "validated_count",
+            "type": "INTEGER",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "next_cursor",
+            "type": "TEXT",
+            "notnull": 0,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "complete",
+            "type": "INTEGER",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "created_at",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          }
+        ],
+        "foreignKeys": [
+          {
+            "from": "validation_id",
+            "to": "id",
+            "table": "campaign_revision_validations",
+            "onUpdate": "NO ACTION",
+            "onDelete": "NO ACTION"
+          }
+        ],
+        "rowCount": 0
+      },
+      {
+        "name": "campaign_revision_validation_tip",
+        "columns": [
+          {
+            "name": "revision",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 1,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "validation_id",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "position",
+            "type": "INTEGER",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          }
+        ],
+        "foreignKeys": [],
+        "rowCount": 0
+      },
+      {
+        "name": "campaign_revision_validations",
+        "columns": [
+          {
+            "name": "id",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 1,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "revision",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "tenant",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "campaign",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "projection_sha256",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "dependency_roots",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "member_index_root",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "schema_hash",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "eligible_count",
+            "type": "INTEGER",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "previous_validation",
+            "type": "TEXT",
+            "notnull": 0,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "created_at",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          }
+        ],
+        "foreignKeys": [
+          {
+            "from": "revision",
+            "to": "revision",
+            "table": "campaign_revision_compact",
+            "onUpdate": "NO ACTION",
+            "onDelete": "NO ACTION"
+          }
+        ],
+        "rowCount": 0
+      },
+      {
+        "name": "campaign_revisions",
+        "columns": [
+          {
+            "name": "id",
+            "type": "TEXT",
+            "notnull": 0,
+            "pk": 1,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "tenant",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "campaign",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "created_by",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "created_at",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "version_hash",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "audience_hash",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "payload",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "window_start",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "window_end",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "invalidated_at",
+            "type": "TEXT",
+            "notnull": 0,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "invalidation_reason",
+            "type": "TEXT",
+            "notnull": 0,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "content_json",
+            "type": "TEXT",
+            "notnull": 0,
+            "pk": 0,
+            "hidden": 3,
+            "default": null
+          },
+          {
+            "name": "settings_json",
+            "type": "TEXT",
+            "notnull": 0,
+            "pk": 0,
+            "hidden": 3,
+            "default": null
+          }
+        ],
+        "foreignKeys": [],
+        "rowCount": 0
+      },
+      {
+        "name": "campaign_runtime_status",
+        "columns": [
+          {
+            "name": "tenant",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 1,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "campaign",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 2,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "revision",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "materialization_id",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "authority_generation",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "version",
+            "type": "INTEGER",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "status",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "scheduled_at",
+            "type": "TEXT",
+            "notnull": 0,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "send_mode",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "approval_revision",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "base_version_hash",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "overrides_json",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "updated_at",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          }
+        ],
+        "foreignKeys": [
+          {
+            "from": "revision",
+            "to": "revision",
+            "table": "campaign_revision_compact",
+            "onUpdate": "NO ACTION",
+            "onDelete": "NO ACTION"
+          }
+        ],
+        "rowCount": 0
+      },
+      {
+        "name": "campaign_schedule_audit",
+        "columns": [
+          {
+            "name": "id",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 1,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "intent_id",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "tenant",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "campaign",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "actor",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "action",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "created_at",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          }
+        ],
+        "foreignKeys": [
+          {
+            "from": "intent_id",
+            "to": "id",
+            "table": "campaign_schedule_intents",
+            "onUpdate": "NO ACTION",
+            "onDelete": "NO ACTION"
+          }
+        ],
+        "rowCount": 0
+      },
+      {
+        "name": "campaign_schedule_auto_attempts",
+        "columns": [
+          {
+            "name": "intent_id",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 1,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "tenant",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "campaign",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "created_at",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          }
+        ],
+        "foreignKeys": [
+          {
+            "from": "intent_id",
+            "to": "id",
+            "table": "campaign_schedule_intents",
+            "onUpdate": "NO ACTION",
+            "onDelete": "NO ACTION"
+          }
+        ],
+        "rowCount": 0
+      },
+      {
+        "name": "campaign_schedule_intents",
+        "columns": [
+          {
+            "name": "id",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 1,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "tenant",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "campaign",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "revision",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "mode",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "due_at",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "input_offset",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "actor",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "created_at",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          }
+        ],
+        "foreignKeys": [],
+        "rowCount": 0
+      },
+      {
+        "name": "campaign_schedule_materializations",
+        "columns": [
+          {
+            "name": "intent_id",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 1,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "tenant",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "campaign",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "revision",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "mode",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "job_count",
+            "type": "INTEGER",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "created_at",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          }
+        ],
+        "foreignKeys": [
+          {
+            "from": "intent_id",
+            "to": "id",
+            "table": "campaign_schedule_intents",
+            "onUpdate": "NO ACTION",
+            "onDelete": "NO ACTION"
+          }
+        ],
+        "rowCount": 0
+      },
+      {
+        "name": "campaign_schedule_operations",
+        "columns": [
+          {
+            "name": "operation_id",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 1,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "tenant",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "actor",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "campaign",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "action",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "payload_hash",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "state",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "result",
+            "type": "TEXT",
+            "notnull": 0,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "created_at",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          }
+        ],
+        "foreignKeys": [],
+        "rowCount": 0
+      },
+      {
+        "name": "campaign_schedule_publish_scope",
+        "columns": [
+          {
+            "name": "singleton",
+            "type": "INTEGER",
+            "notnull": 0,
+            "pk": 1,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "intent_id",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "materialization_id",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "global_root",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "dependency_roots",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "nonce",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          }
+        ],
+        "foreignKeys": [],
+        "rowCount": 0
+      },
+      {
+        "name": "campaign_schedule_stage_scope",
+        "columns": [
+          {
+            "name": "singleton",
+            "type": "INTEGER",
+            "notnull": 0,
+            "pk": 1,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "intent_id",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "materialization_id",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "tenant",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "campaign",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "revision",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "phase",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "global_root",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "dependency_roots",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "validation_id",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "nonce",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          }
+        ],
+        "foreignKeys": [],
+        "rowCount": 0
+      },
+      {
+        "name": "campaign_schedule_staged_jobs",
+        "columns": [
+          {
+            "name": "job",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 1,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "intent_id",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "tenant",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "contact",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "epoch_id",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "purpose_id",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          }
+        ],
+        "foreignKeys": [
+          {
+            "from": "intent_id",
+            "to": "intent_id",
+            "table": "campaign_schedule_staging",
+            "onUpdate": "NO ACTION",
+            "onDelete": "NO ACTION"
+          }
+        ],
+        "rowCount": 0
+      },
+      {
+        "name": "campaign_schedule_staging",
+        "columns": [
+          {
+            "name": "intent_id",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 1,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "materialization_id",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "tenant",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "campaign",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "revision",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "authority_generation",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "actor",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "state",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "total",
+            "type": "INTEGER",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "staged_count",
+            "type": "INTEGER",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": "0"
+          },
+          {
+            "name": "cursor",
+            "type": "TEXT",
+            "notnull": 0,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "reason",
+            "type": "TEXT",
+            "notnull": 0,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "created_at",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "updated_at",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          }
+        ],
+        "foreignKeys": [
+          {
+            "from": "intent_id",
+            "to": "id",
+            "table": "campaign_schedule_intents",
+            "onUpdate": "NO ACTION",
+            "onDelete": "NO ACTION"
+          }
+        ],
+        "rowCount": 0
+      },
+      {
+        "name": "campaign_schedule_validations",
+        "columns": [
+          {
+            "name": "intent_id",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 1,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "tenant",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "campaign",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "revision",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "materialization_id",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "authority_generation",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "dependency_roots",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "content_json",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "settings_json",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "purpose_id",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "window_start",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "window_end",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "eligible_count",
+            "type": "INTEGER",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "round",
+            "type": "INTEGER",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "state",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "target_count",
+            "type": "INTEGER",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "validated_count",
+            "type": "INTEGER",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "cursor",
+            "type": "TEXT",
+            "notnull": 0,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "created_at",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "updated_at",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          }
+        ],
+        "foreignKeys": [
+          {
+            "from": "intent_id",
+            "to": "intent_id",
+            "table": "campaign_schedule_staging",
+            "onUpdate": "NO ACTION",
+            "onDelete": "NO ACTION"
+          }
+        ],
+        "rowCount": 0
+      },
+      {
+        "name": "contacts",
+        "columns": [
+          {
+            "name": "id",
+            "type": "TEXT",
+            "notnull": 0,
+            "pk": 1,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "tenant",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "email",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "name",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "tag",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "status",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "consent",
+            "type": "INTEGER",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "source",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "created",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          }
+        ],
+        "foreignKeys": [
+          {
+            "from": "tenant",
+            "to": "id",
+            "table": "tenants",
+            "onUpdate": "NO ACTION",
+            "onDelete": "NO ACTION"
+          }
+        ],
+        "rowCount": 1
+      },
+      {
+        "name": "entities",
+        "columns": [
+          {
+            "name": "id",
+            "type": "TEXT",
+            "notnull": 0,
+            "pk": 1,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "tenant",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "kind",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "data",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "created",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          }
+        ],
+        "foreignKeys": [
+          {
+            "from": "tenant",
+            "to": "id",
+            "table": "tenants",
+            "onUpdate": "NO ACTION",
+            "onDelete": "NO ACTION"
+          }
+        ],
+        "rowCount": 1
+      },
+      {
+        "name": "intake_consent_audit",
+        "columns": [
+          {
+            "name": "id",
+            "type": "TEXT",
+            "notnull": 0,
+            "pk": 1,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "tenant",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "contact",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "epoch_id",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "purpose_id",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "actor",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "action",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "evidence",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "created",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          }
+        ],
+        "foreignKeys": [],
+        "rowCount": 0
+      },
+      {
+        "name": "intake_consent_operations",
+        "columns": [
+          {
+            "name": "operation_id",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 1,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "tenant",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "contact",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "actor",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "payload_hash",
+            "type": "TEXT",
+            "notnull": 0,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "state",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "epoch_id",
+            "type": "TEXT",
+            "notnull": 0,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "created_at",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          }
+        ],
+        "foreignKeys": [],
+        "rowCount": 0
+      },
+      {
+        "name": "intake_job_consent",
+        "columns": [
+          {
+            "name": "job",
+            "type": "TEXT",
+            "notnull": 0,
+            "pk": 1,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "tenant",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "contact",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "epoch_id",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "purpose_id",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "created",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          }
+        ],
+        "foreignKeys": [
+          {
+            "from": "tenant",
+            "to": "tenant",
+            "table": "intake_subscription_epochs",
+            "onUpdate": "NO ACTION",
+            "onDelete": "NO ACTION"
+          },
+          {
+            "from": "contact",
+            "to": "contact",
+            "table": "intake_subscription_epochs",
+            "onUpdate": "NO ACTION",
+            "onDelete": "NO ACTION"
+          },
+          {
+            "from": "epoch_id",
+            "to": "epoch_id",
+            "table": "intake_subscription_epochs",
+            "onUpdate": "NO ACTION",
+            "onDelete": "NO ACTION"
+          },
+          {
+            "from": "purpose_id",
+            "to": "purpose_id",
+            "table": "intake_subscription_epochs",
+            "onUpdate": "NO ACTION",
+            "onDelete": "NO ACTION"
+          }
+        ],
+        "rowCount": 0
+      },
+      {
+        "name": "intake_replay_applied",
+        "columns": [
+          {
+            "name": "installation",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 1,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "intent_id",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 2,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "payload_digest",
+            "type": "BLOB",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "applied_at",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          }
+        ],
+        "foreignKeys": [],
+        "rowCount": 0
+      },
+      {
+        "name": "intake_replay_effects",
+        "columns": [
+          {
+            "name": "installation",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 1,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "tenant",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 2,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "epoch_id",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 3,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "purpose_id",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 4,
+            "hidden": 0,
+            "default": null
+          }
+        ],
+        "foreignKeys": [],
+        "rowCount": 0
+      },
+      {
+        "name": "intake_revision_purpose",
+        "columns": [
+          {
+            "name": "revision",
+            "type": "TEXT",
+            "notnull": 0,
+            "pk": 1,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "tenant",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "campaign",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "purpose_id",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          }
+        ],
+        "foreignKeys": [],
+        "rowCount": 0
+      },
+      {
+        "name": "intake_subscription_epochs",
+        "columns": [
+          {
+            "name": "tenant",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 1,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "contact",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 2,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "epoch_id",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 3,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "purpose_id",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 4,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "current",
+            "type": "INTEGER",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          }
+        ],
+        "foreignKeys": [],
+        "rowCount": 0
+      },
+      {
+        "name": "job_feedback",
+        "columns": [
+          {
+            "name": "job",
+            "type": "TEXT",
+            "notnull": 0,
+            "pk": 1,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "status",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "created",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          }
+        ],
+        "foreignKeys": [
+          {
+            "from": "job",
+            "to": "id",
+            "table": "jobs",
+            "onUpdate": "NO ACTION",
+            "onDelete": "NO ACTION"
+          }
+        ],
+        "rowCount": 1
+      },
+      {
+        "name": "jobs",
+        "columns": [
+          {
+            "name": "id",
+            "type": "TEXT",
+            "notnull": 0,
+            "pk": 1,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "tenant",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "campaign",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "contact",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "email",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "status",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "mode",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "html",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "subject",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "sender",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "reply_to",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "token",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "provider_id",
+            "type": "TEXT",
+            "notnull": 0,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "error",
+            "type": "TEXT",
+            "notnull": 0,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "created",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          }
+        ],
+        "foreignKeys": [],
+        "rowCount": 1
+      },
+      {
+        "name": "login_operations",
+        "columns": [
+          {
+            "name": "operation_id",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 1,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "tenant",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "user_id",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "request_fingerprint",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "session_token",
+            "type": "TEXT",
+            "notnull": 0,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "state",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "expires",
+            "type": "INTEGER",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "created",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          }
+        ],
+        "foreignKeys": [],
+        "rowCount": 0
+      },
+      {
+        "name": "logout_operation_keys",
+        "columns": [
+          {
+            "name": "operation_id",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 1,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "key_id",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "state",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          }
+        ],
+        "foreignKeys": [],
+        "rowCount": 0
+      },
+      {
+        "name": "logout_operations",
+        "columns": [
+          {
+            "name": "operation_id",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 1,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "request_fingerprint",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "tenant",
+            "type": "TEXT",
+            "notnull": 0,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "user_id",
+            "type": "TEXT",
+            "notnull": 0,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "created",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          }
+        ],
+        "foreignKeys": [],
+        "rowCount": 0
+      },
+      {
+        "name": "maintenance_operations",
+        "columns": [
+          {
+            "name": "operation_id",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 1,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "lease_key",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "kind",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "installation_id",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "instance_id",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "host_id",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "boot_id",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "started_at",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "ended_at",
+            "type": "TEXT",
+            "notnull": 0,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "state",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          }
+        ],
+        "foreignKeys": [],
+        "rowCount": 0
+      },
+      {
+        "name": "maintenance_send_attempts",
+        "columns": [
+          {
+            "name": "attempt_id",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 1,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "operation_id",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "tenant_id",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "job_id",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "channel",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "started_at",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "finished_at",
+            "type": "TEXT",
+            "notnull": 0,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "state",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "provider_id",
+            "type": "TEXT",
+            "notnull": 0,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          }
+        ],
+        "foreignKeys": [
+          {
+            "from": "job_id",
+            "to": "id",
+            "table": "jobs",
+            "onUpdate": "NO ACTION",
+            "onDelete": "NO ACTION"
+          },
+          {
+            "from": "tenant_id",
+            "to": "id",
+            "table": "tenants",
+            "onUpdate": "NO ACTION",
+            "onDelete": "NO ACTION"
+          },
+          {
+            "from": "operation_id",
+            "to": "operation_id",
+            "table": "maintenance_operations",
+            "onUpdate": "NO ACTION",
+            "onDelete": "NO ACTION"
+          }
+        ],
+        "rowCount": 0
+      },
+      {
+        "name": "meta",
+        "columns": [
+          {
+            "name": "key",
+            "type": "TEXT",
+            "notnull": 0,
+            "pk": 1,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "value",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          }
+        ],
+        "foreignKeys": [],
+        "rowCount": 1
+      },
+      {
+        "name": "provider_events",
+        "columns": [
+          {
+            "name": "id",
+            "type": "TEXT",
+            "notnull": 0,
+            "pk": 1,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "provider_id",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "type",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "created",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          }
+        ],
+        "foreignKeys": [],
+        "rowCount": 1
+      },
+      {
+        "name": "queue_reconciliation_decisions",
+        "columns": [
+          {
+            "name": "id",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 1,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "tenant",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "campaign",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "job",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "actor",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "decision",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "evidence",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "reason",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "created_at",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          }
+        ],
+        "foreignKeys": [
+          {
+            "from": "actor",
+            "to": "id",
+            "table": "users",
+            "onUpdate": "NO ACTION",
+            "onDelete": "NO ACTION"
+          },
+          {
+            "from": "job",
+            "to": "id",
+            "table": "jobs",
+            "onUpdate": "NO ACTION",
+            "onDelete": "NO ACTION"
+          }
+        ],
+        "rowCount": 0
+      },
+      {
+        "name": "schema_migrations",
+        "columns": [
+          {
+            "name": "id",
+            "type": "TEXT",
+            "notnull": 0,
+            "pk": 1,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "name",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "checksum",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "applied_at",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "reversible",
+            "type": "INTEGER",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "description",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          }
+        ],
+        "foreignKeys": [],
+        "rowCount": 18
+      },
+      {
+        "name": "sessions",
+        "columns": [
+          {
+            "name": "token",
+            "type": "TEXT",
+            "notnull": 0,
+            "pk": 1,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "user",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "expires",
+            "type": "INTEGER",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          }
+        ],
+        "foreignKeys": [
+          {
+            "from": "user",
+            "to": "id",
+            "table": "users",
+            "onUpdate": "NO ACTION",
+            "onDelete": "NO ACTION"
+          }
+        ],
+        "rowCount": 1
+      },
+      {
+        "name": "sns_event_identities",
+        "columns": [
+          {
+            "name": "topic_arn",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 1,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "message_id",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 2,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "digest_version",
+            "type": "INTEGER",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "digest",
+            "type": "BLOB",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "mapping_digest",
+            "type": "BLOB",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          }
+        ],
+        "foreignKeys": [],
+        "rowCount": 0
+      },
+      {
+        "name": "suppressions",
+        "columns": [
+          {
+            "name": "tenant",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 1,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "email",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 2,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "created",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          }
+        ],
+        "foreignKeys": [],
+        "rowCount": 1
+      },
+      {
+        "name": "tenants",
+        "columns": [
+          {
+            "name": "id",
+            "type": "TEXT",
+            "notnull": 0,
+            "pk": 1,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "name",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "demo",
+            "type": "INTEGER",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": "0"
+          },
+          {
+            "name": "settings",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          }
+        ],
+        "foreignKeys": [],
+        "rowCount": 1
+      },
+      {
+        "name": "users",
+        "columns": [
+          {
+            "name": "id",
+            "type": "TEXT",
+            "notnull": 0,
+            "pk": 1,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "tenant",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "email",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "name",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          },
+          {
+            "name": "password",
+            "type": "TEXT",
+            "notnull": 1,
+            "pk": 0,
+            "hidden": 0,
+            "default": null
+          }
+        ],
+        "foreignKeys": [
+          {
+            "from": "tenant",
+            "to": "id",
+            "table": "tenants",
+            "onUpdate": "NO ACTION",
+            "onDelete": "NO ACTION"
+          }
+        ],
+        "rowCount": 1
+      }
+    ]
+  },
+  "sourceCatalogSha256": "b88b7cf1264a755c0d749abadc128926a246eaff2572dd1ef6fe80d2721f6215",
+  "destinationCataloguePin": "73448b5fa1f7817f11bb7e3cf4f335429775e4da535b9c798aeea03ec942e4af",
+  "migrationSources": {
+    "server/migrations/0001-current-schema.mjs": "0708ce94c1f7465d92bf16ee3642dd9e779a6df0b2fad492d4f03e4df7874c41",
+    "server/migrations/0002-campaign-approval.mjs": "2088ec2df16c73d4b51ff7afed61efae82b8c90dec0f4debdada9f057c14084f",
+    "server/migrations/0003-sns-event-identity.mjs": "539507301bbc2b3a7a50bcda540aaca8aee5d5538dca7e0c6e2ccf88508fb68a",
+    "server/migrations/0004-maintenance-attribution.mjs": "b51f4ba99afe976e5cb577497080b01f2483702531de28a3e73404d3ed36085a",
+    "server/migrations/0005-campaign-schedule-intents.mjs": "147574a7fda078bec3bcc6057540b79aca5975cc7fdef5bd192628f8a50b25ca",
+    "server/migrations/0006-schedule-operation-reconciliation.mjs": "91c6cc8a395be1d39e62028682f15024369473d100a7f2a99cbb1e2032f85efa",
+    "server/migrations/0007-queue-reconciliation.mjs": "4526984291a0dd4cbed56b9118cdf8cfd2ef31fb350a6f8d6e643aef03f6e1f7",
+    "server/migrations/0008-consent-ledger.mjs": "4b180b3d43ef1f12224efd112af40270ed84f0d8d30e6ea9cf556cccf0980d2f",
+    "server/migrations/0009-suppression-lookup.mjs": "d2ed7cbfb71feca094849b29f6b26263a5d78c31993c8578da2bab8f48e6be0b",
+    "server/migrations/0010-consent-suppression-guard.mjs": "531b3a7bd07a710eab98ba545194fa7a5cb3862bb718dbe2641716837bfd3475",
+    "server/migrations/0011-schedule-staging.mjs": "388e38bd0952bc2e6118654f6906f8bf36559de6915c41e9d21cc41420d46aa3",
+    "server/migrations/0012-schedule-authenticated-publication.mjs": "917353abadadde92b58c912635445cdb0a707e7ef8e278f10f66680aea0fb560",
+    "server/migrations/0013-compact-approval-validation.mjs": "ca46652873cea5e3a8f55bd44a6ed88879a80c933327a136dad05289e3963346",
+    "server/migrations/0014-operational-auth-sessions.mjs": "79d022281c0164218285a9f4c18a0f315e52f4761832862f9da89ac58f4585f8",
+    "server/migrations/0015-operational-auth-fingerprint-key.mjs": "3adf64c1e3c849e3a071f04b99b7c323528255ed82b1cc85463c900153f44709",
+    "server/migrations/0016-campaign-runtime-status.mjs": "a246138b43083166ae8202a015cc8af95479e7fdc44d174e7fda36627740d4c4",
+    "server/migrations/0017-campaign-queue-controls.mjs": "091ebbe1605c7761809275587a1254be0a0f2f5228303a769ef551c75bf86223",
+    "server/migrations/0018-campaign-revision-identity.mjs": "a2edb3389c2aeca4c609d3b87fe1e8045906e9dce3e24db080ca20167286fc34"
+  },
+  "syntheticOldRowsPreservedExactly": true
+}
