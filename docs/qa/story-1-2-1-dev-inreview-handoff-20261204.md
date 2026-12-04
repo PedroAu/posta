@@ -13,7 +13,7 @@ Os cinco critérios de aceite da **Story filha no escopo local** têm implementa
 | Requisitos e AC1–5 | **[x] Local** | Handler target0018 selecionado, fallback autorizado e erros fechados; QA formal local AC3/AC5 no commit integrado. AC9 pertence à Story mãe e permanece aberto. |
 | Código, segurança e estrutura | **[x]** | Nenhum código novo neste handoff. O diff de implementação já foi revisto por @architect, @data-engineer e @qa; nenhum segredo, dependência ou configuração foi adicionado por esta transição. |
 | Testes e verificação | **[x] Local** | QA repetiu 39/39 Linux; gate integrado registrou 15/15 Linux, `npm test` 2.346 totais/2.202 PASS/144 skips/zero falhas, lint/typecheck/build PASS. A rota FD7 e os negativos foram exercitados em fixture, sem UI ou host real. |
-| Administração da Story | **[x]** | Checklist local completo; 50 caminhos já listados na File List existiam na base. Este relatório e a transição foram acrescentados à File List e ao Change Log. |
+| Administração da Story | **[x]** | Checklist local completo; a File List no handoff tinha 51 entradas e 45 caminhos únicos, todos existentes. Este relatório e a transição foram acrescentados à File List e ao Change Log. |
 | Dependências, build e documentação | **[x]** | Nenhuma dependência ou variável nova; build/gates integrados passam. Contrato, limites sintéticos, pareceres e estado da mãe estão documentados. |
 | CodeRabbit no handoff | **[x]** | `coderabbit review --light -t uncommitted` concluiu com **No findings** sobre o diff documental disponível quando a revisão iniciou. O relatório de DoD criado durante a execução não integrou esse scan; CodeRabbit não substitui QA nem gate pre-push. |
 

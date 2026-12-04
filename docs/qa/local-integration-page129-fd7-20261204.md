@@ -27,6 +27,8 @@ Os quatro comandos npm começaram no commit `51af9da`; o teste QA novo foi integ
 
 **Gate posterior:** [QA consolidou AC3/AC5](story-1-2-1-ac3-ac5-final-qa-gate-20261204.md) no código local com 39/39 testes Linux e deu GO formal QA **somente local**. [PO registrou o lifecycle](story-1-2-1-ac3-ac5-po-lifecycle-20261204.md): a filha continua `InProgress` até @dev concluir checklist/File List e a transição que lhe cabe. AC9, P1 real, implantação e produção permanecem bloqueados; o primeiro parecer deste relatório descreve o estado anterior a esse gate QA consolidado.
 
+**Gate da Story posterior:** @dev concluiu o [handoff `InReview`](story-1-2-1-dev-inreview-handoff-20261204.md); o [gate QA da filha](story-1-2-1-story-qa-gate-20261204.md) decidiu **Done — CONCERNS somente local**. As ressalvas de sincronização de status e contagem da File List foram corrigidas na documentação integrada após o gate. AC9, P1 real, implantação e produção continuam bloqueados.
+
 ## File List
 
 - `tests/operational-unsubscribe-page129-fd7.test.mjs` e `tests/helpers/operational-main-v3-fixture.mjs` — fixture @dev.
