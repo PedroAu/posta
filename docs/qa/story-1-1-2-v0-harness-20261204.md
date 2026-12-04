@@ -21,7 +21,7 @@ V04, V06–V10, V12–V17 e o restante de V01/V02/V03/V05/V11/V18/V19 permanecem
 
 Comando focado: `node --test tests/legacy-v0-synthetic-harness.test.mjs`. @qa deve revisar a fidelidade do oráculo, variantes e privacidade; @architect deve revisar a fronteira de confiança antes de qualquer plano. O teste deve continuar test-only até a Story estar `Ready` e a política de credenciais ser decidida.
 
-Em Node `v26.14.0`, o teste focado passou **7/7**. `npm run lint` passou (seis informações preexistentes, nenhum erro), `npm run typecheck` passou, `npm test` passou (**2.291 testes, 2.196 PASS, 95 skips, zero falhas**) e `npm run build` passou. `git diff --check` deve ser conferido antes do commit. Esses gates comprovam somente o código e as fixtures locais desta revisão; não fecham AC1–6 nem os vetores restantes.
+Em Node `v26.14.0`, o teste focado passou **7/7**. `npm run lint` passou (seis informações preexistentes, nenhum erro), `npm run typecheck` passou, `npm test` passou (**2.291 testes, 2.196 PASS, 95 skips, zero falhas**) e `npm run build` passou. `git diff --check` passou no commit candidato; QA e arquitetura aprovaram apenas a integração local deste harness. Esses gates comprovam somente o código e as fixtures locais desta revisão; não fecham AC1–6 nem os vetores restantes.
 
 ### File List
 
