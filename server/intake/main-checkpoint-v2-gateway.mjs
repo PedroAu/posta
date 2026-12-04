@@ -22,6 +22,7 @@ import { assertCompactCapturedChangesV2 } from "./compact-revision-validation.mj
 import { types } from "node:util";
 import { capturePlainData } from "../plain-data.mjs";
 import { proveOperationalQueueResultInBatch } from "./operational-queue-result-readset.mjs";
+import { proveOperationalUnsubscribeInspectInBatch } from "./operational-unsubscribe-readset.mjs";
 
 const states = new WeakMap(), hashPattern = /^[0-9a-f]{64}$/;
 const readRootReceipts = new WeakMap();
@@ -139,6 +140,33 @@ export function withMainQueueResultReadBatch(capability, input) {
 export function assertMainQueueResultReadBatch(capability, token) {
   const state = stateFor(capability), batch = readBatches.get(token);
   if (!batch || batch !== state.readBatch || batch.kind !== "queue-result" || !batch.active) fail();
+  checkReadBatch(state); return true;
+}
+// A public token is only a lookup key. This dispatcher supplies the original
+// gateway and keeps one authenticated snapshot for the fixed synchronous read.
+export function withMainUnsubscribeInspectReadBatch(capability, input) {
+  const state = stateFor(capability);
+  const request = capturePlainData(input, ["expectedRoot", "anchor", "request", "assertFence"]);
+  if (state.readBatch || state.scope || state.compact) fail();
+  const current = snapshot(state.options);
+  if (current.root !== request.expectedRoot || current.schema !== state.schema) fail();
+  const token = Object.freeze({ protocol: "POSTA_UNSUBSCRIBE_INSPECT_READ_BATCH_V1" });
+  const batch = { kind: "unsubscribe-inspect", active: true, snapshot: current, changes: changeCounter(state), dataVersion: dataVersion(state), checks: 0 };
+  readBatches.set(token, batch); state.readBatch = batch;
+  try {
+    const result = proveOperationalUnsubscribeInspectInBatch(state.options.db, capability, request.expectedRoot,
+      request.anchor, request.request, request.assertFence, token);
+    if (types.isPromise(result)) { try { Promise.prototype.then.call(result, undefined, () => {}); } catch {} fail(); }
+    if (result !== undefined && (!result || typeof result !== "object" || "then" in result)) fail();
+    checkReadBatch(state);
+    const after = snapshot(state.options);
+    if (after.root !== current.root || after.schema !== current.schema || changeCounter(state) !== batch.changes || dataVersion(state) !== batch.dataVersion) fail();
+    stateFor(capability); return result;
+  } finally { batch.active = false; state.readBatch = null; }
+}
+export function assertMainUnsubscribeInspectReadBatch(capability, token) {
+  const state = stateFor(capability), batch = readBatches.get(token);
+  if (!batch || batch !== state.readBatch || batch.kind !== "unsubscribe-inspect" || !batch.active) fail();
   checkReadBatch(state); return true;
 }
 export function assertMainCheckpointV2GatewayDatabase(capability, db) {
