@@ -1,6 +1,6 @@
 # AC9 — contrato candidato de leituras autenticadas operacionais
 
-Story [1.2](../stories/1.2.story.md), AC9. Análise @data-engineer sobre `500415c` e o [diagnóstico de processos separados](../qa/ac9-separated-processes-20261204.md) do @dev (`e68dbc1`). **Revisão @architect: GO para investigar; BLOCK para substituir a auditoria integral com este contrato candidato.** Nenhum caminho de produção foi trocado por este documento.
+Story [1.2](../stories/1.2.story.md), AC9. Análise @data-engineer sobre `500415c` e o [diagnóstico de processos separados](../qa/ac9-separated-processes-20261204.md) do @dev (`e68dbc1`). **Revisão @architect: GO de desenho exclusivamente para `intake.unsubscribe.inspect`0018 conforme [contrato fechado V1](ac9-unsubscribe-inspect-readset-v1-20261204.md); demais operações continuam BLOCK para substituir auditoria integral.** Nenhum caminho de produção foi trocado por este documento.
 
 ## Motivação e limite observado
 
@@ -41,3 +41,6 @@ O SQL de `posta_visible_jobs` é uma **view**, não uma tabela autenticada indep
 ## Sequência segura
 
 Revisar esta versão com @architect/@qa; implementar primeiro **somente** o readset de `intake.unsubscribe.inspect`, após fechar a prova de cada variante da view e a paginação de token. Relatório aguarda índice de feedback e prova da agregação; controle novo aguarda o conjunto completo de aprovação e triggers; cleanup aguarda ordinal autenticado ou mudança formal de SQL/pins. Rodar testes dirigidos e todos os gates da story. Até lá, a auditoria integral atual é a guarda correta, e o limite AC9 continua explícito.
+
+
+A decisão de implementação da primeira fatia está no [contrato fechado de inspeção](ac9-unsubscribe-inspect-readset-v1-20261204.md): pin0018 exato, source0017 integral, catálogo atual, projeção mínima da view, paginação encadeada, reproof pós-observação e falha fechada. Controle de fila só altera status não utilizado pelo lookup e não integra sua projeção; cancel de intenção continua dependência obrigatória. Nenhum aceite AC9 decorre desta decisão.
