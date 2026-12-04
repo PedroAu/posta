@@ -346,6 +346,55 @@ for (const files of [
     assert.equal((await inspector.inspect()).snapshot.head.revision, "4");
   });
 
+test("joint rollback of ledger, source and witness needs a head pin retained outside the restored files", async (t) => {
+  const { f, config, reopen } = setup(t),
+    first = reopen(),
+    initial = await bootstrap(f, first);
+  await first.close();
+  const names = ["ledger.sqlite", "source.sqlite", "witness.sqlite"],
+    prior = Object.fromEntries(
+      names.map((name) => [name, readFileSync(join(config.directory, name))]),
+    ),
+    advancing = reopen(),
+    a = command(f, f.advance(initial), advancing.scope);
+  assert.equal(
+    (await advancing.execute(a.intent, a.authorization)).outcome,
+    "COMMITTED",
+  );
+  const advanced = (await advancing.inspect()).snapshot,
+    retainedHead = {
+      revision: advanced.head.revision,
+      digest: H("head", advanced.head),
+    };
+  await advancing.close();
+  writeFileSync(join(config.directory, "ledger.sqlite"), prior["ledger.sqlite"]);
+  const unpaired = reopen();
+  assert.equal(
+    (await observe(f, unpaired, null)).verified.payload.view,
+    "UNKNOWN",
+  );
+  await unpaired.close();
+  for (const name of ["source.sqlite", "witness.sqlite"])
+    writeFileSync(join(config.directory, name), prior[name]);
+  const cold = worker(t, config, null);
+  assert.equal((await cold.next()).phase, "ready");
+  const observer = {
+    observe: (request) =>
+      cold
+        .request({ method: "observe", request })
+        .then((raw) => Buffer.from(raw, "base64url")),
+  };
+  const withoutExternalPin = await observe(f, observer, null);
+  assert.equal(withoutExternalPin.verified.payload.view, "CURRENT_MATCH");
+  assert.equal(withoutExternalPin.verified.payload.head.revision, "2");
+  assert.deepEqual(
+    Object.values(withoutExternalPin.verified.gates),
+    Array(8).fill(false),
+  );
+  await assert.rejects(observe(f, observer, null, retainedHead));
+  assert.deepEqual(effectCounts(config), { source: 0, witness: 1 });
+});
+
 test("revocation in another process waits across source/DO await and cannot use a stale head or old observation", async (t) => {
   const { f, config, reopen } = setup(t),
     api = reopen(),
