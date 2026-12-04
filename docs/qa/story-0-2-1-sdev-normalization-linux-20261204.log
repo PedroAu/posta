@@ -1,0 +1,11 @@
+test_ascii_numeric_input_does_not_use_host_endian_or_native_device_decoder (tests.architect_epoll_sdev_normalization_test.EpollSdevNormalizationTest.test_ascii_numeric_input_does_not_use_host_endian_or_native_device_decoder) ... ok
+test_golden_vectors_distinguish_kernel_device_from_native_stat_device (tests.architect_epoll_sdev_normalization_test.EpollSdevNormalizationTest.test_golden_vectors_distinguish_kernel_device_from_native_stat_device) ... ok
+test_real_socket_pipe_and_fifo_watch_devices_match_stat_on_same_objects (tests.architect_epoll_sdev_normalization_test.EpollSdevNormalizationTest.test_real_socket_pipe_and_fifo_watch_devices_match_stat_on_same_objects) ... {"byteorder": "little", "exampleOnly": true, "kernel": "6.12.76-linuxkit", "libc": ["glibc", "2.36"], "machine": "aarch64", "python": "3.11.2", "selectionAllowed": false}
+{"selectionAllowed": false, "syntheticLiveExamples": [{"identityMatches": true, "kind": "fifo", "major": 0, "minor": 122, "normalizedDevice": 122, "rawSdevHex": "7a"}, {"identityMatches": true, "kind": "pipe", "major": 0, "minor": 15, "normalizedDevice": 15, "rawSdevHex": "f"}, {"identityMatches": true, "kind": "socket", "major": 0, "minor": 9, "normalizedDevice": 9, "rawSdevHex": "9"}]}
+ok
+test_strict_ascii_unsigned_32_bit_token_and_no_format_guessing (tests.architect_epoll_sdev_normalization_test.EpollSdevNormalizationTest.test_strict_ascii_unsigned_32_bit_token_and_no_format_guessing) ... ok
+
+----------------------------------------------------------------------
+Ran 4 tests in 0.002s
+
+OK
