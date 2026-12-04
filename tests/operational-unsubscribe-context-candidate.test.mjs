@@ -7,7 +7,7 @@ import { createMainV3Fixture, createMainV3Supervisor, createMainV3Diagnostics } 
 import { executeOperationalPublicTokenLookupCandidateFixture, inspectOperationalPublicTokenLookupRecoveryLatchFixture, executeOperationalScheduleTick } from '../server/intake/operational-main-coordinator-context-engine.mjs';
 import { closeOperationalSupervisorSession } from '../server/intake/operational-supervisor-scope.mjs';
 import { closeProviderDiagnosticsChannel } from '../server/intake/operational-provider-diagnostics-channel.mjs';
-import { runOperationalDomainRequestLoop } from '../server/intake/operational-domain-channel.mjs';
+import { runOperationalDomainRequestsCandidateFixture } from '../server/intake/operational-domain-coordinator.mjs';
 import { createOperationalApplication } from '../server/operational-application.mjs';
 import { domainChannelPair } from './helpers/domain-channel-pair.mjs';
 
@@ -149,7 +149,7 @@ test('domainBusy refuses a concurrent candidate while observeHead is pending', {
   } finally { release(); if (session) closeOperationalSupervisorSession(session); context?.close(); await f.close(); }
 });
 
-test('candidate crosses FD7 as found only and maps revoked lookup to HTTP 503', { skip: !enabled }, async () => {
+test('fixture-selected coordinator crosses FD7 as found only and maps revoked lookup to HTTP 503', { skip: !enabled }, async () => {
   let revoke = false, session;
   const f = await createMainV3Fixture({ ...options(true), beforeObserveHead() { if (revoke) closeOperationalSupervisorSession(session); } });
   let context, diagnostics, pair, server, loop;
@@ -159,7 +159,7 @@ test('candidate crosses FD7 as found only and maps revoked lookup to HTTP 503', 
     for (const step of ['compact-start', 'compact-page', 'compact-activate', 'initial', 'publish'])
       assert.equal((await executeOperationalScheduleTick(context, session, diagnostics.channel, diagnostics.config)).value.step, step);
     pair = domainChannelPair();
-    loop = runOperationalDomainRequestLoop(pair.coordinator, input => executeOperationalPublicTokenLookupCandidateFixture(context, session, input)).catch(() => {});
+    loop = runOperationalDomainRequestsCandidateFixture(pair.coordinator, context, session).catch(() => {});
     server = createOperationalApplication({ channel: pair.application, appUrl: 'https://posta.example.invalid' }).listen(0, '127.0.0.1');
     await once(server, 'listening');
     const base = `http://127.0.0.1:${server.address().port}/u/`;

@@ -1,16 +1,16 @@
 import { runOperationalDomainRequestLoop, closeOperationalDomainChannel } from "./operational-domain-channel.mjs";
-import { executeOperationalPublicTokenLookup, executeOperationalQueueRequest, executeOperationalQueueCleanupTick, executeOperationalAuthRequest, executeOperationalConsentRequest, executeOperationalScheduleRequest, executeOperationalScheduleTick } from "./operational-main-coordinator-context-engine.mjs";
+import { executeOperationalPublicTokenLookup, executeOperationalPublicTokenLookupCandidateFixture, executeOperationalQueueRequest, executeOperationalQueueCleanupTick, executeOperationalAuthRequest, executeOperationalConsentRequest, executeOperationalScheduleRequest, executeOperationalScheduleTick } from "./operational-main-coordinator-context-engine.mjs";
 
 // One admission queue owns the main connection. Each automatic step releases it
 // before the next timer, so already-arriving FD7 requests can run between batches.
-export async function runOperationalDomainRequests(channel, context, supervisor, diagnostics) {
+async function runRequests(channel, context, supervisor, diagnostics, publicTokenLookup) {
   let turn=Promise.resolve(),stopping=false;
   const serialize=action=>{
     const result=turn.then(action);
     turn=result.catch(()=>{});
     return result;
   };
-  const requests=runOperationalDomainRequestLoop(channel,request=>serialize(()=>(request.operation==="intake.unsubscribe.inspect"?executeOperationalPublicTokenLookup:request.operation?.startsWith("queue.")?executeOperationalQueueRequest:request.operation?.startsWith("auth.")?executeOperationalAuthRequest:request.operation?.startsWith("schedule.")?executeOperationalScheduleRequest:executeOperationalConsentRequest)(context,supervisor,request,diagnostics)));
+  const requests=runOperationalDomainRequestLoop(channel,request=>serialize(()=>(request.operation==="intake.unsubscribe.inspect"?publicTokenLookup:request.operation?.startsWith("queue.")?executeOperationalQueueRequest:request.operation?.startsWith("auth.")?executeOperationalAuthRequest:request.operation?.startsWith("schedule.")?executeOperationalScheduleRequest:executeOperationalConsentRequest)(context,supervisor,request,diagnostics)));
 
   const automatic=(async()=>{
     while(!stopping) {
@@ -33,4 +33,15 @@ export async function runOperationalDomainRequests(channel, context, supervisor,
     closeOperationalDomainChannel(channel);
     await Promise.allSettled([requests,automatic,turn]);
   }
+}
+
+export function runOperationalDomainRequests(channel, context, supervisor, diagnostics) {
+  return runRequests(channel, context, supervisor, diagnostics, executeOperationalPublicTokenLookup);
+}
+
+// Exercise the real FD7 request loop with the readset composition in a closed
+// Linux fixture. The operational entrypoint above retains the full audit.
+export function runOperationalDomainRequestsCandidateFixture(channel, context, supervisor, diagnostics) {
+  if(process.platform!=='linux'||process.env.NODE_ENV!=='test'||process.env.POSTA_TEST_SLICE!=='1'||process.env.AWS_LAMBDA_FUNCTION_NAME!==undefined)throw new Error('fixture selector unavailable');
+  return runRequests(channel, context, supervisor, diagnostics, executeOperationalPublicTokenLookupCandidateFixture);
 }
