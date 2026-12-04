@@ -51,7 +51,7 @@ docker run --rm --init --network none --pids-limit 64 --tmpfs /tmp:rw,nosuid,nod
 
 O teste de transporte foi deliberadamente ajustado para observar a segunda recusa **antes** de `context.status()`, evitando atribuir ao lookup a contenção causada pelo close adicional do status. O erro interno do status depois do fechamento pode ser de material de migração já fechado; seu texto não é o contrato público. A montagem V1 inicial continha campos extras de identidade no anchor e foi corrigida antes do resultado final; não foi falha do candidato.
 
-Gates locais: lint PASS (seis infos preexistentes, zero erros), typecheck PASS, build PASS. `npm test` integral iniciado nesta worktree, com resultado a registrar no fechamento; não se presume PASS antecipadamente. Logs locais `/tmp/posta-121-context-architect-{lint,typecheck,build,full}.log`. A execução Linux dirigida e a suíte macOS têm finalidades distintas: a suíte macOS pula os cinco novos vetores Linux e não os substitui.
+Gates locais: lint PASS (seis infos preexistentes, zero erros), typecheck PASS, build PASS e `npm test` integral PASS — 2.316 testes, 2.196 PASS, 120 skips, zero falhas, 264,65s. Logs locais `/tmp/posta-121-context-architect-{lint,typecheck,build,full}.log`. A execução Linux dirigida e a suíte macOS têm finalidades distintas: a suíte macOS pula os cinco novos vetores Linux e não os substitui. `git diff --check` PASS; nenhum byte de servidor mudou em relação a fca1395.
 
 **Resultado Linux final: 13/13 PASS, zero skips, zero falhas** (8 testes do candidato e 5 contraprovas próprias), Node22.23.5. [Log versionado](story-1-2-1-context-architecture-tests-20261204.log). Não é benchmark nem comprova AC9.
 
