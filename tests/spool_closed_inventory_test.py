@@ -14,12 +14,21 @@ def row(fd, kind='socket', *, inode=31, flags='2', watches=None):
             'flagsOctal': flags, 'epollWatchFds': [] if watches is None else watches}
 
 
+def policy(fd, role, kind='socket', *, inode=31, flags='2', watch_roles=None):
+    item = row(fd, kind, inode=inode, flags=flags)
+    del item['epollWatchFds']
+    item['role'] = role
+    item['epollWatchRoles'] = [] if watch_roles is None else watch_roles
+    return item
+
+
 class ClosedInventoryTest(unittest.TestCase):
     def setUp(self):
         self.observed = [row(29), row(30, inode=32), row(11, 'anon:eventpoll', inode=51, watches=[29, 30])]
-        self.expected = [dict(row(29), role='spoolAuthority'),
-                         dict(row(30, inode=32), role='spoolWitness'),
-                         dict(row(None, 'anon:eventpoll', inode=51, watches=[29, 30]), role='nodePoll')]
+        self.expected = [policy(29, 'spoolAuthority'),
+                         policy(30, 'spoolWitness', inode=32),
+                         policy(None, 'nodePoll', 'anon:eventpoll', inode=51,
+                                watch_roles=['spoolAuthority', 'spoolWitness'])]
 
     def test_exact_fixed_and_dynamic_roles(self):
         compare_exact_inventory(self.observed, self.expected)
@@ -42,8 +51,49 @@ class ClosedInventoryTest(unittest.TestCase):
             with self.subTest(key=key, value=value), self.assertRaises(InventoryUnavailable):
                 compare_exact_inventory(changed, self.expected)
 
+    def test_phantom_watch_and_unapproved_role_fail(self):
+        changed = copy.deepcopy(self.observed)
+        changed[2]['epollWatchFds'] = [29, 99]
+        with self.assertRaisesRegex(InventoryUnavailable, 'watch target unavailable'):
+            compare_exact_inventory(changed, self.expected)
+        changed = copy.deepcopy(self.expected)
+        changed[2]['epollWatchRoles'] = ['phantom', 'spoolAuthority']
+        with self.assertRaisesRegex(InventoryUnavailable, 'watch role mismatch'):
+            compare_exact_inventory(self.observed, changed)
+        for watch_fds in ([11], [29, 29]):
+            changed = copy.deepcopy(self.observed)
+            changed[2]['epollWatchFds'] = watch_fds
+            with self.subTest(watch_fds=watch_fds), self.assertRaises(InventoryUnavailable):
+                compare_exact_inventory(changed, self.expected)
+        changed = copy.deepcopy(self.expected)
+        changed[2]['epollWatchRoles'] = ['spoolAuthority', 'spoolAuthority']
+        with self.assertRaises(InventoryUnavailable):
+            compare_exact_inventory(self.observed, changed)
+
+    def test_socket_alias_across_fixed_and_dynamic_roles_fails(self):
+        observed = [row(29), row(40)]
+        expected = [policy(29, 'fixed'), policy(None, 'dynamic')]
+        with self.assertRaisesRegex(InventoryUnavailable, 'socket endpoint alias'):
+            compare_exact_inventory(observed, expected)
+
+    def test_dynamic_watch_resolves_role_after_fd_reallocation(self):
+        observed = [row(29), row(40, inode=72),
+                    row(11, 'anon:eventpoll', inode=51, watches=[29, 40])]
+        expected = [policy(29, 'fixed'), policy(None, 'dynamic', inode=72),
+                    policy(None, 'poll', 'anon:eventpoll', inode=51,
+                           watch_roles=['dynamic', 'fixed'])]
+        compare_exact_inventory(observed, expected)
+        moved = copy.deepcopy(observed)
+        moved[1]['fd'] = 41
+        moved[2]['epollWatchFds'] = [29, 41]
+        compare_exact_inventory(moved, expected)
+        moved[2]['epollWatchFds'] = [29, 40]
+        with self.assertRaisesRegex(InventoryUnavailable, 'watch target unavailable'):
+            compare_exact_inventory(moved, expected)
+
     def test_schema_and_policy_ambiguity_fail(self):
-        for key, value in (('path', '/tmp/private'), ('fd', True), ('flagsOctal', '8'),
+        for key, value in (('path', '/tmp/private'), ('fd', True), ('flagsOctal', '02'),
+                           ('flagsOctal', '8'),
                            ('epollWatchFds', [30, 29]), ('kind', 'unknown'),
                            ('kind', 'anon:other')):
             changed = copy.deepcopy(self.observed)
