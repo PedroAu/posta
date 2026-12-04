@@ -1,5 +1,7 @@
 # Quadro de implantação do Posta
 
+**Sequência operacional pós-P1 em 04/12/2026:** o [mapa @devops](qa/posta-post-p1-operational-gates-20261204.md) reúne os gates e pedidos separados de leitura AWS, inspeção host, backup/P2, release e campanha. É preparação documental sem AWS, deploy ou envio; os estados externos citados nele têm data e exigem revalidação.
+
 **Atualização em 04/12/2026:** o [P1 diagnóstico aprovado](qa/source-p1-execution-20261204.md) terminou uma única Snapshot SSM com `diagnosticComplete:true` e QA independente limitado à fidelidade/privacidade. O [catálogo da cópia](qa/source-p1-catalog-local-match-20261204.md) coincide com a fixture V0, sem provar linhas reais, frescor, autoridade ou elegibilidade. A [Story 1.1.2](stories/1.1.2.story.md) e o [candidato de inspeção pós-P1](qa/post-p1-readonly-inspection-candidate-20261204.md) estão em preparação local; o [coletor](qa/post-p1-host-collector-local-20261204.md) passou em QA local, mas o pacote permanece `executionReady:false`, sem wrapper/documento SSM, políticas, request e manifesto executáveis. `migrationSourceEligible:false`, contenção, ingressos/ACK, AC9, scheduler produtivo, deploy e envio real permanecem **NO-GO**. Não houve cleanup dos recursos P1.
 
 **Atualização: 03/12/2026. Estado: em implantação; produção e envio não liberados.** Este quadro organiza o trabalho e não substitui as evidências vinculadas nem uma consulta atual aos serviços.
