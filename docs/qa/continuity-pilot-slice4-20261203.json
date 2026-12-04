@@ -1,0 +1,180 @@
+{
+  "version": 1,
+  "story": "1.1.1",
+  "slice": 4,
+  "date": "2026-12-04",
+  "base": "be7af8822a2e7ddd17e0e17da24acdf05d068000",
+  "wipCheckpoint": "29d126dfc253cbbb4ae97b4593390457b4685156",
+  "branch": "codex/witness-local-pilot-20261203",
+  "worktree": "/private/tmp/posta-witness-local-pilot-20261203",
+  "runtime": {
+    "node": "v26.14.0",
+    "sqlite": "3.54.1",
+    "platform": "darwin",
+    "arch": "arm64"
+  },
+  "files": [
+    {
+      "path": "tests/helpers/synthetic-continuity-ledger.mjs",
+      "sha256": "7d69da2e84d496f269edd90495104a522cfb15987e0ce8dcf6976f367aec114f"
+    },
+    {
+      "path": "tests/helpers/synthetic-continuity-process.mjs",
+      "sha256": "08eb4540caff86b291edc72f5441cb91bfa08d2fc19162ea5601fc9807196e44"
+    },
+    {
+      "path": "tests/spool-key-continuity-recovery.test.mjs",
+      "sha256": "99928a07aaa6cfba40a2826f7023b669e7a93c13260e389e4c93294ee9471a7d"
+    },
+    {
+      "path": "server/intake/spool-key-continuity-contract.mjs",
+      "sha256": "0a9a65397ff458f81a5079a2f495cd75a13baf84eaa632265fedefa7c4f5a404"
+    },
+    {
+      "path": "server/intake/spool-key-continuity-engine.mjs",
+      "sha256": "7eaf95895bd56836b078e21b9ef0d9d390e136525701a675b711e6e47aba5ef9"
+    },
+    {
+      "path": "server/intake/cooperative-global-lock.mjs",
+      "sha256": "f218edebf9f2684678219dc00b20c2a2b8b2fc85b35d7f95e3e7735632f62efb"
+    },
+    {
+      "path": "server/intake/experimental-local-serial-arbiter.mjs",
+      "sha256": "57a985107c62698ed33eafb1c5edbeb107bd1fd86334f9391820b521d2e52452"
+    },
+    {
+      "path": "server/maintenance-fence.mjs",
+      "sha256": "10fcc76f3c8cac090e14f3a539d415163c3978747dd94033ac7a487b54a9d076"
+    },
+    {
+      "path": "scripts/maintenance-fence-lock.py",
+      "sha256": "716c87b6f3db817e40c938952fbe4112c5199a89182b6f25da631a9e52c22d37"
+    },
+    {
+      "path": "docs/architecture/contrato-local-continuidade-witness-story-1.1.1.md",
+      "sha256": "b9c273bf3aa0064e623fc4492943c8b31c110fbf319d70d63b7e1456b02108af"
+    },
+    {
+      "path": "docs/stories/1.1.1.story.md",
+      "sha256": "1dd7a9096e83b58a96b1ee028d0d4df9e3191a9f3ff63720bb96598b43dbd21c"
+    },
+    {
+      "path": "tests/helpers/synthetic-continuity-composition-process.mjs",
+      "sha256": "50c771f2911734cb3e8214593430e67120c8b8efe222d6ba7e4b48c6251ece59"
+    },
+    {
+      "path": "tests/spool-key-continuity-composition.test.mjs",
+      "sha256": "4a2f5558b1a833aae87ad18c72416e75d9937b6e5d98df96e8a1461de90103a0"
+    },
+    {
+      "path": "server/intake/spool-key-witness-store.mjs",
+      "sha256": "05c51f82a85b97f26841d7956418dc544a4b3731dcd2c5c40b12486a2e6dc375"
+    },
+    {
+      "path": "server/intake/operational-spool-key-reservation.mjs",
+      "sha256": "f0cdc6e66d9a0040d6d8ca46da51e68225e8e3d61f9a5d87c79e5aa2665fc0ac"
+    },
+    {
+      "path": "server/intake/operational-spool-key-witness.mjs",
+      "sha256": "f0712c2b192d5017d44c7380302330bb67350ced47fb7bf8263a59e1253b0062"
+    },
+    {
+      "path": "docs/qa/continuity-pilot-slice4-20261203.md",
+      "sha256": "20f42e2f3b201abc16b129dcd170a2b94b67a3b17088d66c710116429753615f"
+    },
+    {
+      "path": "plan/self-critique-1.1.1-slice4.json",
+      "sha256": "a52673d59de1663c798331a55ac8d1fdf1b99e2857e4b44002f1df1fc3b1bcf9"
+    }
+  ],
+  "logs": [
+    {
+      "kind": "focused",
+      "path": "/private/tmp/posta-continuity-slice4-focused-20261204.log",
+      "sha256": "5b9741304f33630b328cae235bd7f35ef502975497bd025d95a10565d296de10",
+      "result": "fail"
+    },
+    {
+      "kind": "focused",
+      "path": "/private/tmp/posta-continuity-slice4-focused2-20261204.log",
+      "sha256": "eca930d505fa3a630dce42f1ee22a05782e136c3283e149476bf2c4a2340ff3c",
+      "result": "fail"
+    },
+    {
+      "kind": "focused",
+      "path": "/private/tmp/posta-continuity-slice4-focused3-20261204.log",
+      "sha256": "04e50b892a8a6d288194e41e4c2be5344ec64c0afd8b207ee63f113f996b510c",
+      "result": "pass"
+    },
+    {
+      "kind": "regression",
+      "path": "/private/tmp/posta-continuity-slice4-regression-20261204.log",
+      "sha256": "56d7e4655f5d6ba306da9f79b6470c7e0a24df866d92952ae6e72886cbcb7ea7",
+      "result": "pass"
+    },
+    {
+      "kind": "lint",
+      "path": "/private/tmp/posta-continuity-slice4-lint-20261204.log",
+      "sha256": "74aa4291409038346a1a81464ff96b76d1c14dc478271da2fcecb5934506106b",
+      "result": "pass"
+    },
+    {
+      "kind": "typecheck",
+      "path": "/private/tmp/posta-continuity-slice4-typecheck-20261204.log",
+      "sha256": "809ef3abe4a6d21938a073d6e19ae7a489347937b99131a3ee1ed12ce36dadb5",
+      "result": "pass"
+    },
+    {
+      "kind": "build",
+      "path": "/private/tmp/posta-continuity-slice4-build-20261204.log",
+      "sha256": "57073fc1b186542935f0dd0936874057e9b63c6137d39f8898ca1957e06caaeb",
+      "result": "pass"
+    },
+    {
+      "kind": "test",
+      "path": "/private/tmp/posta-continuity-slice4-test-20261204.log",
+      "sha256": "5028f235d7909e6aaaafa9657109cd59a6d5d8366cf4f06e3c2fbf4eb521f8bc",
+      "result": "pass"
+    }
+  ],
+  "commands": {
+    "focused": "node --test --test-concurrency=1 tests/spool-key-continuity-composition.test.mjs",
+    "regression": "node --test --test-concurrency=1 tests/spool-key-continuity-composition.test.mjs tests/spool-key-continuity-capacity.test.mjs tests/spool-key-continuity-recovery.test.mjs tests/spool-key-continuity-engine.test.mjs tests/spool-key-continuity-contract.test.mjs tests/operational-spool-key-continuity.test.mjs tests/operational-spool-key-reservation.test.mjs tests/operational-spool-key-reconciliation.test.mjs tests/operational-spool-key-witness.test.mjs tests/cooperative-global-lock.test.mjs tests/experimental-local-serial-arbiter.test.mjs",
+    "lint": "npm run lint",
+    "typecheck": "npm run typecheck",
+    "build": "npm run build",
+    "test": "npm test"
+  },
+  "regression": {
+    "tests": 92,
+    "pass": 92,
+    "fail": 0,
+    "skipped": 0,
+    "duration_ms": 17575.515542
+  },
+  "newCases": 18,
+  "full": {
+    "tests": 2277,
+    "pass": 2183,
+    "fail": 0,
+    "skipped": 94,
+    "duration_ms": 262143.267083,
+    "exitCode": 0
+  },
+  "staticReview": "parent reports architect revalidated WIP 29d126d and accepted the original transaction precondition correction",
+  "independentFunctionalQa": "pending",
+  "initialFailures": [
+    "witness JSON-pinned nested key order differed between ceremony and cold start",
+    "witness head null prototype made a field-equal deepStrictEqual fail",
+    "terminal BLOCKED test used stale head and correctly received CONFLICT"
+  ],
+  "limits": [
+    "synthetic source and Node/SQLite witness reference only; no Workerd runtime added",
+    "same host/user/files/keys; no independent custody or operational authority",
+    "no clock synchronization, arbitrary-process containment, power-loss or indistinguishable full rollback proof",
+    "no automatic migration or repin of WIP-era witness configuration files",
+    "Story ACs remain open pending complete matrix and independent QA"
+  ],
+  "operationalGatesChanged": false,
+  "externalActions": []
+}

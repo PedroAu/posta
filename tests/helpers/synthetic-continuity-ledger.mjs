@@ -1234,17 +1234,21 @@ const sourceSchema =
   "CREATE TABLE synthetic_continuity_source(singleton INTEGER PRIMARY KEY CHECK(singleton=1),bytes BLOB NOT NULL) STRICT";
 const pipelineRoles = ["auditor", "witness", "continuity"];
 function witnessConfiguration(anchor, initialSource) {
-  return {
-    protocol: "POSTA_SPOOL_KEY_WITNESS_STATE_V1",
-    authorityDomainId: anchor.authorityDomainId,
-    objectId: anchor.witness.objectId,
-    witnessId: anchor.witness.witnessId,
-    observerKeyId: anchor.witness.observerKeyId,
-    signingKeySha256: anchor.trustKeys.witnessKeySha256,
-    root: initialSource.root,
-    table: anchor.sourceTable,
-    initialGlobalHead: anchor.initialCheckpoint,
-  };
+  // The reference store pins JSON bytes, including nested property order.
+  // Use the same canonical round-trip in ceremony and every cold start.
+  return JSON.parse(
+    C({
+      protocol: "POSTA_SPOOL_KEY_WITNESS_STATE_V1",
+      authorityDomainId: anchor.authorityDomainId,
+      objectId: anchor.witness.objectId,
+      witnessId: anchor.witness.witnessId,
+      observerKeyId: anchor.witness.observerKeyId,
+      signingKeySha256: anchor.trustKeys.witnessKeySha256,
+      root: initialSource.root,
+      table: anchor.sourceTable,
+      initialGlobalHead: anchor.initialCheckpoint,
+    }),
+  );
 }
 export function provisionSyntheticContinuityComposition(options) {
   pilot();

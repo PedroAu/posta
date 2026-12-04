@@ -239,7 +239,7 @@ test("private pipeline reserves then updates source/DO and signs a fresh continu
   const state = await api.inspect();
   assert.equal(state.snapshot.head.revision, "4");
   assert.deepEqual(state.sourceHead, state.snapshot.head.checkpoint);
-  assert.deepEqual(state.witnessHead, state.sourceHead);
+  assert.deepEqual({ ...state.witnessHead }, state.sourceHead);
   const observed = await observe(f, api, a.intent.attemptId);
   assert.equal(observed.verified.payload.view, "CURRENT_MATCH");
   assert.equal(observed.verified.payload.attemptStatus, "CONFIRMED");
@@ -294,7 +294,8 @@ for (const fault of [
     const end = await cold.inspect();
     assert.equal(end.snapshot.head.revision, "4");
     assert.equal(end.sourceHead.version, "1");
-    assert.deepEqual(end.witnessHead, end.sourceHead);
+    assert.deepEqual({ ...end.witnessHead }, end.sourceHead);
+    assert.deepEqual(effectCounts(config), { source: 1, witness: 2 });
     assert.equal(
       end.snapshot.records.filter(
         (row) => row.key === `RESULT#${a.intent.attemptId}`,
@@ -398,7 +399,8 @@ test("revocation in another process waits across source/DO await and cannot use 
     (await observe(f, revoker, null)).verified.payload.view,
     "TERMINAL",
   );
-  const next = command(f, f.advance(latest, 3, a), revoker.scope);
+  const terminal = (await revoker.inspect()).snapshot;
+  const next = command(f, f.advance(terminal, 3, a), revoker.scope);
   assert.equal(
     (await revoker.execute(next.intent, next.authorization)).classification,
     "BLOCKED",
