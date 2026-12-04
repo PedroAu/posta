@@ -40,7 +40,7 @@ docker run --rm --init --network none --pids-limit 64 --tmpfs /tmp:rw,nosuid,nod
 
 A cópia temporária das5 contraprovas anteriores foi removida após a execução e não é duplicada neste commit. Em checkout que já contém esse arquivo integrado, usar seus bytes existentes após conferir equivalência com `d246f63`, sem sobrescrever trabalho concorrente. A nova suíte está em `tests/architect-unsubscribe-latch-review.test.mjs`.
 
-Gates desta worktree em andamento; resultado final será registrado no fechamento. Relatório do autor já registra lint/typecheck/test/build PASS para `445dfa2`; isso não é apresentado como execução independente desta revisão.
+Gates independentes desta worktree: `npm run lint` PASS (seis infos preexistentes, zero erros), `npm run typecheck` PASS, `npm run build` PASS, `npm test` PASS (2.315 testes:2.196 PASS,119 skips, zero falhas,248,56s) e `git diff --check` PASS. A suíte macOS pula os vetores Linux; não substitui os17 testes Linux acima. Logs locais: `/tmp/posta-121-a1-architect-{lint,typecheck,build,full}.log`. Nenhum byte de servidor foi alterado em relação a445dfa2.
 
 ## File List
 
