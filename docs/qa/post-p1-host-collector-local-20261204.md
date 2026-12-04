@@ -12,16 +12,20 @@ Docker recebe apenas `ps` filtrado e `inspect --format` com projeção fixa do P
 
 O relatório sempre publica `ready:false`, `migrationSourceEligible:false`, `sendPermitted:false`, `externalBackupVerified:false` e `completeHostInventory:false`. A leitura é diagnóstica; não faz contenção, verificação de backup externo ou prova de vias SES/SMTP em voo.
 
+**Revisão arquitetural do coletor:** a primeira versão foi bloqueada porque a projeção de dependências aceitava qualquer nome iniciado por `posta` e ecoava um possível segredo. A correção admite somente nomes exatos de `P0.UNITS`; os demais entram apenas em `otherDependencyCounts`, inclusive nomes `posta*` desconhecidos. `startedAt` agora aceita apenas UTC Docker com data/hora válida e fração de até nove dígitos, publicando forma normalizada ou `started_at_invalid` sem o texto original. Valor inválido impede `identityStableDuringObservation`.
+
+`identityStableDuringObservation` compara apenas cadeia/folhas DB, boot e objetos Docker observados antes/depois; não compara mount, PID raiz/cgroup, todos os writers, ABA nem contenção. Contagem de FDs vinculados ao inode não identifica modo de abertura ou capacidade de escrita. Configuração efetiva de ingresso e envio permanece fora do coletor; os gates runtime seguem `unavailable`. Nenhum desses campos promove a origem ou autoriza envio.
+
 ## Evidência local e limites
 
 | Fonte | SHA-256 nesta revisão |
 | --- | --- |
-| `infra/aws/candidates/post-p1/collector.py` | `ec5a5123398dc0b14dd30ea24ef9b266da7c4604193d53cdca53bc2fcb5238c0` |
-| `tests/post_p1_host_collector_test.py` | `1fd9f6217d2e208d2a20ecf11b8d55bfdb1f481fcd6c9a8858956575423bd0da` |
+| `infra/aws/candidates/post-p1/collector.py` | `48d28d0188d47e15036375a33f34c01b7c541f6e979723bfbbeec63b3a036102` |
+| `tests/post_p1_host_collector_test.py` | `2b4b81f9e15a86b1677a845a4ec0b8f02314f65c863490cd5abeb7fb53171a4c` |
 | Dependência P0 `infra/aws/candidates/source-p0/collector.py` | `dc8dfbbc9c5f12eaa50cbab98b706296ff13aed7d8a2938d1f181370fd4ca173` |
 | Dependência `/proc` `scripts/posta_host_inventory.py` | `99efe0eef08202b090b32da5367ef7a8d4859a7eec28d41377f395060f2e0b01` |
 
-`python3 -m unittest tests.post_p1_host_collector_test tests.source_p0_metadata_test tests.posta_host_inventory_test -q`: **41/41 PASS** em Python 3.14.6 local. As fixtures cobrem segredo em `cmdline`/`environ`/registry, symlink de folha/ancestral, FD desaparecido, namespace parcial, cgroup acima do limite, troca de folha durante a varredura e orçamento de stdout com LF. `ast.parse(..., feature_version=(3,9))` aceitou a sintaxe dos três módulos, mas isso **não** é teste de execução em Python 3.9 nem qualifica o host. Não houve ensaio Docker/systemd real, AWS ou SQLite operacional. Lint/typecheck/npm test integrais pertencem ao gate combinado da integração; não foram repetidos neste incremento local.
+`python3 -m unittest tests.post_p1_host_collector_test tests.source_p0_metadata_test tests.posta_host_inventory_test -q`: **43/43 PASS** em Python 3.14.6 local. As fixtures cobrem segredo em `cmdline`/`environ`/registry, symlink de folha/ancestral, FD desaparecido, namespace parcial, cgroup acima do limite, troca de folha durante a varredura, dependência systemd `postaPRIVATE_TOKEN.service`, `startedAt` malicioso e orçamento de stdout com LF. `ast.parse(..., feature_version=(3,9))` aceitou a sintaxe dos três módulos, mas isso **não** é teste de execução em Python 3.9 nem qualifica o host. Não houve ensaio Docker/systemd real, AWS ou SQLite operacional. Lint/typecheck/npm test integrais pertencem ao gate combinado da integração; não foram repetidos neste incremento local.
 
 ## Preflight somente leitura ainda necessário
 

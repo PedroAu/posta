@@ -6,6 +6,7 @@ Only the fixed production paths below are used outside synthetic tests.
 """
 
 import hashlib
+from datetime import datetime
 import json
 import os
 from pathlib import Path
@@ -21,6 +22,7 @@ MAX_STDOUT_BYTES = 18000
 MAX_CGROUP_BYTES = 4096
 NAMESPACES = ('net', 'mnt', 'pid')
 FILE_KINDS = (('database', ''), ('wal', '-wal'), ('shm', '-shm'))
+DOCKER_UTC = re.compile(r'([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2})(?:\.([0-9]{1,9}))?Z')
 
 
 def unavailable(reason):
@@ -104,6 +106,20 @@ def mount_metadata(inventory):
         return unavailable('mountinfo_unavailable')
 
 
+def _docker_started_at(raw):
+    if not isinstance(raw, str):
+        return None
+    match = DOCKER_UTC.fullmatch(raw)
+    if not match:
+        return None
+    try:
+        parsed = datetime.strptime(match.group(1), '%Y-%m-%dT%H:%M:%S')
+    except ValueError:
+        return None
+    fraction = (match.group(2) or '').rstrip('0')
+    return parsed.isoformat(timespec='seconds') + ('.' + fraction if fraction else '') + 'Z'
+
+
 def _container(item):
     value = item.get('value')
     if not isinstance(value, dict):
@@ -111,8 +127,11 @@ def _container(item):
     mounts = value.get('databaseMounts')
     if not isinstance(mounts, list):
         return unavailable('container_mounts_unavailable')
+    started = _docker_started_at(value.get('startedAt'))
+    if started is None:
+        return unavailable('started_at_invalid')
     return {'value': {'id': value.get('id'), 'imageId': value.get('imageId'),
-                      'pid': value.get('pid'), 'startedAt': value.get('startedAt'),
+                      'pid': value.get('pid'), 'startedAt': started,
                       'status': value.get('status'), 'restart': value.get('restart'),
                       'databaseMounts': [{'type': row.get('type'), 'rw': row.get('rw'),
                                           'sourceIsFixed': row.get('source') == SOURCE_DIR,
@@ -120,9 +139,11 @@ def _container(item):
                                          for row in mounts]}, 'reason': item.get('reason')}
 
 
-def _units(items):
+def _units(items, allowed_units):
     output = {}
-    for name, item in items.items():
+    allowed = frozenset(allowed_units)
+    for name in allowed_units:
+        item = items.get(name, unavailable('unit_not_observed'))
         value = item.get('value')
         if not isinstance(value, dict):
             output[name] = unavailable(item.get('reason') or 'unit_unavailable')
@@ -137,9 +158,9 @@ def _units(items):
                                   'dropInCount': len(value.get('dropInPaths') or []),
                                   'restart': value.get('restart'),
                                   'needDaemonReload': value.get('needDaemonReload'),
-                                  'activationDependencies': {key: [unit for unit in names if unit.startswith('posta')]
+                                  'activationDependencies': {key: [unit for unit in names if unit in allowed]
                                                              for key, names in dependencies.items()},
-                                  'otherDependencyCounts': {key: sum(not unit.startswith('posta') for unit in names)
+                                  'otherDependencyCounts': {key: sum(unit not in allowed for unit in names)
                                                             for key, names in dependencies.items()}},
                         'reason': item.get('reason')}
     return output
@@ -236,12 +257,14 @@ def collect(inventory, p0):
     raw = inventory.process_inventory(PROC_ROOT, identities)
     process_rows = _processes(inventory, raw, roots)
     app_after, caddy_after = p0.container(inventory, 'app'), p0.container(inventory, 'caddy')
+    projected_app, projected_caddy = _container(app_after), _container(caddy_after)
     boot_after = inventory.boot_identity(PROC_ROOT)
     source_after, _ = source_chain()
     stable = (_same_source(source_before, source_after) and
               boot_before.get('reason') is None and boot_before == boot_after and
               all(item.get('reason') is None for item in (app_before, caddy_before)) and
-              app_before == app_after and caddy_before == caddy_after)
+              app_before == app_after and caddy_before == caddy_after and
+              projected_app.get('reason') is None and projected_caddy.get('reason') is None)
     if not stable:
         process_rows = {'rows': [], 'observedRecords': None,
                         'visibilityReason': 'source_boot_or_container_changed',
@@ -253,8 +276,8 @@ def collect(inventory, p0):
               'bootIdentity': boot_after,
               'sourcePaths': source_before,
               'mount': mount_metadata(inventory),
-              'containers': {'app': _container(app_after), 'caddy': _container(caddy_after)},
-              'units': _units(systemd), 'processes': process_rows,
+              'containers': {'app': projected_app, 'caddy': projected_caddy},
+              'units': _units(systemd, p0.UNITS), 'processes': process_rows,
               'runtimeGates': {'SEND_ENABLED': unavailable('environment_not_read'),
                                'TEST_SEND_ENABLED': unavailable('environment_not_read')},
               'externalBackupVerified': False,

@@ -31,6 +31,8 @@ class FixtureInventory:
     def __init__(self):
         self.calls = []
         self.container_suffix = {'app': '1', 'caddy': '2'}
+        self.started_at = '2026-12-04T00:00:00Z'
+        self.unit_dependencies = 'docker.service posta-backup.timer'
 
     read_proc_text = staticmethod(HOST.read_proc_text)
     process_inventory = staticmethod(HOST.process_inventory)
@@ -52,7 +54,7 @@ class FixtureInventory:
                 value = {'id': argv[-1], 'imageId': 'sha256:' + 'a' * 64,
                          'imageRef': 'PRIVATE_REGISTRY_TOKEN/posta:latest',
                          'pid': 100 if role == 'app' else 200,
-                         'startedAt': '2026-12-04T00:00:00Z', 'status': 'running',
+                         'startedAt': self.started_at, 'status': 'running',
                          'restart': 'unless-stopped', 'project': 'aws', 'service': role,
                          'workingDir': '/opt/posta/app/infra/aws'}
                 return {'value': json.dumps(value), 'reason': None}
@@ -62,7 +64,7 @@ class FixtureInventory:
             values.update(LoadState='loaded', ActiveState='active', SubState='running',
                           MainPID='100', ControlGroup='/private/secret-cgroup',
                           FragmentPath='/private/secret-unit', Restart='no',
-                          NeedDaemonReload='no', Requires='docker.service posta-backup.timer')
+                          NeedDaemonReload='no', Requires=self.unit_dependencies)
             return {'value': '\n'.join(f'{name}={values[name]}' for name in properties) + '\n',
                     'reason': None}
         raise AssertionError('unexpected query')
@@ -164,6 +166,26 @@ class PostP1CollectorTest(unittest.TestCase):
         result = M.collect(self.inventory, P0)
         self.assertEqual(result['processes']['rows'][0]['procMetadata']['reason'], 'namespace_partial')
         self.assertIsNone(result['processes']['rows'][0]['procMetadata']['value']['namespaceIds']['mnt'])
+
+    def test_unknown_posta_dependency_name_is_counted_without_echo(self):
+        self.inventory.unit_dependencies = 'posta-backup.timer postaPRIVATE_TOKEN.service'
+        result = M.collect(self.inventory, P0)
+        serialized = M.render_stdout(result)
+        self.assertNotIn('postaPRIVATE_TOKEN.service', serialized)
+        unit = result['units']['posta.service']['value']
+        self.assertEqual(unit['activationDependencies']['Requires'], ['posta-backup.timer'])
+        self.assertEqual(unit['otherDependencyCounts']['Requires'], 1)
+
+    def test_started_at_is_canonical_or_unavailable(self):
+        self.inventory.started_at = '2026-12-04T00:00:00.120000000Z'
+        canonical = M.collect(self.inventory, P0)
+        self.assertEqual(canonical['containers']['app']['value']['startedAt'],
+                         '2026-12-04T00:00:00.12Z')
+        self.inventory.started_at = 'PRIVATE_DOCKER_TOKEN'
+        invalid = M.collect(self.inventory, P0)
+        self.assertEqual(invalid['containers']['app']['reason'], 'started_at_invalid')
+        self.assertFalse(invalid['identityStableDuringObservation'])
+        self.assertNotIn('PRIVATE_DOCKER_TOKEN', M.render_stdout(invalid))
 
     def test_replaced_leaf_discards_process_attribution(self):
         original = self.inventory.process_inventory
