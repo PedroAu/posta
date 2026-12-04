@@ -67,6 +67,18 @@ def _edge(info):
     return (info.st_dev, info.st_ino, info.st_uid, info.st_gid, info.st_mode)
 
 
+class _OriginalPairReceipt:
+    """Internal evidence tied to the four original live socket objects."""
+    def __init__(self, owner, generation, endpoints, identities):
+        self.owner = owner
+        self.generation = generation
+        self.pairs = ((endpoints[0], endpoints[1]), (endpoints[2], endpoints[3]))
+        self.filenos = tuple(endpoint.fileno() for endpoint in endpoints)
+        self.identities = identities
+        self.phase = 'created'
+        self.monitor_consumed = False
+
+
 class SupervisorSpoolClosedPair:
     """One launcher, one offer, four ordered rights, no re-acquire."""
     def __init__(self, *, bootstrap, profile, generation, before, pin, stop):
@@ -77,8 +89,9 @@ class SupervisorSpoolClosedPair:
         self.listener = self.control = self.pidfd = None
         self.endpoints = []
         self.identities = ()
+        self._receipt = None
         self.peer = self.owner = self.request_id = None
-        self.closed = self.offered = self.acked = False
+        self.closed = self.offered = self.acked = self.transferred = False
         self.deadline = time.monotonic() + 20
         self.directory_identity = _edge(os.lstat(DIRECTORY))
         if self.directory_identity[2:] != (0, 0, stat.S_IFDIR | 0o755):
@@ -117,7 +130,9 @@ class SupervisorSpoolClosedPair:
                 props.get('ActiveState') not in ('active', 'activating') or props.get('Restart') != 'no'):
             _fail()
         start = verifier._proc_stat(peer[0])[1]
-        if verifier.verify_starting_process(peer[0], processes=(peer[0],)) is not True:
+        population = self.profile.spool_closed_verifier.launcher_process_population(peer[0])
+        if (population != (peer[0],) or
+                verifier.verify_starting_process(peer[0], processes=population) is not True):
             _fail()
         release = verifier._selection['value']['manifestSha256']
         if (not isinstance(release, str) or re.fullmatch('[a-f0-9]{64}', release) is None or
@@ -155,6 +170,7 @@ class SupervisorSpoolClosedPair:
             _fail()
         for endpoint in self.endpoints:
             endpoint.setsockopt(socket.SOL_SOCKET, socket.SO_PASSCRED, 1)
+        self._receipt = _OriginalPairReceipt(self.owner, self.generation, self.endpoints, self.identities)
         raw = _canonical({'protocol': PROTOCOL, 'op': 'offer', 'requestId': self.request_id})
         fds = array.array('i', [endpoint.fileno() for endpoint in self.endpoints])
         credential = CREDENTIAL.pack(os.getpid(), os.getuid(), os.getgid())
@@ -199,6 +215,11 @@ class SupervisorSpoolClosedPair:
                     _fail()
                 self._check_owner()
                 self.acked = True
+                self.transferred = True
+                accepted = _canonical({'protocol': PROTOCOL, 'op': 'accepted', 'requestId': self.request_id})
+                credential = CREDENTIAL.pack(os.getpid(), os.getuid(), os.getgid())
+                if self.control.sendmsg([accepted], [(socket.SOL_SOCKET, socket.SCM_CREDENTIALS, credential)]) != len(accepted):
+                    _fail()
                 self.control.close()
                 self.control = None
                 self.listener.close()
@@ -206,6 +227,40 @@ class SupervisorSpoolClosedPair:
         except BaseException:
             self.close()
             raise
+
+    def _resolve_receipt(self, verifier):
+        receipt = self._receipt
+        if (self.closed or verifier is not getattr(self.profile, 'spool_closed_verifier', None) or
+                getattr(verifier, 'closed_pair', None) is not self or receipt is None or
+                receipt.owner != self.owner or receipt.generation != self.generation or
+                receipt.phase not in ('created', 'b_closed', 'handoff', 'monitor')):
+            _fail()
+        endpoints = tuple(item for pair in receipt.pairs for item in pair)
+        for index, endpoint in enumerate(endpoints):
+            if index in (1, 3) and receipt.phase in ('b_closed', 'handoff', 'monitor'):
+                if endpoint.fileno() != -1:
+                    _fail()
+                continue
+            if endpoint.fileno() != receipt.filenos[index]:
+                _fail()
+            info = os.fstat(endpoint.fileno())
+            if ((info.st_dev, info.st_ino) != receipt.identities[index] or
+                    endpoint.family != socket.AF_UNIX or
+                    endpoint.getsockopt(socket.SOL_SOCKET, socket.SO_TYPE) != socket.SOCK_STREAM or
+                    os.get_blocking(endpoint.fileno()) or
+                    endpoint.getsockopt(socket.SOL_SOCKET, socket.SO_PASSCRED) != 1):
+                _fail()
+        return receipt
+
+    def _consume_monitor_receipt(self, verifier, channels):
+        receipt = self._resolve_receipt(verifier)
+        if (receipt.phase != 'handoff' or receipt.monitor_consumed or
+                type(channels) is not dict or set(channels) != {'spoolAuthority', 'spoolWitness'} or
+                channels['spoolAuthority'] is not receipt.pairs[0][0] or
+                channels['spoolWitness'] is not receipt.pairs[1][0]):
+            _fail()
+        receipt.monitor_consumed = True
+        receipt.phase = 'monitor'
 
     def take_supervisor_channels(self):
         """Transfer A ends only after the pinned verifier proves topology.
@@ -217,7 +272,8 @@ class SupervisorSpoolClosedPair:
             self._fresh()
             verifier = getattr(self.profile, 'spool_closed_verifier', None)
             if (not self.acked or len(self.endpoints) != 4 or verifier is None or
-                    verifier.verify_bootstrap_topology(self.owner, self.identities, self.generation) is not True):
+                    self._resolve_receipt(verifier).phase != 'created' or
+                    verifier.verify_bootstrap_topology(self) is not True):
                 _fail()
             poller = select.poll()
             poller.register(self.pidfd, select.POLLIN | select.POLLERR | select.POLLHUP)
@@ -227,10 +283,13 @@ class SupervisorSpoolClosedPair:
             a29, b29, a30, b30 = self.endpoints
             b29.close()
             b30.close()
+            self._receipt.phase = 'b_closed'
             self._fresh()
             if (poller.poll(0) or
-                    verifier.verify_bootstrap_topology(self.owner, self.identities, self.generation) is not True):
+                    self._resolve_receipt(verifier).phase != 'b_closed' or
+                    verifier.verify_bootstrap_topology(self) is not True):
                 _fail()
+            self._receipt.phase = 'handoff'
             self.endpoints = []
             return {'spoolAuthority': a29, 'spoolWitness': a30}
         except BaseException:

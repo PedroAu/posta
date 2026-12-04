@@ -145,12 +145,17 @@ class ClosedPeerProcessTest(unittest.TestCase):
                 self.assertTrue(all(fd >= 64 for fd in descriptors))
                 self.assertEqual([os.fstat(fd).st_ino for fd in descriptors], [identity[1] for identity in broker.identities])
                 b29, b30 = broker.endpoints[1], broker.endpoints[3]
-                profile.spool_closed_verifier = SimpleNamespace(verify_bootstrap_topology=lambda owner, ids, generation:
-                    owner == broker.owner and ids == broker.identities and generation == 'synthetic')
+                profile.spool_closed_verifier = SimpleNamespace(closed_pair=broker, verify_bootstrap_topology=lambda pair:
+                    pair is broker and broker._resolve_receipt(profile.spool_closed_verifier).phase in ('created', 'b_closed'))
                 channels = broker.take_supervisor_channels()
                 try:
                     self.assertEqual(set(channels), {'spoolAuthority', 'spoolWitness'})
                     self.assertEqual((b29.fileno(), b30.fileno()), (-1, -1))
+                    with self.assertRaises(RuntimeError):
+                        broker._consume_monitor_receipt(profile.spool_closed_verifier, dict(reversed(list(channels.items()))) | {'spoolAuthority': channels['spoolWitness']})
+                    broker._consume_monitor_receipt(profile.spool_closed_verifier, channels)
+                    with self.assertRaises(RuntimeError):
+                        broker._consume_monitor_receipt(profile.spool_closed_verifier, channels)
                 finally:
                     for channel in channels.values(): channel.close()
             finally:
@@ -160,6 +165,42 @@ class ClosedPeerProcessTest(unittest.TestCase):
                 try: os.unlink('/run/posta-supervisor/spool-closed-pair.sock')
                 except FileNotFoundError: pass
                 os.rmdir('/run/posta-supervisor')
+
+    def test_accepted_waits_for_terminal_close_and_rejects_extra_rights(self):
+        module = load('scripts/posta_spool_closed_pair_peer.py')
+        frame = json.dumps({'protocol': module.PROTOCOL, 'op': 'accepted', 'requestId': 'a' * 32}, sort_keys=True, separators=(',', ':')).encode() + b'\n'
+        for variant in ('delayed-close', 'duplicate', 'rights'):
+            with self.subTest(variant=variant):
+                receiver, sender = socket.socketpair()
+                receiver.setsockopt(socket.SOL_SOCKET, socket.SO_PASSCRED, 1)
+                receiver.settimeout(2)
+                errors = []
+                def receive():
+                    try:
+                        module.receive_accepted(receiver, request_id='a' * 32, supervisor=(os.getpid(), 0, 0))
+                    except BaseException as error:
+                        errors.append(error)
+                worker = threading.Thread(target=receive)
+                worker.start()
+                read_fd = write_fd = None
+                try:
+                    anc = []
+                    if variant == 'rights':
+                        read_fd, write_fd = os.pipe()
+                        anc = [(socket.SOL_SOCKET, socket.SCM_RIGHTS, struct.pack('i', read_fd))]
+                    sender.sendmsg([frame + (frame if variant == 'duplicate' else b'')], anc)
+                    if variant == 'delayed-close':
+                        time.sleep(0.05)
+                        self.assertTrue(worker.is_alive())
+                    sender.close()
+                    worker.join(2)
+                    self.assertFalse(worker.is_alive())
+                    self.assertEqual(bool(errors), variant != 'delayed-close')
+                finally:
+                    if read_fd is not None: os.close(read_fd)
+                    if write_fd is not None: os.close(write_fd)
+                    receiver.close()
+                    sender.close()
 
     def test_broker_never_hands_off_when_topology_verification_fails(self):
         module = load('scripts/posta_supervisor_spool_closed_pair.py')
@@ -174,8 +215,12 @@ class ClosedPeerProcessTest(unittest.TestCase):
         broker.identities = tuple((os.fstat(s.fileno()).st_dev, os.fstat(s.fileno()).st_ino) for s in originals)
         broker.generation = 'synthetic'
         broker._fresh = lambda: None
+        broker._receipt = module._OriginalPairReceipt(broker.owner, broker.generation, broker.endpoints, broker.identities)
+        for endpoint in broker.endpoints:
+            endpoint.setblocking(False)
+            endpoint.setsockopt(socket.SOL_SOCKET, socket.SO_PASSCRED, 1)
         broker.profile = SimpleNamespace(spool_closed_verifier=SimpleNamespace(
-            verify_bootstrap_topology=lambda *_args: False))
+            closed_pair=broker, verify_bootstrap_topology=lambda *_args: False))
         with self.assertRaises(RuntimeError):
             broker.take_supervisor_channels()
         self.assertTrue(broker.closed)
@@ -190,6 +235,7 @@ class ClosedPeerProcessTest(unittest.TestCase):
         broker = broker_module.SupervisorSpoolClosedPair.__new__(broker_module.SupervisorSpoolClosedPair)
         broker.control = server
         broker.request_id = 'a' * 32
+        broker.owner, broker.generation = ('synthetic',), 'synthetic'
         broker._check_owner = lambda: None  # Synthetic owner, not a process verifier.
         broker.endpoints = []
         broker.offered = False
@@ -244,8 +290,9 @@ class ClosedPeerProcessTest(unittest.TestCase):
         parent, child = socket.socketpair()
         duplicate = parent.dup()
         try:
+            pair = SimpleNamespace(_consume_monitor_receipt=lambda *_args: None)
             with self.assertRaises(RuntimeError):
-                module.SpoolClosedPeerMonitor(profile=SimpleNamespace(spool_closed_verifier=object()),
+                module.SpoolClosedPeerMonitor(profile=SimpleNamespace(spool_closed_verifier=object(), spool_closed_pair=pair), pair=pair,
                     channels={'spoolAuthority': parent, 'spoolWitness': duplicate},
                     generation='synthetic', stop=threading.Event())
         finally:
@@ -265,7 +312,8 @@ class ClosedPeerProcessTest(unittest.TestCase):
         # is not the selected release/process verifier or a grant capability.
         verifier = SimpleNamespace(closed_generation='generation',
             verified_spool_peers=lambda: {'spoolAuthority': (a_pid, 1000, 1000), 'spoolWitness': (w_pid, 1000, 1000)})
-        monitor = monitor_module.SpoolClosedPeerMonitor(profile=SimpleNamespace(spool_closed_verifier=verifier),
+        pair = SimpleNamespace(_consume_monitor_receipt=lambda *_args: None)
+        monitor = monitor_module.SpoolClosedPeerMonitor(profile=SimpleNamespace(spool_closed_verifier=verifier, spool_closed_pair=pair), pair=pair,
             channels={'spoolAuthority': authority, 'spoolWitness': witness}, generation='generation', stop=threading.Event())
         try:
             for role in ('spoolAuthority', 'spoolWitness'):

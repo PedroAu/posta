@@ -54,11 +54,12 @@ def _encode(value):
 
 class SpoolClosedPeerMonitor:
     """A29/A30 are exclusively owned by this monitor and never read by Node."""
-    def __init__(self, *, profile, channels, generation, stop):
+    def __init__(self, *, profile, pair, channels, generation, stop):
         if (type(channels) is not dict or set(channels) != set(ROLES) or
                 any(not isinstance(channels[role], socket.socket) for role in ROLES) or
                 channels[ROLES[0]].fileno() == channels[ROLES[1]].fileno() or
-                getattr(profile, 'spool_closed_verifier', None) is None):
+                getattr(profile, 'spool_closed_verifier', None) is None or
+                getattr(profile, 'spool_closed_pair', None) is not pair):
             _fail()
         identities = [(os.fstat(channels[role].fileno()).st_dev, os.fstat(channels[role].fileno()).st_ino) for role in ROLES]
         if len(set(identities)) != 2:
@@ -69,11 +70,16 @@ class SpoolClosedPeerMonitor:
         self.pending = None
         self.closed = False
         self.used_nonces = set()
-        for channel in self.channels.values():
-            if channel.family != socket.AF_UNIX or channel.type & socket.SOCK_STREAM != socket.SOCK_STREAM:
-                _fail()
-            channel.setblocking(False)
-            channel.setsockopt(socket.SOL_SOCKET, socket.SO_PASSCRED, 1)
+        try:
+            for channel in self.channels.values():
+                if channel.family != socket.AF_UNIX or channel.type & socket.SOCK_STREAM != socket.SOCK_STREAM:
+                    _fail()
+                channel.setblocking(False)
+                channel.setsockopt(socket.SOL_SOCKET, socket.SO_PASSCRED, 1)
+            pair._consume_monitor_receipt(profile.spool_closed_verifier, channels)
+        except BaseException:
+            self._revoke()
+            raise
 
     def _revoke(self):
         self.closed = True

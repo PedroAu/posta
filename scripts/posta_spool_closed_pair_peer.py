@@ -15,6 +15,7 @@ import select
 import socket
 import stat
 import struct
+import time
 
 PROTOCOL = 'POSTA_SPOOL_CLOSED_PAIR_V1'
 LIMIT = 4096
@@ -91,6 +92,40 @@ def receive_offer(channel, *, request_id, supervisor):
         raise
 
 
+def receive_accepted(channel, *, request_id, supervisor, deadline=None):
+    """Terminal transport confirmation, never a runtime mode or grant."""
+    raw, ancillary, flags, _ = channel.recvmsg(
+        LIMIT + 1, socket.CMSG_SPACE(CREDENTIAL.size) + socket.CMSG_SPACE(64 * array.array('i').itemsize),
+        socket.MSG_CMSG_CLOEXEC)
+    rights = []
+    try:
+        for level, kind, payload in ancillary:
+            if level == socket.SOL_SOCKET and kind == socket.SCM_RIGHTS:
+                received = array.array('i')
+                received.frombytes(payload[:len(payload) - len(payload) % received.itemsize])
+                rights.extend(received)
+        if (not raw or len(raw) > LIMIT or flags & (socket.MSG_CTRUNC | socket.MSG_TRUNC) or
+                len(ancillary) != 1 or ancillary[0][:2] != (socket.SOL_SOCKET, socket.SCM_CREDENTIALS) or
+                len(ancillary[0][2]) != CREDENTIAL.size or CREDENTIAL.unpack(ancillary[0][2]) != supervisor):
+            _fail()
+        value = json.loads(raw.decode('ascii'), object_pairs_hook=_pairs, parse_constant=lambda _: _fail())
+        expected = {'protocol': PROTOCOL, 'op': 'accepted', 'requestId': request_id}
+        if value != expected or raw != json.dumps(expected, sort_keys=True, separators=(',', ':'), ensure_ascii=True).encode('ascii') + b'\n':
+            _fail()
+        # Require the broker's terminal close before returning to fork. This
+        # detects delayed duplicate bytes rather than treating EAGAIN as EOF.
+        if deadline is not None:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                _fail()
+            channel.settimeout(remaining)
+        if channel.recv(1):
+            _fail()
+    finally:
+        for fd in rights:
+            os.close(fd)
+
+
 def acquire_spool_closed_pair(base):
     """Authenticate the fixed supervisor bootstrap and return four CLOEXEC FDs.
 
@@ -121,6 +156,7 @@ def acquire_spool_closed_pair(base):
         pidfd = os.pidfd_open(supervisor[0], 0)
         channel = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM | socket.SOCK_CLOEXEC)
         channel.setsockopt(socket.SOL_SOCKET, socket.SO_PASSCRED, 1)
+        deadline = time.monotonic() + 20
         channel.settimeout(20)
         channel.connect('/run/posta-supervisor/' + name)
         peer = CREDENTIAL.unpack(channel.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, CREDENTIAL.size))
@@ -130,7 +166,15 @@ def acquire_spool_closed_pair(base):
         def message(op):
             return json.dumps({'protocol': PROTOCOL, 'op': op, 'requestId': request_id},
                               sort_keys=True, separators=(',', ':'), ensure_ascii=True).encode('ascii') + b'\n'
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            _fail()
+        channel.settimeout(remaining)
         channel.sendall(message('acquire'))
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            _fail()
+        channel.settimeout(remaining)
         received = receive_offer(channel, request_id=request_id, supervisor=peer)
         identities = [(os.fstat(fd).st_dev, os.fstat(fd).st_ino) for fd in received]
         for fd in received:
@@ -146,8 +190,17 @@ def acquire_spool_closed_pair(base):
         poller.register(pidfd, select.POLLIN | select.POLLERR | select.POLLHUP)
         if poller.poll(0) or select.select([channel], [], [channel], 0)[0:3:2] != ([], []):
             _fail()
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            _fail()
+        channel.settimeout(remaining)
         channel.sendall(message('ack'))
-        if base._scope_supervisor_identity() != supervisor or poller.poll(0):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            _fail()
+        channel.settimeout(remaining)
+        receive_accepted(channel, request_id=request_id, supervisor=peer, deadline=deadline)
+        if time.monotonic() >= deadline or base._scope_supervisor_identity() != supervisor or poller.poll(0):
             _fail()
         result, promoted = tuple(promoted), []
         return result
