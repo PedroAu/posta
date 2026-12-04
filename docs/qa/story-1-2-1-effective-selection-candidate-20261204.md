@@ -37,10 +37,12 @@ Comandos de reprodução: `npm run lint`, `npm run typecheck`, `npm test`, `npm 
 | `npm run lint` | PASS, seis infos sem erro | Código local. |
 | `npm run typecheck` | PASS | Código local. |
 | `npm run build` | PASS | Build local. |
-| `npm test` | PASS, exit 0; 2.083 casos marcados PASS, 131 SKIP, zero falhas; SHA-256 do log `ae17ed1e609dc09a80597ea489905046d2f2b7823c325a7ab35342d7e0d5dad6` | Executado após o negativo V2 do handler e antes do negativo adicional no helper Linux de ingress; esse helper foi reexecutado separadamente com 7 casos PASS. A suíte macOS pula os casos Linux; não substitui Docker. |
+| `npm test` | PASS, exit 0; rodapé final: 2.340 testes, 2.202 PASS, 138 SKIP, zero falhas; SHA-256 do log completo `3568afed0aae2d7398d89c42eef886cbd1482168d8dea833074920e520311643` | Executado após o negativo V2 do handler e antes do negativo adicional no helper Linux de ingress; esse helper foi executado depois, separadamente, com 7 casos PASS. A suíte macOS pula os casos Linux; não substitui Docker. |
 | `git diff --check` | PASS | Sem whitespace inválido antes do commit. |
 
 Nenhum arquivo Python foi alterado. Nenhuma AWS API, SQLite do host, deploy, push, envio, ACK ou agendamento real foi executado.
+
+O hash `ae17ed1e…` e a contagem parcial de 2.083 PASS/131 SKIP anotados durante a execução eram de uma leitura intermediária do mesmo arquivo `/tmp/posta-121-effective-npm.log`, antes do rodapé. Não representam outra suíte concluída nem o gate final. O log final acima contém o rodapé e seu hash foi conferido depois de encerrado o processo `npm test`.
 
 ## File List
 
