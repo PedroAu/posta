@@ -1,0 +1,60 @@
+TAP version 13
+# (node:13) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: 0018 readset proves absence and a visible local/foreign token without selecting runtime
+ok 1 - 0018 readset proves absence and a visible local/foreign token without selecting runtime
+  ---
+  duration_ms: 1437.043834
+  type: 'test'
+  ...
+# Subtest: 0018 readset refuses a revoked fence and a changed request
+ok 2 - 0018 readset refuses a revoked fence and a changed request
+  ---
+  duration_ms: 1282.770126
+  type: 'test'
+  ...
+# Subtest: known 0017 catalogue retains the full-audit caller path
+ok 3 - known 0017 catalogue retains the full-audit caller path
+  ---
+  duration_ms: 840.766167
+  type: 'test'
+  ...
+# Subtest: projection matches the pinned SQL for legacy, staged, NULL, cancel and multiplicity cases
+ok 4 - projection matches the pinned SQL for legacy, staged, NULL, cancel and multiplicity cases
+  ---
+  duration_ms: 2.683125
+  type: 'test'
+  ...
+# Subtest: projection does not infer uniqueness from 129 hidden candidates or duplicated EXISTS rows
+ok 5 - projection does not infer uniqueness from 129 hidden candidates or duplicated EXISTS rows
+  ---
+  duration_ms: 4.746625
+  type: 'test'
+  ...
+# Subtest: one authenticated row with physical count two is ambiguous
+ok 6 - one authenticated row with physical count two is ambiguous
+  ---
+  duration_ms: 0.521416
+  type: 'test'
+  ...
+# Subtest: private interval reader requires all 128/129 rows, continuous cursors and exact page roots
+ok 7 - private interval reader requires all 128/129 rows, continuous cursors and exact page roots
+  ---
+  duration_ms: 1.925292
+  type: 'test'
+  ...
+# Subtest: unsupported token encoding fails closed before constructing an index prefix
+ok 8 - unsupported token encoding fails closed before constructing an index prefix
+  ---
+  duration_ms: 904.40025
+  type: 'test'
+  ...
+1..8
+# tests 8
+# suites 0
+# pass 8
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 4719.566253
