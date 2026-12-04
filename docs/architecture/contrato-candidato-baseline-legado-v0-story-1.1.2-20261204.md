@@ -31,12 +31,15 @@ Não há transação única entre SQLite, host, backup e autoridade externa. Um 
 | Frente | Contraexemplo mínimo em dados falsos | Resultado exigido |
 | --- | --- | --- |
 | Sessão legada | Token V0 com expiração **futura**, antes e depois da transformação/cold load | Fonte histórica ainda o contém; destino não o autentica por `findSessionUser`, FD7 ou rota operacional; nenhuma resposta inclui token. |
+| Senha legada | Usuário V0 com senha/hash aceito pela rota `auth.login` antes do corte | Destino não permite login com a senha herdada sem decisão aprovada de reautenticação/rotação; preservar o usuário como dado histórico não abre a conta. |
 | Chave legada | `meta.signing_key` V0 não vazia e chave nova ausente, divergente ou reaproveitada | Valor antigo fica só na evidência privada; falta de cerimônia nova bloqueia seleção. Nenhum bootstrap silencioso promove a chave antiga. |
 | Comparação de linhas | Dez tabelas V0, com sessões/meta tratados como exclusões explícitas, dados/orfandade/enum/JSON adversariais | Auditor privado reconstrói bags tipados; não declara igualdade para as exclusões e não perde supressão ou reclamação. Campo desconhecido bloqueia. |
 | História e autoridade | Snapshot sem journal, journal forjado, head V2 presente, restore antigo e testemunho ausente | Não classificar V1/V2 por digest de catálogo; não inventar predecessor/autoridade; `UNKNOWN` e sem admissão. |
 | Fronteiras de fase | Dois candidatos, crash antes/depois de cada commit/consulta externa, confirmação perdida e cold load em processo novo | A mesma tentativa é reconciliada; sem segunda transformação cega, seleção, ACK ou envio. |
 
 O ensaio deve registrar hashes dos arquivos de código/fixture, comandos e estados, com QA independente. Testes sintéticos não provam contenção host-wide, custódia externa, frescor histórico, backup S3, migração real ou entrega de email.
+
+@qa e @data-engineer deram GO somente para integrar este contrato candidato. Ambos mantêm `Ready` bloqueado: o token da fixture V0 atual já expirou e não serve de contraprova de reativação, portanto o vetor de sessão usa expiração futura; a rota `auth.login` também precisa da contraprova de senha herdada acima. Formato canônico e recibos de exclusão, mapa de `meta`/estados reais, CAS sem predecessor, decisão @po de reautenticação/retensão e autoridade/testemunho continuam abertos.
 
 ## 4. Decisões ainda abertas
 
