@@ -116,6 +116,24 @@ export function inspectSyntheticV0(db, inventory, columns) {
     `).get().total;
     if (broken !== 0) reasons.push('logical_link_mismatch');
   }
+  // V07 is limited to the exact synthetic sample. The V0 schema has no FK
+  // between contacts and suppressions, and a consent bit is not a current
+  // consent grant. Other historical shapes require a reviewed policy.
+  if (!reasons.length) {
+    const unclassifiedBit = db.prepare('SELECT COUNT(*) AS total FROM contacts WHERE consent NOT IN (0,1)').get().total;
+    if (unclassifiedBit !== 0) reasons.push('fixture_consent_unmapped');
+    const missingSuppression = db.prepare(`
+      SELECT COUNT(*) AS total FROM contacts AS c
+      LEFT JOIN suppressions AS s ON s.tenant = c.tenant AND s.email = c.email
+      WHERE c.status = 'unsubscribed' AND s.tenant IS NULL
+    `).get().total;
+    const unmatchedSuppression = db.prepare(`
+      SELECT COUNT(*) AS total FROM suppressions AS s
+      LEFT JOIN contacts AS c ON c.tenant = s.tenant AND c.email = s.email
+      WHERE c.id IS NULL
+    `).get().total;
+    if (missingSuppression !== 0 || unmatchedSuppression !== 0) reasons.push('fixture_suppression_relation_unmapped');
+  }
   // Values in D/H? groups have no approved operational disposition. Even the
   // exact fixture is a historical candidate, never an eligible source.
   if (!reasons.length) reasons.push('operational_policy_pending');

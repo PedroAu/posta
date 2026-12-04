@@ -222,6 +222,39 @@ test('V11: undeclared job links reject missing, cross-tenant and email-divergent
   });
 });
 
+test('V07: fixture consent bit and suppression relation remain historical or UNKNOWN', () => {
+  withFixture(db => {
+    db.prepare('UPDATE contacts SET consent=0').run();
+    const report = inspectSyntheticV0(db, inventory, map);
+    assert.equal(report.sourceClass, 'LEGACY_UNANCHORED');
+    assert.equal(report.migrationSourceEligible, false);
+    assert.equal(report.send, false);
+  });
+  const variants = [
+    [db => db.prepare('UPDATE contacts SET consent=2').run(), 'fixture_consent_unmapped'],
+    [db => db.prepare('UPDATE contacts SET consent=-1').run(), 'fixture_consent_unmapped'],
+    [db => db.exec('DELETE FROM suppressions'), 'fixture_suppression_relation_unmapped'],
+    [db => db.prepare("UPDATE suppressions SET tenant='tenant-other'").run(), 'fixture_suppression_relation_unmapped'],
+    [db => db.prepare("UPDATE suppressions SET email='orphan@example.invalid'").run(), 'fixture_suppression_relation_unmapped'],
+    [db => db.prepare("INSERT INTO suppressions VALUES('tenant-fixture','orphan@example.invalid','2026-12-04T00:00:00Z')").run(), 'fixture_suppression_relation_unmapped'],
+  ];
+  for (const [mutate, reason] of variants) withFixture(db => {
+    mutate(db);
+    assert.equal(db.prepare('PRAGMA foreign_key_check').get(), undefined);
+    const before = typedSyntheticBags(db, map);
+    const report = inspectSyntheticV0(db, inventory, map);
+    assert.equal(report.sourceClass, 'UNKNOWN');
+    assert.ok(report.reasons.includes(reason));
+    assert.equal(report.migrationSourceEligible, false);
+    assert.equal(report.activationPermitted, false);
+    assert.equal(report.ack, false);
+    assert.equal(report.send, false);
+    assert.deepEqual(typedSyntheticBags(db, map), before);
+    assert.equal(JSON.stringify(report).includes('orphan@example.invalid'), false);
+    assert.equal(JSON.stringify(report).includes('tenant-other'), false);
+  });
+});
+
 test('V19: refusal output contains only bounded reason codes, no row or secret bytes', () => {
   withFixture(db => {
     db.prepare("INSERT INTO meta VALUES('unknown_fixture_key','fake-secret@example.invalid')").run();
