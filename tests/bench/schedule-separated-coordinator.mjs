@@ -13,7 +13,7 @@ const queueControls=revisionIdentity||process.argv[3]==='reviewed-initial-0017';
 const reviewedBatchSchema=queueControls||process.argv[3]==='reviewed-batch-0016';
 let f,context,session,provider,pair,loop,server,monitor,stopping=false;
 try{
- f=await createMainV3Fixture({staging:true,compact:true,contacts:count,queueControls,revisionIdentity,probeCampaigns:queueControls,...(reviewedBatchSchema?{runtimeStatus:true,reviewedBatchSchema:true}:{})});context=await f.load();session=createMainV3Supervisor(context,'normal',true);provider=createMainV3Diagnostics(context);pair=separatedFd7('coordinator');
+ f=await createMainV3Fixture({staging:true,compact:true,contacts:count,queueControls,revisionIdentity,probeCampaigns:queueControls,...(reviewedBatchSchema?{runtimeStatus:true,reviewedBatchSchema:true}:{})});context=await f.load();session=createMainV3Supervisor(context,'normal',true);provider=createMainV3Diagnostics(context);pair=separatedFd7('coordinator',phase=>process.send?.({event:'fd7-phase',...phase,observedHead:context.status().headPosition}));
  const stop=new Promise(resolve=>process.once('message',resolve));
  let previous=performance.now(),lastHead='0',done=false;const delays=[],expected=String(3+2*Math.ceil(count/128));
  monitor=setInterval(()=>{const now=performance.now();delays.push(Math.max(0,now-previous-50));previous=now;try{const head=context.status().headPosition,commits=f.confirmedOperationCounts();if(head!==lastHead){lastHead=head;process.send?.({event:'head',head,scheduleCommits:commits.schedule,otherCommits:commits.other});}if(commits.schedule===Number(expected)&&head===String(commits.total)&&!done){done=true;process.send?.({event:'done',head});}}catch{process.send?.({event:'failed',reason:'context-unavailable'});}},50);

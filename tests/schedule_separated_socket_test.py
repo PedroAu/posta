@@ -16,6 +16,7 @@ class SeparatedSocketTest(unittest.TestCase):
         self.assertTrue(result['completed'])
         self.assertFalse(result['timedOut'])
         self.assertFalse(result['ac9Accepted'])
+        self.assertEqual(result['externalMessagesSent'], 0)
         self.assertTrue(result['processSeparationVerified'])
         self.assertEqual(result['fd7Transport'], 'AF_UNIX_socketpair_fixture')
         self.assertEqual(result['exit']['code'], 0)
@@ -23,6 +24,17 @@ class SeparatedSocketTest(unittest.TestCase):
         self.assertEqual(result['metrics']['commits']['schedule'], 5)
         self.assertGreater(result['metrics']['heartbeatSamples'], 0)
         self.assertGreater(result['applicationMetrics']['heartbeatSamples'], 0)
+        phases = result['fd7Phases']
+        self.assertTrue(phases)
+        self.assertTrue(any(row['role'] == 'application' for row in phases))
+        self.assertTrue(any(row['role'] == 'coordinator' for row in phases))
+        for row in phases:
+            self.assertEqual(row['phase'], 'fd7')
+            self.assertEqual(len(row['operationDigest']), 64)
+            self.assertLessEqual(row['startedAtMs'], row['endedAtMs'])
+            self.assertIn(row['headSource'], ('driver-monitor', 'coordinator-observation'))
+            self.assertNotIn('payload', row)
+            self.assertNotIn('session', row)
         probes = {row['name']: row for row in result['probes']}
         for name, status in [('session','200'), ('queue-report','200'), ('queue-pause','200'), ('queue-resume','200')]:
             self.assertTrue(probes[name]['implemented'])
@@ -31,6 +43,8 @@ class SeparatedSocketTest(unittest.TestCase):
         for name in ('unsubscribe', 'feedback'):
             self.assertFalse(probes[name]['implemented'])
             self.assertNotIn('200', probes[name]['statuses'])
+            for sample in (row for row in result['samples'] if row['name'] == name and row['status'] in (404, 503)):
+                self.assertEqual(sample['classification'], 'ingress-absent')
 
 if __name__ == '__main__':
     unittest.main()
