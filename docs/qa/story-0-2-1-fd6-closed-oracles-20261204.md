@@ -32,7 +32,7 @@ Cada caso abaixo exige um teste isolado, identidade de operação e contagens de
 
 ## Decisão QA deste recorte
 
-**GO para integrar matriz e cinco negativos; BLOCK para `Ready`, implementação de grant e aceite funcional AC1–6.** O perfil main V4 e o parser spool atuais não compõem o perfil `main+spool`; os testes locais demonstram recusas específicas, não autoridade, capacidade, retenção, processo real ou host. @architect deve revisar mapa FD/peers/manifest e o contrato de resposta fechada; @po deve revalidar o `Ready` local após esses oráculos ficarem executáveis. A Story 0.2 mãe continua `Draft/NO-GO`.
+**GO para integrar matriz e cinco negativos; BLOCK para `Ready`, implementação de grant e aceite funcional AC1–6.** O perfil main V4 e o parser spool atuais não compõem o perfil `main+spool`; os testes locais demonstram recusas específicas, não autoridade, capacidade, retenção, processo real ou host. Para revalidar `Ready`, @architect deve decidir mapa FD/peers/sources/pin/manifest e o contrato de resposta fechada; @qa deve revisar casos e oráculos verificáveis para a release nova. A execução desses casos contra a release de cinco processos é gate de aceite após implementação, não pré-condição de `Ready`. A Story 0.2 mãe continua `Draft/NO-GO`.
 
 ### File List
 
