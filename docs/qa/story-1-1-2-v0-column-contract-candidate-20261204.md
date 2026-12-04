@@ -1,0 +1,49 @@
+# Story 1.1.2 — contrato candidato por coluna V0→0018
+
+**Estado:** candidato estático v1 para @architect, @po e @qa; Story `Draft`/NO-GO. O [CSV completo](story-1-1-2-v0-column-map-candidate-20261204.csv) enumera as 53 colunas das dez tabelas da [fixture sintética](../../tests/fixtures/legacy-v0.sql). O [inventário versionado](story-1-1-2-v0-0018-inventory-20261204.json) é a referência para defaults, colunas ocultas, FKs, objetos e valores falsos. Esta análise não leu fonte real, diário P1, staging ou AWS, nem implementou conversor, plano selado ou seleção.
+
+## Escopo e leitura do CSV
+
+O par `source_table/source_column` identifica cada coluna V0 uma vez; `target_table/target_column` indica a coluna homônima existente no destino 0018 **apenas como endereço candidato**, não como instrução de copiar. A comparação de `PRAGMA table_xinfo` do inventário para as 53 colunas achou mesma declaração de tipo, nulidade, PK, `hidden` e default em ambos os lados. Essa igualdade de forma não resolve semântica, valores reais, DDL completo, efeito operacional ou proveniência. A origem declarada da fixture tem SHA-256 `7e931d95f31383a300d5d4034555366e385838a56b3e2e26ac4ab028d4e7ed82`; o inventário registra o catálogo 0018 com pin `73448b5fa1f7817f11bb7e3cf4f335429775e4da535b9c798aeea03ec942e4af`.
+
+| Código | Colunas | Tratamento candidato e limite |
+| --- | ---: | --- |
+| `P` | 31 | Igualdade tipada da coluna depois de admitida **a linha inteira** e resolvidos seus vínculos. Não concede uso operacional; um valor pessoal permanece privado. |
+| `G` | 10 | Validar domínio, combinação e relação antes de propor igualdade tipada. Vocabulário encontrado no código não fecha o domínio de uma fonte externa. Valor desconhecido recusa. |
+| `D` | 9 | Comparar os valores tipados na fonte histórica selada. A política de materialização no destino está pendente; o endereço homônimo no CSV não autoriza cópia, substituição ou descarte. |
+| `H?` | 3 | Direção arquitetural **candidata**: conservar a linha `sessions` completa na fonte privada e não carregá-la como sessão operacional. A decisão de credenciais do proprietário e os testes negativos continuam pendentes. |
+
+Os códigos são **atributos de colunas, não operações parciais sobre linhas**. `meta.key/value`, os quatro campos de `provider_events` e os três de `sessions` são grupos atômicos. Uma linha de `users` não pode ser carregada com `password` em branco porque o destino exige `NOT NULL`; uma linha de `jobs` tampouco pode omitir `html` ou `token`. Se a política de um campo `D` não estiver aprovada, a linha e o candidato inteiro permanecem bloqueados. A fonte histórica não é alterada. A identidade observada no runner da fixture não constitui regra de migração.
+
+## Regras por grupo de colunas
+
+| Tabela | Colunas `P` | Colunas `G`/`D`/`H?` e regra adicional |
+| --- | --- | --- |
+| `tenants` | `id`, `name` | `demo` (`tenant_activation`) e `settings` (`tenant_settings`): testar 0/1 e JSON/combinação reconhecida; não converter configuração em liberação de envio. |
+| `users` | `id`, `tenant`, `email`, `name` | `password` (`password_policy`, `D`): hash legível apenas como evidência privada; reautenticação/rotação, tratamento de contas e não aceitação de login legado precisam de decisão/teste. |
+| `sessions` | — | `token`, `user`, `expires` (`legacy_session`, `H?`): comparar a linha histórica inteira e vínculo com `users`; direção candidata é ausência de tokens legados em `sessions` operacional e teste negativo com token sintético ainda válido. `server/session-identity.mjs` lê diretamente essa tabela. |
+| `entities` | `id`, `tenant`, `created` | `kind` (`entity_kind`) deve ser reconhecido; `data` (`entity_payload`) exige JSON e estado/relacionamentos compatíveis. `scheduled`/`queued` não criam agenda, aprovação ou revisão nova. |
+| `contacts` | `id`, `tenant`, `email`, `name`, `tag`, `source`, `created` | `status` e `consent` (`contact_eligibility`): domínio conhecido, bit 0/1, relação com `suppressions`; nem `consent=1` nem `subscribed` geram consentimento atual. |
+| `suppressions` | `tenant`, `email`, `created` | Nenhuma coluna excluída. Preservar multiplicidade/PK e cotejar tenant/email com contatos; ausência ou divergência de supressão esperada bloqueia. Não relaxar bloqueio. |
+| `jobs` | `id`, `tenant`, `campaign`, `contact`, `email`, `subject`, `sender`, `reply_to`, `error`, `created` | `status`/`mode` (`job_state`) e `provider_id` (`provider_identity`) exigem domínio e vínculos. `html` (`job_content_token`, `D`) pode conter URL/token; `token` (`job_public_token`, `D`) é capacidade de descadastro. Sem decisão, não materializar a linha. Estado legado não produz trabalho enviável ou prova de entrega. |
+| `job_feedback` | `job`, `created` | `status` (`feedback_status`): `delivered`/`bounced`/`complained` são apenas vocabulário de código, sem prova SNS; vínculo órfão/divergente ou valor desconhecido recusa. |
+| `provider_events` | — | `id`, `provider_id`, `type`, `created` (`legacy_event_marker`, `D`): linha histórica indivisível; o código usa marcadores V0 para evitar replay ambíguo. Decidir representação/guarda nova antes de excluir ou carregar. Não fabricar identidade SNS autenticada. |
+| `meta` | — | `key`, `value` (`meta_per_key`, `D`): classificar par por chave e bytes/tipo antes de qualquer destino. `signing_key`, SNS pendente, manutenção, generation, leases e audit têm efeitos distintos. Chave desconhecida recusa; nenhuma cópia genérica. |
+
+Para os domínios observados, efeitos de `meta` e relações que não aparecem nas FKs, ver o [inventário estático](story-1-1-2-v0-meta-state-inventory-20261204.md) e o [contrato arquitetural candidato](../architecture/contrato-candidato-baseline-legado-v0-story-1.1.2-20261204.md). A fixture contém uma linha por tabela: não é base para assumir que outros estados, chaves ou vínculos não existem. Uma classe `P` continua dependente da admissão global, incluindo validação de tipos efetivos SQLite, nulidade, PK/UNIQUE, referências explícitas e cruzadas, conteúdo e ausência de objetos inesperados. `jobs.campaign/contact`, por exemplo, precisam resolver no mesmo tenant, mesmo quando o DDL não impõe toda a relação.
+
+## Oráculos verificáveis para @qa
+
+1. **Cobertura estática:** obter `table_xinfo` das dez tabelas da fixture e do 0018 sintético; exigir uma linha CSV para cada `(tabela,coluna)` V0, nenhuma extra/duplicada, correspondência de tipo, `notnull`, PK, `hidden` e default. Qualquer objeto/coluna/tipo adicional da fonte recusa o contrato exato V0; nunca escolher outra rota automaticamente.
+2. **Fonte intacta:** antes/depois de uma tentativa local futura, comparar multiconjunto de linhas V0 completas por coluna, preservando classe de armazenamento SQLite (`typeof`), `NULL`, conteúdo/bytes e multiplicidade, com recibos privados sem divulgar PII/segredo. Contagem ou ordem sozinha é insuficiente. O formato de recibo e algoritmo de bytes ainda requerem plano versionado; este documento não os sela.
+3. **Destino por disposição:** para `P` e `G`, igualdade tipada somente após todos os gates de linha e decisão; para `D`, comparar a fonte histórica e exigir política aprovada com recibo explícito de preservar/excluir/substituir, sem presumir coluna de destino; para `H?`, exigir ausência de tokens V0 na tabela operacional e teste negativo de autenticação **se** a direção candidata for aprovada. A auditoria cruza grupos atômicos, não conta colunas isoladas como sucesso.
+4. **Recusas adversariais:** cobrir tipo efetivo divergente, PK/UNIQUE colidente, FK ou vínculo cruzado órfão, tenant/email divergentes, `consent` fora de 0/1, `status`/`mode`/`kind`/evento desconhecido, JSON inválido, `meta` desconhecida ou lease aberto, job ativo/incerto, token antigo ainda válido, evento com provider ID colidente e `job_feedback` `delivered`/`bounced`/`complained`/desconhecido/órfão. Sem regra aprovada, o resultado é `UNKNOWN`/recusa, preservando fonte e tentativa para reconciliação.
+5. **Nenhuma promoção implícita:** destino novo não deve ganhar agenda, aprovação, revisão, sessão, chave, consentimento, identidade SNS ou job enviável por inferência. Comparar também tabelas novas e entradas canônicas de `schema_migrations`, como no [mapa geral](story-1-1-2-v0-to-0018-map-candidate-20261204.md), mas sem interpretar esse ensaio como plano aprovado.
+
+Esses são **oráculos propostos**, não resultados de teste do conversor. Falta decisão do proprietário sobre credenciais, política de `D` por linha/chave, semântica de estados/bytes/recibos, vetor executável e revisão @architect/@po/@qa. Até lá, não há mapa fechado, `Ready`, baseline autenticado, elegibilidade P2, ACK, agenda ou envio.
+
+## Verificação deste recorte
+
+O CSV tem SHA-256 `eeeab798710225b68ec81685fd7e61b699800363028862466fb5b65e263e42bb`. Um cotejo por `(tabela,coluna)` com o inventário JSON confirmou 53/53 entradas únicas, nenhuma extra, 53 endereços homônimos no destino e igualdade de tipo declarado, nulidade, PK, `hidden` e default. Disposições: `P=31`, `G=10`, `D=9`, `H?=3`. Os links locais novos e `git diff --check` passaram.
+
+Em Node v26.14.0, `npm run lint`, `npm run typecheck`, `npm run build` e `npm test` passaram separadamente; lint teve seis informações e nenhum erro, e a suíte terminou com 2.282 testes, 2.188 PASS, zero falhas e 94 skips. Logs em `/tmp/posta-112-column-{lint,typecheck,build,test}-20261204.log`, com SHA-256, nessa ordem: `e849abc55428e3ec2e213ce80b9adfd9509ee971d408b773febbaddaf4f4e0ae`, `809ef3abe4a6d21938a073d6e19ae7a489347937b99131a3ee1ed12ce36dadb5`, `d83e2897348a058afb28d2499db9f58b37b1a3805f8a997eab1e273cd48a70df`, `96f79124d9b0c77f417cef6873fd4c2fd7c5f6728f4eb99af7bbc52825ecc946`. A primeira tentativa de lint neste worktree não encontrou `biome` porque faltava `node_modules`; um symlink local para as dependências já instaladas no projeto permitiu os gates acima. Nenhum deles testa a transformação V0 nem resolve as decisões pendentes.
