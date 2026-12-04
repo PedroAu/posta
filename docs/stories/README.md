@@ -22,6 +22,7 @@ Em 05/11/2026, a continuação local incluiu a correção de formatos do one-cli
 | 2 | [0.1](0.1.story.md) | Migrations e preflight CLI | 0.0 | Done — QA CONCERNS |
 | 3 | [1.1](1.1.story.md) | Versão/revisão/aprovação vinculada | 0.1 | InProgress |
 | 3.1 | [1.1.1](1.1.1.story.md) | Piloto local de continuidade do witness spool; prova operacional separada | Contrato local ca73ff9 e GO PO 9/10; não requer concluir toda a 1.1 | Ready — iniciar implementação local; aceite final e produção pendentes; sem recursos externos |
+| 3.2 | [1.1.2](1.1.2.story.md) | Plano local V0→0018 e protocolo administrativo sem histórico autenticado | 1.1/1.2, P1 diagnóstico, nota 0018 e decisão de baseline; P2 separado | Draft — mapa/contrato/vetores pendentes; sem operação externa |
 | 3a | [0.3](0.3.story.md) | Ensaio isolado de spool e replay sintéticos | 0.1; independente do runtime da 1.1 | Done — QA CONCERNS, somente sintético |
 | 3a.1 | [0.4](0.4.story.md) | Ensaio sintético de índice HMAC e publicação de gerações | 0.3; independente do runtime da 1.1 | Done — QA CONCERNS, somente sintético |
 | 3a.2 | [0.5](0.5.story.md) | Biblioteca privada de spool e replay | 0.3; ADR-011 revisada com ressalvas | Done — QA CONCERNS, sem ativação operacional |
