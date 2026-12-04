@@ -1,0 +1,118 @@
+TAP version 13
+# (node:14) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: context rejects an independently authenticated later journal with unchanged snapshot
+ok 1 - context rejects an independently authenticated later journal with unchanged snapshot
+  ---
+  duration_ms: 3060.767501
+  type: 'test'
+  ...
+# Subtest: head version substitution with identical snapshot and commitment is not an authenticated head
+ok 2 - head version substitution with identical snapshot and commitment is not an authenticated head
+  ---
+  duration_ms: 2824.831377
+  type: 'test'
+  ...
+# Subtest: admitted V1 keeps full audits before and after authority observation
+ok 3 - admitted V1 keeps full audits before and after authority observation
+  ---
+  duration_ms: 44.542167
+  type: 'test'
+  ...
+# Subtest: transport exception fails closed through client invalidation before the recovery latch can be observed
+ok 4 - transport exception fails closed through client invalidation before the recovery latch can be observed
+  ---
+  duration_ms: 3184.12096
+  type: 'test'
+  ...
+# Subtest: real gateway consumes 128+1 authenticated cancellation rows and reproves the invisible token
+ok 5 - real gateway consumes 128+1 authenticated cancellation rows and reproves the invisible token
+  ---
+  duration_ms: 12970.770923
+  type: 'test'
+  ...
+# (node:15) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: A1 direct observeHead rejection latches even while the branded client remains valid
+ok 6 - A1 direct observeHead rejection latches even while the branded client remains valid
+  ---
+  duration_ms: 2792.912293
+  type: 'test'
+  ...
+# Subtest: A1 confirmed response still requires live FD6 before any target0018 result
+ok 7 - A1 confirmed response still requires live FD6 before any target0018 result
+  ---
+  duration_ms: 2823.023877
+  type: 'test'
+  ...
+# Subtest: A1 latch observer is boolean-only and refuses cloned, closed and non-test contexts
+ok 8 - A1 latch observer is boolean-only and refuses cloned, closed and non-test contexts
+  ---
+  duration_ms: 2852.202334
+  type: 'test'
+  ...
+# (node:16) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: candidate uses target0018 context and keeps the public executor on its historical path
+ok 9 - candidate uses target0018 context and keeps the public executor on its historical path
+  ---
+  duration_ms: 3457.491918
+  type: 'test'
+  ...
+# Subtest: UNKNOWN observeHead makes the candidate unavailable and blocks another lookup
+ok 10 - UNKNOWN observeHead makes the candidate unavailable and blocks another lookup
+  ---
+  duration_ms: 2662.706168
+  type: 'test'
+  ...
+# Subtest: transport failure marks recovery latch before a broken-client fence can throw
+ok 11 - transport failure marks recovery latch before a broken-client fence can throw
+  ---
+  duration_ms: 3283.12696
+  type: 'test'
+  ...
+# Subtest: candidate preserves source0017 fallback and rejects a revoked FD6 session
+ok 12 - candidate preserves source0017 fallback and rejects a revoked FD6 session
+  ---
+  duration_ms: 3144.128335
+  type: 'test'
+  ...
+# Subtest: source0017 fallback repeats its full audit after observeHead
+ok 13 - source0017 fallback repeats its full audit after observeHead
+  ---
+  duration_ms: 3719.70246
+  type: 'test'
+  ...
+# Subtest: target0018 candidate fails closed on schema drift without source fallback
+ok 14 - target0018 candidate fails closed on schema drift without source fallback
+  ---
+  duration_ms: 2229.11296
+  type: 'test'
+  ...
+# Subtest: target0018 reproof rejects a changed token row after observeHead
+ok 15 - target0018 reproof rejects a changed token row after observeHead
+  ---
+  duration_ms: 9837.010046
+  type: 'test'
+  ...
+# Subtest: domainBusy refuses a concurrent candidate while observeHead is pending
+ok 16 - domainBusy refuses a concurrent candidate while observeHead is pending
+  ---
+  duration_ms: 2331.565918
+  type: 'test'
+  ...
+# Subtest: candidate crosses FD7 as found only and maps revoked lookup to HTTP 503
+ok 17 - candidate crosses FD7 as found only and maps revoked lookup to HTTP 503
+  ---
+  duration_ms: 9089.139712
+  type: 'test'
+  ...
+1..17
+# tests 17
+# suites 0
+# pass 17
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 41146.465394
