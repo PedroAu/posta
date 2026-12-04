@@ -162,7 +162,7 @@ def _descriptors(pid, abi):
             watch_fds.add(watch_fd)
             watches.append({'fd': watch_fd, 'inode': int(match[2], 16),
                             'device': decode_sdev(match[3], abi), 'rawSdev': match[3]})
-        if kind == 'anon:eventpoll' and not {'pos', 'flags', 'mnt_id'}.issubset(base_fields):
+        if kind == 'anon:eventpoll' and base_fields != {'pos', 'flags', 'mnt_id', 'ino'}:
             raise IncompleteInventory('eventpoll fdinfo base missing')
         watches.sort(key=lambda watch: watch['fd'])
         result.append({'fd': fd, 'targetDiagnostic': target, 'kind': kind,

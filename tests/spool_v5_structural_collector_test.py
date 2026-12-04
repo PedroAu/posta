@@ -126,6 +126,19 @@ class StructuralCollectorTest(unittest.TestCase):
                 collector.capture_phase(self._roles(),
                     (self.children[5].pid, str(self.source)), 'phase')
 
+    def test_eventpoll_base_ino_removal_fails_closed(self):
+        original = collector._read
+        def without_base_ino(path):
+            raw = original(path)
+            if '/fdinfo/' not in str(path) or b'tfd:' not in raw:
+                return raw
+            lines = raw.splitlines()
+            self.assertEqual(sum(line.startswith(b'ino:') for line in lines), 1)
+            return b'\n'.join(line for line in lines if not line.startswith(b'ino:')) + b'\n'
+        with patch.object(collector, '_read', side_effect=without_base_ino):
+            with self.assertRaises(collector.IncompleteInventory):
+                collector.capture_process(self.children[0].pid, str(self.source), 'phase')
+
     def test_eventpoll_unknown_malformed_duplicate_and_field_order_fail(self):
         original = collector._read
         def corrupt(path, mode):
