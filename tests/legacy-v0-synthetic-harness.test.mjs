@@ -77,6 +77,30 @@ test('V01: extra object, extra column, altered declaration and V1/V2 marker neve
   assert.equal(result.sourceClass, 'UNKNOWN');
 });
 
+test('V01: effective SQLite storage classes reject values that the V0 declaration alone permits', () => {
+  const variants = [
+    db => db.prepare("UPDATE contacts SET consent='not-an-integer'").run(),
+    db => db.exec("UPDATE users SET name=x'00FF'"),
+    db => db.exec("UPDATE jobs SET error=x'CAFE'"),
+  ];
+  for (const mutate of variants) withFixture(db => {
+    const before = typedSyntheticBags(db, map);
+    mutate(db);
+    const report = inspectSyntheticV0(db, inventory, map);
+    assert.equal(report.sourceClass, 'UNKNOWN');
+    assert.ok(report.reasons.includes('storage_class_mismatch'));
+    assert.equal(report.migrationSourceEligible, false);
+    assert.equal(report.ack, false);
+    assert.equal(report.send, false);
+    assert.notDeepEqual(typedSyntheticBags(db, map), before);
+  });
+  withFixture(db => {
+    // A declared nullable field with an actual NULL is a valid storage class.
+    assert.equal(db.prepare('SELECT typeof(error) AS storage FROM jobs').get().storage, 'null');
+    assert.equal(inspectSyntheticV0(db, inventory, map).sourceClass, 'LEGACY_UNANCHORED');
+  });
+});
+
 test('V18: typed bags retain complete V0 rows and ignore read order without disclosing values', () => {
   withFixture(db => {
     const before = typedSyntheticBags(db, map);
@@ -89,6 +113,29 @@ test('V18: typed bags retain complete V0 rows and ignore read order without disc
     assert.notEqual(after.jobs.sha256, before.jobs.sha256);
     assert.equal(JSON.stringify(after).includes('synthetic provider error'), false);
   });
+});
+
+test('V18: typed bags preserve row count and bytes across insertion order', () => {
+  const extra = [
+    ['a-fixture', 'a@example.invalid', 'Nome, | ☃\u0000 fim'],
+    ['b-fixture', 'b@example.invalid', 'Nome |, ☃\u0000 fim'],
+  ];
+  function withOrder(order) {
+    return withFixture(db => {
+      const insert = db.prepare("INSERT INTO contacts VALUES(?,'tenant-fixture',?,?,'Curso','unsubscribed',0,'fixture','2026-10-25T12:00:00.000Z')");
+      for (const [id, email, name] of order) insert.run(id, email, name);
+      return typedSyntheticBags(db, map);
+    });
+  }
+  const forward = withOrder(extra);
+  const reverse = withOrder([...extra].reverse());
+  assert.deepEqual(forward, reverse);
+  assert.equal(forward.contacts.rows, 3);
+  assert.notEqual(forward.contacts.sha256, withFixture(db => typedSyntheticBags(db, map)).contacts.sha256);
+  const changed = withOrder([extra[0], [extra[1][0], extra[1][1], extra[0][2]]]);
+  assert.notEqual(changed.contacts.sha256, forward.contacts.sha256);
+  assert.equal(JSON.stringify(forward).includes('a@example.invalid'), false);
+  assert.equal(JSON.stringify(forward).includes('Nome'), false);
 });
 
 test('V03/V05: future session and signing key remain historical; no token or key is emitted', () => {
