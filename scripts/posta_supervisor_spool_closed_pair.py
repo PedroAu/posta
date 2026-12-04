@@ -77,6 +77,7 @@ class _OriginalPairReceipt:
         self.identities = identities
         self.phase = 'created'
         self.monitor_consumed = False
+        self.monitor = None
 
 
 class SupervisorSpoolClosedPair:
@@ -230,7 +231,8 @@ class SupervisorSpoolClosedPair:
 
     def _resolve_receipt(self, verifier):
         receipt = self._receipt
-        if (self.closed or verifier is not getattr(self.profile, 'spool_closed_verifier', None) or
+        if (self.closed or getattr(self.profile, 'spool_closed_pair', None) is not self or
+                verifier is not getattr(self.profile, 'spool_closed_verifier', None) or
                 getattr(verifier, 'closed_pair', None) is not self or receipt is None or
                 receipt.owner != self.owner or receipt.generation != self.generation or
                 receipt.phase not in ('created', 'b_closed', 'handoff', 'monitor')):
@@ -252,15 +254,26 @@ class SupervisorSpoolClosedPair:
                 _fail()
         return receipt
 
-    def _consume_monitor_receipt(self, verifier, channels):
+    def _consume_monitor_receipt(self, verifier, channels, generation, monitor):
         receipt = self._resolve_receipt(verifier)
-        if (receipt.phase != 'handoff' or receipt.monitor_consumed or
+        if (receipt.phase != 'handoff' or receipt.monitor_consumed or generation != receipt.generation or
+                generation != self.generation or monitor is None or
                 type(channels) is not dict or set(channels) != {'spoolAuthority', 'spoolWitness'} or
                 channels['spoolAuthority'] is not receipt.pairs[0][0] or
                 channels['spoolWitness'] is not receipt.pairs[1][0]):
             _fail()
         receipt.monitor_consumed = True
+        receipt.monitor = monitor
         receipt.phase = 'monitor'
+
+    def _check_monitor_receipt(self, verifier, generation, monitor):
+        self._fresh()
+        receipt = self._resolve_receipt(verifier)
+        if (receipt.phase != 'monitor' or not receipt.monitor_consumed or
+                receipt.monitor is not monitor or generation != self.generation or
+                generation != receipt.generation):
+            _fail()
+        self._fresh()
 
     def take_supervisor_channels(self):
         """Transfer A ends only after the pinned verifier proves topology.

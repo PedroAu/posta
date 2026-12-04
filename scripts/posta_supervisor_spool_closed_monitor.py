@@ -64,7 +64,7 @@ class SpoolClosedPeerMonitor:
         identities = [(os.fstat(channels[role].fileno()).st_dev, os.fstat(channels[role].fileno()).st_ino) for role in ROLES]
         if len(set(identities)) != 2:
             _fail()
-        self.profile, self.generation, self.stop = profile, generation, stop
+        self.profile, self.pair, self.generation, self.stop = profile, pair, generation, stop
         self.channels = dict(channels)
         self.state = {role: 'unverified' for role in ROLES}
         self.pending = None
@@ -76,7 +76,7 @@ class SpoolClosedPeerMonitor:
                     _fail()
                 channel.setblocking(False)
                 channel.setsockopt(socket.SOL_SOCKET, socket.SO_PASSCRED, 1)
-            pair._consume_monitor_receipt(profile.spool_closed_verifier, channels)
+            pair._consume_monitor_receipt(profile.spool_closed_verifier, channels, generation, self)
         except BaseException:
             self._revoke()
             raise
@@ -96,6 +96,7 @@ class SpoolClosedPeerMonitor:
     def _fresh(self):
         if self.closed or self.stop.is_set() or self.profile.spool_closed_verifier.closed_generation != self.generation:
             _fail()
+        self.pair._check_monitor_receipt(self.profile.spool_closed_verifier, self.generation, self)
         # Captured concrete verifier owns release/process/FD checks. It must
         # re-pin the helper and descriptor identities on every invocation.
         peers = self.profile.spool_closed_verifier.verified_spool_peers()
