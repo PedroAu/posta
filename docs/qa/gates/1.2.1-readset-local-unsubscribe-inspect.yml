@@ -1,0 +1,45 @@
+schema: 1
+story: '1.2.1'
+story_title: 'Readset local de intake.unsubscribe.inspect no schema 0018'
+gate: CONCERNS
+status_reason: 'AC1–5 e o DoD da filha estão atendidos no código local, mas o índice e o resumo do projeto ainda descrevem InProgress e a contagem da File List no handoff está incorreta. Essas ressalvas documentais não impedem Done da filha no escopo local.'
+reviewer: 'Quinn (Test Architect)'
+reviewed_revision: '145b42b'
+updated: '2026-12-04T16:20:13-03:00'
+top_issues:
+  - id: 'DOC-121-01'
+    severity: medium
+    finding: 'docs/stories/README.md e docs/estado-do-projeto.md ainda apresentam InProgress como estado corrente da Story 1.2.1 após o handoff InReview; o handoff cita 50 caminhos, mas a File List contém 51 entradas, 45 únicas, todas existentes.'
+    suggested_action: 'Sincronizar o índice e o resumo com o gate CONCERNS/Done local, e corrigir a contagem do handoff sem ampliar seu escopo.'
+    suggested_owner: dev
+waiver: { active: false }
+quality_score: 90
+evidence:
+  tests_reviewed: 39
+  trace:
+    ac_covered: [1, 2, 3, 4, 5]
+    ac_gaps: []
+  directed_tests: '39/39 Linux no gate QA funcional integrado 808f773; nenhum código de servidor ou teste alterado até 145b42b.'
+  gates: 'Lint, typecheck, build e npm test: PASS no checkpoint integrado; 2.346 testes, 2.202 PASS, 144 skips, zero falhas. Handoff documental 14a1f19..145b42b: git diff --check PASS.'
+nfr_validation:
+  security:
+    status: PASS
+    notes: 'Prova local de FD6, fence, falha fechada e ausência de ACK/reserva/envio; autoridade produtiva não integra esta filha.'
+  performance:
+    status: PASS
+    notes: 'Limite de página 128 e vetor adversarial 129 exercitados; nenhuma conclusão de latência ou benchmark AC9.'
+  reliability:
+    status: PASS
+    notes: 'Duas fases, observeHead, UNKNOWN, drift, source0017/V1 e V2 intermediário cobertos no gate local.'
+  maintainability:
+    status: CONCERNS
+    notes: 'Catálogos de status e contagem documental devem ser sincronizados após a transição QA.'
+recommendations:
+  immediate:
+    - action: 'Sincronizar docs/stories/README.md e docs/estado-do-projeto.md com CONCERNS/Done local e corrigir a contagem da File List no handoff.'
+      refs: ['docs/stories/README.md', 'docs/estado-do-projeto.md', 'docs/qa/story-1-2-1-dev-inreview-handoff-20261204.md']
+  future: []
+review_limits:
+  - 'AC9 da mãe 1.2 permanece BLOCK e a mãe segue Draft.'
+  - 'Nenhuma qualificação da origem P1 real, AWS, host, produção, ingresso durável, ACK, agendamento ou envio.'
+  - 'CodeRabbit light do handoff cobriu o diff documental disponível quando iniciou; o novo handoff não foi incluído naquela varredura.'
