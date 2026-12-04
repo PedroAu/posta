@@ -1,5 +1,6 @@
 """Independent fail-closed checks for the unselected V5 diagnostic collector."""
 
+import sys
 import unittest
 from unittest.mock import patch
 
@@ -8,6 +9,7 @@ from tests import spool_v5_structural_collector_test as author
 collector = author.collector
 
 
+@unittest.skipUnless(sys.platform == 'linux', 'Linux /proc required')
 class StructuralCollectorReviewTest(unittest.TestCase):
     def setUp(self):
         self.fixture = author.StructuralCollectorTest(

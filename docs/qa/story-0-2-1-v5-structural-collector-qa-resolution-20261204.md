@@ -24,3 +24,12 @@ Conferi SHA-256 dos logs focado/regressão/lint/typecheck/build do autor para o 
 O formato exato de base é válido **para o perfil Linux observado**, sem alegação de universalidade entre kernels. Uma variante sem `ino:` agora é indisponível e exigiria perfil/revisão próprios. A comparação de duas passagens detecta divergências observadas, mas não prova continuidade temporal/OFD nem ausência host-wide de aliases. O coletor continua em `tests/linux/`, sem call site produtivo.
 
 **File List desta QA:** este parecer, o [teste QA congelado](../../tests/qa_spool_v5_structural_collector_review_test.py) e `docs/stories/0.2.1.story.md` (`QA Results` apenas). Status `InProgress` mantido; nenhum código do dev foi modificado por QA. Sem AWS, push, grant, ACK ou envio.
+
+## Ajuste posterior de portabilidade do teste QA
+
+Após o gate integrado apontar três erros novos no macOS, acrescentei **somente** `@unittest.skipUnless(sys.platform == 'linux', 'Linux /proc required')` à classe de contraprovas QA. O teste chama `/proc` apenas no Linux; nenhum oráculo, fixture ou código do coletor foi alterado. O SHA-256 anterior do teste identifica o checkpoint da revisão inicial, e o teste com a guarda passa a ter SHA-256 `7b2a0ddca288b3ba314df9b1620761f3df9795d60b0548cc2a7cd830048e4c7a`.
+
+- macOS: `python3 -B -m unittest tests.qa_spool_v5_structural_collector_review_test -v` → **3 testes, 3 skips, zero erros**. Log `/tmp/posta-021-qa-structural-portability-macos-20261204.log`, SHA-256 `b14bd3b57694c013b1a9cd1a8f159054a1ed144d7bbcac3d769c3a56e1fde4a4`.
+- Docker Linux sem rede, worktree somente leitura: mesmo comando → **3/3 PASS, zero skips**. Log `/tmp/posta-021-qa-structural-portability-linux-20261204.log`, SHA-256 `6b6361b31c670c17e835935e240a52e8c1e05ce5bfd17cde49d47f67c61c09e5`.
+
+Esses resultados retiram os três erros de portabilidade introduzidos pelo teste QA. O erro de empacotamento preexistente no gate Python geral permanece separado; esta verificação dirigida não declara `npm run test:python` integral PASS. A decisão GO para integrar somente o coletor diagnóstico corrigido permanece, com V5/AC1–6 bloqueados.
