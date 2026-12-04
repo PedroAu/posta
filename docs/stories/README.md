@@ -27,6 +27,7 @@ Em 05/11/2026, a continuação local incluiu a correção de formatos do one-cli
 | 3a.1 | [0.4](0.4.story.md) | Ensaio sintético de índice HMAC e publicação de gerações | 0.3; independente do runtime da 1.1 | Done — QA CONCERNS, somente sintético |
 | 3a.2 | [0.5](0.5.story.md) | Biblioteca privada de spool e replay | 0.3; ADR-011 revisada com ressalvas | Done — QA CONCERNS, sem ativação operacional |
 | 3b | [0.2](0.2.story.md) | Ingresso durável de descadastros e feedback durante manutenção | 0.1; contratos de contenção/recuperação da 1.1 estabilizados | Draft — validação PO NO-GO |
+| 3b.1 | [0.2.1](0.2.1.story.md) | Perfil FD6 spool versionado e composição fechada, somente local | ADR-021, contrato de autoridade spool, plano físico candidato e revisão @architect/@qa/@po | Draft — solicitar validação PO para Ready local; sem ACK/envio |
 | 4 | [1.2](1.2.story.md) | Agenda real idempotente | 0.1, 1.1 | Draft |
 | 5 | [1.3](1.3.story.md) | Reconciliação e controles | 1.1, 1.2 | Draft |
 | 6 | [1.4](1.4.story.md) | Cronologia e relatório canônico | 1.1–1.3 | Draft |
@@ -62,6 +63,7 @@ No ingresso, a [guarda do coordenador](../qa/story-0.2-async-coordinator-guard-i
 | 0.0 | Gates locais de lint/typecheck implementados e validados sem alterar runtime/envio | **QA Gate PASS** após implementação e execução dos quatro gates do Artigo V | **Done** |
 | 0.1 | CLI/version store, snapshot/manifesto sob lock, `down` fail-closed, prontidão operacional, fixture e documentação implementados | **QA CONCERNS**, 90/90 testes; quiescência e restauração em cópia permanecem exigidas para operação | **Done**; nenhuma migration operacional, publicação ou envio autorizado |
 | 0.2 | Draft para ingressos duráveis e reconciliação durante manutenção, derivado da ADR-008 | **NO-GO — 5,8/10**; dependência 1.1 não estabilizada, contratos de dados, segurança, durabilidade e cutover pendentes | **Draft**; não comprova disponibilidade dos endpoints durante manutenção |
+| 0.2.1 | Fatia local de perfil/FD6 e recusas para spool, preservando main V4 | Validação @po de `Ready` local solicitada; ACs ainda não executados | **Draft**; não promove a 0.2 nem abre issuer, ACK ou envio |
 | 0.3 | Harness sintético separado para ensaiar spool e replay entre bancos | **QA CONCERNS**, critérios da fatia sintética cobertos; isolamento sujeito à fronteira documentada | **Done**; não altera nem aprova os requisitos da 0.2 |
 | 0.4 | Índice de tokens, geração e publicação com chaves efêmeras e dados sintéticos | **QA Gate CONCERNS** para o escopo sintético concluído | **Done — CONCERNS**; não constitui receptor, segredo operacional ou aprovação da 0.2 |
 | 0.5 | Biblioteca privada local de spool e replay, derivada da ADR-010 | **QA Gate CONCERNS** para a biblioteca e seus limites documentados | **Done — CONCERNS**; não promove 0.2 e não habilita receptor ou envio |
