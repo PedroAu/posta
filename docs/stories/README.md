@@ -30,6 +30,7 @@ Em 05/11/2026, a continuação local incluiu a correção de formatos do one-cli
 | 3b.1 | [0.2.1](0.2.1.story.md) | Perfil FD6 spool versionado e composição fechada, somente local | ADR-021, emenda FD29/30 e [GO QA documental do primeiro gate de cinco processos](../qa/story-0-2-1-v5-first-composition-qa-20261204.md) | InProgress local por @dev; release V5/AC1–6 bloqueados, sem grants/ACK/envio |
 | 4 | [1.2](1.2.story.md) | Agenda real idempotente | 0.1, 1.1 | Draft |
 | 4.1 | [1.2.1](1.2.1.story.md) | Readset local de `intake.unsubscribe.inspect` no target 0018 | Seleção efetiva e prova sintética 128+1 pelo FD7 no código local; [QA aceitou AC1–5 localmente](../qa/story-1-2-1-story-qa-gate-20261204.md); 1.2 mãe permanece Draft | Done — QA CONCERNS somente local; AC9, P1 real, deploy e envio bloqueados |
+| 4.2 | [1.2.2](1.2.2.story.md) | Diagnóstico multiprocesso das fases do tick fechado e AC9 | Story 1.2/ADR-019; revisão PO e técnica independente pendentes | Draft — `externalMessagesSent=0`, `ac9Accepted:false`; mãe 1.2 Draft, sem AWS/SES real |
 | 5 | [1.3](1.3.story.md) | Reconciliação e controles | 1.1, 1.2 | Draft |
 | 6 | [1.4](1.4.story.md) | Cronologia e relatório canônico | 1.1–1.3 | Draft |
 | 7 | [1.5](1.5.story.md) | Fluxo do painel e E2E | 1.1–1.4 | Draft |
