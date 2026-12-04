@@ -4,6 +4,8 @@
 
 O [preflight AWS somente leitura das 21:57 UTC](source-p1-readonly-preflight-20261203.md) confirmou role/conta, instância running/SSM Online, nove policies existentes e quota projetada de 9.546/10.240. `DescribeDocument` e `ListDocuments` retornaram `AccessDenied`; a ausência dos documentos ainda não foi comprovada. Essas observações serão repetidas antes da execução.
 
+O [preflight renovado em 04/12](source-p1-readonly-preflight-20261204.md) confirmou novamente role, instância e quota projetada. `DescribeDocument` dos dois nomes segue negado; sua ausência continua não comprovada.
+
 ## Alvo e bytes exatos
 
 - Conta `620444453976`, região `us-east-2`, instância `i-088289af2e249c75e`; perfil/role `rhcursos-email-deployer`.
