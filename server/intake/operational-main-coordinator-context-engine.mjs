@@ -1,4 +1,5 @@
 import {proveOperationalQueueResult,finishOperationalQueueResult,closeOperationalQueueResult} from './operational-queue-result-readset.mjs';
+import {proveOperationalUnsubscribeInspect,finishOperationalUnsubscribeInspect,closeOperationalUnsubscribeInspect} from './operational-unsubscribe-readset.mjs';
 import {proveOperationalQueueReplay,finishOperationalQueueReplay,closeOperationalQueueReplay} from './operational-queue-replay-readset.mjs';
 import {verifySnsNotificationBody} from './sns-notification-verifier.mjs';
 import {capturePublicTokenLookup,inspectPublicTokenInSnapshot} from './operational-public-token-domain.mjs';
@@ -1050,6 +1051,60 @@ export async function executeOperationalPublicTokenLookup(context,session,input)
   }finally{if(state.db.isTransaction)state.db.exec('ROLLBACK');}
   assertOperationalSupervisorSession(session,context);return result;
  }finally{state.domainBusy=false;}
+}
+
+// Candidate composition only. The FD7 coordinator continues to call the
+// historical full-audit handler until independent review selects this path.
+export async function executeOperationalPublicTokenLookupCandidateFixture(context,session,input){
+ if(process.platform!=='linux'||process.env.NODE_ENV!=='test'||process.env.POSTA_TEST_SLICE!=='1'||process.env.AWS_LAMBDA_FUNCTION_NAME!==undefined)throw consentDomainFailure(503);
+ const request=capturePublicTokenLookup(input),state=contexts.get(context);
+ if(!state?.config.fixture||state.operationBusy||state.domainBusy||state.recoveryRequired)throw consentDomainFailure(503);
+ state.domainBusy=true;
+ let proof;
+ const sameHead=(left,right)=>['version','position','commitment','snapshot'].every(key=>left[key]===right[key]);
+ const fence=()=>{state.check();assertOperationalSupervisorSession(session,context);return true;};
+ try{
+  assertOperationalMainCoordinatorContext(context);
+  if((await resolveOperationalSupervisorMode(session,context)).mode!=='normal')throw consentDomainFailure(503);
+  fence();
+  let head;
+  state.db.exec('BEGIN');
+  try{
+   if(state.mainCheckpointV2){
+    head=inspectMainCheckpointV2IndexedHead(state.verifier,state.mainCheckpointV2);fence();
+    proof=proveOperationalUnsubscribeInspect(state.db,state.mainCheckpointV2,head.snapshot,state.anchor,request,fence);
+    if(!proof){
+     const full=await inspectFreshnessJournal(state.verifier);fence();
+     if(!sameHead(head,full))throw unavailable();
+     head=full;
+    }else{
+     const final=inspectMainCheckpointV2IndexedHead(state.verifier,state.mainCheckpointV2);fence();
+     if(!sameHead(head,final))throw unavailable();
+    }
+   }else{head=await inspectFreshnessJournal(state.verifier);fence();}
+  }finally{if(state.db.isTransaction)state.db.exec('ROLLBACK');}
+  fence();
+  const remote=await state.client.observeHead({expectedVersion:head.version,previousPosition:head.position,previousCommitment:head.commitment});
+  fence();
+  if(remote.transport!=='RESPONSE_RECEIVED'||remote.remoteState!=='CONFIRMED'){state.recoveryRequired=true;throw unavailable();}
+  state.db.exec('BEGIN');let result;
+  try{
+   const current=proof?inspectMainCheckpointV2IndexedHead(state.verifier,state.mainCheckpointV2):await inspectFreshnessJournal(state.verifier);
+   fence();
+   if(!sameHead(head,current))throw unavailable();
+   result=proof?finishOperationalUnsubscribeInspect(proof,state.db,state.mainCheckpointV2,current.snapshot,state.anchor,request,fence):inspectPublicTokenInSnapshot(state.db,state.anchor,request);
+   proof=undefined;
+   fence();
+   if(state.mainCheckpointV2){
+    const final=inspectMainCheckpointV2IndexedHead(state.verifier,state.mainCheckpointV2);fence();
+    if(!sameHead(current,final))throw unavailable();
+   }
+  }finally{if(state.db.isTransaction)state.db.exec('ROLLBACK');}
+  fence();
+  if(!result||typeof result.found!=='boolean'||Object.keys(result).length!==1)throw unavailable();
+  return Object.freeze({found:result.found});
+ }catch{throw consentDomainFailure(503);}
+ finally{closeOperationalUnsubscribeInspect(proof);state.domainBusy=false;}
 }
 
 // Hold only the domain mutex across certificate I/O: no SQLite transaction or
