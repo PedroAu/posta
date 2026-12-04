@@ -37,7 +37,7 @@ docker run --rm --init --network none --pids-limit 64 \
   tests.architect_spool_watch_identity_review_test -v
 ```
 
-`npm run lint`, `npm run typecheck` e `npm run build` PASS. A suíte npm integral está em andamento; registrar seu resultado antes do fechamento. Nenhum benchmark, suíte Python integral adicional, host produtivo, AWS, SQLite real, grant, ACK, remoção ou envio foi executado nesta revisão.
+`npm run lint` PASS (6 infos preexistentes, sem fixes), `npm run typecheck` e `npm run build` PASS. `npm test` integral PASS: 2.333 testes, 2.202 PASS, 131 skips, zero falhas/cancelamentos, 250,4 s. `git diff --check` PASS. A suíte npm não executa os testes Python acima; eles foram executados separadamente. Nenhum benchmark, suíte Python integral adicional, host produtivo, AWS, SQLite real, grant, ACK, remoção ou envio foi executado nesta revisão.
 
 ## File List
 
