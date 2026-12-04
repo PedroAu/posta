@@ -60,6 +60,8 @@ O parecer arquitetural de P2 exige ainda exclusão contínua de writers/relaunch
 
 **Incremento local do coletor:** [metadados e fixtures sintéticas](post-p1-host-collector-local-20261204.md) implementam a projeção host sem abrir DB/backup ou ambiente. Os bytes SSM/IAM/request não foram gerados: quota inline e permissões AWS atuais ainda precisam de preflight, e o coletor depende de wrapper/QA antes de qualquer execução. `executionReady:false` permanece.
 
+**Preflight AWS preparado localmente:** o [pacote de leitura pós-P1](post-p1-aws-readonly-preflight-package-20261204.md) fixa perfil/alvo, comandos STS/EC2/SSM/IAM/S3, paginação e sanitização. Nenhum login ou API foi executado; a quota e as permissões atuais continuam desconhecidas. O preflight não aprova SSM/P2 e mantém `executionReady:false`.
+
 ### File List
 
 - `docs/qa/post-p1-readonly-inspection-candidate-20261204.md`
