@@ -313,12 +313,33 @@ class SupervisorSpoolClosedPair:
         if self.closed:
             return
         self.closed = True
-        for endpoint in self.endpoints:
-            endpoint.close()
+        error = None
+        def close_one(closer):
+            nonlocal error
+            try:
+                closer()
+            except BaseException as caught:
+                if error is None:
+                    error = caught
+        receipt = self._receipt
+        monitor = (receipt.monitor if receipt is not None and receipt.monitor_consumed and
+                   receipt.phase == 'monitor' and receipt.generation == self.generation else None)
+        if monitor is not None and callable(getattr(monitor, 'close', None)):
+            close_one(monitor.close)
+        # The pair does not perform I/O after handoff. Its original receipt
+        # still supplies a last-resort revocation path if the monitor or a
+        # duplicate take fails after the A ends leave self.endpoints.
+        endpoints = list(self.endpoints)
+        if receipt is not None:
+            endpoints.extend((receipt.pairs[0][0], receipt.pairs[1][0]))
+        for endpoint in dict.fromkeys(endpoints):
+            close_one(endpoint.close)
         self.endpoints.clear()
         if self.control is not None:
-            self.control.close()
+            close_one(self.control.close)
         if self.listener is not None:
-            self.listener.close()
+            close_one(self.listener.close)
         if self.pidfd is not None:
-            os.close(self.pidfd)
+            close_one(lambda: os.close(self.pidfd))
+        if error is not None:
+            raise error

@@ -54,6 +54,26 @@ def _encode(value):
 
 class SpoolClosedPeerMonitor:
     """A29/A30 are exclusively owned by this monitor and never read by Node."""
+    @classmethod
+    def from_original_pair(cls, *, profile, pair, generation, stop):
+        """Transfer the original A ends and assume ownership in one failure scope."""
+        channels = None
+        try:
+            channels = pair.take_supervisor_channels()
+            return cls(profile=profile, pair=pair, channels=channels,
+                       generation=generation, stop=stop)
+        except BaseException:
+            # take_supervisor_channels clears pair.endpoints on success. The
+            # pair no longer lists A as owned endpoints, including constructor
+            # errors raised before the monitor records self.channels.
+            try:
+                if channels is not None:
+                    for channel in channels.values():
+                        channel.close()
+            finally:
+                pair.close()
+            raise
+
     def __init__(self, *, profile, pair, channels, generation, stop):
         if (type(channels) is not dict or set(channels) != set(ROLES) or
                 any(not isinstance(channels[role], socket.socket) for role in ROLES) or
@@ -86,8 +106,22 @@ class SpoolClosedPeerMonitor:
         self.pending = None
         for role in ROLES:
             self.state[role] = 'revoked'
-        for channel in self.channels.values():
-            channel.close()
+        error = None
+        try:
+            for channel in self.channels.values():
+                try:
+                    channel.close()
+                except BaseException as caught:
+                    if error is None:
+                        error = caught
+        finally:
+            try:
+                self.pair.close()
+            except BaseException as caught:
+                if error is None:
+                    error = caught
+        if error is not None:
+            raise error
 
     def close(self):
         if not self.closed:

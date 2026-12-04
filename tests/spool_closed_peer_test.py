@@ -364,7 +364,8 @@ class ClosedPeerProcessTest(unittest.TestCase):
         # is not the selected release/process verifier or a grant capability.
         verifier = SimpleNamespace(closed_generation='generation',
             verified_spool_peers=lambda: {'spoolAuthority': (a_pid, 1000, 1000), 'spoolWitness': (w_pid, 1000, 1000)})
-        pair = SimpleNamespace(_consume_monitor_receipt=lambda *_args: None, _check_monitor_receipt=lambda *_args: None)
+        pair = SimpleNamespace(_consume_monitor_receipt=lambda *_args: None,
+                               _check_monitor_receipt=lambda *_args: None, close=lambda: None)
         monitor = monitor_module.SpoolClosedPeerMonitor(profile=SimpleNamespace(spool_closed_verifier=verifier, spool_closed_pair=pair), pair=pair,
             channels={'spoolAuthority': authority, 'spoolWitness': witness}, generation='generation', stop=threading.Event())
         try:
