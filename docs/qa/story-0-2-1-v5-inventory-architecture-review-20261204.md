@@ -56,7 +56,7 @@ docker run --rm --init --network none --pids-limit 64 \
   tests.spool_closed_inventory_test tests.architect_spool_closed_inventory_test -v
 ```
 
-Gates JavaScript/documentais independentes em andamento; resultado a registrar ao fechar a revisão. A suíte npm não substitui os testes Python e o teste Linux que expõe I1 não é prova de prontidão.
+Gates independentes concluídos: `npm run lint` PASS (seis infos preexistentes, zero erros), `npm run typecheck` PASS, `npm run build` PASS, `npm test` PASS (2.320 testes: 2.199 PASS, 121 skips, zero falhas, 250,58s) e `git diff --check` PASS. Logs locais `/tmp/posta-v5-fd-comparator-architect-{lint,typecheck,build,full}.log`. A suíte npm não executa os testes Python e não os substitui. A suíte Python integral não foi repetida nesta revisão; o comando dirigido Linux acima reproduz os13 casos pertinentes. O teste que expõe I1 não é prova de prontidão.
 
 ## File List
 
