@@ -23,7 +23,9 @@ Os quatro comandos npm começaram no commit `51af9da`; o teste QA novo foi integ
 
 ## Decisão e pendências
 
-@data-engineer, @qa e @architect deram GO para integração local da fixture, com [parecer de dados](story-1-2-1-page129-fd7-data-review-20261204.md), [parecer QA](story-1-2-1-page129-fd7-qa-review-20261204.md) e [parecer arquitetural](story-1-2-1-page129-architect-review-20261204.md). [PO revalidou](story-1-2-1-page129-po-lifecycle-20261204.md) o status `InProgress` da filha, mantendo a mãe 1.2 em `Draft`. AC5 e AC9 permanecem sem aceite formal; o teste não habilita descadastro persistido, ACK, agendamento, SES ou saída da manutenção. A verificação da origem P1 e os gates AWS/host seguem separadamente.
+@data-engineer, @qa e @architect deram GO para integração local da fixture, com [parecer de dados](story-1-2-1-page129-fd7-data-review-20261204.md), [parecer QA](story-1-2-1-page129-fd7-qa-review-20261204.md) e [parecer arquitetural](story-1-2-1-page129-architect-review-20261204.md). [PO revalidou](story-1-2-1-page129-po-lifecycle-20261204.md) o status `InProgress` da filha, mantendo a mãe 1.2 em `Draft`. Naquele checkpoint, AC5 e AC9 ainda não tinham aceite formal; o teste não habilitava descadastro persistido, ACK, agendamento, SES ou saída da manutenção. A verificação da origem P1 e os gates AWS/host seguem separadamente.
+
+**Gate posterior:** [QA consolidou AC3/AC5](story-1-2-1-ac3-ac5-final-qa-gate-20261204.md) no código local com 39/39 testes Linux e deu GO formal QA **somente local**. [PO registrou o lifecycle](story-1-2-1-ac3-ac5-po-lifecycle-20261204.md): a filha continua `InProgress` até @dev concluir checklist/File List e a transição que lhe cabe. AC9, P1 real, implantação e produção permanecem bloqueados; o primeiro parecer deste relatório descreve o estado anterior a esse gate QA consolidado.
 
 ## File List
 
