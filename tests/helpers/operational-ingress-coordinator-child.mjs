@@ -11,7 +11,7 @@ import {createSnsNotificationVerifier,closeSnsNotificationVerifier} from '../../
 import {processOperationalIngressStagingClosed} from '../../server/intake/operational-ingress-coordinator.mjs';
 import {syntheticSnsSignature} from './synthetic-sns-signature.mjs';
 if(process.env.NODE_ENV!=='test'||process.platform!=='linux')throw new Error('fixture unavailable');
-const f=await createMainV3Fixture({staging:true,compact:true,runtimeStatus:true,contacts:1});
+const f=await createMainV3Fixture({staging:true,compact:true,runtimeStatus:true,reviewedBatchSchema:true,queueControls:true,revisionIdentity:true,contacts:1});
 let context,session,diagnostics,coordinator,receiver,verifier,server;
 try{
  context=await f.load();session=createMainV3Supervisor(context,'normal',true);diagnostics=createMainV3Diagnostics(context);
@@ -33,6 +33,23 @@ try{
  };
  await httpExercise(`/u/${encodeURIComponent(token)}`,undefined,undefined,'valid');
  await httpExercise('/u/unknown-token/one-click','List-Unsubscribe=One-Click','application/x-www-form-urlencoded','invalid');
+ // The selected readset refuses an intermediate V2 business schema; ingress
+ // remains diagnostic-only and cannot turn that refusal into persistence/ACK.
+ const intermediate=await createMainV3Fixture({staging:true,compact:true,runtimeStatus:true,contacts:1});
+ let intermediateContext,intermediateSession;
+ try{
+  intermediateContext=await intermediate.load();intermediateSession=createMainV3Supervisor(intermediateContext,'normal',true);
+  const prior=intermediate.calls.filter(x=>x==='reserve').length;
+  const [local,remote]=await Promise.all([
+   processOperationalIngressStagingClosed(coordinator,intermediateContext,intermediateSession,verifier),
+   submitOperationalIngressStaging(receiver,'unsubscribe',Buffer.from('intermediate-v2-token')),
+  ]);
+  assert.equal(local.verification,'unavailable');assert.equal(local.httpStatus,503);
+  assert.equal(local.persistenceConfirmed,false);assert.equal(local.ack,false);
+  assert.equal(local.deletePermitted,false);assert.equal(local.send,false);
+  assert.deepEqual(remote,{staged:true,httpStatus:503,ack:false,deletePermitted:false,send:false});
+  assert.equal(intermediate.calls.filter(x=>x==='reserve').length,prior);
+ }finally{if(intermediateSession)closeOperationalSupervisorSession(intermediateSession);intermediateContext?.close();await intermediate.close();}
  await exercise('unsubscribe',Buffer.from([255]),'unavailable');
  await httpExercise('/webhooks/ses',JSON.stringify(signature.envelope()),'text/plain; charset=UTF-8','valid');
  assert.equal((await fetch(url+'/webhooks/ses',{method:'POST',headers:{Connection:'close','Content-Type':'application/json'},body:'{"a":1,"a":2}'})).status,400);
@@ -41,7 +58,7 @@ try{
  closeSnsNotificationVerifier(verifier);verifier=makeVerifier();revoke=true;
  await httpExercise('/webhooks/ses',JSON.stringify(signature.envelope()),'application/json','unavailable');
  assert.equal(f.calls.filter(x=>x==='reserve').length,calls);
- console.log(JSON.stringify({cases:6,realHttp:true,realSocketpair:true,realRsaVerification:true,mainSnapshotRead:true,fd6Revocation:true,newReserves:0,peerAuthenticated:false,persistenceConfirmed:false,ack:false,send:false}));
+ console.log(JSON.stringify({cases:7,realHttp:true,realSocketpair:true,realRsaVerification:true,mainSnapshotRead:true,fd6Revocation:true,newReserves:0,peerAuthenticated:false,persistenceConfirmed:false,ack:false,send:false}));
 }finally{
  server?.closeAllConnections();if(server)await new Promise(resolve=>server.close(resolve));
  if(verifier)closeSnsNotificationVerifier(verifier);if(coordinator)closeOperationalIngressChannel(coordinator);if(receiver)closeOperationalIngressChannel(receiver);

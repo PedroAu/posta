@@ -10,7 +10,7 @@ import {capturePublicTokenLookup,inspectPublicTokenInSnapshot} from '../server/i
 const saved={NODE_ENV:process.env.NODE_ENV,POSTA_TEST_SLICE:process.env.POSTA_TEST_SLICE,AWS_LAMBDA_FUNCTION_NAME:process.env.AWS_LAMBDA_FUNCTION_NAME};
 test.after(()=>{for(const [key,value]of Object.entries(saved)){if(value===undefined)delete process.env[key];else process.env[key]=value;}});
 test('normal GET token lookup authenticates main snapshot; manual and one-click syntax never imply durable acceptance',{skip:process.platform!=='linux'},async()=>{
- let revoke=false,session;const f=await createMainV3Fixture({staging:true,compact:true,runtimeStatus:true,contacts:1,beforeObserveHead(){if(revoke)closeOperationalSupervisorSession(session);}});let context,diagnostics,pair,server,loop;
+ let revoke=false,session;const f=await createMainV3Fixture({staging:true,compact:true,runtimeStatus:true,reviewedBatchSchema:true,queueControls:true,revisionIdentity:true,contacts:1,beforeObserveHead(){if(revoke)closeOperationalSupervisorSession(session);}});let context,diagnostics,pair,server,loop;
  try{
   context=await f.load();session=createMainV3Supervisor(context,'normal',true);diagnostics=createMainV3Diagnostics(context);
   for(const step of ['compact-start','compact-page','compact-activate','initial','publish'])assert.equal((await executeOperationalScheduleTick(context,session,diagnostics.channel,diagnostics.config)).value.step,step);

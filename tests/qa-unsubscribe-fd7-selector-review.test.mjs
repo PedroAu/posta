@@ -52,7 +52,7 @@ test('fixture selector refuses a cloned context through the real FD7 loop', { sk
   }
 });
 
-test('operational FD7 entrypoint retains full audit while candidate guard refuses a disabled test slice', { skip: !enabled }, async () => {
+test('operational FD7 readset remains available while candidate guard refuses a disabled test slice', { skip: !enabled }, async () => {
   const f = await createMainV3Fixture(options);
   const savedSlice = process.env.POSTA_TEST_SLICE;
   let context, session, diagnostics, pair, server, loop;

@@ -1026,39 +1026,12 @@ export async function executeOperationalAuthRequest(context,session,input) {
  }
 }
 
-// Fixed read-only queue/report handler. It retains the full physical audit
-// until this domain's complete aggregate readset has an approved indexed proof.
-// A GET validates a token under a fresh main snapshot; it never persists an
-// unsubscribe intent, exposes a contact, or supplies an acknowledgement receipt.
-export async function executeOperationalPublicTokenLookup(context,session,input){
+// The FD7 operational handler uses the authenticated 0018 readset. Source
+// 0017 and V1 retain full audits in both phases; any other V2 schema fails
+// closed. This GET never persists an unsubscribe or authorizes an ACK/send.
+async function executeOperationalPublicTokenLookupSelected(context,session,input){
  const request=capturePublicTokenLookup(input),state=contexts.get(context);
  if(!state||state.operationBusy||state.domainBusy||state.recoveryRequired)throw consentDomainFailure(503);
- state.domainBusy=true;
- try{
-  if((await resolveOperationalSupervisorMode(session,context)).mode!=='normal')throw consentDomainFailure(503);
-  assertOperationalSupervisorSession(session,context);
-  state.db.exec('BEGIN');let head;
-  try{head=await inspectFreshnessJournal(state.verifier);assertOperationalSupervisorSession(session,context);}
-  finally{if(state.db.isTransaction)state.db.exec('ROLLBACK');}
-  const remote=await state.client.observeHead({expectedVersion:head.version,previousPosition:head.position,previousCommitment:head.commitment});
-  assertOperationalSupervisorSession(session,context);
-  if(remote.transport!=='RESPONSE_RECEIVED'||remote.remoteState!=='CONFIRMED'){state.recoveryRequired=true;throw unavailable();}
-  state.db.exec('BEGIN');let result;
-  try{
-   const current=await inspectFreshnessJournal(state.verifier);assertOperationalSupervisorSession(session,context);
-   if(['version','position','commitment','snapshot'].some(key=>current[key]!==head[key]))throw unavailable();
-   result=inspectPublicTokenInSnapshot(state.db,state.anchor,request);assertOperationalSupervisorSession(session,context);
-  }finally{if(state.db.isTransaction)state.db.exec('ROLLBACK');}
-  assertOperationalSupervisorSession(session,context);return result;
- }finally{state.domainBusy=false;}
-}
-
-// Candidate composition only. The FD7 coordinator continues to call the
-// historical full-audit handler until independent review selects this path.
-export async function executeOperationalPublicTokenLookupCandidateFixture(context,session,input){
- if(process.platform!=='linux'||process.env.NODE_ENV!=='test'||process.env.POSTA_TEST_SLICE!=='1'||process.env.AWS_LAMBDA_FUNCTION_NAME!==undefined)throw consentDomainFailure(503);
- const request=capturePublicTokenLookup(input),state=contexts.get(context);
- if(!state?.config.fixture||state.operationBusy||state.domainBusy||state.recoveryRequired)throw consentDomainFailure(503);
  state.domainBusy=true;
  let proof;
  const sameHead=(left,right)=>['version','position','commitment','snapshot'].every(key=>left[key]===right[key]);
@@ -1109,6 +1082,17 @@ export async function executeOperationalPublicTokenLookupCandidateFixture(contex
   return Object.freeze({found:result.found});
  }catch{throw consentDomainFailure(503);}
  finally{closeOperationalUnsubscribeInspect(proof);state.domainBusy=false;}
+}
+
+export async function executeOperationalPublicTokenLookup(context,session,input){
+ return executeOperationalPublicTokenLookupSelected(context,session,input);
+}
+
+// Retain an explicit fixture-only entrance for adversarial tests of the same
+// selected composition. Callers cannot choose a handler through FD7 payloads.
+export async function executeOperationalPublicTokenLookupCandidateFixture(context,session,input){
+ if(process.platform!=='linux'||process.env.NODE_ENV!=='test'||process.env.POSTA_TEST_SLICE!=='1'||process.env.AWS_LAMBDA_FUNCTION_NAME!==undefined||!contexts.get(context)?.config.fixture)throw consentDomainFailure(503);
+ return executeOperationalPublicTokenLookupSelected(context,session,input);
 }
 
 // Boolean-only fixture observation; context.status() reflects loader state and

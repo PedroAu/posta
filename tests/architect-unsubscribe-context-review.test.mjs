@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { createMainV3Fixture, createMainV3Supervisor, createMainV3Diagnostics } from './helpers/operational-main-v3-fixture.mjs';
 import { createOperationalV2AuthorityFixture, operationalV2AuthorityFixtureIdentity as identity } from './helpers/operational-v2-authority-fixture.mjs';
-import { executeOperationalPublicTokenLookupCandidateFixture as lookup, loadOperationalMainCoordinatorContextFixture, executeOperationalScheduleTick } from '../server/intake/operational-main-coordinator-context-engine.mjs';
+import { executeOperationalPublicTokenLookupCandidateFixture as lookup, executeOperationalPublicTokenLookup as selectedLookup, loadOperationalMainCoordinatorContextFixture, executeOperationalScheduleTick } from '../server/intake/operational-main-coordinator-context-engine.mjs';
 import { closeOperationalSupervisorSession } from '../server/intake/operational-supervisor-scope.mjs';
 import { createMainCheckpointV2JournalHeadVerifier, authenticateMainCheckpointV2JournalHead, deriveFreshnessJournalEntryCommitment, closeFreshnessJournalVerifier } from '../server/intake/freshness-journal-verifier.mjs';
 import { createOperationalV2DispatchChannelFixture, createOperationalV2DispatchClient } from '../server/intake/operational-v2-dispatch-client.mjs';
@@ -117,7 +117,7 @@ async function legacyFixture(beforeObserve) {
   async close() { await client.closeAndWait(); key.fill(0); rmSync(root, { recursive: true, force: true }); } };
 }
 
-test('admitted V1 keeps full audits before and after authority observation', { skip: !enabled }, async () => {
+test('operational selector preserves admitted V1 full audits before and after authority observation', { skip: !enabled }, async () => {
   let tamperAfter = false, context, session;
   const f = await legacyFixture(path => {
     // Proves that no SQLite read transaction crosses the authority await.
@@ -127,16 +127,16 @@ test('admitted V1 keeps full audits before and after authority observation', { s
   });
   try {
     context = await f.load(); session = createMainV3Supervisor(context);
-    assert.deepEqual(await lookup(context, session, request('legacy-token')), { found: true });
-    assert.deepEqual(await lookup(context, session, request('absent')), { found: false });
+    assert.deepEqual(await selectedLookup(context, session, request('legacy-token')), { found: true });
+    assert.deepEqual(await selectedLookup(context, session, request('absent')), { found: false });
     const db = new DatabaseSync(f.mainPath);
     db.exec("INSERT INTO contacts VALUES('before')"); db.close();
     const observations = f.calls.length;
-    await assert.rejects(lookup(context, session, request('legacy-token')), error => error.status === 503);
+    await assert.rejects(selectedLookup(context, session, request('legacy-token')), error => error.status === 503);
     assert.equal(f.calls.length, observations, 'first full audit refuses unrelated corruption before observeHead');
     const restore = new DatabaseSync(f.mainPath); restore.exec('DELETE FROM contacts'); restore.close();
     tamperAfter = true;
-    await assert.rejects(lookup(context, session, request('legacy-token')), error => error.status === 503);
+    await assert.rejects(selectedLookup(context, session, request('legacy-token')), error => error.status === 503);
     assert.equal(f.calls.length, observations + 1, 'second full audit refuses unrelated corruption after observeHead');
   } finally { if (session) closeOperationalSupervisorSession(session); context?.close(); await f.close(); }
 });

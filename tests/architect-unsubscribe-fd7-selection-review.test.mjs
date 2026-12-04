@@ -12,7 +12,7 @@ const enabled = process.platform === 'linux';
 const options = { staging: true, compact: true, runtimeStatus: true, reviewedBatchSchema: true, queueControls: true, revisionIdentity: true, contacts: 1 };
 const request = payload => ({ operation: 'intake.unsubscribe.inspect', operationId: randomUUID(), session: '', payload: payload ?? { token: 'absent' } });
 
-test('FD7 fixed selectors distinguish readset from full audit and ignore caller handler injection', { skip: !enabled }, async () => {
+test('FD7 operational selector uses the 0018 readset and ignores caller handler injection', { skip: !enabled }, async () => {
   const f = await createMainV3Fixture(options); let context, session, pair, loop;
   try {
     context = await f.load(); session = createMainV3Supervisor(context, 'normal', true);
@@ -36,11 +36,12 @@ test('FD7 fixed selectors distinguish readset from full audit and ignore caller 
     pair = domainChannelPair();
     loop = runOperationalDomainRequests(pair.coordinator, context, session, undefined, fakeHandler).catch(error => error);
     const operational = await requestOperationalDomainOperation(pair.application, request());
-    assert.equal(operational.status, 503);
-    assert.deepEqual(Object.keys(operational.result), ['error']);
-    assert.equal(f.calls.length, observations, 'full audit rejects before remote observation');
+    assert.deepEqual(operational, { status: 200, result: { found: false } });
+    assert.equal(f.calls.filter(method => method === 'observeHead').length,
+      f.calls.slice(0, observations).filter(method => method === 'observeHead').length + 1,
+      '0018 readset continues through authenticated observation');
     assert.equal(injected, 0, 'no exported wrapper accepts a handler supplied by its caller');
-    await assert.rejects(requestOperationalDomainOperation(pair.application, request()));
+    assert.deepEqual(await requestOperationalDomainOperation(pair.application, request()), { status: 200, result: { found: false } });
   } finally { pair?.close(); await loop; if (session) closeOperationalSupervisorSession(session); context?.close(); await f.close(); }
 });
 
