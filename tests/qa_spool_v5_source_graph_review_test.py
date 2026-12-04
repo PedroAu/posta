@@ -106,6 +106,22 @@ class V5SourceGraphReviewTest(unittest.TestCase):
             self.assertEqual(fixture.verify_graph(stage, anchor)[first][1],
                              fixture.digest(values[first]))
 
+    def test_pinned_anchor_rejects_regenerated_other_source(self):
+        """The fixed fixture pin rejects a coherent non-launcher source change."""
+        self.assertEqual(self.anchor, fixture.FIXTURE_TRUSTED_MANIFEST_SHA256)
+        with tempfile.TemporaryDirectory(prefix='posta-v5-qa-repinned-') as replacement:
+            stage = Path(replacement)
+            os.chmod(stage, 0o700)
+            values = dict(self.values)
+            name = Path(fixture.SOURCES[-1]).name
+            values[name] += b'\n# changed fixture collector\n'
+            new_anchor = self.populate(stage, values)
+            self.assertNotEqual(new_anchor, self.anchor)
+            self.assertEqual(fixture.verify_graph(stage, new_anchor)[name][1],
+                             fixture.digest(values[name]))
+            with self.assertRaises(RuntimeError):
+                fixture.verify_pinned_graph(stage)
+
     def test_wrong_process_is_rejected(self):
         process = subprocess.Popen(['/bin/sleep', '5'], stdin=subprocess.DEVNULL,
                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
