@@ -296,7 +296,8 @@ function openLedger(options, pipeline = null) {
   let closed = false,
     faultUsed = false,
     claimCaptured = false,
-    recoveryAttemptId = null;
+    recoveryAttemptId = null,
+    contentionReported = false;
   function guard(capability) {
     pilot();
     if (
@@ -328,6 +329,15 @@ function openLedger(options, pipeline = null) {
           // Only acquisition can retry. Once callback entered, any failure seals.
           if (entered || closed || process.hrtime.bigint() >= deadline)
             throw error;
+          if (
+            pipeline?.fault === "signal-lock-contention" &&
+            !contentionReported &&
+            error.message === "Fencing indisponível ou em uso." &&
+            typeof process.send === "function"
+          ) {
+            contentionReported = true;
+            process.send({ phase: "lock-contended" });
+          }
           await new Promise((resolve) => setTimeout(resolve, 20));
         }
       }
@@ -1381,6 +1391,7 @@ export function openSyntheticContinuityComposition(options) {
       "before-confirm",
       "after-confirm",
       "hold-after-source",
+      "signal-lock-contention",
     ].includes(input.fault)
   )
     fail();

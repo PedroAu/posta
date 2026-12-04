@@ -201,6 +201,7 @@ function worker(t, config, fault) {
         });
   return {
     send: (value) => child.send(value),
+    kill: (signal) => child.kill(signal),
     next,
     waitExit,
     async request(message) {
@@ -311,6 +312,60 @@ for (const fault of [
       "CURRENT_MATCH",
     );
   });
+
+test("two fresh recovery processes serialize one pending attempt after owner death; an old standby cannot adopt it", async (t) => {
+  const { f, config, reopen } = setup(t),
+    initial = reopen(),
+    current = await bootstrap(f, initial);
+  await initial.close();
+
+  const standby = worker(t, config, null);
+  assert.equal((await standby.next()).phase, "ready");
+  assert.equal((await standby.request({ method: "inspect" })).snapshot.head.phase, "CURRENT");
+
+  const owner = worker(t, config, "after-reserve"),
+    original = await owner.next(),
+    a = command(f, f.advance(current), original.scope);
+  owner.send({ method: "execute", intent: a.intent, authorization: a.authorization });
+  assert.deepEqual(await owner.waitExit(), { code: null, signal: "SIGKILL" });
+  const refused = await standby.request({ method: "reconcile", attemptId: a.intent.attemptId });
+  assert.equal(refused.outcome, "UNKNOWN", "a process that first saw CURRENT may not adopt a later owner's PENDING");
+  assert.deepEqual(Object.values(refused.gates), Array(8).fill(false));
+  assert.deepEqual(effectCounts(config), { source: 0, witness: 1 });
+
+  const first = worker(t, config, "hold-after-source"),
+    firstReady = await first.next();
+  assert.equal(firstReady.phase, "ready");
+  first.send({ method: "reconcile", attemptId: a.intent.attemptId });
+  assert.equal((await first.next()).phase, "held-source");
+
+  const second = worker(t, config, "signal-lock-contention"),
+    secondReady = await second.next();
+  assert.equal(secondReady.phase, "ready");
+  assert.notEqual(secondReady.scope.ownerInstanceId, firstReady.scope.ownerInstanceId);
+  second.send({ method: "reconcile", attemptId: a.intent.attemptId });
+  assert.equal((await second.next()).phase, "lock-contended", "the second process attempted the same lock while the first held it");
+  first.kill("SIGKILL");
+  assert.deepEqual(await first.waitExit(), { code: null, signal: "SIGKILL" });
+
+  const reply = await second.next();
+  assert.equal(reply.phase, "result");
+  const answer = reply.result;
+  assert.equal(answer.outcome, "COMMITTED");
+  assert.deepEqual(Object.values(answer.gates), Array(8).fill(false));
+  const cold = reopen(),
+    end = await cold.inspect(),
+    result = end.snapshot.records.find((row) => row.key === `RESULT#${a.intent.attemptId}`)?.value;
+  assert.equal(end.snapshot.head.revision, "4");
+  assert.equal(end.snapshot.head.pendingAttemptId, null);
+  assert.deepEqual(effectCounts(config), { source: 1, witness: 2 });
+  assert.ok(result);
+  assert.equal(result.evidence.executionFence.mode, "recovery");
+  assert.equal(result.evidence.executionFence.predecessorScopeId, original.scope.scopeId);
+  assert.equal(result.evidence.executionFence.ownerInstanceId, secondReady.scope.ownerInstanceId);
+  assert.equal(result.evidence.executionFence.scopeId, secondReady.scope.scopeId);
+  assert.equal((await cold.reconcile(a.intent.attemptId)).classification, "EXACT_REPLAY");
+});
 
 for (const files of [
   ["source.sqlite"],
