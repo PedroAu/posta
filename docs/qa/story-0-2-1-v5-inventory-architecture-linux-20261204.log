@@ -1,0 +1,18 @@
+test_dynamic_watch_resolves_role_after_fd_reallocation (tests.spool_closed_inventory_test.ClosedInventoryTest.test_dynamic_watch_resolves_role_after_fd_reallocation) ... ok
+test_exact_fixed_and_dynamic_roles (tests.spool_closed_inventory_test.ClosedInventoryTest.test_exact_fixed_and_dynamic_roles) ... ok
+test_extras_missing_and_aliases_fail (tests.spool_closed_inventory_test.ClosedInventoryTest.test_extras_missing_and_aliases_fail) ... ok
+test_identity_flags_watch_and_kind_drift_fail (tests.spool_closed_inventory_test.ClosedInventoryTest.test_identity_flags_watch_and_kind_drift_fail) ... ok
+test_phantom_watch_and_unapproved_role_fail (tests.spool_closed_inventory_test.ClosedInventoryTest.test_phantom_watch_and_unapproved_role_fail) ... ok
+test_schema_and_policy_ambiguity_fail (tests.spool_closed_inventory_test.ClosedInventoryTest.test_schema_and_policy_ambiguity_fail) ... ok
+test_socket_alias_across_fixed_and_dynamic_roles_fails (tests.spool_closed_inventory_test.ClosedInventoryTest.test_socket_alias_across_fixed_and_dynamic_roles_fails) ... ok
+test_dynamic_permutation_resolves_identity_and_rejects_watch_swap (tests.architect_spool_closed_inventory_test.ArchitectInventoryTest.test_dynamic_permutation_resolves_identity_and_rejects_watch_swap) ... ok
+test_fixed_slot_cannot_be_consumed_by_dynamic_role_or_repeated (tests.architect_spool_closed_inventory_test.ArchitectInventoryTest.test_fixed_slot_cannot_be_consumed_by_dynamic_role_or_repeated) ... ok
+test_generic_anon_inode_does_not_disambiguate_two_dynamic_polls (tests.architect_spool_closed_inventory_test.ArchitectInventoryTest.test_generic_anon_inode_does_not_disambiguate_two_dynamic_polls) ... ok
+test_numeric_epoll_watch_schema_does_not_prove_live_target_after_slot_reuse (tests.architect_spool_closed_inventory_test.ArchitectInventoryTest.test_numeric_epoll_watch_schema_does_not_prove_live_target_after_slot_reuse) ... ok
+test_octal_format_and_exact_types_cannot_be_whitelisted_by_matching_bad_policy (tests.architect_spool_closed_inventory_test.ArchitectInventoryTest.test_octal_format_and_exact_types_cannot_be_whitelisted_by_matching_bad_policy) ... ok
+test_socket_alias_fails_even_if_policy_explicitly_names_both_slots (tests.architect_spool_closed_inventory_test.ArchitectInventoryTest.test_socket_alias_fails_even_if_policy_explicitly_names_both_slots) ... ok
+
+----------------------------------------------------------------------
+Ran 13 tests in 0.004s
+
+OK
