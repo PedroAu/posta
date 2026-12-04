@@ -1,6 +1,6 @@
 # P1 MAIN — execução diagnóstica única em 04/12/2026
 
-**Resultado observado:** uma invocação SSM Snapshot terminou `Success`/código `0` e retornou `diagnosticComplete:true`. A fonte **não** foi promovida: `ready:false`, `migrationSourceEligible:false`. Reconcile não foi necessário nem executado. Não houve cleanup, deploy, ACK ou envio de email. QA independente da evidência permanece pendente.
+**Resultado observado:** uma invocação SSM Snapshot terminou `Success`/código `0` e retornou `diagnosticComplete:true`. A fonte **não** foi promovida: `ready:false`, `migrationSourceEligible:false`. Reconcile não foi necessário nem executado. Não houve cleanup, deploy, ACK ou envio de email. QA independente deu PASS somente para a fidelidade e privacidade deste registro.
 
 ## Autorização e preflight
 
@@ -24,7 +24,9 @@ O relatório indicou snapshot e restauração privada de **2.633.728 bytes** cad
 
 O próprio relatório mantém `authorityAuthenticated:false`, `freshnessUnknown:true`, `writerExclusionProved:false`, `pathABAExcluded:false`, `externalBackupVerified:false`, `/proc` parcial, Docker/systemd atuais e versão Node desconhecidos. `ack:false`, `activationPermitted:false`, `emailSent:false` e `cleanupPerformed:false`. `subprocessesLaunched:0` é a afirmação do wrapper revisado, não uma auditoria externa de todos os processos. A cópia e a restauração permanecem no staging privado fixo `/var/lib/posta-source-proof/p1-main-20261203-906846c-r1/` para uma decisão de retenção/cleanup separada.
 
-**Próximo gate:** QA independente da fidelidade/privacidade da saída e interpretação arquitetural do classificador limitado, da diferença de metadados e da autoridade não autenticada. P2 requer novo pacote sob contenção e prova própria. Este P1 não habilita agendamento produtivo, envio real ou uso do banco como fonte de migração.
+**QA independente em 04/12:** revalidou 11/11 hashes do manifesto, 4/4 fontes, 7/7 hashes privados, permissões `0700`/`0600`, request, políticas/documentos, journal anterior ao único `SendCommand` registrado, resposta terminal e releituras idênticas, stdout canônico e allowlist, integridade/FKs e igualdade snapshot/restauração. Deu PASS restrito à fidelidade e à privacidade deste diagnóstico, após a correção editorial de `legacy_schema_unmapped`, `head:null` e `liveSourceAdvanced:true`; não fez chamadas AWS.
+
+**Próximo gate:** interpretar a fonte limitada e preparar decisão arquitetural separada. P2 requer novo pacote sob contenção e prova própria. Este P1 não habilita agendamento produtivo, envio real ou uso do banco como fonte de migração.
 
 ### File List
 
