@@ -29,7 +29,7 @@ Em 05/11/2026, a continuação local incluiu a correção de formatos do one-cli
 | 3b | [0.2](0.2.story.md) | Ingresso durável de descadastros e feedback durante manutenção | 0.1; contratos de contenção/recuperação da 1.1 estabilizados | Draft — validação PO NO-GO |
 | 3b.1 | [0.2.1](0.2.1.story.md) | Perfil FD6 spool versionado e composição fechada, somente local | ADR-021, emenda de posse FD29/30 e revisão @architect/@qa/@po | InProgress local por @dev; seleção V5/aceite AC1–6 bloqueados, sem grants/ACK/envio |
 | 4 | [1.2](1.2.story.md) | Agenda real idempotente | 0.1, 1.1 | Draft |
-| 4.1 | [1.2.1](1.2.1.story.md) | Readset local de `intake.unsubscribe.inspect` no target 0018 | Seleção efetiva e prova sintética 128+1 pelo FD7 integradas no código local; [gates e pareceres](../qa/story-1-2-1-page129-po-lifecycle-20261204.md) GO só para integração; 1.2 mãe permanece Draft | InProgress por @dev; AC3 técnico sem aceite formal, AC5/AC9 bloqueados, deploy/envio bloqueados |
+| 4.1 | [1.2.1](1.2.1.story.md) | Readset local de `intake.unsubscribe.inspect` no target 0018 | Seleção efetiva e prova sintética 128+1 pelo FD7 integradas no código local; [QA deu GO formal local a AC3/AC5](../qa/story-1-2-1-ac3-ac5-final-qa-gate-20261204.md); 1.2 mãe permanece Draft | InProgress até handoff @dev para InReview; AC9, P1 real, deploy e envio bloqueados |
 | 5 | [1.3](1.3.story.md) | Reconciliação e controles | 1.1, 1.2 | Draft |
 | 6 | [1.4](1.4.story.md) | Cronologia e relatório canônico | 1.1–1.3 | Draft |
 | 7 | [1.5](1.5.story.md) | Fluxo do painel e E2E | 1.1–1.4 | Draft |
