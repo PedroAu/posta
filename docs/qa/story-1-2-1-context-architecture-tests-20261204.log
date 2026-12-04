@@ -1,0 +1,92 @@
+TAP version 13
+# (node:14) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: context rejects an independently authenticated later journal with unchanged snapshot
+ok 1 - context rejects an independently authenticated later journal with unchanged snapshot
+  ---
+  duration_ms: 2335.540502
+  type: 'test'
+  ...
+# Subtest: head version substitution with identical snapshot and commitment is not an authenticated head
+ok 2 - head version substitution with identical snapshot and commitment is not an authenticated head
+  ---
+  duration_ms: 2150.546751
+  type: 'test'
+  ...
+# Subtest: admitted V1 keeps full audits before and after authority observation
+ok 3 - admitted V1 keeps full audits before and after authority observation
+  ---
+  duration_ms: 26.861959
+  type: 'test'
+  ...
+# Subtest: transport exception fails closed through client invalidation before the recovery latch can be observed
+ok 4 - transport exception fails closed through client invalidation before the recovery latch can be observed
+  ---
+  duration_ms: 1881.070501
+  type: 'test'
+  ...
+# Subtest: real gateway consumes 128+1 authenticated cancellation rows and reproves the invisible token
+ok 5 - real gateway consumes 128+1 authenticated cancellation rows and reproves the invisible token
+  ---
+  duration_ms: 11307.424088
+  type: 'test'
+  ...
+# (node:15) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: candidate uses target0018 context and keeps the public executor on its historical path
+ok 6 - candidate uses target0018 context and keeps the public executor on its historical path
+  ---
+  duration_ms: 2543.343834
+  type: 'test'
+  ...
+# Subtest: UNKNOWN observeHead makes the candidate unavailable and blocks another lookup
+ok 7 - UNKNOWN observeHead makes the candidate unavailable and blocks another lookup
+  ---
+  duration_ms: 2107.028793
+  type: 'test'
+  ...
+# Subtest: candidate preserves source0017 fallback and rejects a revoked FD6 session
+ok 8 - candidate preserves source0017 fallback and rejects a revoked FD6 session
+  ---
+  duration_ms: 2303.078043
+  type: 'test'
+  ...
+# Subtest: source0017 fallback repeats its full audit after observeHead
+ok 9 - source0017 fallback repeats its full audit after observeHead
+  ---
+  duration_ms: 2529.919709
+  type: 'test'
+  ...
+# Subtest: target0018 candidate fails closed on schema drift without source fallback
+ok 10 - target0018 candidate fails closed on schema drift without source fallback
+  ---
+  duration_ms: 1780.545376
+  type: 'test'
+  ...
+# Subtest: target0018 reproof rejects a changed token row after observeHead
+ok 11 - target0018 reproof rejects a changed token row after observeHead
+  ---
+  duration_ms: 8713.001378
+  type: 'test'
+  ...
+# Subtest: domainBusy refuses a concurrent candidate while observeHead is pending
+ok 12 - domainBusy refuses a concurrent candidate while observeHead is pending
+  ---
+  duration_ms: 1912.642626
+  type: 'test'
+  ...
+# Subtest: candidate crosses FD7 as found only and maps revoked lookup to HTTP 503
+ok 13 - candidate crosses FD7 as found only and maps revoked lookup to HTTP 503
+  ---
+  duration_ms: 8832.090921
+  type: 'test'
+  ...
+1..13
+# tests 13
+# suites 0
+# pass 13
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 31374.016015
