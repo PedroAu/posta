@@ -16,6 +16,7 @@ import time
 
 ROOT = Path(__file__).resolve().parents[2]
 SOURCES = (
+    'scripts/posta_intake_coordinator_openat.py',
     'scripts/posta_supervisor_spool_closed_pair.py',
     'scripts/posta_supervisor_spool_closed_monitor.py',
     'scripts/posta_spool_closed_pair_peer.py',
@@ -24,9 +25,10 @@ SOURCES = (
     'tests/linux/spool_v5_structural_collector.py',
 )
 CHILD = 'fixture-child.py'
+FIXTURE_TRUSTED_MANIFEST_SHA256 = 'cced68a72673118c7b0c4e719b37620a770489978761b7c774af289dd5754f62'
 CHILD_BYTES = (
     b'import importlib.machinery, importlib.util, time\n'
-    b'for fd in range(40, 46):\n'
+    b'for fd in range(40, 47):\n'
     b'    name = "posta_v5_fixture_" + str(fd)\n'
     b'    loader = importlib.machinery.SourceFileLoader(name, "/proc/self/fd/" + str(fd))\n'
     b'    spec = importlib.util.spec_from_loader(name, loader)\n'
@@ -132,6 +134,11 @@ def verify_graph(path, trusted_manifest_sha, expected_pins=None):
         os.close(directory)
 
 
+def verify_pinned_graph(path, expected_pins=None):
+    """Use a reviewed fixture pin, never the manifest hash generated in staging."""
+    return verify_graph(path, FIXTURE_TRUSTED_MANIFEST_SHA256, expected_pins)
+
+
 def rejects(closure):
     try:
         closure()
@@ -202,7 +209,7 @@ def main():
                               'sources': {name: digest(raw) for name, raw in values.items()}})
         write(stage / 'manifest.json', manifest)
         trusted = digest(manifest)
-        sources = verify_graph(stage, trusted)
+        sources = verify_pinned_graph(stage)
         rejects(lambda: verify_graph(stage, '0' * 64))
         child = stage / CHILD
         child_fd = os.open(child, os.O_RDONLY | os.O_NOFOLLOW)
@@ -241,7 +248,7 @@ def main():
             finally:
                 wrong.terminate()
                 wrong.wait(timeout=5)
-            verify_graph(stage, trusted, sources)
+            verify_pinned_graph(stage, sources)
             process.send_signal(signal.SIGTERM)
             process.wait(timeout=5)
             process.stdout.close()
@@ -250,24 +257,26 @@ def main():
             os.chmod(child, 0o600)
             child.write_bytes(b'import time\ntime.sleep(31)\n')
             os.chmod(child, 0o400)
-            rejects(lambda: verify_graph(stage, trusted))
+            rejects(lambda: verify_pinned_graph(stage))
             os.chmod(child, 0o600)
             child.write_bytes(CHILD_BYTES)
             os.chmod(child, 0o400)
-            rejects(lambda: verify_graph(stage, trusted, sources))
+            rejects(lambda: verify_pinned_graph(stage, sources))
             extra = stage / 'unexpected'
             write(extra, b'extra')
-            rejects(lambda: verify_graph(stage, trusted))
+            rejects(lambda: verify_pinned_graph(stage))
             extra.unlink()
             symlink = stage / Path(SOURCES[0]).name
             symlink.unlink()
             symlink.symlink_to(stage / Path(SOURCES[1]).name)
-            rejects(lambda: verify_graph(stage, trusted))
+            rejects(lambda: verify_pinned_graph(stage))
             print(canonical({'sourceCount': len(values), 'executedChildPinned': True,
                              'executedSourcesPinned': len(SOURCES),
+                             'launcherSourceImported': True, 'launcherMainInvoked': False,
                              'wrongAnchorRejected': True, 'mutatedBytesRejected': True,
                              'extraEntryRejected': True, 'symlinkRejected': True,
                              'wrongProcessRejected': True, 'fixtureManifestSha256': trusted,
+                             'pinnedAnchorSource': 'fixture-code-constant',
                              'candidateV5': False, 'selectionAllowed': False}).decode('ascii'), end='')
         finally:
             if process is not None:
