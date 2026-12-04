@@ -23,7 +23,7 @@ Os quatro comandos npm começaram no commit `51af9da`; o teste QA novo foi integ
 
 ## Decisão e pendências
 
-@data-engineer e @qa deram GO para integração local da fixture, com [parecer de dados](story-1-2-1-page129-fd7-data-review-20261204.md) e [parecer QA](story-1-2-1-page129-fd7-qa-review-20261204.md). A conclusão arquitetural e a revalidação PO devem ser anexadas quando concluídas. AC5 e AC9 permanecem sem aceite formal; o teste não habilita descadastro persistido, ACK, agendamento, SES ou saída da manutenção. A verificação da origem P1 e os gates AWS/host seguem separadamente.
+@data-engineer, @qa e @architect deram GO para integração local da fixture, com [parecer de dados](story-1-2-1-page129-fd7-data-review-20261204.md), [parecer QA](story-1-2-1-page129-fd7-qa-review-20261204.md) e [parecer arquitetural](story-1-2-1-page129-architect-review-20261204.md). [PO revalidou](story-1-2-1-page129-po-lifecycle-20261204.md) o status `InProgress` da filha, mantendo a mãe 1.2 em `Draft`. AC5 e AC9 permanecem sem aceite formal; o teste não habilita descadastro persistido, ACK, agendamento, SES ou saída da manutenção. A verificação da origem P1 e os gates AWS/host seguem separadamente.
 
 ## File List
 
