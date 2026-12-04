@@ -103,6 +103,19 @@ export function inspectSyntheticV0(db, inventory, columns) {
       if (row.total === 0 || row.unmatched !== 0) reasons.push('fixture_value_unmapped');
     }
   }
+  // V0 declares no FKs for jobs.campaign/contact or jobs.tenant/email.
+  // Check their fixture relationships separately; no row value is returned.
+  if (!reasons.length) {
+    const broken = db.prepare(`
+      SELECT COUNT(*) AS total FROM jobs AS j
+      LEFT JOIN contacts AS c ON c.id = j.contact
+      LEFT JOIN entities AS e ON e.id = j.campaign
+      WHERE c.id IS NULL OR e.id IS NULL
+         OR j.tenant IS NOT c.tenant OR j.tenant IS NOT e.tenant
+         OR j.email IS NOT c.email
+    `).get().total;
+    if (broken !== 0) reasons.push('logical_link_mismatch');
+  }
   // Values in D/H? groups have no approved operational disposition. Even the
   // exact fixture is a historical candidate, never an eligible source.
   if (!reasons.length) reasons.push('operational_policy_pending');

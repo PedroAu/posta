@@ -197,6 +197,31 @@ test('V11: orphan with foreign keys disabled is rejected while synthetic evidenc
   });
 });
 
+test('V11: undeclared job links reject missing, cross-tenant and email-divergent references', () => {
+  const variants = [
+    db => db.prepare("UPDATE jobs SET contact='missing-contact' WHERE id='job-fixture'").run(),
+    db => db.prepare("UPDATE jobs SET campaign='missing-campaign' WHERE id='job-fixture'").run(),
+    db => {
+      db.prepare("INSERT INTO tenants VALUES('tenant-other','Other synthetic tenant',0,'{}')").run();
+      db.prepare("UPDATE jobs SET tenant='tenant-other' WHERE id='job-fixture'").run();
+    },
+    db => db.prepare("UPDATE jobs SET email='other@example.invalid' WHERE id='job-fixture'").run(),
+  ];
+  for (const mutate of variants) withFixture(db => {
+    mutate(db);
+    assert.equal(db.prepare('PRAGMA foreign_key_check').get(), undefined);
+    const before = typedSyntheticBags(db, map);
+    const report = inspectSyntheticV0(db, inventory, map);
+    assert.equal(report.sourceClass, 'UNKNOWN');
+    assert.ok(report.reasons.includes('logical_link_mismatch'));
+    assert.equal(report.migrationSourceEligible, false);
+    assert.equal(report.ack, false);
+    assert.equal(report.send, false);
+    assert.deepEqual(typedSyntheticBags(db, map), before);
+    assert.equal(JSON.stringify(report).includes('other@example.invalid'), false);
+  });
+});
+
 test('V19: refusal output contains only bounded reason codes, no row or secret bytes', () => {
   withFixture(db => {
     db.prepare("INSERT INTO meta VALUES('unknown_fixture_key','fake-secret@example.invalid')").run();
