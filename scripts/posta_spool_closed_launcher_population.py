@@ -7,6 +7,8 @@ learned as policy. The V2 release verifier still authenticates launcher bytes.
 
 import os
 from pathlib import Path
+import grp
+import pwd
 import re
 import subprocess
 import sys
@@ -14,6 +16,8 @@ import sys
 
 UNIT = 'posta-intake-coordinator.service'
 CONTROL_GROUP = '/system.slice/system-posta.slice/' + UNIT
+FRAGMENT = '/etc/systemd/system/' + UNIT
+ACCOUNT = 'posta-intake-coordinator'
 _INVOCATION = re.compile(r'[0-9a-f]{32}\Z')
 _PROPERTIES = ('MainPID', 'ControlPID', 'ControlGroup', 'InvocationID',
                'ActiveState', 'Restart', 'LoadState', 'FragmentPath')
@@ -117,4 +121,127 @@ class ClosedSpoolLauncherPopulation:
                 _fail()
             return before_members
         except (OSError, ValueError, UnicodeError, IndexError, subprocess.TimeoutExpired):
+            _fail()
+
+
+class AuthenticatedStartingOwner:
+    """V5-only startup seal from the selected V2 profile/release contracts.
+
+    The seal is intentionally incomplete for V5 runtime. It is constructed
+    only after the selected role policy, effective unit and Python launcher
+    have all been checked; the dynamic InvocationID is then retained and
+    rechecked, never used as a self-supplied policy value.
+    """
+
+    __slots__ = ('_profile', '_verifier', '_peer', '_props', '_selection', '_owner')
+
+    def __setattr__(self, _name, _value):
+        raise AttributeError('authenticated starting owner is immutable')
+
+    @staticmethod
+    def _selection_pin(verifier):
+        selected = verifier._selection
+        if (type(selected) is not dict or type(selected.get('value')) is not dict or
+                type(selected['value'].get('manifestSha256')) is not str or
+                re.fullmatch('[0-9a-f]{64}', selected['value']['manifestSha256']) is None or
+                type(selected['value'].get('unitSha256')) is not str or
+                re.fullmatch('[0-9a-f]{64}', selected['value']['unitSha256']) is None or
+                type(selected.get('unitIdentity')) is not tuple or
+                not selected['unitIdentity'] or
+                any(type(item) is not int for item in selected['unitIdentity'])):
+            _fail()
+        return (selected['value']['manifestSha256'], selected['value']['unitSha256'],
+                tuple(selected['unitIdentity']))
+
+    @staticmethod
+    def _props_pin(props):
+        if type(props) is not dict or any(type(key) is not str or type(value) is not str
+                                           for key, value in props.items()):
+            _fail()
+        return tuple(sorted(props.items()))
+
+    def __init__(self, *, profile, peer):
+        if (type(peer) is not tuple or len(peer) != 3 or
+                any(type(value) is not int or value <= 1 for value in peer) or
+                getattr(profile, 'release_verifier', None) is None):
+            _fail()
+        verifier = profile.release_verifier
+        try:
+            if (verifier.launcher.FIXED_UNIT != FRAGMENT or
+                    profile.role_unit_identity[UNIT] != (ACCOUNT, ACCOUNT)):
+                _fail()
+            uid = pwd.getpwnam(ACCOUNT).pw_uid
+            gid = grp.getgrnam(ACCOUNT).gr_gid
+            if (uid, gid) != peer[1:]:
+                _fail()
+            verifier._refresh_release()
+            selection = self._selection_pin(verifier)
+            props = profile._properties(UNIT)
+            if (props.get('FragmentPath') != FRAGMENT or
+                    props.get('MainPID') != str(peer[0]) or
+                    props.get('ControlGroup') != CONTROL_GROUP or
+                    _INVOCATION.fullmatch(props.get('InvocationID', '')) is None):
+                _fail()
+            start = verifier._proc_stat(peer[0])[1]
+            policy = profile.load_policy()
+            if (profile.role_identity(UNIT, cgroup_processes=frozenset((peer[0],)),
+                                      allow_starting=True, policy=policy) is not None or
+                    profile._properties(UNIT) != props or
+                    verifier._proc_stat(peer[0])[1] != start or
+                    self._selection_pin(verifier) != selection):
+                _fail()
+            producer = ClosedSpoolLauncherPopulation(
+                fragment_path=FRAGMENT, invocation_id=props['InvocationID'], uid=uid, gid=gid)
+            if (producer.launcher_process_population(peer[0]) != (peer[0],) or
+                    verifier.verify_starting_process(peer[0], processes=(peer[0],)) is not True or
+                    profile._properties(UNIT) != props or
+                    verifier._proc_stat(peer[0])[1] != start or
+                    self._selection_pin(verifier) != selection):
+                _fail()
+            object.__setattr__(self, '_profile', profile)
+            object.__setattr__(self, '_verifier', verifier)
+            object.__setattr__(self, '_peer', peer)
+            object.__setattr__(self, '_props', self._props_pin(props))
+            object.__setattr__(self, '_selection', selection)
+            object.__setattr__(self, '_owner', (peer[0], start, props['InvocationID'],
+                                               CONTROL_GROUP, uid, gid, selection[0], FRAGMENT))
+            if self.launcher_process_population(peer[0]) != (peer[0],):
+                _fail()
+        except (AttributeError, KeyError, LookupError, OSError, RuntimeError,
+                subprocess.SubprocessError, TypeError, ValueError):
+            _fail()
+
+    @property
+    def authenticated_starting_owner(self):
+        self.launcher_process_population(self._peer[0])
+        return self._owner
+
+    def launcher_process_population(self, peer_pid):
+        if type(peer_pid) is not int or peer_pid != self._peer[0]:
+            _fail()
+        try:
+            if self._profile.release_verifier is not self._verifier:
+                _fail()
+            self._verifier._refresh_release()
+            if (self._selection_pin(self._verifier) != self._selection or
+                    self._props_pin(self._profile._properties(UNIT)) != self._props or
+                    self._verifier._proc_status_ids(peer_pid) != self._peer[1:]):
+                _fail()
+            producer = ClosedSpoolLauncherPopulation(
+                fragment_path=FRAGMENT, invocation_id=self._owner[2],
+                uid=self._owner[4], gid=self._owner[5])
+            population = producer.launcher_process_population(peer_pid)
+            policy = self._profile.load_policy()
+            if (self._profile.role_identity(UNIT, cgroup_processes=frozenset(population),
+                                            allow_starting=True, policy=policy) is not None or
+                    self._verifier.verify_starting_process(peer_pid, processes=population) is not True):
+                _fail()
+            if (self._selection_pin(self._verifier) != self._selection or
+                    self._props_pin(self._profile._properties(UNIT)) != self._props or
+                    self._verifier._proc_stat(peer_pid)[1] != self._owner[1] or
+                    producer.launcher_process_population(peer_pid) != population):
+                _fail()
+            return population
+        except (AttributeError, KeyError, LookupError, OSError, RuntimeError,
+                subprocess.SubprocessError, TypeError, ValueError):
             _fail()

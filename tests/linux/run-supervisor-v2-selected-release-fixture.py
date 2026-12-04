@@ -304,6 +304,18 @@ def _capture_selected_release(build_fact, install_fact, node_digest):
     )
     try:
         verifier._refresh_release()
+        sleeper = subprocess.Popen(['/bin/sleep', '30'], stdout=subprocess.DEVNULL,
+                                   stderr=subprocess.DEVNULL)
+        try:
+            try:
+                verifier.verify_starting_process(sleeper.pid, processes=(sleeper.pid,))
+            except RuntimeError:
+                pass
+            else:
+                raise RuntimeError('selected release accepted non-Python launcher')
+        finally:
+            sleeper.kill()
+            sleeper.wait(timeout=5)
         release_dir = Path(install_fact["releaseDir"])
         selection = json.loads(Path(release_module.SELECTION_PATH).read_bytes())
         if release_dir.name != "sha256-" + selection["manifestSha256"]:
@@ -326,6 +338,7 @@ def _capture_selected_release(build_fact, install_fact, node_digest):
             "productionReady": False,
             "releaseId": release_dir.name,
             "releaseVerifierCapturedAndRefreshed": True,
+            "sleepRejectedAsLauncher": True,
             "send": False,
             "servicesStarted": False,
             "systemdVerified": False,
