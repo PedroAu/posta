@@ -18,5 +18,5 @@
   "reconcileSendAttempted": false,
   "cleanupPerformed": false,
   "emailSent": false,
-  "qaIndependent": "pending"
+  "qaIndependent": "pass_fidelity_privacy_only"
 }
