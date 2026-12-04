@@ -10,6 +10,7 @@ import {closeOperationalSupervisorSession} from '../server/intake/operational-su
 import {closeProviderDiagnosticsChannel} from '../server/intake/operational-provider-diagnostics-channel.mjs';
 import {domainChannelPair} from './helpers/domain-channel-pair.mjs';
 import {campaignReport} from '../server/campaign-report.mjs';
+import {randomUUID} from 'node:crypto';
 const saved={NODE_ENV:process.env.NODE_ENV,POSTA_TEST_SLICE:process.env.POSTA_TEST_SLICE,AWS_LAMBDA_FUNCTION_NAME:process.env.AWS_LAMBDA_FUNCTION_NAME};
 test.after(()=>{for(const [key,value]of Object.entries(saved)){if(value===undefined)delete process.env[key];else process.env[key]=value;}});
 async function serve(context,supervisor){
@@ -37,4 +38,21 @@ test('report refuses a supervisor revoked while observing the remote head',{skip
  let revoke=false,supervisor;const f=await createMainV3Fixture({staging:true,beforeObserveHead(){if(revoke)closeOperationalSupervisorSession(supervisor);}});let context,app;
  try{context=await f.load();supervisor=createMainV3Supervisor(context);app=await serve(context,supervisor);revoke=true;assert.equal((await app.request('/api/campaigns/campaign/report')).status,503);assert.equal(f.calls.filter(x=>x==='reserve').length,0);}
  finally{await app?.close();if(supervisor)closeOperationalSupervisorSession(supervisor);context?.close();await f.close();}
+});
+
+test('HTTP feedback stays closed and report, pause and resume retain their FD7 behavior',{skip:process.platform!=='linux'},async()=>{
+ const f=await createMainV3Fixture({staging:true,compact:true,runtimeStatus:true,reviewedBatchSchema:true,queueControls:true,queueLocal:true,revisionIdentity:true,contacts:1});
+ let context,supervisor,pair,loop,server;
+ try {
+  context=await f.load();supervisor=createMainV3Supervisor(context);pair=domainChannelPair();
+  loop=runOperationalDomainRequests(pair.coordinator,context,supervisor).catch(()=>{});
+  server=createOperationalApplication({channel:pair.application,appUrl:'https://posta.example.invalid'}).listen(0,'127.0.0.1');await once(server,'listening');
+  const base=`http://127.0.0.1:${server.address().port}`, headers={cookie:'posta_session=fixture-session',Connection:'close','X-Posta-Request':'1'};
+  const feedback=await fetch(`${base}/api/webhooks/ses`,{method:'POST',headers:{...headers,'content-type':'application/json'},body:'{}'});
+  assert.equal(feedback.status,503);
+  const report=await fetch(`${base}/api/campaigns/campaign/report`,{headers});assert.equal(report.status,200);assert.equal((await report.json()).actual.total,0);
+  const control=async(action,body)=>fetch(`${base}/api/campaigns/campaign/${action}`,{method:'POST',headers:{...headers,origin:'https://posta.example.invalid','content-type':'application/json','X-Posta-Operation-Id':randomUUID()},body:JSON.stringify(body)});
+  assert.equal((await control('pause',{})).status,200);
+  assert.equal((await control('resume',{confirmName:'Curso'})).status,200);
+ } finally {pair?.close();await loop;server?.closeAllConnections();if(server)await new Promise(resolve=>server.close(resolve));if(supervisor)closeOperationalSupervisorSession(supervisor);context?.close();await f.close();}
 });

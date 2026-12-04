@@ -53,6 +53,15 @@ export function createRowMultisetV2({ integrityKey, namespace, rows, assertFence
   if (!rows || typeof rows[Symbol.iterator] !== "function" || typeof assertFence !== "function" ||
     ![maxRows, maxBytes, maxNodes].every(value => Number.isSafeInteger(value) && value >= 0)) { state.key.fill(0); fail(); }
   const fence = () => requireSynchronousGuard(assertFence(), "Checkpoint V2 indisponível.");
+  // Empty hashes depend only on this reconstruction's private key, namespace
+  // and depth. Keep them local to the synchronous rebuild, never as a proof
+  // or a cache shared across transactions or observations.
+  const emptyNodes = new Map();
+  const emptyAt = depth => {
+    let node = emptyNodes.get(depth);
+    if (!node) { node = empty(state, depth); emptyNodes.set(depth, node); }
+    return node;
+  };
   let usedRows = 0, usedBytes = 0;
   try {
     fence();
@@ -72,14 +81,14 @@ export function createRowMultisetV2({ integrityKey, namespace, rows, assertFence
       let path = bits(key), node = leaf(state, key, value.row, value.count);
       state.nodes.set(path, node);
       while (path.length) {
-        const prefix = path.slice(0, -1), left = state.nodes.get(`${prefix}0`) ?? empty(state, path.length);
-        const right = state.nodes.get(`${prefix}1`) ?? empty(state, path.length);
+        const prefix = path.slice(0, -1), left = state.nodes.get(`${prefix}0`) ?? emptyAt(path.length);
+        const right = state.nodes.get(`${prefix}1`) ?? emptyAt(path.length);
         node = branch(state, prefix, left, right); state.nodes.set(prefix, node); path = prefix;
         if (state.nodes.size > maxNodes) fail();
       }
     }
     fence();
-    const root = state.nodes.get("") ?? empty(state, 0);
+    const root = state.nodes.get("") ?? emptyAt(0);
     const capability = Object.freeze({ version: 2, root: root.hash, count: root.count, distinct: state.leaves.size });
     states.set(capability, state); return capability;
   } catch { state.key.fill(0); fail(); }
