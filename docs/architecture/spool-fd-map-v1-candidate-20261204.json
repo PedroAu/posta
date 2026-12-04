@@ -1,0 +1,51 @@
+{
+  "protocol": "POSTA_SPOOL_FD_MAP_V1_CANDIDATE",
+  "status": "offline_topology_only_no_grants",
+  "baseCommit": "80ebf9e",
+  "coordinator": {
+    "mainAuthorityChannel": 23,
+    "mainWitnessChannel": 24,
+    "mainAnchorPin": 25,
+    "spoolAuthorityChannel": 29,
+    "spoolWitnessChannel": 30,
+    "spoolAnchorPin": 31,
+    "spoolDatabase": 3,
+    "mainDatabase": 4,
+    "supervisorScope": 6,
+    "receiverStage": 32,
+    "snsCertificate": 33
+  },
+  "newHelpers": {
+    "spoolAuthority": {
+      "fdSet": [0, 1, 2, 29, 34, 35],
+      "channelFd": 29,
+      "pythonFd": 34,
+      "sourceFd": 35,
+      "role": "intake-coordinator-spool-authority-channel",
+      "source": "/opt/posta/libexec/posta-spool-authority-unix-peer.py",
+      "argv": ["/proc/self/fd/34", "-I", "-B", "/proc/self/fd/35"],
+      "requiresPinnedSourceHash": true,
+      "installed": false
+    },
+    "spoolWitness": {
+      "fdSet": [0, 1, 2, 30, 36, 37],
+      "channelFd": 30,
+      "pythonFd": 36,
+      "sourceFd": 37,
+      "role": "intake-coordinator-spool-witness-channel",
+      "source": "/opt/posta/libexec/posta-spool-witness-observe-peer.py",
+      "argv": ["/proc/self/fd/36", "-I", "-B", "/proc/self/fd/37"],
+      "requiresPinnedSourceHash": true,
+      "installed": false
+    }
+  },
+  "requiredNodeArgvAdditions": [
+    "--allow-fs-read=/proc/self/fdinfo/29",
+    "--allow-fs-read=/proc/self/fdinfo/30",
+    "--allow-fs-read=/proc/self/fd/31"
+  ],
+  "receiverAndWorkerInheritSpoolFds": [],
+  "unassignedFd": 28,
+  "spoolPinPathCandidate": "/etc/posta/intake/posta-intake-spool-anchor.sha256",
+  "requiresVersionedRolePolicyAndRelease": true
+}
