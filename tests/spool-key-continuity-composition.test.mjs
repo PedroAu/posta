@@ -142,14 +142,14 @@ function effectCounts(config) {
   }
 }
 
-function worker(t, config, fault) {
+function worker(t, config, fault, clockOffsetMs = 0) {
   const child = fork(
     new URL(
       "./helpers/synthetic-continuity-composition-process.mjs",
       import.meta.url,
     ),
     [config.directory, config.compositionSha256, fault ?? "none"],
-    { stdio: ["ignore", "ignore", "pipe", "ipc"], env: { ...process.env } },
+    { stdio: ["ignore", "ignore", "pipe", "ipc"], env: { ...process.env, POSTA_CONTINUITY_SYNTHETIC_CLOCK_OFFSET_MS: String(clockOffsetMs) } },
   );
   let ended = false,
     waiting = null,
@@ -365,6 +365,36 @@ test("two fresh recovery processes serialize one pending attempt after owner dea
   assert.equal(result.evidence.executionFence.ownerInstanceId, secondReady.scope.ownerInstanceId);
   assert.equal(result.evidence.executionFence.scopeId, secondReady.scope.scopeId);
   assert.equal((await cold.reconcile(a.intent.attemptId)).classification, "EXACT_REPLAY");
+});
+
+test("expired original command after owner crash recovers only its reserved attempt in a new process", async (t) => {
+  const { f, config, reopen } = setup(t),
+    initial = reopen(),
+    current = await bootstrap(f, initial);
+  await initial.close();
+  const owner = worker(t, config, "after-reserve"),
+    ready = await owner.next(),
+    a = command(f, f.advance(current), ready.scope);
+  owner.send({ method: "execute", intent: a.intent, authorization: a.authorization });
+  assert.deepEqual(await owner.waitExit(), { code: null, signal: "SIGKILL" });
+  assert.deepEqual(effectCounts(config), { source: 0, witness: 1 });
+
+  const recovering = worker(t, config, null, 120000);
+  assert.equal((await recovering.next()).phase, "ready");
+  const reply = await recovering.request({ method: "reconcile", attemptId: a.intent.attemptId });
+  assert.equal(reply.outcome, "COMMITTED");
+  assert.deepEqual(Object.values(reply.gates), Array(8).fill(false));
+  const cold = reopen(),
+    end = await cold.inspect(),
+    results = end.snapshot.records.filter((row) => row.key === `RESULT#${a.intent.attemptId}`);
+  assert.equal(end.snapshot.head.phase, "CURRENT");
+  assert.equal(end.snapshot.head.revision, "4");
+  assert.equal(results.length, 1);
+  assert.equal(results[0].value.evidence.executionFence.mode, "recovery");
+  assert.equal(results[0].value.evidence.executionFence.predecessorScopeId, ready.scope.scopeId);
+  assert.deepEqual(effectCounts(config), { source: 1, witness: 2 });
+  assert.equal((await recovering.request({ method: "reconcile", attemptId: a.intent.attemptId })).classification, "EXACT_REPLAY");
+  assert.deepEqual(effectCounts(config), { source: 1, witness: 2 });
 });
 
 for (const files of [

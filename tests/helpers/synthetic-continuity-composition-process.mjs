@@ -1,6 +1,15 @@
 // IPC-only driver. The harness signs commands outside this process.
 import { openSyntheticContinuityComposition } from "./synthetic-continuity-ledger.mjs";
 const [directory, compositionSha256, faultName] = process.argv.slice(2);
+// Synthetic child only: advance host time for expired-command recovery without
+// sleeping or introducing a clock override into the composition API.
+const clockOffset = Number(process.env.POSTA_CONTINUITY_SYNTHETIC_CLOCK_OFFSET_MS ?? 0);
+if (clockOffset !== 0) {
+  if (process.env.NODE_ENV !== "test" || process.env.POSTA_TEST_SLICE !== "1" ||
+      process.env.AWS_LAMBDA_FUNCTION_NAME !== undefined || clockOffset !== 120000) throw Error("fixture clock unavailable");
+  const realNow = Date.now;
+  Date.now = () => realNow() + clockOffset;
+}
 const composition = openSyntheticContinuityComposition({
   directory,
   compositionSha256,
