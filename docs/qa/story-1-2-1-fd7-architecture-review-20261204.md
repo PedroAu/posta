@@ -46,7 +46,7 @@ docker run --rm --init --network none --pids-limit 64 --tmpfs /tmp:rw,nosuid,nod
   tests/operational-public-unsubscribe-read.test.mjs
 ```
 
-Gates independentes desta worktree em andamento, a registrar no fechamento. Não presumir que o resultado registrado pelo autor é uma reprodução independente.
+Gates independentes desta worktree: `npm run lint` PASS (seis infos preexistentes, zero erros), `npm run typecheck` PASS, `npm run build` PASS, `npm test` PASS (2.324 testes: 2.199 PASS, 125 skips, zero falhas, 249,28s) e `git diff --check` PASS. A suíte macOS pula os novos vetores Linux e não substitui os15 testes dirigidos acima. Logs locais: `/tmp/posta-121-fd7-architect-{lint,typecheck,build,full}.log`.
 
 ## File List
 
