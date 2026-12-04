@@ -1,0 +1,22 @@
+{
+  "protocol": "POSTA_SOURCE_P1_EVIDENCE_HASHES_V1",
+  "packageId": "p1-main-20261203-906846c-r1",
+  "commandId": "9973218b-42c9-4cdc-818d-f8d47ccc59e2",
+  "privateJournalDirectory": "/Users/pedroaugusto/.codex/posta-operations/p1-main-20261203-906846c-r1",
+  "privateFileSha256": {
+    "08-send-stdout.raw": "f6b5674f5aea420f762a195c8f1a491b637550aa400eefa0974d54899d1c23fd",
+    "10-invocation.raw.json": "454594ad7eed1ce9c17d7de9355080033b9940a78cd25f8243e3cf3a165b5104",
+    "11-list-invocations.raw.json": "e796480dd713b22a0f2e379eb74179396985c12e18c78f997e04e605bff8eb52",
+    "12-stdout.raw": "be3c563509df69740d64c53cd317f233f0b5124a080f0c86b11cbeb2adfabeaf",
+    "13-invocation-second.raw.json": "454594ad7eed1ce9c17d7de9355080033b9940a78cd25f8243e3cf3a165b5104",
+    "14-list-commands.raw.json": "b445eb8a108e963a574522834957b1585b106c3b5e169e851beb7fcd1edd7689",
+    "15-terminal-evidence.json": "13f9d5e842c5ba46e1e8733ecb8b24784d9b037ad27b89197bca45c9d972c343"
+  },
+  "stdoutBytes": 1847,
+  "stdoutSha256": "be3c563509df69740d64c53cd317f233f0b5124a080f0c86b11cbeb2adfabeaf",
+  "stderrBytes": 0,
+  "reconcileSendAttempted": false,
+  "cleanupPerformed": false,
+  "emailSent": false,
+  "qaIndependent": "pending"
+}

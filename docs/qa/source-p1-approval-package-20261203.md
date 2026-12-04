@@ -1,6 +1,6 @@
 # Pacote para decisão: diagnóstico P1 da origem MAIN
 
-**Estado:** preparado para autorização específica; `executionReady:false`, `migrationSourceEligible:false`. Nenhuma ação AWS deste pacote foi executada. A aprovação de P0 não cobre P1.
+**Estado histórico na preparação:** este pacote aguardava autorização específica; `executionReady:false`, `migrationSourceEligible:false`. A aprovação de P0 não cobria P1. A autorização específica foi concedida e a [execução única de 04/12](source-p1-execution-20261204.md) terminou como diagnóstico, sem promover a fonte ou liberar envio.
 
 O [preflight AWS somente leitura das 21:57 UTC](source-p1-readonly-preflight-20261203.md) confirmou role/conta, instância running/SSM Online, nove policies existentes e quota projetada de 9.546/10.240. `DescribeDocument` e `ListDocuments` retornaram `AccessDenied`; a ausência dos documentos ainda não foi comprovada. Essas observações serão repetidas antes da execução.
 
