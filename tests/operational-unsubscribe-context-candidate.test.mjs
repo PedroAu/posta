@@ -16,7 +16,7 @@ const request = token => ({ operation: 'intake.unsubscribe.inspect', operationId
 const options = revisionIdentity => ({ staging: true, compact: true, runtimeStatus: true,
   reviewedBatchSchema: true, queueControls: true, revisionIdentity, contacts: 1 });
 
-test('candidate uses target0018 context and keeps the public executor on its historical path', { skip: !enabled }, async () => {
+test('candidate uses target0018 context and rejects a malformed session', { skip: !enabled }, async () => {
   const f = await createMainV3Fixture(options(true)); let context, session;
   try {
     context = await f.load(); session = createMainV3Supervisor(context, 'normal', true);
