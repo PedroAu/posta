@@ -86,9 +86,13 @@ jobs:
   # TEST - Unit and integration tests
   # ===========================================================================
   test:
-    name: Test
+    name: Test Node (${{ matrix.fixture }})
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        fixture: [ordinary, administrative]
 
     steps:
       - name: Checkout code
@@ -108,6 +112,8 @@ jobs:
       - name: Run tests
         # The materializer requires Linux UID 0, while recovery fixtures
         # require a non-root owner. Run each test file exactly once.
+        env:
+          POSTA_NODE_TEST_GROUP: ${{ matrix.fixture }}
         run: |
           administrative_tests=(
             tests/main-checkpoint-migration-materializer.test.mjs
@@ -163,8 +169,11 @@ jobs:
               --env PYTHONPYCACHEPREFIX=/tmp/pycache \
               "$image" node --test --test-concurrency=2 "$@"
           }
-          run_tests "$(id -u)" "$(id -g)" "${ordinary_tests[@]}"
-          run_tests 0 0 "${administrative_tests[@]}"
+          case "$POSTA_NODE_TEST_GROUP" in
+            ordinary) run_tests "$(id -u)" "$(id -g)" "${ordinary_tests[@]}" ;;
+            administrative) run_tests 0 0 "${administrative_tests[@]}" ;;
+            *) exit 1 ;;
+          esac
 
   # ===========================================================================
   # BUILD - Production build validation
