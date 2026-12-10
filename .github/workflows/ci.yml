@@ -86,13 +86,19 @@ jobs:
   # TEST - Unit and integration tests
   # ===========================================================================
   test:
-    name: Test
+    name: Test Node (${{ matrix.fixture }})
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        fixture: [ordinary, administrative]
 
     steps:
       - name: Checkout code
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
 
       - name: Setup Node.js
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
@@ -104,7 +110,70 @@ jobs:
         run: npm ci
 
       - name: Run tests
-        run: npm test
+        # The materializer requires Linux UID 0, while recovery fixtures
+        # require a non-root owner. Run each test file exactly once.
+        env:
+          POSTA_NODE_TEST_GROUP: ${{ matrix.fixture }}
+        run: |
+          administrative_tests=(
+            tests/main-checkpoint-migration-materializer.test.mjs
+            tests/operational-auth-api.test.mjs
+            tests/operational-compact-fastpath-v2.test.mjs
+            tests/operational-main-v3-context.test.mjs
+            tests/operational-public-unsubscribe-read.test.mjs
+            tests/operational-queue-api.test.mjs
+            tests/operational-queue-controls.test.mjs
+            tests/operational-runtime-status-v2.test.mjs
+            tests/operational-schedule-supervisor-revocation.test.mjs
+            tests/operational-supervisor-session.test.mjs
+            tests/qa-compact-fastpath-v2.test.mjs
+            tests/qa-queue-replay-readonly-0018.test.mjs
+            tests/qa-schedule-certificate-lifecycle-v2.test.mjs
+            tests/qa-schedule-publish-fastpath-v2.test.mjs
+            tests/qa-session-supervisor-revocation.test.mjs
+            tests/queue-replay-operational-0018.test.mjs
+            tests/queue-result-operational-0018.test.mjs
+            tests/schedule-benchmark-probes.test.mjs
+            tests/schedule-certificate-fastpath-v2.test.mjs
+            tests/schedule-publish-0018-operational.test.mjs
+            tests/schedule-publish-fastpath-v2.test.mjs
+            tests/stage-batch-fastpath-v2.test.mjs
+            tests/stage-initial-fastpath-v2.test.mjs
+            tests/stage-revision-identity-fastpath-v2.test.mjs
+          )
+          for file in "${administrative_tests[@]}"; do
+            test -f "$file"
+          done
+          ordinary_tests=()
+          for file in tests/*.test.mjs; do
+            for administrative_file in "${administrative_tests[@]}"; do
+              if [[ "$file" == "$administrative_file" ]]; then
+                continue 2
+              fi
+            done
+            ordinary_tests+=("$file")
+          done
+
+          image="node:$(cat .nvmrc)-bookworm"
+          mkdir -p .wrangler
+          run_tests() {
+            local uid="$1" gid="$2"
+            shift 2
+            docker run --rm --network none --read-only --cap-drop ALL \
+              --security-opt no-new-privileges --user "$uid:$gid" \
+              --tmpfs /tmp:rw,mode=1777 \
+              --tmpfs "/fixture:rw,exec,mode=0700,uid=$uid,gid=$gid" \
+              --tmpfs "/workspace/.wrangler:rw,exec,mode=0700,uid=$uid,gid=$gid" \
+              --mount "type=bind,src=$GITHUB_WORKSPACE,dst=/workspace,readonly" \
+              --workdir /workspace --env HOME=/tmp --env TMPDIR=/fixture \
+              --env PYTHONPYCACHEPREFIX=/tmp/pycache \
+              "$image" node --test --test-concurrency=2 "$@"
+          }
+          case "$POSTA_NODE_TEST_GROUP" in
+            ordinary) run_tests "$(id -u)" "$(id -g)" "${ordinary_tests[@]}" ;;
+            administrative) run_tests 0 0 "${administrative_tests[@]}" ;;
+            *) exit 1 ;;
+          esac
 
   # ===========================================================================
   # BUILD - Production build validation
@@ -150,15 +219,33 @@ jobs:
   test-python:
     name: Python tests
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
+    env:
+      NODE_FIXTURE_VERSION: '22.23.5'
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version-file: .nvmrc
           cache: npm
       - run: npm ci
-      - run: npm run test:python
+      - name: Run Python tests
+        # Packaging fixtures validate a real Node 22 executable and disallow
+        # group- or world-writable ancestors for release paths. Some fixtures
+        # also create temporary paths relative to the runner's checkout.
+        run: |
+          uid="$(id -u)"
+          gid="$(id -g)"
+          docker run --rm --network none --read-only --cap-drop ALL \
+            --security-opt no-new-privileges --user "$uid:$gid" \
+            --tmpfs /tmp:rw,mode=1777 \
+            --tmpfs "/fixture:rw,exec,mode=0700,uid=$uid,gid=$gid" \
+            --mount "type=bind,src=$GITHUB_WORKSPACE,dst=/workspace" \
+            --workdir /workspace --env HOME=/tmp --env TMPDIR=/fixture \
+            --env PYTHONDONTWRITEBYTECODE=1 \
+            "node:$NODE_FIXTURE_VERSION-bookworm" npm run test:python
 
   validation-summary:
     name: Validation Summary

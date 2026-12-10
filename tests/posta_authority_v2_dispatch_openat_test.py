@@ -133,8 +133,8 @@ class DurableV2DispatchTest(unittest.TestCase):
             with self.assertRaises(RuntimeError):MODULE._base_payload(payload(operation_type=kind))
 
     def setUp(self):
-        self.temporary = tempfile.TemporaryDirectory(dir=ROOT / "tests")
-        self.directory = Path(self.temporary.name)
+        self.temporary = tempfile.TemporaryDirectory()
+        self.directory = Path(self.temporary.name).resolve()
         self.directory.chmod(0o700)
         self.path = self.directory / "ledger.json"
         self.child = self.directory / "child.py"

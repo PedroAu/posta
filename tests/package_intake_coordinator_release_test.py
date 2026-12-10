@@ -239,14 +239,18 @@ class IntakeReleaseTest(unittest.TestCase):
     def test_node22_semantic_validation_checks_version_abi_syntax_and_closed_execution(self):
         shim = self.root / "node22-shim"
         closed = self.root / "closed.mjs"
+        probe_line = (
+            b'if [ -n "$POSTA_INTAKE_LOADER_PROBE_FD" ]; then '
+            b'printf "POSTA_INTAKE_BUNDLE_LOADED_V1\\n" >&"$POSTA_INTAKE_LOADER_PROBE_FD"; fi\n'
+        )
         self._write(
             shim,
-            b'#!/bin/sh\n'
+            b'#!/bin/bash\n'
             b'if [ "$1" = "--version" ]; then printf "v22.9.1\\n"; exit 0; fi\n'
             b'if [ "$1" = "--input-type=module" ]; then printf \'{"modules":"127","node":"22.9.1"}\\n\'; exit 0; fi\n'
             b'if [ "$1" = "--check" ]; then exit 0; fi\n'
-            b'if [ -n "$POSTA_INTAKE_LOADER_PROBE_FD" ]; then eval "printf \'POSTA_INTAKE_BUNDLE_LOADED_V1\\n\' >&$POSTA_INTAKE_LOADER_PROBE_FD"; fi\n'
-            b'exit 1\n',
+            + probe_line
+            + b'exit 1\n',
             0o555,
         )
         self._write(closed, b"process.exit(1);\n", 0o444)
@@ -257,10 +261,7 @@ class IntakeReleaseTest(unittest.TestCase):
         PACKAGER._validate_node22_runtime(
             shim, shim.read_bytes(), closed, closed.read_bytes(), loader, loader.read_bytes(), bootstrap, bootstrap.read_bytes()
         )
-        missing_marker = shim.read_bytes().replace(
-            b'if [ -n "$POSTA_INTAKE_LOADER_PROBE_FD" ]; then eval "printf \'POSTA_INTAKE_BUNDLE_LOADED_V1\\n\' >&$POSTA_INTAKE_LOADER_PROBE_FD"; fi\n',
-            b"",
-        )
+        missing_marker = shim.read_bytes().replace(probe_line, b"")
         self._write(shim, missing_marker, 0o555)
         with self.assertRaisesRegex(RuntimeError, "unavailable"):
             PACKAGER._validate_node22_runtime(
