@@ -497,13 +497,17 @@ export async function launchCompoundReceiptApprovalActivationFixture(preview,boo
   return launchCompoundReceiptFixture(preview,bootstrapFd,'approve');
 }
 
-async function launchCompoundReceiptFixture(preview,bootstrapFd,writeAction){
+export async function launchCompoundReceiptReviewApprovalActivationFixture(preview,bootstrapFd){
+  return launchCompoundReceiptFixture(preview,bootstrapFd,'review',true);
+}
+
+async function launchCompoundReceiptFixture(preview,bootstrapFd,writeAction,prepareApproval=false){
   inspectCompoundReceiptActivationFixture(preview);
   const entry=compoundPreviews.get(preview);
   if(entry.launching)fail();
   entry.launching=true;
   const permit=Object.freeze({});
-  compoundLaunchPermits.set(permit,{preview,entry,writeAction});
+  compoundLaunchPermits.set(permit,{preview,entry,writeAction,prepareApproval});
   try{return await startMainReceiptCompoundBindingPeerFixture(permit,bootstrapFd);}
   catch(error){closeCompoundReceiptActivationFixture(preview);throw error;}
   finally{compoundLaunchPermits.delete(permit);}
@@ -515,11 +519,11 @@ export function claimCompoundReceiptPeerLaunchFixture(permit){
   requireFixture();
   const launch=compoundLaunchPermits.get(permit);
   if(!launch||!compoundLaunchPermits.delete(permit)||compoundPreviews.get(launch.preview)!==launch.entry)fail();
-  const {preview,entry,writeAction}=launch;
+  const {preview,entry,writeAction,prepareApproval}=launch;
   const {lease,summary,expected}=entry;
   lease.check();
   return Object.freeze({
-    scope:summary.scope,expected:Object.freeze({...expected,writeAction}),
+    scope:summary.scope,expected:Object.freeze({...expected,writeAction,prepareApproval}),
     supervisorPin:Object.freeze({activationDirectoryFd:lease.dirFd,leaseFd:lease.fd,profileSha256:summary.profileSha256}),
     installed(peer,complete){
       if(compoundPreviews.get(preview)!==entry||entry.peer)fail();
@@ -966,7 +970,13 @@ function commitOwnedCompoundReview(state,pinFd,input,seed,guard,clock){
           if(historical.authorityId!==seed.authorityId||!historical.result||
              !canonical(historical.result).equals(canonical(local.result)))fail();
           assertSeededOperationReceipt(review,store.db,authorized,historical.result);
-          return Object.freeze({head,receipt:historical.result});
+          let projection;
+          if(peer.compoundReviewApproval){
+            if(historical.result.status!==201)fail();
+            const {tenant,actor,campaign}=authorized;
+            projection=Object.freeze({...seed,tenant,actor,campaign,status:201,revision:historical.result.body.id});
+          }
+          return Object.freeze({head,receipt:historical.result,...(projection&&{projection})});
         },
       );
       if(dataVersion()!==postCommitDataVersion||!equal(assertActivationRuntimeFence(state),version,stableFields))fail();

@@ -227,6 +227,15 @@ def campaign_revision_authority_id(scope, campaign_scope, operation_id):
     return hashlib.sha256(json.dumps(values, separators=(",", ":")).encode("ascii")).hexdigest()
 
 
+def derive_approval_seed(scope, intent, revision):
+    operation_id = intent["operationId"]
+    scoped_values = (*(intent[field] for field in CAMPAIGN_SCOPE_FIELDS), operation_id)
+    digest_values = ("posta/campaign-revision/request/v1", *scoped_values, "approve", revision)
+    return {"action": "approve", "operationId": operation_id, "revision": revision,
+            "authorityId": campaign_revision_authority_id(scope, intent, operation_id),
+            "requestDigest": hashlib.sha256(json.dumps(digest_values, separators=(",", ":")).encode("ascii")).hexdigest()}
+
+
 def valid_approval_intent(profile):
     intent, seed = profile["approvalIntent"], profile["seed"]
     if (not isinstance(intent, dict)
@@ -294,13 +303,13 @@ class ReviewApprovalPreparation:
         op = request["op"]
         if op == "prepareApproval" and not may_elect:
             return self.prepare_approval(request)
-        if op == "reserveReview" and may_elect:
+        if (op == "reserveReview" and may_elect) or (op == "observeReview" and not may_elect):
             expected = {"protocol", "op", "challenge", *OPERATION_FIELDS}
             if set(request) != expected:
                 raise unavailable()
-            reserved = self.review.reply({**request, "protocol": OPERATION_PROTOCOL,
-                                          "op": "reserveOperation"}, elected)
-            return {**reserved, "protocol": REVIEW_APPROVAL_PROTOCOL, "op": op}
+            transition = "reserveOperation" if may_elect else "observeOperation"
+            result = self.review.reply({**request, "protocol": OPERATION_PROTOCOL, "op": transition}, elected)
+            return {**result, "protocol": REVIEW_APPROVAL_PROTOCOL, "op": op}
         if op != "confirmReview" or may_elect:
             raise unavailable()
         return self.confirm_review(request, elected)
@@ -336,13 +345,7 @@ class ReviewApprovalPreparation:
                 or request["parentReviewOperationId"] != self.intent["parentReviewOperationId"]
                 or request["predecessor"] != self.review.successor):
             raise unavailable()
-        revision = self.review_proof["receipt"]["revision"]
-        operation_id = self.intent["operationId"]
-        scoped_values = (*(self.intent[field] for field in CAMPAIGN_SCOPE_FIELDS), operation_id)
-        digest_values = ("posta/campaign-revision/request/v1", *scoped_values, "approve", revision)
-        seed = {"action": "approve", "operationId": operation_id, "revision": revision,
-                "authorityId": campaign_revision_authority_id(self.context["scope"], self.intent, operation_id),
-                "requestDigest": hashlib.sha256(json.dumps(digest_values, separators=(",", ":")).encode("ascii")).hexdigest()}
+        seed = derive_approval_seed(self.context["scope"], self.intent, self.review_proof["receipt"]["revision"])
         if request["seed"] != seed:
             raise unavailable()
         self.approval = {"seed": seed, "predecessor": self.review.successor, "state": "PREPARED"}

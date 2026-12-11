@@ -6,7 +6,7 @@ import {parseStrictJson} from '../server/intake/strict-json.mjs';
 import {capturePlainData} from '../server/plain-data.mjs';
 import {
   claimMainReceiptSupervisorSessionFixtureChannel, receiptSupervisorReviewFixtureProtocol, receiptSupervisorReviewWriteFixtureProtocol,
-  receiptSupervisorApprovalWriteFixtureProtocol,
+  receiptSupervisorApprovalWriteFixtureProtocol, receiptSupervisorReviewApprovalFixtureProtocol,
 } from '../server/intake/operational-main-receipt-supervisor-fixture.mjs';
 
 const peers=new WeakMap();
@@ -110,7 +110,8 @@ async function startFixturePeer(scope,supervisorInput,operationBootstrapFd,compo
     if(compound){
       stdio[8]=operationBootstrapFd;
       stdio[9]='pipe';
-      const launchFlag=compound.writeAction==='approve'?'--compound-approval-write-bootstrap':
+      const launchFlag=compound.prepareApproval?'--compound-review-approval-bootstrap':
+        compound.writeAction==='approve'?'--compound-approval-write-bootstrap':
         compound.writeAction==='review'?'--compound-review-write-bootstrap':'--compound-bootstrap';
       args.push(launchFlag);
     }
@@ -169,8 +170,9 @@ async function startFixturePeer(scope,supervisorInput,operationBootstrapFd,compo
     const operationEnabled=operationBootstrapFd!==undefined&&!compound;
     const reviewWrite=compound?.writeAction==='review';
     const approvalWrite=compound?.writeAction==='approve';
+    const reviewApproval=compound?.prepareApproval===true;
     if(ready.protocol!=='POSTA_RECEIPT_BINDING_PEER_FIXTURE_V1'||
-       Object.keys(ready).length!==(reviewWrite||approvalWrite?10:compound?9:operationEnabled?7:6)||
+       Object.keys(ready).length!==(reviewApproval?11:reviewWrite||approvalWrite?10:compound?9:operationEnabled?7:6)||
        ready.compoundReviewWrite!==(reviewWrite?true:undefined)||ready.compoundApprovalWrite!==(approvalWrite?true:undefined)||
        ready.operationEnabled!==(operationEnabled?true:undefined)||ready.supervisorEnabled!==Boolean(supervisorPin)||
        (compound&&(ready.instance!==compound.instance||canonical(ready.compound)!==canonical(compound.profile)))||
@@ -185,7 +187,12 @@ async function startFixturePeer(scope,supervisorInput,operationBootstrapFd,compo
          typeof ready.compoundSessionId!=='string'||!/^[a-f0-9]{32}$/.test(ready.compoundSessionId)||
          typeof seed.operationId!=='string'||!/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(seed.operationId)||
          [seed.authorityId,seed.requestDigest].some(value=>typeof value!=='string'||!/^[a-f0-9]{64}$/.test(value)))throw fail();
-      reviewBootstrap=Object.freeze({...compound.profile,seed:Object.freeze(seed)});
+      const approvalIntent=reviewApproval?capturePlainData(ready.approvalIntent,
+        ['tenant','actor','campaign','action','operationId','parentReviewOperationId']):undefined;
+      if(reviewApproval&&(Object.keys(approvalIntent).length!==6||approvalIntent.action!=='approve'||
+         approvalIntent.parentReviewOperationId!==seed.operationId||approvalIntent.operationId===seed.operationId))throw fail();
+      reviewBootstrap=Object.freeze({...compound.profile,seed:Object.freeze(seed),
+        ...(reviewApproval?{approvalIntent:Object.freeze(approvalIntent)}:{})});
       reviewSessionId=ready.compoundSessionId;
     }
     const bridge=processPin(child.pid),authority=processPin(ready.authorityPid),supervisor=processPin(ready.supervisorPid);
@@ -195,7 +202,8 @@ async function startFixturePeer(scope,supervisorInput,operationBootstrapFd,compo
     const peer=Object.freeze({});
     const identity=Object.freeze({instance:ready.instance,authorityPid:authority.pid,scope:profile,
       ...(operationEnabled?{operationEnabled:true}:{}),...(compound?{compoundActivation:true}:{}),
-      ...(reviewWrite?{compoundReviewWrite:true}:{}),...(approvalWrite?{compoundApprovalWrite:true}:{})});
+      ...(reviewWrite?{compoundReviewWrite:true}:{}),...(approvalWrite?{compoundApprovalWrite:true}:{}),
+      ...(reviewApproval?{compoundReviewApproval:true}:{})});
     peers.set(peer,{pins:[bridge,authority,supervisor],identity,sentinel,sentinelInode:fdPin(sentinel),
       reviewBootstrap,reviewSessionId,supervisorFd,supervisorInode:supervisorPin?fdPin(supervisorFd):null,supervisorClaimed:false,supervisorSocket:child.stdio[6],
       probe:Buffer.alloc(1),close,get closed(){return closed;},
@@ -298,6 +306,12 @@ function takeSupervisorChannel(peer,branded){
           frame?.protocol===receiptSupervisorReviewWriteFixtureProtocol;
         const approval=['beginApprovalWrite','confirmCommittedApproval','observeCommittedApproval'].includes(frame?.op)||
           frame?.protocol===receiptSupervisorApprovalWriteFixtureProtocol;
+        const reviewApproval=frame?.protocol===receiptSupervisorReviewApprovalFixtureProtocol;
+        if(['reserveReview','observeReview','confirmReview'].includes(frame?.op))throw fail();
+        if(reviewApproval||frame?.op==='prepareApproval'){
+          if(!reviewApproval||!branded||state.identity.compoundReviewApproval!==true||
+             frame.sessionId!==state.reviewSessionId)throw fail();
+        }else if(review&&state.identity.compoundReviewApproval===true)throw fail();
         if((inspection||review||approval)&&(!branded||!state.reviewSessionId||frame.sessionId!==state.reviewSessionId||
            review!==(state.identity.compoundReviewWrite===true)||approval!==(state.identity.compoundApprovalWrite===true)))throw fail();
         return await new Promise((resolve,reject)=>{

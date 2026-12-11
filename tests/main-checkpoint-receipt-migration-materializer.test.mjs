@@ -18,7 +18,8 @@ import {
   activateMainReceiptCandidateFixture, closeMainReceiptActivationFixture, createReceiptActivationAuthorityFixture,
   activateCompoundReceiptFixture, closeCompoundReceiptActivationFixture, inspectCompoundReceiptActivationFixture,
   launchCompoundReceiptActivationFixture, launchCompoundReceiptWriteActivationFixture,
-  launchCompoundReceiptApprovalActivationFixture, prepareCompoundReceiptActivationFixture,
+  launchCompoundReceiptApprovalActivationFixture, launchCompoundReceiptReviewApprovalActivationFixture,
+  prepareCompoundReceiptActivationFixture,
   closeSeededMainReceiptReviewFixture, executeSeededMainReceiptReviewFixture, issueSeededMainReceiptReviewFixture,
   electMainReceiptActivationBindingFixture, inspectMainReceiptActivationFixture,
   inspectMainReceiptBindingElectionFixture, reopenMainReceiptActivationFixture,
@@ -45,11 +46,12 @@ import {
   executeMainReceiptSupervisorReviewWriteFixture, replayMainReceiptSupervisorCommittedReviewFixture,
   requestMainReceiptSupervisorApprovalWriteGrantFixture, inspectMainReceiptSupervisorApprovalWriteGrantFixture,
   executeMainReceiptSupervisorApprovalWriteFixture, replayMainReceiptSupervisorCommittedApprovalFixture,
+  prepareMainReceiptSupervisorApprovalFixture, receiptSupervisorReviewApprovalFixtureProtocol,
 } from '../server/intake/operational-main-receipt-supervisor-fixture.mjs';
 import {
   closeMainReceiptBindingPeerFixture, exchangeMainReceiptBindingPeerFixture,
   inspectMainReceiptBindingPeerFixture, startMainReceiptBindingPeerFixture, startMainReceiptOperationAuthorityFixture,
-  takeMainReceiptSupervisorSessionChannelFixture,
+  takeMainReceiptSupervisorChannelFixture, takeMainReceiptSupervisorSessionChannelFixture,
 } from '../scripts/main-receipt-binding-peer-fixture.mjs';
 import { assertOperationalSupervisorSession, closeOperationalSupervisorSession } from '../server/intake/operational-supervisor-scope.mjs';
 import { loadMigrations } from '../server/migrations/runner.mjs';
@@ -69,6 +71,8 @@ const anchorName='candidate-anchor.json';
 const hash=bytes=>createHash('sha256').update(bytes).digest('hex');
 const intentName='activate-intent.json',terminalName='activate-terminal.json';
 const approvalModes=['legitimate','stale','tenant','purpose','revision-mismatch','audience','suppression','certain-expired','uncertain-window','late-window'];
+const sameGenerationModes=['legitimate','forged-revision','forged-parent','forged-predecessor','authority-loss',
+  'lease-loss','raw-c2','sqlite-aba'];
 const activationDir=path=>`${path}.activation`;
 const permissions=path=>lstatSync(path).mode&0o777;
 const flockHelper='import fcntl; fcntl.flock(3, fcntl.LOCK_EX|fcntl.LOCK_NB)';
@@ -205,6 +209,113 @@ async function verifySeededApproval({fixtureTest,effect,approval,coordinator,sup
   }
 }
 
+async function verifySameGenerationPreparation({fixtureTest,scenario,coordinator,supervisorSession,
+  reviewPinPath,path,seededRequest,approvalIntent,scope,peer,identity,leaseFd,canonical,binding}){
+  const pinFd=openSync(reviewPinPath,constants.O_RDONLY|constants.O_NOFOLLOW);
+  const oracle=()=>{
+    const db=new DatabaseSync(path,{readOnly:true});
+    try{
+      return {head:{...db.prepare(headQuery).get()},
+        receipts:db.prepare('SELECT action,operation_id,status,revision_id FROM campaign_revision_receipts').all().map(row=>({...row})),
+        approvals:db.prepare('SELECT count(*) n FROM campaign_approvals').get().n,
+        journal:db.prepare('SELECT count(*) n FROM posta_freshness_log').get().n,
+        jobs:db.prepare('SELECT count(*) n FROM jobs').get().n};
+    }finally{db.close();}
+  };
+  const before=oracle();
+  try{
+    const grant=await requestMainReceiptSupervisorReviewWriteGrantFixture(supervisorSession,coordinator);
+    await assert.rejects(prepareMainReceiptSupervisorApprovalFixture(grant));
+    await assert.rejects(requestMainReceiptSupervisorApprovalWriteGrantFixture(supervisorSession,coordinator));
+    const review=await executeMainReceiptSupervisorReviewWriteFixture(grant,coordinator,pinFd,seededRequest);
+    assert.equal(review.authorityConfirmed,true);
+    assert.equal(review.result.status,201);
+    const after=oracle(),committedSha=hash(readFileSync(path));
+    const revision=review.result.body.id;
+    assert.deepEqual(after.receipts,[{action:'review',operation_id:seededRequest.operationId,status:201,revision_id:revision}]);
+    assert.deepEqual(after.head,review.head);
+    assert.equal(after.journal,before.journal+1);
+    assert.equal(after.approvals,before.approvals);
+    assert.equal(after.jobs,before.jobs);
+    await assert.rejects(prepareMainReceiptSupervisorApprovalFixture({...grant}));
+    await assert.rejects(prepareMainReceiptSupervisorApprovalFixture(grant,{revision:'caller-selected'}));
+    if(scenario==='legitimate'){
+      const {installationId,storeId}=scope;
+      const {operationId,tenant,actor,campaign}=approvalIntent;
+      const expected=describeCampaignRevisionReceiptRequest({installationId,storeId,tenant,actor,campaign,operationId,
+        payload:{action:'approve',revision}});
+      const lease=fstatSync(leaseFd,{bigint:true});
+      const [prepared,duplicate]=await Promise.allSettled([
+        prepareMainReceiptSupervisorApprovalFixture(grant),prepareMainReceiptSupervisorApprovalFixture(grant),
+      ]);
+      if(prepared.status==='rejected')throw prepared.reason;
+      assert.equal(duplicate.status,'rejected');
+      assert.deepEqual(prepared.value,{state:'PREPARED',transport:'RESPONSE_RECEIVED',simulatorOnly:true,
+        sqliteCommitVerified:false,scopeAvailable:false,head:review.head,seed:{...expected,operationId,revision}});
+      assert.equal(inspectMainReceiptBindingPeerFixture(peer),identity);
+      const winner=await exchangeMainReceiptBindingPeerFixture(peer,{
+        protocol:'POSTA_MAIN_RECEIPT_FIXTURE_BINDING_ELECTION_V1',op:'observeBinding',
+        challenge:randomUUID().replaceAll('-',''),scope,
+      });
+      assert.deepEqual(winner.winner,binding);
+      const currentLease=fstatSync(leaseFd,{bigint:true});
+      assert.equal(currentLease.dev,lease.dev);
+      assert.equal(currentLease.ino,lease.ino);
+      assert.equal(lstatSync(path,{bigint:true}).ino.toString(),binding.mainIno);
+      const replay=await replayMainReceiptSupervisorCommittedReviewFixture(grant,seededRequest);
+      assert.deepEqual(replay.result,review.result);
+      await assert.rejects(inspectMainReceiptSupervisorApprovalWriteGrantFixture(prepared.value));
+    }else if(scenario==='sqlite-aba'){
+      let changed=false;
+      const emit=Socket.prototype.emit;
+      const wire=fixtureTest.mock.method(Socket.prototype,'emit',function(event,...args){
+        const [chunk]=args;
+        if(event==='data'&&Buffer.isBuffer(chunk)&&chunk.includes('"op":"prepareApproval"')&&chunk.includes('"state":"PREPARED"')){
+          changed=true;
+          const external=new DatabaseSync(path);
+          try{
+            const original=external.prepare('PRAGMA user_version').get().user_version;
+            external.exec(`PRAGMA user_version=${original+1}`);
+            external.exec(`PRAGMA user_version=${original}`);
+          }finally{external.close();}
+        }
+        return emit.call(this,event,...args);
+      });
+      try{await assert.rejects(prepareMainReceiptSupervisorApprovalFixture(grant),{status:503,indeterminate:true});}
+      finally{wire.mock.restore();}
+      assert.equal(changed,true);
+      assert.throws(()=>inspectMainReceiptBindingPeerFixture(peer));
+      await assert.rejects(prepareMainReceiptSupervisorApprovalFixture(grant));
+    }else{
+      let intercepted=false;
+      const write=Socket.prototype.write;
+      const wire=fixtureTest.mock.method(Socket.prototype,'write',function(data,...args){
+        if(!Buffer.isBuffer(data)||!data.includes('"op":"prepareApproval"'))return write.call(this,data,...args);
+        intercepted=true;
+        const frame=JSON.parse(data);
+        if(scenario==='forged-revision')frame.revision='caller-selected';
+        if(scenario==='forged-parent')frame.parentReviewOperationId=randomUUID();
+        if(scenario==='forged-predecessor')frame.successor.commitment='0'.repeat(64);
+        if(scenario==='authority-loss')process.kill(identity.authorityPid,'SIGKILL');
+        if(scenario==='lease-loss'){
+          const unlock=spawnSync('python3',['-c','import fcntl; fcntl.flock(3, fcntl.LOCK_UN)'],
+            {stdio:['ignore','ignore','pipe',leaseFd]});
+          assert.equal(unlock.status,0,String(unlock.stderr));
+        }
+        return write.call(this,Buffer.from(canonical(frame)),...args);
+      });
+      try{await assert.rejects(prepareMainReceiptSupervisorApprovalFixture(grant),{status:503,indeterminate:true});}
+      finally{wire.mock.restore();}
+      assert.equal(intercepted,true);
+      await assert.rejects(prepareMainReceiptSupervisorApprovalFixture(grant));
+    }
+    assert.deepEqual(oracle(),after);
+    if(scenario!=='sqlite-aba')assert.equal(hash(readFileSync(path)),committedSha);
+  }finally{
+    try{closeSync(pinFd);}catch(error){assert.equal(error.code,'EBADF');}
+  }
+}
+
 async function sealedSnapshot(from,to,integrateWal=false){
   const db=new DatabaseSync(from,{readOnly:true});
   try{await backup(db,to);}finally{db.close();}
@@ -220,7 +331,7 @@ async function sealedSnapshot(from,to,integrateWal=false){
   return inspectReceiptMigrationSealedFile(to);
 }
 
-async function verifyReceiptMigrationFixture(t,approvalScenario){
+async function verifyReceiptMigrationFixture(t,approvalScenario,sameGenerationScenario){
   const saved=Object.fromEntries(['NODE_ENV','POSTA_TEST_SLICE','AWS_LAMBDA_FUNCTION_NAME'].map(name=>[name,process.env[name]]));
   t.after(()=>{for(const [key,value]of Object.entries(saved)){if(value===undefined)delete process.env[key];else process.env[key]=value;}});
   const history=await loadMigrations();
@@ -342,7 +453,7 @@ async function verifyReceiptMigrationFixture(t,approvalScenario){
   let materialized;
   const candidate=async()=>materialized??=await materializeMainReceiptMigrationCandidate(input);
 
-  if(!approvalScenario)await t.test('opens only the externally pinned E2 candidate inode for read-only inspection',async()=>{
+  if(!approvalScenario&&!sameGenerationScenario)await t.test('opens only the externally pinned E2 candidate inode for read-only inspection',async()=>{
     const authorityCalls=[...f.calls];
     const built=await candidate();
     const canonicalPin={
@@ -451,7 +562,9 @@ async function verifyReceiptMigrationFixture(t,approvalScenario){
 
   async function verifyCompoundReviewSession(fixtureTest,helloFirst,write=false,effect=null){
     const approval=effect===approvalScenario?seededApproval:undefined;
-    const label=approval?`e2-approve-${effect}`:effect?`c3c2c2-${effect}`:write?'c3c2c1-write':helloFirst?'c3c2b-hello':'c3c2b-review';
+    const sameGeneration=Boolean(sameGenerationScenario);
+    const label=sameGeneration?`e2-review-approve-${sameGenerationScenario}`:
+      approval?`e2-approve-${effect}`:effect?`c3c2c2-${effect}`:write?'c3c2c1-write':helloFirst?'c3c2b-hello':'c3c2b-review';
     const compoundTarget={...target,generationId:label,epochId:label,integrityKey:Buffer.alloc(32,approval?70+approvalModes.indexOf(effect):write?58:helloFirst?57:56)};
     fixtureTest.after(()=>compoundTarget.integrityKey.fill(0));
     const compoundSource=new DatabaseSync(`file:${sourcePin.path}?mode=ro&immutable=1`,{readOnly:true});
@@ -482,23 +595,40 @@ async function verifyReceiptMigrationFixture(t,approvalScenario){
         bootId:readFileSync('/proc/sys/kernel/random/boot_id','ascii').trim()};
       const seed=approval?.seed??{action:'review',operationId:seededRequest.operationId,authorityId:seededAuthorityId,requestDigest};
       const operation={instance,scope,binding,profileSha256,predecessor,seed};
-      const bootstrapProtocol=approval?'POSTA_MAIN_RECEIPT_FIXTURE_APPROVAL_WRITE_BOOTSTRAP_V3':
+      const approvalIntent=sameGeneration?{action:'approve',tenant:'tenant',actor:'actor',campaign:seededRequest.campaign,
+        operationId:randomUUID(),parentReviewOperationId:seededRequest.operationId}:undefined;
+      const bootstrapProtocol=sameGeneration?'POSTA_MAIN_RECEIPT_FIXTURE_REVIEW_APPROVAL_BOOTSTRAP_V4':
+        approval?'POSTA_MAIN_RECEIPT_FIXTURE_APPROVAL_WRITE_BOOTSTRAP_V3':
         write?'POSTA_MAIN_RECEIPT_FIXTURE_REVIEW_WRITE_BOOTSTRAP_V2':'POSTA_MAIN_RECEIPT_FIXTURE_OPERATION_BOOTSTRAP_V1';
-      const boot={protocol:bootstrapProtocol,launcher,...operation};
+      const boot={protocol:bootstrapProtocol,launcher,...operation,...(sameGeneration?{approvalIntent}:{})};
       const canonical=value=>JSON.stringify(value,(_key,item)=>item&&typeof item==='object'?
         Object.fromEntries(Object.entries(item).sort(([a],[b])=>a<b?-1:a>b?1:0)):item)+'\n';
       const bootPath=join(f.root,`${label}-bootstrap`);
       writeFileSync(bootPath,canonical(boot),{mode:0o400,flag:'wx'});
       const bootstrapFd=openSync(bootPath,constants.O_RDONLY|constants.O_NOFOLLOW);
-      const launch=approval?launchCompoundReceiptApprovalActivationFixture:
+      const launch=sameGeneration?launchCompoundReceiptReviewApprovalActivationFixture:
+        approval?launchCompoundReceiptApprovalActivationFixture:
         write?launchCompoundReceiptWriteActivationFixture:launchCompoundReceiptActivationFixture;
+      let rawSessionId;
+      let readReady;
+      if(sameGenerationScenario==='raw-c2'){
+        const emit=Socket.prototype.emit;
+        readReady=fixtureTest.mock.method(Socket.prototype,'emit',function(event,...args){
+          const [chunk]=args;
+          if(event==='data'&&Buffer.isBuffer(chunk)&&chunk.includes('"compoundSessionId"')){
+            rawSessionId=chunk.toString('ascii').match(/"compoundSessionId":"([a-f0-9]{32})"/)?.[1];
+          }
+          return emit.call(this,event,...args);
+        });
+      }
       try{peer=await launch(preview,bootstrapFd);}
-      finally{closeSync(bootstrapFd);}
+      finally{readReady?.mock.restore();closeSync(bootstrapFd);}
       const identity=inspectMainReceiptBindingPeerFixture(peer);
       assert.equal(identity.instance,instance);
       assert.equal(identity.compoundActivation,true);
       assert.equal(identity.compoundReviewWrite,write&&!approval?true:undefined);
       assert.equal(identity.compoundApprovalWrite,approval?true:undefined);
+      assert.equal(identity.compoundReviewApproval,sameGeneration?true:undefined);
       assert.equal(identity.operationEnabled,undefined);
       const election={protocol:'POSTA_MAIN_RECEIPT_FIXTURE_BINDING_ELECTION_V1',op:'electBinding',
         challenge:randomUUID().replaceAll('-',''),scope,binding};
@@ -537,18 +667,45 @@ async function verifyReceiptMigrationFixture(t,approvalScenario){
       possession=await transferMainReceiptBindingElectionFixture(proof);
       coordinator=await openMainReceiptCoordinatorFixture(possession);
       assert.throws(()=>takeMainReceiptSupervisorSessionChannelFixture(peer,Object.freeze({})));
-      supervisorSession=createMainReceiptSupervisorSessionFixture(peer);
+      if(sameGenerationScenario!=='raw-c2')supervisorSession=createMainReceiptSupervisorSessionFixture(peer);
       assert.throws(()=>assertOperationalMainCoordinatorContext(coordinator));
       assert.throws(()=>assertOperationalSupervisorSession(supervisorSession,coordinator));
-      const operationProtocol='POSTA_MAIN_RECEIPT_FIXTURE_OPERATION_AUTHORITY_V1';
+      const operationProtocol=sameGeneration?'POSTA_MAIN_RECEIPT_FIXTURE_REVIEW_APPROVAL_AUTHORITY_V4':
+        'POSTA_MAIN_RECEIPT_FIXTURE_OPERATION_AUTHORITY_V1';
       const callOperation=(op,fields={})=>exchangeMainReceiptBindingPeerFixture(peer,{
         protocol:operationProtocol,op,challenge:randomUUID().replaceAll('-',''),...operation,...fields,
       });
-      const reserved=await callOperation('reserveOperation');
+      const reserveOp=sameGeneration?'reserveReview':'reserveOperation';
+      const reserved=await callOperation(reserveOp);
       assert.deepEqual(reserved,{
-        protocol:operationProtocol,op:'reserveOperation',challenge:reserved.challenge,...operation,
+        protocol:operationProtocol,op:reserveOp,challenge:reserved.challenge,...operation,
         transport:'RESPONSE_RECEIVED',state:'PREPARED',successor:null,simulatorOnly:true,sqliteCommitVerified:false,
       });
+      if(sameGenerationScenario==='raw-c2'){
+        assert.equal(typeof rawSessionId,'string');
+        const raw=takeMainReceiptSupervisorChannelFixture(peer);
+        let forwarded=false;
+        const write=Socket.prototype.write;
+        const wire=fixtureTest.mock.method(Socket.prototype,'write',function(data,...args){
+          if(Buffer.isBuffer(data)&&data.includes('"op":"prepareApproval"'))forwarded=true;
+          return write.call(this,data,...args);
+        });
+        try{
+          await assert.rejects(raw.exchange({protocol:receiptSupervisorReviewApprovalFixtureProtocol,op:'prepareApproval',
+            scope,sessionId:rawSessionId,grantId:'2'.repeat(64),challenge:'3'.repeat(32),successor:predecessor,
+            proofDigest:'4'.repeat(64)}));
+          assert.equal(forwarded,false);
+          assert.throws(()=>inspectMainReceiptBindingPeerFixture(peer));
+          assert.equal(hash(readFileSync(path)),bundle.built.targetFile.sha256);
+        }finally{wire.mock.restore();raw.close();}
+        return;
+      }
+      if(sameGeneration){
+        await verifySameGenerationPreparation({fixtureTest,scenario:sameGenerationScenario,coordinator,supervisorSession,
+          reviewPinPath,path,seededRequest,approvalIntent,scope,peer,identity,leaseFd,canonical,binding});
+        assert.deepEqual(f.calls,authorityCalls);
+        return;
+      }
       assert.equal((await callOperation('observeOperation')).state,'PREPARED');
       if(approval){
         await verifySeededApproval({fixtureTest,effect,approval,coordinator,supervisorSession,reviewPinPath,path});
@@ -774,7 +931,7 @@ async function verifyReceiptMigrationFixture(t,approvalScenario){
     }
   }
 
-  if(approvalScenario){
+  if(approvalScenario||sameGenerationScenario){
     await verifyCompoundReviewSession(t,false,true,approvalScenario);
     return;
   }
@@ -1802,4 +1959,7 @@ test('offline 0018 V2 materialization seals a distinct inode without granting ho
   t=>verifyReceiptMigrationFixture(t));
 for(const scenario of approvalModes){
   test(`isolated E2 approval: ${scenario}`,directoryFixtures,t=>verifyReceiptMigrationFixture(t,scenario));
+}
+for(const scenario of sameGenerationModes){
+  test(`same-generation E2 preparation: ${scenario}`,directoryFixtures,t=>verifyReceiptMigrationFixture(t,undefined,scenario));
 }

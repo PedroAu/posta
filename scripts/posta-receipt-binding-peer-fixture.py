@@ -66,7 +66,8 @@ def stop(process):
         process.wait(timeout=3)
 
 
-def launch(scope, supervisor_pin, operation_enabled, compound=False, review_write=False, approval_write=False):
+def launch(scope, supervisor_pin, operation_enabled, compound=False, review_write=False, approval_write=False,
+           review_approval=False):
     PROTOCOL.fixture_required()
     PROTOCOL.scope_key(scope)
     parent = os.getppid()
@@ -79,7 +80,9 @@ def launch(scope, supervisor_pin, operation_enabled, compound=False, review_writ
                      or not stat.S_ISDIR(os.fstat(ACTIVATION_DIRECTORY).st_mode)
                      or not stat.S_ISSOCK(os.fstat(ACTIVATION_COMPLETE).st_mode)):
         raise PROTOCOL.unavailable()
-    operation_profile = (PROTOCOL.read_operation_bootstrap(OPERATION_BOOTSTRAP, scope, parent, review_write, approval_write)
+    operation_profile = (PROTOCOL.read_operation_bootstrap(OPERATION_BOOTSTRAP, scope, parent,
+                                                           review_write and not review_approval, approval_write,
+                                                           review_approval)
                          if operation_enabled else None)
     with ExitStack() as owned:
         parent_pidfd = os.pidfd_open(parent)
@@ -116,7 +119,8 @@ def launch(scope, supervisor_pin, operation_enabled, compound=False, review_writ
                 supervisor_fds = (observe_peer.fileno(), FD6, ACTIVATION_DIRECTORY, supervisor_sender.fileno())
                 signal_args = [str(ACTIVATION_COMPLETE)] if compound else []
                 if review_write:
-                    signal_args.append("--approval-write" if approval_write else "--review-write")
+                    signal_args.append("--review-approval" if review_approval else
+                                       "--approval-write" if approval_write else "--review-write")
                 if compound:
                     supervisor_fds += (ACTIVATION_COMPLETE,)
                 observer = owned.enter_context(subprocess.Popen(
@@ -143,7 +147,9 @@ def launch(scope, supervisor_pin, operation_enabled, compound=False, review_writ
                               "--operation-bootstrap-sha256", PROTOCOL.operation_bootstrap_digest(operation_profile)]
             if compound:
                 operation_args.append("--operation-attestation")
-            if review_write:
+            if review_approval:
+                operation_args.append("--review-approval")
+            elif review_write:
                 operation_args.append("--review-write")
             if approval_write:
                 operation_args.append("--approval-write")
@@ -181,6 +187,8 @@ def launch(scope, supervisor_pin, operation_enabled, compound=False, review_writ
                 startup["compoundPredecessor"] = operation_profile["predecessor"]
                 startup["compoundSeed"] = operation_profile["seed"]
                 startup["compoundSessionId"] = review_session
+                if review_approval:
+                    startup["approvalIntent"] = operation_profile["approvalIntent"]
                 if operation_profile["profileSha256"] != supervisor_pin.get("profileSha256"):
                     raise PROTOCOL.unavailable()
             observer.stdin.write(PROTOCOL.canonical(startup))
@@ -198,6 +206,8 @@ def launch(scope, supervisor_pin, operation_enabled, compound=False, review_writ
             peer_ready["compoundSessionId"] = review_session
             if review_write:
                 peer_ready["compoundApprovalWrite" if approval_write else "compoundReviewWrite"] = True
+            if review_approval:
+                peer_ready["approvalIntent"] = operation_profile["approvalIntent"]
         elif operation_profile is not None:
             peer_ready["operationEnabled"] = True
         sys.stdout.buffer.write(PROTOCOL.canonical(peer_ready))
@@ -226,16 +236,18 @@ def launch(scope, supervisor_pin, operation_enabled, compound=False, review_writ
 def main():
     try:
         args = sys.argv[1:]
-        writer_modes = ("--compound-review-write-bootstrap", "--compound-approval-write-bootstrap")
+        writer_modes = ("--compound-review-write-bootstrap", "--compound-approval-write-bootstrap",
+                        "--compound-review-approval-bootstrap")
         compound = len(args) == 3 and args[2] in ("--compound-bootstrap", *writer_modes)
         review_write = compound and args[2] in writer_modes
         approval_write = compound and args[2] == "--compound-approval-write-bootstrap"
+        review_approval = compound and args[2] == "--compound-review-approval-bootstrap"
         if len(args) not in (1, 2) and not compound:
             raise PROTOCOL.unavailable()
         scope = PROTOCOL.parse_frame(args[0].encode("ascii"))
         operation_enabled = compound or (len(args) == 2 and args[1] == "--operation-bootstrap")
         pin = PROTOCOL.parse_frame(args[1].encode("ascii")) if compound or (len(args) == 2 and not operation_enabled) else None
-        launch(scope, pin, operation_enabled, compound, review_write, approval_write)
+        launch(scope, pin, operation_enabled, compound, review_write, approval_write, review_approval)
     except (IndexError, OSError, ValueError, RuntimeError, RecursionError):
         return 1
     return 0

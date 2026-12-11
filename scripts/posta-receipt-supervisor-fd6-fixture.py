@@ -26,6 +26,7 @@ PROTOCOL = "POSTA_MAIN_RECEIPT_FIXTURE_SUPERVISOR_FD6_V2"
 REVIEW_PROTOCOL = "POSTA_MAIN_RECEIPT_FIXTURE_REVIEW_GRANT_FD6_V1"
 REVIEW_WRITE_PROTOCOL = "POSTA_MAIN_RECEIPT_FIXTURE_REVIEW_WRITE_GRANT_FD6_V1"
 APPROVAL_WRITE_PROTOCOL = "POSTA_MAIN_RECEIPT_FIXTURE_APPROVAL_WRITE_GRANT_FD6_V1"
+REVIEW_APPROVAL_PROTOCOL = "POSTA_MAIN_RECEIPT_FIXTURE_REVIEW_APPROVAL_PREPARE_FD6_V4"
 REVIEW_TTL_MS = 5000
 DIRECTORY = BRIDGE.ACTIVATION_DIRECTORY
 ACTIVATION_SIGNAL_PROTOCOL = "POSTA_MAIN_RECEIPT_FIXTURE_ACTIVATION_COMPLETE_V1"
@@ -37,11 +38,13 @@ PROFILE = {"schemaVersion": "0019", "possibleKind": "campaign-revision",
            "queryOnly": True, "snapshotOnly": True, "scopeAvailable": False, "leaseObserved": True}
 
 
-def startup_profile(compound, approval_write):
+def startup_profile(compound, approval_write, review_approval=False):
     profile = AUTHORITY.parse_frame(sys.stdin.buffer.readline(AUTHORITY.LIMIT + 1))
     fields = {"scope", "instance", "nodePid", "authorityPid", "nodeStart", "authorityStart", "bridgeStart", "pin"}
     if compound:
         fields.update(("compoundBinding", "compoundPredecessor", "compoundSeed", "compoundSessionId"))
+    if review_approval:
+        fields.add("approvalIntent")
     if (set(profile) != fields
             or not all(AUTHORITY.matches(AUTHORITY.UINT64, profile[field])
                        for field in ("nodeStart", "authorityStart", "bridgeStart"))
@@ -61,6 +64,8 @@ def startup_profile(compound, approval_write):
         AUTHORITY.valid_review_seed(profile["compoundSeed"], approval_write)
         if not AUTHORITY.matches(AUTHORITY.HEX32, profile["compoundSessionId"]):
             raise AUTHORITY.unavailable()
+    if review_approval:
+        AUTHORITY.valid_approval_intent({**review_operation(profile), "approvalIntent": profile["approvalIntent"]})
     return profile
 
 
@@ -201,11 +206,13 @@ def review_operation(profile):
             "predecessor": profile["compoundPredecessor"], "seed": profile["compoundSeed"]}
 
 
-def grant_review(request, profile, observer, authority_cred, reprove, review_write):
+def grant_review(request, profile, observer, authority_cred, reprove, review_write, review_approval=False):
     deadline = time.monotonic_ns() + REVIEW_TTL_MS * 1_000_000
     operation = review_operation(profile)
     authority_protocol = AUTHORITY.REVIEW_WRITE_PROTOCOL if review_write else AUTHORITY.OPERATION_PROTOCOL
     authority_op = "observeWriteReview" if review_write else "observeOperation"
+    if review_approval:
+        authority_protocol, authority_op = AUTHORITY.REVIEW_APPROVAL_PROTOCOL, "observeReview"
     observe = {"protocol": authority_protocol, "op": authority_op, "challenge": secrets.token_hex(16), **operation}
     outgoing = AUTHORITY.canonical(observe)
     if observer.send(outgoing) != len(outgoing):
@@ -257,7 +264,63 @@ def review_commit_reply(request, issued, profile, observer, authority_cred, repr
     return AUTHORITY.canonical({**request, **tags})
 
 
-def serve(observe_fd, ready_fd, signal_fd=None, review_write=False, approval_write=False):
+def review_approval_reply(request, issued, profile, observer, authority_cred, reprove, confirmed, prepared):
+    fields = {"protocol", "op", "scope", "challenge", "sessionId", "grantId", "successor", "proofDigest"}
+    op = request.get("op")
+    if op == "confirmCommittedReview":
+        fields.add("receipt")
+    elif op not in ("observeCommittedReview", "prepareApproval") or confirmed is None:
+        raise AUTHORITY.unavailable()
+    if (set(request) != fields or request["protocol"] != REVIEW_APPROVAL_PROTOCOL
+            or any(request[field] != issued[field] for field in ("scope", "sessionId", "grantId"))
+            or not AUTHORITY.matches(AUTHORITY.HEX32, request["challenge"])
+            or not AUTHORITY.matches(AUTHORITY.HEX64, request["proofDigest"])):
+        raise AUTHORITY.unavailable()
+    AUTHORITY.valid_head(request["successor"])
+    proof = {field: request[field] for field in ("sessionId", "grantId", "successor", "proofDigest")}
+    if confirmed is not None and any(confirmed[field] != value for field, value in proof.items()):
+        raise AUTHORITY.unavailable()
+    tags = {"state": "CONFIRMED", "transport": "RESPONSE_RECEIVED", "simulatorOnly": True, "sqliteCommitVerified": False}
+    head = proof["successor"]
+    if op == "prepareApproval":
+        if prepared:
+            raise AUTHORITY.unavailable()
+        intent = profile["approvalIntent"]
+        seed = AUTHORITY.derive_approval_seed(request["scope"], intent, confirmed["receipt"]["revision"])
+        operation = review_operation(profile)
+        prepare = {**operation, "protocol": AUTHORITY.REVIEW_APPROVAL_PROTOCOL, "op": "prepareApproval",
+                   "challenge": secrets.token_hex(16), "sessionId": proof["sessionId"],
+                   "parentReviewOperationId": intent["parentReviewOperationId"], "predecessor": head, "seed": seed}
+        tags.update(state="PREPARED", scopeAvailable=False)
+        exchange_review_approval(prepare, {**tags, "successor": None}, observer, authority_cred, reprove)
+        return AUTHORITY.canonical({**request, **tags, "seed": seed}), confirmed, True
+    if op == "confirmCommittedReview":
+        proof["receipt"] = request["receipt"]
+        if confirmed is not None and proof != confirmed:
+            raise AUTHORITY.unavailable()
+    else:
+        observe = {**review_operation(profile), "protocol": AUTHORITY.REVIEW_APPROVAL_PROTOCOL,
+                   "op": "observeReview", "challenge": secrets.token_hex(16)}
+        exchange_review_approval(observe, {**tags, "successor": head}, observer, authority_cred, reprove)
+        return AUTHORITY.canonical({**request, **tags}), confirmed, prepared
+    confirm = {**review_operation(profile), **proof, "protocol": AUTHORITY.REVIEW_APPROVAL_PROTOCOL,
+               "op": "confirmReview", "challenge": secrets.token_hex(16)}
+    exchange_review_approval(confirm, tags, observer, authority_cred, reprove)
+    return AUTHORITY.canonical({**request, **tags}), proof, prepared
+
+
+def exchange_review_approval(request, tags, observer, authority_cred, reprove):
+    reprove()
+    outgoing = AUTHORITY.canonical(request)
+    if observer.send(outgoing) != len(outgoing):
+        raise AUTHORITY.unavailable()
+    response = AUTHORITY.credentialled_packet(observer, authority_cred)
+    if AUTHORITY.canonical(response) != AUTHORITY.canonical({**request, **tags}):
+        raise AUTHORITY.unavailable()
+    reprove()
+
+
+def serve(observe_fd, ready_fd, signal_fd=None, review_write=False, approval_write=False, review_approval=False):
     AUTHORITY.fixture_required()
     if (min(observe_fd, ready_fd) <= 2 or len({observe_fd, ready_fd, 6, DIRECTORY}) != 4
             or not stat.S_ISFIFO(os.fstat(0).st_mode) or not stat.S_ISFIFO(os.fstat(ready_fd).st_mode)):
@@ -267,7 +330,7 @@ def serve(observe_fd, ready_fd, signal_fd=None, review_write=False, approval_wri
         raise AUTHORITY.unavailable()
     if compound and (signal_fd != BRIDGE.ACTIVATION_COMPLETE or signal_fd in (observe_fd, ready_fd)):
         raise AUTHORITY.unavailable()
-    profile = startup_profile(compound, approval_write)
+    profile = startup_profile(compound, approval_write, review_approval)
     bridge_pid = os.getppid()
     with ExitStack() as owned:
         fd6 = owned.enter_context(socket.socket(fileno=6))
@@ -301,6 +364,8 @@ def serve(observe_fd, ready_fd, signal_fd=None, review_write=False, approval_wri
         authority_cred = (profile["authorityPid"], os.getuid(), os.getgid())
         completed = False
         issued_review = None
+        confirmed_review = None
+        approval_prepared = False
         signal = None
         if compound:
             signal = owned.enter_context(socket.socket(fileno=signal_fd))
@@ -350,7 +415,13 @@ def serve(observe_fd, ready_fd, signal_fd=None, review_write=False, approval_wri
                         raise AUTHORITY.unavailable()
                     check_peers()
 
-                response = review_commit_reply(request, issued_review, profile, observer, authority_cred, reprove_commit, approval_write)
+                if review_approval:
+                    response, confirmed_review, approval_prepared = review_approval_reply(
+                        request, issued_review, profile, observer, authority_cred, reprove_commit,
+                        confirmed_review, approval_prepared)
+                else:
+                    response = review_commit_reply(request, issued_review, profile, observer, authority_cred,
+                                                   reprove_commit, approval_write)
                 if len(response) > AUTHORITY.LIMIT:
                     raise AUTHORITY.unavailable()
                 fd6.sendall(response)
@@ -358,6 +429,8 @@ def serve(observe_fd, ready_fd, signal_fd=None, review_write=False, approval_wri
             mode = (request.get("protocol"), request.get("op"))
             begin = ((APPROVAL_WRITE_PROTOCOL, "beginApprovalWrite") if approval_write
                      else (REVIEW_WRITE_PROTOCOL, "beginReviewWrite") if review_write else (REVIEW_PROTOCOL, "beginReview"))
+            if review_approval:
+                begin = (REVIEW_APPROVAL_PROTOCOL, "beginReviewWrite")
             review = mode == begin
             if (set(request) != {"protocol", "op", "challenge", "sessionId", "scope"}
                     or (mode != (PROTOCOL, "hello") and not (review and completed_chain is not None
@@ -379,7 +452,8 @@ def serve(observe_fd, ready_fd, signal_fd=None, review_write=False, approval_wri
                         raise AUTHORITY.unavailable()
                     check_peers()
 
-                issued_review = grant_review(request, profile, observer, authority_cred, reprove_grant, review_write)
+                issued_review = grant_review(request, profile, observer, authority_cred, reprove_grant, review_write,
+                                             review_approval)
                 response = AUTHORITY.canonical(issued_review)
                 if len(response) > AUTHORITY.LIMIT:
                     raise AUTHORITY.unavailable()
@@ -412,10 +486,12 @@ def serve(observe_fd, ready_fd, signal_fd=None, review_write=False, approval_wri
 if __name__ == "__main__":
     try:
         args = sys.argv[1:]
-        review_write = len(args) == 4 and args[3] in ("--review-write", "--approval-write")
+        review_write = len(args) == 4 and args[3] in ("--review-write", "--approval-write", "--review-approval")
         approval_write = review_write and args[3] == "--approval-write"
+        review_approval = review_write and args[3] == "--review-approval"
         if len(args) not in (2, 3) and not review_write:
             raise AUTHORITY.unavailable()
-        serve(int(args[0]), int(args[1]), int(args[2]) if len(args) >= 3 else None, review_write, approval_write)
+        serve(int(args[0]), int(args[1]), int(args[2]) if len(args) >= 3 else None,
+              review_write, approval_write, review_approval)
     except (IndexError, OSError, ValueError, RuntimeError, RecursionError):
         sys.exit(1)

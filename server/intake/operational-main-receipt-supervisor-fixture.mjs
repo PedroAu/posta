@@ -9,11 +9,13 @@ import {
 } from './operational-main-receipt-possession-fixture.mjs';
 import {captureOperationalCampaignRevisionFixtureRequest,fixtureCampaignRevisionClock} from './operational-campaign-revision-domain.mjs';
 import {captureCampaignRevisionWritePayload} from '../campaign-revision-write-contract.mjs';
+import {describeCampaignRevisionReceiptRequest} from '../campaign-revision-receipts.mjs';
 
 export const receiptSupervisorFixtureProtocol='POSTA_MAIN_RECEIPT_FIXTURE_SUPERVISOR_FD6_V2';
 export const receiptSupervisorReviewFixtureProtocol='POSTA_MAIN_RECEIPT_FIXTURE_REVIEW_GRANT_FD6_V1';
 export const receiptSupervisorReviewWriteFixtureProtocol='POSTA_MAIN_RECEIPT_FIXTURE_REVIEW_WRITE_GRANT_FD6_V1';
 export const receiptSupervisorApprovalWriteFixtureProtocol='POSTA_MAIN_RECEIPT_FIXTURE_APPROVAL_WRITE_GRANT_FD6_V1';
+export const receiptSupervisorReviewApprovalFixtureProtocol='POSTA_MAIN_RECEIPT_FIXTURE_REVIEW_APPROVAL_PREPARE_FD6_V4';
 const reviewTtlMs=5000;
 const expectedProfile=Object.freeze({schemaVersion:'0019',possibleKind:'campaign-revision',
   queryOnly:true,snapshotOnly:true,scopeAvailable:false,leaseObserved:true});
@@ -146,7 +148,8 @@ async function requestReviewGrant(session,context,action){
     if(sessionState(session)!==state)fail();
     sameRecord(initial.head,state.channel.reviewBootstrap.predecessor);
     sameRecord(initial.binding,state.channel.reviewBootstrap.binding);
-    const protocol=approval?receiptSupervisorApprovalWriteFixtureProtocol:
+    const protocol=state.identity.compoundReviewApproval?receiptSupervisorReviewApprovalFixtureProtocol:
+      approval?receiptSupervisorApprovalWriteFixtureProtocol:
       write?receiptSupervisorReviewWriteFixtureProtocol:receiptSupervisorReviewFixtureProtocol;
     const op=approval?'beginApprovalWrite':write?'beginReviewWrite':'beginReview';
     const request=Object.freeze({protocol,op,challenge:randomBytes(16).toString('hex'),
@@ -228,7 +231,7 @@ function proofDigest(entry,snapshot){
     entry.inspected.seed.action==='approve'?'POSTA_MAIN_RECEIPT_FIXTURE_COMMITTED_APPROVAL_PROOF_V1':
       'POSTA_MAIN_RECEIPT_FIXTURE_COMMITTED_REVIEW_PROOF_V1',entry.state.identity.instance,
     entry.state.sessionId,entry.inspected.grantId,entry.observed.scope,entry.observed.binding,entry.inspected.seed,
-    entry.observed.head,snapshot.head,snapshot.receipt,
+    entry.observed.head,snapshot.head,snapshot.receipt,...(snapshot.projection?[snapshot.projection]:[]),
   ])).digest('hex');
 }
 
@@ -244,20 +247,23 @@ async function exchangeCommittedReview(entry,committed,observe){
   const digest=proofDigest(entry,current);
   if(digest!==proofDigest(entry,committed.snapshot))fail();
   const approval=entry.inspected.seed.action==='approve';
-  const protocol=approval?receiptSupervisorApprovalWriteFixtureProtocol:receiptSupervisorReviewWriteFixtureProtocol;
+  const reviewApproval=state.identity.compoundReviewApproval===true;
+  const protocol=reviewApproval?receiptSupervisorReviewApprovalFixtureProtocol:
+    approval?receiptSupervisorApprovalWriteFixtureProtocol:receiptSupervisorReviewWriteFixtureProtocol;
   const op=approval?(observe?'observeCommittedApproval':'confirmCommittedApproval'):
     (observe?'observeCommittedReview':'confirmCommittedReview');
   const request=Object.freeze({protocol,op,grantId:entry.inspected.grantId,
     sessionId:state.sessionId,challenge:randomBytes(16).toString('hex'),scope:entry.observed.scope,
-    successor:current.head,proofDigest:digest});
+    successor:current.head,proofDigest:digest,...(reviewApproval&&!observe?{receipt:current.projection}:{})});
   const response=await state.channel.exchange(request);
   if(sessionState(session)!==state)fail();
   const expected={...request,state:'CONFIRMED',transport:'RESPONSE_RECEIVED',simulatorOnly:true,sqliteCommitVerified:false};
-  const {scope,successor,...header}=capturePlainData(response,Object.keys(expected));
-  const {scope:expectedScope,successor:expectedSuccessor,...expectedHeader}=expected;
+  const {scope,successor,receipt,...header}=capturePlainData(response,Object.keys(expected));
+  const {scope:expectedScope,successor:expectedSuccessor,receipt:expectedReceipt,...expectedHeader}=expected;
   sameRecord(header,expectedHeader);
   sameRecord(scope,expectedScope);
   sameRecord(successor,expectedSuccessor);
+  if(expectedReceipt)sameRecord(receipt,expectedReceipt);
   const audited=committed.reprove(observe);
   if(proofDigest(entry,audited)!==digest||sessionState(session)!==state)fail();
   return Object.freeze({locallyCommitted:true,authorityConfirmed:true,simulatorOnly:true,sqliteCommitVerified:false,
@@ -307,9 +313,51 @@ export async function replayMainReceiptSupervisorCommittedApprovalFixture(grant,
   return replayCommitted(grant,input,'approve');
 }
 
+export async function prepareMainReceiptSupervisorApprovalFixture(grant,...extra){
+  const active=committedReviews.get(grant);
+  if(extra.length||!active||active.replaying||active.prepareSpent||!active.entry.state.identity.compoundReviewApproval)fail();
+  active.prepareSpent=true;
+  active.preparing=true;
+  const {entry,committed}=active,{session,state}=entry;
+  let dispatched=false;
+  try{
+    if(sessionState(session)!==state)fail();
+    const current=committed.reprove(true),digest=proofDigest(entry,current);
+    if(digest!==proofDigest(entry,committed.snapshot))fail();
+    const intent=state.channel.reviewBootstrap.approvalIntent;
+    const {tenant,actor,campaign,revision}=current.projection;
+    sameRecord({tenant,actor,campaign},{tenant:intent.tenant,actor:intent.actor,campaign:intent.campaign});
+    const {installationId,storeId}=entry.observed.scope;
+    const identity=describeCampaignRevisionReceiptRequest({installationId,storeId,tenant,actor,campaign,
+      operationId:intent.operationId,payload:{action:'approve',revision}});
+    const request=Object.freeze({protocol:receiptSupervisorReviewApprovalFixtureProtocol,op:'prepareApproval',
+      scope:entry.observed.scope,sessionId:state.sessionId,grantId:entry.inspected.grantId,
+      challenge:randomBytes(16).toString('hex'),successor:current.head,proofDigest:digest});
+    dispatched=true;
+    const response=await state.channel.exchange(request);
+    const tags={state:'PREPARED',transport:'RESPONSE_RECEIVED',simulatorOnly:true,sqliteCommitVerified:false,
+      scopeAvailable:false};
+    const {scope,successor,seed,...header}=capturePlainData(response,[...Object.keys(request),...Object.keys(tags),'seed']);
+    const {scope:expectedScope,successor:expectedSuccessor,...expectedHeader}=request;
+    sameRecord(header,{...expectedHeader,...tags});
+    sameRecord(scope,expectedScope);
+    sameRecord(successor,expectedSuccessor);
+    const expectedSeed=Object.freeze({...identity,operationId:intent.operationId,revision});
+    sameRecord(seed,expectedSeed);
+    const audited=committed.reprove(true);
+    if(proofDigest(entry,audited)!==digest||sessionState(session)!==state)fail();
+    return Object.freeze({...tags,head:audited.head,seed:expectedSeed});
+  }catch(error){
+    closeMainReceiptSupervisorSessionFixture(session);
+    if(dispatched)throw Object.assign(new Error('Preparo da aprovação da fixture 0019 indeterminado.',{cause:error}),
+      {status:503,indeterminate:true});
+    throw error;
+  }finally{active.preparing=false;}
+}
+
 async function replayCommitted(grant,input,action){
   const active=committedReviews.get(grant);
-  if(!active||active.replaying||active.entry.inspected.seed.action!==action)fail();
+  if(!active||active.replaying||active.preparing||active.entry.inspected.seed.action!==action)fail();
   const {entry,committed,request}=active;
   const {payload,...header}=operationRequest(input,action);
   const {payload:expectedPayload,...expectedHeader}=request;
