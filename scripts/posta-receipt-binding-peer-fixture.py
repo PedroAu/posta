@@ -160,6 +160,7 @@ def launch(scope, supervisor_pin, operation_enabled, compound=False):
         if not select.select([ready], [], [], 3)[0] or ready.read(1) != b"1":
             raise PROTOCOL.unavailable()
         instance = operation_profile["instance"] if operation_profile is not None else secrets.token_hex(32)
+        review_session = secrets.token_hex(16) if compound else None
         if supervisor_pin is not None:
             startup = {
                 "scope": scope, "instance": instance, "nodePid": parent, "authorityPid": service.pid,
@@ -169,6 +170,8 @@ def launch(scope, supervisor_pin, operation_enabled, compound=False):
             if compound:
                 startup["compoundBinding"] = operation_profile["binding"]
                 startup["compoundPredecessor"] = operation_profile["predecessor"]
+                startup["compoundSeed"] = operation_profile["seed"]
+                startup["compoundSessionId"] = review_session
                 if operation_profile["profileSha256"] != supervisor_pin.get("profileSha256"):
                     raise PROTOCOL.unavailable()
             observer.stdin.write(PROTOCOL.canonical(startup))
@@ -182,6 +185,8 @@ def launch(scope, supervisor_pin, operation_enabled, compound=False):
         }
         if compound:
             peer_ready["compound"] = {key: operation_profile[key] for key in ("binding", "profileSha256", "predecessor")}
+            peer_ready["compoundSeed"] = operation_profile["seed"]
+            peer_ready["compoundSessionId"] = review_session
         elif operation_profile is not None:
             peer_ready["operationEnabled"] = True
         sys.stdout.buffer.write(PROTOCOL.canonical(peer_ready))

@@ -185,12 +185,15 @@ def read_operation_bootstrap(fd, scope, launcher_pid):
     valid_head(profile["predecessor"])
     if profile["predecessor"]["position"] != "0" or int(profile["predecessor"]["version"]) > 2**64 - 3:
         raise unavailable()
-    seed = profile["seed"]
+    valid_review_seed(profile["seed"])
+    return profile
+
+
+def valid_review_seed(seed):
     if (not isinstance(seed, dict) or set(seed) != {"operationId", "authorityId", "action", "requestDigest"}
             or seed["action"] != "review" or not matches(UUID4, seed["operationId"])
             or not all(matches(HEX64, seed[field]) for field in ("authorityId", "requestDigest"))):
         raise unavailable()
-    return profile
 
 
 def operation_bootstrap_digest(profile):

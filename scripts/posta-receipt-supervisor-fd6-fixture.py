@@ -14,6 +14,7 @@ import select
 import socket
 import stat
 import sys
+import time
 
 
 SPEC = importlib.util.spec_from_file_location("receipt_fixture_peer",
@@ -22,6 +23,8 @@ BRIDGE = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(BRIDGE)
 AUTHORITY = BRIDGE.PROTOCOL
 PROTOCOL = "POSTA_MAIN_RECEIPT_FIXTURE_SUPERVISOR_FD6_V2"
+REVIEW_PROTOCOL = "POSTA_MAIN_RECEIPT_FIXTURE_REVIEW_GRANT_FD6_V1"
+REVIEW_TTL_MS = 5000
 DIRECTORY = BRIDGE.ACTIVATION_DIRECTORY
 ACTIVATION_SIGNAL_PROTOCOL = "POSTA_MAIN_RECEIPT_FIXTURE_ACTIVATION_COMPLETE_V1"
 TERMINAL = "POSTA_MAIN_RECEIPT_FIXTURE_ACTIVATION_TERMINAL_V2"
@@ -36,7 +39,7 @@ def startup_profile(compound):
     profile = AUTHORITY.parse_frame(sys.stdin.buffer.readline(AUTHORITY.LIMIT + 1))
     fields = {"scope", "instance", "nodePid", "authorityPid", "nodeStart", "authorityStart", "bridgeStart", "pin"}
     if compound:
-        fields.update(("compoundBinding", "compoundPredecessor"))
+        fields.update(("compoundBinding", "compoundPredecessor", "compoundSeed", "compoundSessionId"))
     if (set(profile) != fields
             or not all(AUTHORITY.matches(AUTHORITY.UINT64, profile[field])
                        for field in ("nodeStart", "authorityStart", "bridgeStart"))
@@ -53,6 +56,9 @@ def startup_profile(compound):
     if compound:
         AUTHORITY.valid_binding(profile["compoundBinding"])
         AUTHORITY.valid_head(profile["compoundPredecessor"])
+        AUTHORITY.valid_review_seed(profile["compoundSeed"])
+        if not AUTHORITY.matches(AUTHORITY.HEX32, profile["compoundSessionId"]):
+            raise AUTHORITY.unavailable()
     return profile
 
 
@@ -187,6 +193,29 @@ def attest_activation(observer, authority_cred, evidence, reprove):
     exchange("finalizeActivation", witness=witness)
 
 
+def grant_review(request, profile, observer, authority_cred, reprove):
+    deadline = time.monotonic_ns() + REVIEW_TTL_MS * 1_000_000
+    operation = {"instance": profile["instance"], "scope": profile["scope"],
+                 "binding": profile["compoundBinding"], "profileSha256": profile["pin"]["profileSha256"],
+                 "predecessor": profile["compoundPredecessor"], "seed": profile["compoundSeed"]}
+    observe = {"protocol": AUTHORITY.OPERATION_PROTOCOL, "op": "observeOperation",
+               "challenge": secrets.token_hex(16), **operation}
+    outgoing = AUTHORITY.canonical(observe)
+    if observer.send(outgoing) != len(outgoing):
+        raise AUTHORITY.unavailable()
+    observed = AUTHORITY.credentialled_packet(observer, authority_cred)
+    expected = {**observe, "state": "PREPARED", "successor": None, "transport": "RESPONSE_RECEIVED",
+                "simulatorOnly": True, "sqliteCommitVerified": False}
+    if AUTHORITY.canonical(observed) != AUTHORITY.canonical(expected):
+        raise AUTHORITY.unavailable()
+    reprove()
+    response = AUTHORITY.canonical({**request, **operation, "grantId": secrets.token_hex(32),
+        "kind": "campaign-revision", "ttlMs": REVIEW_TTL_MS, "inspectionOnly": True, "scopeAvailable": False})
+    if time.monotonic_ns() >= deadline:
+        raise AUTHORITY.unavailable()
+    return response
+
+
 def serve(observe_fd, ready_fd, signal_fd=None):
     AUTHORITY.fixture_required()
     if (min(observe_fd, ready_fd) <= 2 or len({observe_fd, ready_fd, 6, DIRECTORY}) != 4
@@ -269,17 +298,33 @@ def serve(observe_fd, ready_fd, signal_fd=None):
             if completed:
                 raise AUTHORITY.unavailable()
             request = AUTHORITY.parse_frame(frame)
+            mode = (request.get("protocol"), request.get("op"))
+            review = mode == (REVIEW_PROTOCOL, "beginReview")
             if (set(request) != {"protocol", "op", "challenge", "sessionId", "scope"}
-                    or request["protocol"] != PROTOCOL or request["op"] != "hello"
+                    or (mode != (PROTOCOL, "hello") and not (review and completed_chain is not None
+                        and request["sessionId"] == profile["compoundSessionId"]))
                     or request["scope"] != profile["scope"]
                     or not AUTHORITY.matches(AUTHORITY.HEX32, request["challenge"])
                     or not AUTHORITY.matches(AUTHORITY.HEX32, request["sessionId"])):
                 raise AUTHORITY.unavailable()
+            completed = True
             check_peers()
             before = activation_chain(profile)
             expected_winner = before[0]
             if completed_chain is not None and completed_chain != before:
                 raise AUTHORITY.unavailable()
+            if review:
+                def reprove_grant():
+                    check_peers()
+                    if activation_chain(profile) != before or select.select([fd6], [], [], 0)[0]:
+                        raise AUTHORITY.unavailable()
+                    check_peers()
+
+                response = grant_review(request, profile, observer, authority_cred, reprove_grant)
+                if len(response) > AUTHORITY.LIMIT:
+                    raise AUTHORITY.unavailable()
+                fd6.sendall(response)
+                continue
             observe = {"protocol": AUTHORITY.PROTOCOL, "op": "observeBinding",
                        "scope": profile["scope"], "challenge": secrets.token_hex(16)}
             outgoing = AUTHORITY.canonical(observe)
@@ -302,7 +347,6 @@ def serve(observe_fd, ready_fd, signal_fd=None):
             if len(response) > AUTHORITY.LIMIT:
                 raise AUTHORITY.unavailable()
             fd6.sendall(response)
-            completed = True
 
 
 if __name__ == "__main__":

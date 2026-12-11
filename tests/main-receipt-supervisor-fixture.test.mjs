@@ -13,7 +13,9 @@ import {
   closeMainReceiptBindingPeerFixture, exchangeMainReceiptBindingPeerFixture, inspectMainReceiptBindingPeerFixture,
   startMainReceiptBindingPeerFixture, takeMainReceiptSupervisorChannelFixture,
 } from '../scripts/main-receipt-binding-peer-fixture.mjs';
-import {assertReceiptSupervisorSnapshotFixture, receiptSupervisorFixtureProtocol} from '../server/intake/operational-main-receipt-supervisor-fixture.mjs';
+import {
+  assertReceiptSupervisorSnapshotFixture, receiptSupervisorFixtureProtocol, receiptSupervisorReviewFixtureProtocol,
+} from '../server/intake/operational-main-receipt-supervisor-fixture.mjs';
 
 const authorityProtocol='POSTA_MAIN_RECEIPT_FIXTURE_BINDING_ELECTION_V1';
 const winnerTemplate={e2MaterialsSha256:'b'.repeat(64),
@@ -105,6 +107,22 @@ test('dedicated supervisor Unix wire only observes the authority winner', {skip:
       {...response,profile:{...response.profile,leaseObserved:false}},
     ])assert.throws(()=>assertReceiptSupervisorSnapshotFixture(mismatch,hello,instance,binding));
     await assert.rejects(channel.exchange(hello));
+  });
+
+  await t.test('raw C2 facet cannot send a review request or evaluate request accessors',async t=>{
+    for(const accessor of [false,true]){
+      const {peer,hello,channel,binding}=await start(`raw-review-${accessor}`,t);
+      await elect(peer,hello.scope,binding);
+      assert.deepEqual(Object.keys(channel).sort(),['assertLive','close','exchange']);
+      const request={...hello,protocol:receiptSupervisorReviewFixtureProtocol,op:'beginReview'};
+      let reads=0;
+      if(accessor)Object.defineProperty(request,'op',{enumerable:true,get(){
+        reads++;
+        return reads===1?'hello':'beginReview';
+      }});
+      await assert.rejects(channel.exchange(request),{message:'Processo autoritativo da fixture 0019 indisponível.'});
+      assert.equal(reads,0);
+    }
   });
 
   const invalid=[

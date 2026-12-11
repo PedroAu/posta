@@ -4,12 +4,16 @@ import {fileURLToPath} from 'node:url';
 import {campaignRevisionFixtureEnabled} from '../server/intake/operational-campaign-revision-fixture.mjs';
 import {parseStrictJson} from '../server/intake/strict-json.mjs';
 import {capturePlainData} from '../server/plain-data.mjs';
+import {
+  claimMainReceiptSupervisorSessionFixtureChannel, receiptSupervisorReviewFixtureProtocol,
+} from '../server/intake/operational-main-receipt-supervisor-fixture.mjs';
 
 const peers=new WeakMap();
 // A scope is launched once per fixture harness. This tracks launch policy,
 // not elections, and is deliberately retained after loss of the authority.
 const launches=new Set();
 const scopeFields=['installationId','storeId','generationId','epochId'];
+const seedFields=['operationId','authorityId','action','requestDigest'];
 const limit=4096;
 const source=fileURLToPath(new URL('./posta-receipt-binding-peer-fixture.py',import.meta.url));
 const fail=()=>new Error('Processo autoritativo da fixture 0019 indisponível.');
@@ -161,11 +165,21 @@ async function startFixturePeer(scope,supervisorInput,operationBootstrapFd,compo
     const ready=await next();
     const operationEnabled=operationBootstrapFd!==undefined&&!compound;
     if(ready.protocol!=='POSTA_RECEIPT_BINDING_PEER_FIXTURE_V1'||
-       Object.keys(ready).length!==(operationEnabled||compound?7:6)||
+       Object.keys(ready).length!==(compound?9:operationEnabled?7:6)||
        ready.operationEnabled!==(operationEnabled?true:undefined)||ready.supervisorEnabled!==Boolean(supervisorPin)||
        (compound&&(ready.instance!==compound.instance||canonical(ready.compound)!==canonical(compound.profile)))||
        typeof ready.instance!=='string'||!/^[0-9a-f]{64}$/.test(ready.instance)||
        canonical(ready.scope)!==frame)throw fail();
+    let reviewBootstrap,reviewSessionId;
+    if(compound){
+      const seed=capturePlainData(ready.compoundSeed,seedFields);
+      if(Object.keys(seed).length!==seedFields.length||seed.action!=='review'||
+         typeof ready.compoundSessionId!=='string'||!/^[a-f0-9]{32}$/.test(ready.compoundSessionId)||
+         typeof seed.operationId!=='string'||!/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(seed.operationId)||
+         [seed.authorityId,seed.requestDigest].some(value=>typeof value!=='string'||!/^[a-f0-9]{64}$/.test(value)))throw fail();
+      reviewBootstrap=Object.freeze({...compound.profile,seed:Object.freeze(seed)});
+      reviewSessionId=ready.compoundSessionId;
+    }
     const bridge=processPin(child.pid),authority=processPin(ready.authorityPid),supervisor=processPin(ready.supervisorPid);
     if(bridge.parent!==process.pid||authority.parent!==bridge.pid||supervisor.parent!==bridge.pid||
        authority.pid===supervisor.pid)throw fail();
@@ -174,7 +188,7 @@ async function startFixturePeer(scope,supervisorInput,operationBootstrapFd,compo
     const identity=Object.freeze({instance:ready.instance,authorityPid:authority.pid,scope:profile,
       ...(operationEnabled?{operationEnabled:true}:{}),...(compound?{compoundActivation:true}:{})});
     peers.set(peer,{pins:[bridge,authority,supervisor],identity,sentinel,sentinelInode:fdPin(sentinel),
-      supervisorFd,supervisorInode:supervisorPin?fdPin(supervisorFd):null,supervisorClaimed:false,supervisorSocket:child.stdio[6],
+      reviewBootstrap,reviewSessionId,supervisorFd,supervisorInode:supervisorPin?fdPin(supervisorFd):null,supervisorClaimed:false,supervisorSocket:child.stdio[6],
       probe:Buffer.alloc(1),close,get closed(){return closed;},
       exchange(request){
         const queued=tail.then(async()=>{
@@ -240,6 +254,15 @@ export async function exchangeMainReceiptBindingPeerFixture(peer,request){
 // One dedicated fixture Unix channel. Its child endpoint is inherited as FD6
 // by the supervisor; the Node end uses the launcher-owned descriptor.
 export function takeMainReceiptSupervisorChannelFixture(peer){
+  return takeSupervisorChannel(peer,false);
+}
+
+export function takeMainReceiptSupervisorSessionChannelFixture(peer,ticket){
+  claimMainReceiptSupervisorSessionFixtureChannel(ticket,peer);
+  return takeSupervisorChannel(peer,true);
+}
+
+function takeSupervisorChannel(peer,branded){
   inspectMainReceiptBindingPeerFixture(peer);
   const state=peers.get(peer);
   if(state.supervisorClaimed||!state.supervisorSocket)throw fail();
@@ -253,13 +276,16 @@ export function takeMainReceiptSupervisorChannelFixture(peer){
   return Object.freeze({
     assertLive,
     close:state.close,
+    ...(branded&&state.reviewBootstrap?{reviewBootstrap:state.reviewBootstrap,reviewSessionId:state.reviewSessionId}:{}),
     async exchange(request){
       if(busy)throw fail();
       busy=true;
       try{
         assertLive();
-        const socket=state.supervisorSocket,outgoing=Buffer.from(canonical(request));
-        if(outgoing.length>limit)throw fail();
+        const socket=state.supervisorSocket,outgoing=Buffer.from(canonical(capturePlainData(request)));
+        const frame=parseStrictJson(outgoing,{maxBytes:limit,maxDepth:4});
+        const review=frame?.op==='beginReview'||frame?.protocol===receiptSupervisorReviewFixtureProtocol;
+        if(review&&(!branded||!state.reviewSessionId||frame.sessionId!==state.reviewSessionId))throw fail();
         return await new Promise((resolve,reject)=>{
           let received=Buffer.alloc(0);
           const finish=(error,response)=>{
