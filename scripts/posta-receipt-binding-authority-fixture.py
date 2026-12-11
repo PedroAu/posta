@@ -21,13 +21,17 @@ import sys
 PROTOCOL = "POSTA_MAIN_RECEIPT_FIXTURE_BINDING_ELECTION_V1"
 OPERATION_PROTOCOL = "POSTA_MAIN_RECEIPT_FIXTURE_OPERATION_AUTHORITY_V1"
 ATTESTATION_PROTOCOL = "POSTA_MAIN_RECEIPT_FIXTURE_ACTIVATION_ATTESTATION_V1"
-ATTESTATION_FIELDS = ("instance", "scope", "binding", "profileSha256", "predecessor")
+OPERATION_CONTEXT_FIELDS = ("instance", "scope", "binding", "profileSha256")
+ATTESTATION_FIELDS = (*OPERATION_CONTEXT_FIELDS, "predecessor")
 OPERATION_BOOTSTRAP = "POSTA_MAIN_RECEIPT_FIXTURE_OPERATION_BOOTSTRAP_V1"
 REVIEW_WRITE_BOOTSTRAP = "POSTA_MAIN_RECEIPT_FIXTURE_REVIEW_WRITE_BOOTSTRAP_V2"
 APPROVAL_WRITE_BOOTSTRAP = "POSTA_MAIN_RECEIPT_FIXTURE_APPROVAL_WRITE_BOOTSTRAP_V3"
+REVIEW_APPROVAL_BOOTSTRAP = "POSTA_MAIN_RECEIPT_FIXTURE_REVIEW_APPROVAL_BOOTSTRAP_V4"
 REVISION_ID = re.compile(r"[A-Za-z0-9._:-]{1,128}")
 REVIEW_WRITE_PROTOCOL = "POSTA_MAIN_RECEIPT_FIXTURE_REVIEW_WRITE_AUTHORITY_V1"
-OPERATION_FIELDS = ("instance", "scope", "binding", "profileSha256", "predecessor", "seed")
+REVIEW_APPROVAL_PROTOCOL = "POSTA_MAIN_RECEIPT_FIXTURE_REVIEW_APPROVAL_AUTHORITY_V4"
+OPERATION_FIELDS = (*ATTESTATION_FIELDS, "seed")
+CAMPAIGN_SCOPE_FIELDS = ("tenant", "actor", "campaign")
 HEAD_FIELDS = ("position", "version", "commitment", "snapshot")
 UUID4 = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
 
@@ -165,7 +169,8 @@ def bootstrap_file_stamp(fd, path):
     return stamp
 
 
-def read_operation_bootstrap(fd, scope, launcher_pid, review_write=False, approval_write=False):
+def read_operation_bootstrap(fd, scope, launcher_pid, review_write=False, approval_write=False,
+                             review_approval=False):
     fixture_required()
     path = os.readlink(f"/proc/self/fd/{fd}")
     if (fd < 3 or not os.path.isabs(path) or os.path.realpath(path) != path
@@ -182,7 +187,13 @@ def read_operation_bootstrap(fd, scope, launcher_pid, review_write=False, approv
     }
     expected_protocol = (APPROVAL_WRITE_BOOTSTRAP if approval_write
                          else REVIEW_WRITE_BOOTSTRAP if review_write else OPERATION_BOOTSTRAP)
-    if (set(profile) != {"protocol", "launcher", *OPERATION_FIELDS}
+    fields = {"protocol", "launcher", *OPERATION_FIELDS}
+    if review_approval:
+        if review_write or approval_write:
+            raise unavailable()
+        expected_protocol = REVIEW_APPROVAL_BOOTSTRAP
+        fields.add("approvalIntent")
+    if (set(profile) != fields
             or profile["protocol"] != expected_protocol
             or scope_key(profile["scope"]) != scope_key(scope)
             or profile["launcher"] != expected_launcher or not matches(HEX64, profile["instance"])
@@ -190,9 +201,12 @@ def read_operation_bootstrap(fd, scope, launcher_pid, review_write=False, approv
         raise unavailable()
     valid_binding(profile["binding"])
     valid_head(profile["predecessor"])
-    if profile["predecessor"]["position"] != "0" or int(profile["predecessor"]["version"]) > 2**64 - 3:
+    max_version = 2**64 - (5 if review_approval else 3)
+    if profile["predecessor"]["position"] != "0" or int(profile["predecessor"]["version"]) > max_version:
         raise unavailable()
     valid_review_seed(profile["seed"], approval_write)
+    if review_approval:
+        valid_approval_intent(profile)
     return profile
 
 
@@ -204,6 +218,23 @@ def valid_review_seed(seed, approval=False):
             or not matches(UUID4, seed["operationId"])
             or not all(matches(HEX64, seed[field]) for field in ("authorityId", "requestDigest"))
             or (approval and not matches(REVISION_ID, seed["revision"]))):
+        raise unavailable()
+
+
+def campaign_revision_authority_id(scope, campaign_scope, operation_id):
+    values = ("posta/campaign-revision/authority/v1", scope["installationId"], scope["storeId"],
+              *(campaign_scope[field] for field in CAMPAIGN_SCOPE_FIELDS), operation_id)
+    return hashlib.sha256(json.dumps(values, separators=(",", ":")).encode("ascii")).hexdigest()
+
+
+def valid_approval_intent(profile):
+    intent, seed = profile["approvalIntent"], profile["seed"]
+    if (not isinstance(intent, dict)
+            or set(intent) != {"action", "operationId", "parentReviewOperationId", *CAMPAIGN_SCOPE_FIELDS}
+            or intent["action"] != "approve" or not matches(UUID4, intent["operationId"])
+            or intent["operationId"] == seed["operationId"] or intent["parentReviewOperationId"] != seed["operationId"]
+            or not all(matches(REVISION_ID, intent[field]) for field in CAMPAIGN_SCOPE_FIELDS)
+            or seed["authorityId"] != campaign_revision_authority_id(profile["scope"], intent, seed["operationId"])):
         raise unavailable()
 
 
@@ -249,6 +280,76 @@ class OperationAuthority:
         }
 
 
+class ReviewApprovalPreparation:
+    """Two typed slots in the original CAS. Approval can only become PREPARED."""
+
+    def __init__(self, profile):
+        self.context = {field: profile[field] for field in OPERATION_CONTEXT_FIELDS}
+        self.review = OperationAuthority(profile)
+        self.intent = profile["approvalIntent"]
+        self.review_proof = None
+        self.approval = None
+
+    def reply(self, request, may_elect, elected):
+        op = request["op"]
+        if op == "prepareApproval" and not may_elect:
+            return self.prepare_approval(request)
+        if op == "reserveReview" and may_elect:
+            expected = {"protocol", "op", "challenge", *OPERATION_FIELDS}
+            if set(request) != expected:
+                raise unavailable()
+            reserved = self.review.reply({**request, "protocol": OPERATION_PROTOCOL,
+                                          "op": "reserveOperation"}, elected)
+            return {**reserved, "protocol": REVIEW_APPROVAL_PROTOCOL, "op": op}
+        if op != "confirmReview" or may_elect:
+            raise unavailable()
+        return self.confirm_review(request, elected)
+
+    def confirm_review(self, request, elected):
+        proof_fields = ("grantId", "sessionId", "proofDigest", "receipt", "successor")
+        if (set(request) != {"protocol", "op", "challenge", *OPERATION_FIELDS, *proof_fields}
+                or not matches(HEX64, request["grantId"]) or not matches(HEX32, request["sessionId"])
+                or not matches(HEX64, request["proofDigest"])):
+            raise unavailable()
+        proof = {field: request[field] for field in proof_fields}
+        receipt = proof["receipt"]
+        expected_receipt = {field: self.intent[field] for field in CAMPAIGN_SCOPE_FIELDS}
+        expected_receipt.update(self.review.expected["seed"], status=201)
+        if (not isinstance(receipt, dict) or set(receipt) != {*expected_receipt, "revision"}
+                or any(receipt[field] != value for field, value in expected_receipt.items())
+                or not matches(REVISION_ID, receipt["revision"])
+                or (self.review_proof is not None and proof != self.review_proof)):
+            raise unavailable()
+        inner = {key: request[key] for key in ("challenge", *OPERATION_FIELDS)}
+        confirmed = self.review.reply({**inner, "protocol": OPERATION_PROTOCOL, "op": "confirmOperation",
+                                       "successor": proof["successor"]}, elected)
+        # The credentialed fixture peer supplies this projection. The CAS has no SQLite handle.
+        self.review_proof = proof
+        return {**confirmed, **proof, "protocol": REVIEW_APPROVAL_PROTOCOL, "op": request["op"]}
+
+    def prepare_approval(self, request):
+        fields = {"protocol", "op", "challenge", *OPERATION_CONTEXT_FIELDS,
+                  "sessionId", "parentReviewOperationId", "predecessor", "seed"}
+        if (set(request) != fields or self.review.state != "CONFIRMED" or self.review_proof is None
+                or self.approval is not None or any(request[field] != value for field, value in self.context.items())
+                or request["sessionId"] != self.review_proof["sessionId"]
+                or request["parentReviewOperationId"] != self.intent["parentReviewOperationId"]
+                or request["predecessor"] != self.review.successor):
+            raise unavailable()
+        revision = self.review_proof["receipt"]["revision"]
+        operation_id = self.intent["operationId"]
+        scoped_values = (*(self.intent[field] for field in CAMPAIGN_SCOPE_FIELDS), operation_id)
+        digest_values = ("posta/campaign-revision/request/v1", *scoped_values, "approve", revision)
+        seed = {"action": "approve", "operationId": operation_id, "revision": revision,
+                "authorityId": campaign_revision_authority_id(self.context["scope"], self.intent, operation_id),
+                "requestDigest": hashlib.sha256(json.dumps(digest_values, separators=(",", ":")).encode("ascii")).hexdigest()}
+        if request["seed"] != seed:
+            raise unavailable()
+        self.approval = {"seed": seed, "predecessor": self.review.successor, "state": "PREPARED"}
+        return {**request, **self.approval, "successor": None, "scopeAvailable": False,
+                "transport": "RESPONSE_RECEIVED", "simulatorOnly": True, "sqliteCommitVerified": False}
+
+
 class ActivationAttestation:
     """One observer-only transition from staged to finalized in the original CAS."""
 
@@ -283,14 +384,17 @@ class ActivationAttestation:
 
 
 class BindingAuthority:
-    """One CAS store shared by both roles. The observer can never propose a value."""
+    """One CAS store shared by both roles. The observer can never elect a binding."""
 
     def __init__(self, scope, operation_bootstrap=None, operation_attestation=False, review_write=False):
         self.scope = scope_key(scope)
         self.winner = None
         self.seen = set()
         self.expected_binding = operation_bootstrap["binding"] if operation_bootstrap is not None else None
-        self.operation = OperationAuthority(operation_bootstrap) if operation_bootstrap is not None else None
+        review_approval = (operation_bootstrap is not None
+                           and operation_bootstrap.get("protocol") == REVIEW_APPROVAL_BOOTSTRAP)
+        self.review_approval = ReviewApprovalPreparation(operation_bootstrap) if review_approval else None
+        self.operation = OperationAuthority(operation_bootstrap) if operation_bootstrap and not review_approval else None
         self.attestation = ActivationAttestation(operation_bootstrap) if operation_attestation else None
         self.review_write = review_write
         self.review_commit = None
@@ -339,8 +443,15 @@ class BindingAuthority:
                 raise unavailable()
             self.spend_challenge(challenge)
             return self.attestation.reply(request)
+        if protocol == REVIEW_APPROVAL_PROTOCOL:
+            if (self.review_approval is None or self.attestation is None or not self.attestation.finalized
+                    or self.winner != self.expected_binding):
+                raise unavailable()
+            self.spend_challenge(challenge)
+            return self.review_approval.reply(request, may_elect, self.winner)
         if protocol == REVIEW_WRITE_PROTOCOL:
-            if may_elect or not self.review_write or self.attestation is None or not self.attestation.finalized:
+            if (self.review_approval is not None or may_elect or not self.review_write
+                    or self.attestation is None or not self.attestation.finalized):
                 raise unavailable()
             self.spend_challenge(challenge)
             return self.write_review_reply(request)
@@ -387,7 +498,7 @@ class BindingAuthority:
 
 def serve(elect_fd, observe_fd, ready_fd, elect_pid, observe_pid, scope,
           operation_bootstrap_fd=None, expected_bootstrap_digest=None, operation_attestation=False,
-          review_write=False, approval_write=False):
+          review_write=False, approval_write=False, review_approval=False):
     fixture_required()
     if (min(elect_fd, observe_fd, ready_fd) < 3 or len({elect_fd, observe_fd, ready_fd}) != 3
             or min(elect_pid, observe_pid) <= 1 or elect_pid == observe_pid
@@ -397,7 +508,8 @@ def serve(elect_fd, observe_fd, ready_fd, elect_pid, observe_pid, scope,
     operation_bootstrap = None
     if ((operation_bootstrap_fd is None) != (expected_bootstrap_digest is None)
             or (operation_attestation and operation_bootstrap_fd is None)
-            or (review_write and not operation_attestation) or (approval_write and not review_write)):
+            or (review_write and not operation_attestation) or (approval_write and not review_write)
+            or (review_approval and (not operation_attestation or review_write or approval_write))):
         raise unavailable()
     if operation_bootstrap_fd is not None:
         if (operation_bootstrap_fd in (elect_fd, observe_fd, ready_fd) or elect_pid != os.getppid()
@@ -405,7 +517,8 @@ def serve(elect_fd, observe_fd, ready_fd, elect_pid, observe_pid, scope,
             raise unavailable()
         try:
             launcher_pid, _ = process_identity(elect_pid)
-            operation_bootstrap = read_operation_bootstrap(operation_bootstrap_fd, scope, launcher_pid, review_write, approval_write)
+            operation_bootstrap = read_operation_bootstrap(operation_bootstrap_fd, scope, launcher_pid, review_write,
+                                                           approval_write, review_approval)
             if operation_bootstrap_digest(operation_bootstrap) != expected_bootstrap_digest:
                 raise unavailable()
         finally:
@@ -457,6 +570,7 @@ def main():
     parser.add_argument("--operation-attestation", action="store_true")
     parser.add_argument("--review-write", action="store_true")
     parser.add_argument("--approval-write", action="store_true")
+    parser.add_argument("--review-approval", action="store_true")
     for field in SCOPE_FIELDS:
         parser.add_argument(f"--{field}", required=True)
     args = parser.parse_args()
@@ -464,7 +578,7 @@ def main():
         serve(args.elect_fd, args.observe_fd, args.ready_fd, args.elect_pid, args.observe_pid,
               {field: getattr(args, field) for field in SCOPE_FIELDS},
               args.operation_bootstrap_fd, args.operation_bootstrap_sha256, args.operation_attestation,
-              args.review_write, args.approval_write)
+              args.review_write, args.approval_write, args.review_approval)
     except (OSError, ValueError, RuntimeError, RecursionError):
         return 1
     return 1
