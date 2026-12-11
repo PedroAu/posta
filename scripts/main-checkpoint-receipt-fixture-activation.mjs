@@ -8,14 +8,10 @@ import {dirname, isAbsolute, join} from 'node:path';
 import {capturePlainData} from '../server/plain-data.mjs';
 import {macV2} from '../server/intake/authenticated-row-multiset-v2.mjs';
 import {campaignRevisionFixtureEnabled, FIXTURE_REVISION_RECEIPT_SCHEMA_PIN} from '../server/intake/operational-campaign-revision-fixture.mjs';
-import {
-  authenticateMainCheckpointV2JournalHead, closeFreshnessJournalVerifier, createMainCheckpointV2JournalHeadVerifier,
-} from '../server/intake/freshness-journal-verifier.mjs';
 import {requireSynchronousGuard} from '../server/intake/guard-result.mjs';
-import {closeMainCheckpointV2Gateway, describeMainCheckpointV2Gateway, openMainCheckpointV2Gateway} from '../server/intake/main-checkpoint-v2-gateway.mjs';
 import {deriveMainCheckpointV2Key} from '../server/intake/main-checkpoint-v2.mjs';
+import {authenticateMainReceiptFixtureHead, receiveMainReceiptPossessionFixture} from '../server/intake/operational-main-receipt-possession-fixture.mjs';
 import {assertOperationalAuthorityHandoverClosed} from '../server/intake/operational-authority-handover-closed-contract.mjs';
-import {checkpointBusinessCatalogueHashV2} from '../server/intake/stage-revision-identity-schema-v2.mjs';
 import {parseStrictJson} from '../server/intake/strict-json.mjs';
 import {consumeMainReceiptCandidateContextFixture} from './main-checkpoint-receipt-candidate-fixture-loader.mjs';
 import {
@@ -185,7 +181,7 @@ function assertElectedBinding(key,binding){
 }
 
 function assertCurrentActivationHead(state){
-  const head=currentHead(state.db,state.journalConfig,state.history.verified.genesis,state.lease);
+  const head=authenticateMainReceiptFixtureHead(state.db,state.journalConfig,state.history.verified.genesis,state.lease);
   if(!equal(head,state.status.head,headFields))fail();
 }
 
@@ -237,6 +233,27 @@ export function closeMainReceiptPossessionFixture(possession){
   if(!owned)return;
   possessions.delete(possession);
   closeActivationState(owned.state);
+}
+
+// Only a private destination issued by the fixture MAIN can receive ownership.
+// Nothing is returned to the caller, including on an invalid destination.
+export function handoffMainReceiptPossessionFixture(possession,destination){
+  const observation=inspectMainReceiptPossessionFixture(possession);
+  const {state,key}=possessions.get(possession);
+  const authority=authorities.get(state.authority);
+  receiveMainReceiptPossessionFixture(destination,{
+    state,observation,
+    checkRuntime(){
+      assertElectedBinding(key,observation.binding);
+      assertActivationRuntimeFence(state);
+    },
+    async confirmAuthority(check){
+      await confirmAuthority(authority,observation.head,check);
+      await exchangeBinding(check,authority,key,observation.scope,'observeBinding',observation.binding);
+    },
+    close:()=>closeActivationState(state),
+  });
+  possessions.delete(possession);
 }
 
 function checkHistoricalMaterials(history,lease){
@@ -353,26 +370,6 @@ function pinJournalConfig(candidate){
   });
 }
 
-function currentHead(db,journalConfig,genesis,lease){
-  const config={...pick(journalConfig,identityFields),db,genesis,maxJournalEntries:journalConfig.maxJournalEntries,
-    assertFence:lease.check,resourceKind:'main',orderedSpool:false};
-  const verifier=createMainCheckpointV2JournalHeadVerifier(config);
-  let gateway;
-  try{
-    db.exec('BEGIN');
-    const head=authenticateMainCheckpointV2JournalHead(verifier);
-    gateway=openMainCheckpointV2Gateway({...config,expectedRoot:head.snapshot});
-    const catalogue=describeMainCheckpointV2Gateway(gateway);
-    if(checkpointBusinessCatalogueHashV2(db)!==FIXTURE_REVISION_RECEIPT_SCHEMA_PIN||
-       !equal(catalogue,journalConfig,['schemaHash','indexCatalogHash']))fail();
-    return Object.freeze(pick(head,headFields));
-  }finally{
-    if(gateway)closeMainCheckpointV2Gateway(gateway);
-    closeFreshnessJournalVerifier(verifier);
-    if(db.isTransaction)db.exec('ROLLBACK');
-  }
-}
-
 function publishContext(lease,mainFd,db,mainPath,profile,intentSha256,bindingSha256,head,history,authority,journalConfig){
   const version=pinStat(mainFd,mainPath,0o600n), context=Object.freeze({});
   const status=Object.freeze({profile:Object.freeze({...profile,bindingSha256}),head,queryOnly:true,...flags});
@@ -421,7 +418,7 @@ export async function activateMainReceiptCandidateFixture({candidate,context,lea
     activeFd=openSync(mainPath,constants.O_RDWR|noFollow);
     if(!equal(active,pinStat(activeFd,mainPath,0o600n),stableFields))fail();
     db=openQueryOnly(activeFd,mainPath,mainPin);
-    const head=currentHead(db,journalConfig,verified.genesis,lease);
+    const head=authenticateMainReceiptFixtureHead(db,journalConfig,verified.genesis,lease);
     if(!equal(head,verified.genesis,headFields)||digestFd(activeFd)!==mainPin.sha256)fail();
 
     validateBackup(pinnedBackup,mainPin,candidate,lease);
@@ -481,7 +478,7 @@ export async function reopenMainReceiptActivationFixture({candidate,leaseFd,auth
     if(!equal(pinStat(mainFd,mainPath,0o600n),terminal.body.main,pinFields))fail();
     db=openQueryOnly(mainFd,mainPath,genesisPin);
     const verifiedImage=pinStat(mainFd,mainPath,0o600n);
-    const head=currentHead(db,journalConfig,verified.genesis,lease);
+    const head=authenticateMainReceiptFixtureHead(db,journalConfig,verified.genesis,lease);
     await confirmAuthority(activationAuthority(authority,candidate),head,()=>checkHistoricalMaterials(history,lease));
     if(!equal(verifiedImage,pinStat(mainFd,mainPath,0o600n),stableFields))fail();
     rejectSidecars(mainPath);
@@ -507,12 +504,17 @@ export function inspectMainReceiptActivationFixture(context){
   }catch(error){closeMainReceiptActivationFixture(context);throw error;}
 }
 
-function assertActivationState(state){
+function assertActivationRuntimeFence(state){
   checkHistoricalMaterials(state.history,state.lease);
-  if(!equal(state.version,pinStat(state.mainFd,state.mainPath,0o600n),stableFields)||
-     state.db.prepare('PRAGMA query_only').get().query_only!==1)fail();
+  const stamp=pinStat(state.mainFd,state.mainPath,0o600n);
+  if(!equal(state.version,stamp,pinFields)||state.db.prepare('PRAGMA query_only').get().query_only!==1)fail();
   assertActivationArtifacts(state.lease,state.intentSha256,state.status.profile.bindingSha256);
   rejectSidecars(state.mainPath);
+  return stamp;
+}
+
+function assertActivationState(state){
+  if(!equal(state.version,assertActivationRuntimeFence(state),stableFields))fail();
 }
 
 function closeActivationState(state){

@@ -1,0 +1,107 @@
+import {campaignRevisionFixtureEnabled,FIXTURE_REVISION_RECEIPT_SCHEMA_PIN} from './operational-campaign-revision-fixture.mjs';
+import {
+  authenticateMainCheckpointV2JournalHead, closeFreshnessJournalVerifier, createMainCheckpointV2JournalHeadVerifier,
+} from './freshness-journal-verifier.mjs';
+import {closeMainCheckpointV2Gateway, describeMainCheckpointV2Gateway, openMainCheckpointV2Gateway} from './main-checkpoint-v2-gateway.mjs';
+import {checkpointBusinessCatalogueHashV2} from './stage-revision-identity-schema-v2.mjs';
+
+const pending=new WeakSet(), contexts=new WeakMap();
+const fail=()=>{throw new Error('Contexto MAIN da fixture 0019 indisponível.');};
+const headFields=['position','version','commitment','snapshot'];
+
+function requireFixture(){
+  if(!campaignRevisionFixtureEnabled())fail();
+}
+
+export function authenticateMainReceiptFixtureHead(db,journalConfig,genesis,lease){
+  requireFixture();
+  const {schemaHash,indexCatalogHash,...identity}=journalConfig;
+  const config={...identity,db,genesis,assertFence:lease.check,resourceKind:'main',orderedSpool:false};
+  const verifier=createMainCheckpointV2JournalHeadVerifier(config);
+  let gateway;
+  try{
+    db.exec('BEGIN');
+    const head=authenticateMainCheckpointV2JournalHead(verifier);
+    gateway=openMainCheckpointV2Gateway({...config,expectedRoot:head.snapshot});
+    const catalogue=describeMainCheckpointV2Gateway(gateway);
+    if(checkpointBusinessCatalogueHashV2(db)!==FIXTURE_REVISION_RECEIPT_SCHEMA_PIN||
+       catalogue.schemaHash!==schemaHash||catalogue.indexCatalogHash!==indexCatalogHash)fail();
+    return Object.freeze(Object.fromEntries(headFields.map(field=>[field,head[field]])));
+  }finally{
+    if(gateway)closeMainCheckpointV2Gateway(gateway);
+    closeFreshnessJournalVerifier(verifier);
+    if(db.isTransaction)db.exec('ROLLBACK');
+  }
+}
+
+// The destination is created here and travels only through the fixture handoff.
+// In particular it is never published as a live context before the fresh fence.
+export function receiveMainReceiptPossessionFixture(destination,owned){
+  requireFixture();
+  if(!pending.delete(destination))fail();
+  contexts.set(destination,owned);
+}
+
+export async function openMainReceiptCoordinatorFixture(possession){
+  requireFixture();
+  const {handoffMainReceiptPossessionFixture}=await import('../../scripts/main-checkpoint-receipt-fixture-activation.mjs');
+  requireFixture();
+  const context=Object.freeze({});
+  pending.add(context);
+  try{
+    handoffMainReceiptPossessionFixture(possession,context);
+    await inspectMainReceiptCoordinatorFixture(context);
+    if(!contexts.has(context))fail();
+    return context;
+  }catch(error){
+    closeMainReceiptCoordinatorFixture(context);
+    throw error;
+  }finally{pending.delete(context);}
+}
+
+export async function inspectMainReceiptCoordinatorFixture(context){
+  requireFixture();
+  const owned=contexts.get(context);
+  if(!owned)fail();
+  const {db,journalConfig,history,lease}=owned.state;
+  const readDataVersion=()=>{
+    if(db.isTransaction!==false)fail();
+    const version=db.prepare('PRAGMA main.data_version').get()?.data_version;
+    if(!Number.isSafeInteger(version)||version<0)fail();
+    return version;
+  };
+  const checkHead=()=>{
+    const head=authenticateMainReceiptFixtureHead(db,journalConfig,history.verified.genesis,lease);
+    if(headFields.some(field=>head[field]!==owned.observation.head[field]))fail();
+  };
+  try{
+    owned.checkRuntime();
+    const beforeAudit=readDataVersion();
+    checkHead();
+    const revision=readDataVersion();
+    if(revision!==beforeAudit)fail();
+    const check=()=>{
+      requireFixture();
+      if(contexts.get(context)!==owned)fail();
+      owned.checkRuntime();
+      if(readDataVersion()!==revision)fail();
+    };
+    // Fence the verified image across authority I/O on the same query-only
+    // connection. A commit and reversal still advance SQLite's data_version.
+    await owned.confirmAuthority(check);
+    check();
+    checkHead();
+    check();
+    return owned.observation;
+  }catch(error){
+    closeMainReceiptCoordinatorFixture(context);
+    throw error;
+  }
+}
+
+export function closeMainReceiptCoordinatorFixture(context){
+  const owned=contexts.get(context);
+  if(!owned)return;
+  contexts.delete(context);
+  owned.close();
+}

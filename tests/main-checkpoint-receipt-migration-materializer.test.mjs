@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { chmodSync, constants, copyFileSync, cpSync, existsSync, fstatSync, lstatSync, mkdirSync, openSync, closeSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, constants, copyFileSync, cpSync, existsSync, fstatSync, lstatSync, mkdirSync, openSync, closeSync, readFileSync, renameSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { backup, DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
@@ -16,7 +16,7 @@ import {
   activateMainReceiptCandidateFixture, closeMainReceiptActivationFixture, createReceiptActivationAuthorityFixture,
   electMainReceiptActivationBindingFixture, inspectMainReceiptActivationFixture,
   inspectMainReceiptBindingElectionFixture, reopenMainReceiptActivationFixture,
-  closeMainReceiptPossessionFixture, inspectMainReceiptPossessionFixture, transferMainReceiptBindingElectionFixture,
+  closeMainReceiptPossessionFixture, handoffMainReceiptPossessionFixture, inspectMainReceiptPossessionFixture, transferMainReceiptBindingElectionFixture,
 } from '../scripts/main-checkpoint-receipt-fixture-activation.mjs';
 import {
   closeFreshnessJournalVerifier, createMainCheckpointV2JournalHeadVerifier, deriveFreshnessJournalEntryCommitment,
@@ -26,7 +26,10 @@ import {
 } from '../server/intake/main-checkpoint-v2-gateway.mjs';
 import { parseMainCheckpointMigrationLink, parseMainCheckpointMigrationSeal } from '../server/intake/main-checkpoint-migration-contract.mjs';
 import { parseMainCheckpointAnchor } from '../server/intake/main-checkpoint-v2-anchor.mjs';
-import { executeOperationalMainOperation } from '../server/intake/operational-main-coordinator-context-engine.mjs';
+import { assertOperationalMainCoordinatorContext, executeOperationalMainOperation } from '../server/intake/operational-main-coordinator-context-engine.mjs';
+import {
+  closeMainReceiptCoordinatorFixture, inspectMainReceiptCoordinatorFixture, openMainReceiptCoordinatorFixture,
+} from '../server/intake/operational-main-receipt-possession-fixture.mjs';
 import { closeOperationalSupervisorSession } from '../server/intake/operational-supervisor-scope.mjs';
 import { loadMigrations } from '../server/migrations/runner.mjs';
 import { createMainV3Fixture, createMainV3Supervisor } from './helpers/operational-main-v3-fixture.mjs';
@@ -431,7 +434,7 @@ test('offline 0018 V2 materialization seals a distinct inode without granting ho
     transferOps.length=0;
     holdHead=true;
     const pending=transferMainReceiptBindingElectionFixture(handoffProof);
-    let possession;
+    let possession,mainReceiptContext;
     try{
       await Promise.race([holding.promise,pending]);
       assert.deepEqual(transferOps,['observeHead']);
@@ -453,11 +456,33 @@ test('offline 0018 V2 materialization seals a distinct inode without granting ho
       assert.deepEqual(Object.keys(status).sort(),['admission','binding','fixtureOnly','head','queryOnly','scope','scopeAvailable','send']);
       closeMainReceiptActivationFixture(handoff);
       fstatSync(transferLease);
-      closeMainReceiptPossessionFixture(possession);
-      assertClosed(transferLease);
+
+      assert.throws(()=>handoffMainReceiptPossessionFixture(possession,Object.freeze({})));
+      await assert.rejects(openMainReceiptCoordinatorFixture({...possession}));
+      const attempts=await Promise.allSettled([
+        openMainReceiptCoordinatorFixture(possession),openMainReceiptCoordinatorFixture(possession),
+      ]);
+      assert.deepEqual(attempts.map(attempt=>attempt.status).sort(),['fulfilled','rejected']);
+      mainReceiptContext=attempts.find(attempt=>attempt.status==='fulfilled').value;
       assert.throws(()=>inspectMainReceiptPossessionFixture(possession));
+      closeMainReceiptPossessionFixture(possession);
+      fstatSync(transferLease);
+      await assert.rejects(inspectMainReceiptCoordinatorFixture({...mainReceiptContext}));
+      assert.throws(()=>assertOperationalMainCoordinatorContext(mainReceiptContext));
+      for(const kind of ['consent-grant','campaign-revision','schedule-operation','queue-operation']){
+        await assert.rejects(executeOperationalMainOperation(mainReceiptContext,null,kind,{}),/coordinator context unavailable/);
+      }
+      const imageStamp=lstatSync(activePath,{bigint:true});
+      const past=new Date('2022-01-01T00:00:00Z');
+      utimesSync(activePath,past,past);
+      assert.notEqual(lstatSync(activePath,{bigint:true}).mtimeNs,imageStamp.mtimeNs);
+      assert.deepEqual(await inspectMainReceiptCoordinatorFixture(mainReceiptContext),status);
+      closeMainReceiptCoordinatorFixture(mainReceiptContext);
+      assertClosed(transferLease);
+      await assert.rejects(inspectMainReceiptCoordinatorFixture(mainReceiptContext));
     }finally{
       resume.resolve();
+      closeMainReceiptCoordinatorFixture(mainReceiptContext);
       closeMainReceiptPossessionFixture(possession??await pending.catch(()=>undefined));
       closeMainReceiptActivationFixture(handoff);
     }
@@ -503,16 +528,51 @@ test('offline 0018 V2 materialization seals a distinct inode without granting ho
     }finally{closeMainReceiptActivationFixture(forgedContext);}
 
     const driftLease=live.leaseFd(),driftContext=await reopen(live,confirmedAuthority,driftLease);
-    let drifted;
+    let drifted,driftedCoordinator;
     try{
       drifted=await transferMainReceiptBindingElectionFixture(await electMainReceiptActivationBindingFixture(driftContext));
+      driftedCoordinator=await openMainReceiptCoordinatorFixture(drifted);
       markerDrift.change();
-      assert.throws(()=>inspectMainReceiptPossessionFixture(drifted));
+      await assert.rejects(inspectMainReceiptCoordinatorFixture(driftedCoordinator));
       assertClosed(driftLease);
     }finally{
       markerDrift.restore();
+      closeMainReceiptCoordinatorFixture(driftedCoordinator);
       closeMainReceiptPossessionFixture(drifted);
       closeMainReceiptActivationFixture(driftContext);
+    }
+
+    let writeAba=false,abaObserved=false;
+    const abaAuthority=createReceiptActivationAuthorityFixture(signed.verifiedHandover,observeHead,async(request,reply)=>{
+      if(writeAba&&request.op==='observeBinding'){
+        await new Promise(resolve=>setImmediate(resolve));
+        // Deliberately violate the cooperative lease from a second SQLite
+        // connection. Both changes commit, but the tested value returns to A.
+        const externalWriter=new DatabaseSync(activePath);
+        try{
+          const original=externalWriter.prepare('PRAGMA user_version').get().user_version;
+          externalWriter.exec(`BEGIN IMMEDIATE; PRAGMA user_version=${original+1}; COMMIT;`);
+          externalWriter.exec(`BEGIN IMMEDIATE; PRAGMA user_version=${original}; COMMIT;`);
+          abaObserved=externalWriter.prepare('PRAGMA user_version').get().user_version===original;
+        }finally{externalWriter.close();}
+      }
+      return reply;
+    });
+    const abaLease=live.leaseFd(),abaContext=await reopen(live,abaAuthority,abaLease);
+    let abaPossession,abaCoordinator;
+    try{
+      abaPossession=await transferMainReceiptBindingElectionFixture(await electMainReceiptActivationBindingFixture(abaContext));
+      abaCoordinator=await openMainReceiptCoordinatorFixture(abaPossession);
+      writeAba=true;
+      await assert.rejects(inspectMainReceiptCoordinatorFixture(abaCoordinator),{
+        message:'Contexto MAIN da fixture 0019 indisponível.',
+      });
+      assert.equal(abaObserved,true);
+      assertClosed(abaLease);
+    }finally{
+      closeMainReceiptCoordinatorFixture(abaCoordinator);
+      closeMainReceiptPossessionFixture(abaPossession);
+      closeMainReceiptActivationFixture(abaContext);
     }
 
     // This test-only write driver stands in for a future authorized executor.
@@ -548,15 +608,23 @@ test('offline 0018 V2 materialization seals a distinct inode without granting ho
     assert.notEqual(hash(readFileSync(activePath)),live.built.targetFile.sha256);
     await rejectedReopen(live);
     remoteHead=updated;
-    const advanced=await reopen(live);
-    let advancedPossession;
+    const advancedLease=live.leaseFd(),advanced=await reopen(live,confirmedAuthority,advancedLease);
+    let advancedPossession,advancedCoordinator;
     try{
       const status=inspectMainReceiptActivationFixture(advanced);
       assert.deepEqual(status.head,updated);
       assert.deepEqual(status.profile,installed.profile);
       advancedPossession=await transferMainReceiptBindingElectionFixture(await electMainReceiptActivationBindingFixture(advanced));
       assert.deepEqual(inspectMainReceiptPossessionFixture(advancedPossession).head,updated);
+      advancedCoordinator=await openMainReceiptCoordinatorFixture(advancedPossession);
+      assert.deepEqual((await inspectMainReceiptCoordinatorFixture(advancedCoordinator)).head,updated);
+      remoteHead=signed.verifiedHandover.payload.newGenesis;
+      await assert.rejects(inspectMainReceiptCoordinatorFixture(advancedCoordinator));
+      await assert.rejects(inspectMainReceiptCoordinatorFixture(advancedCoordinator));
+      assertClosed(advancedLease);
     }finally{
+      remoteHead=updated;
+      closeMainReceiptCoordinatorFixture(advancedCoordinator);
       closeMainReceiptPossessionFixture(advancedPossession);
       closeMainReceiptActivationFixture(advanced);
     }
