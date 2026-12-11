@@ -1,3 +1,8 @@
+import {campaignRevisionFixtureKind, campaignRevisionFixtureEnabled, FIXTURE_REVISION_RECEIPT_SCHEMA_PIN} from './operational-campaign-revision-fixture.mjs';
+import {captureOperationalCampaignRevisionFixtureRequest, authorizeOperationalCampaignRevisionFixture, fixtureCampaignRevisionClock} from './operational-campaign-revision-domain.mjs';
+import {campaignRevisionRequestWindowEndInTransaction, executeCampaignRevisionReceiptInTransaction, inspectCampaignRevisionReceiptInTransaction} from '../campaign-revision-receipts.mjs';
+import {checkpointBusinessCatalogueHashV2} from './stage-revision-identity-schema-v2.mjs';
+import {campaignRevisionInspectOperation} from '../campaign-approval-inspection-contract.mjs';
 import {proveOperationalQueueResult,finishOperationalQueueResult,closeOperationalQueueResult} from './operational-queue-result-readset.mjs';
 import {proveOperationalUnsubscribeInspect,finishOperationalUnsubscribeInspect,closeOperationalUnsubscribeInspect} from './operational-unsubscribe-readset.mjs';
 import {proveOperationalQueueReplay,finishOperationalQueueReplay,closeOperationalQueueReplay} from './operational-queue-replay-readset.mjs';
@@ -11,9 +16,9 @@ import { prepareScheduleMaterializationV2, applyScheduleMaterializationV2, resol
 import { captureMainCheckpointV2ReadRoots, describeMainCheckpointV2ReadRoots, pageMainCheckpointV2DueIntents } from "./main-checkpoint-v2-gateway.mjs";
 import { stageScheduleBatch, publishScheduleStage, inspectScheduleMaterialization, inspectScheduleStage, scheduleMaterializationIdentity, scheduleStepAuthorityId } from "../campaign-schedule-staging.mjs";
 import { refreshProviderDiagnostics, assertFreshProviderDiagnostics } from "./operational-provider-diagnostics-channel.mjs";
-import { assertOperationalSupervisorSession, resolveOperationalSupervisorMode, sampleOperationalSupervisorClock, assertOperationalSupervisorClock } from "./operational-supervisor-scope.mjs";
+import { assertOperationalSupervisorSession, resolveOperationalSupervisorMode, sampleOperationalSupervisorClock, assertOperationalSupervisorClock, operationalRevisionFixtureClockBounds } from "./operational-supervisor-scope.mjs";
 import { captureProviderDiagnosticsConfig } from "./provider-diagnostics-contract.mjs";
-import { captureOperationalScheduleRequest, authorizeOperationalScheduleRequest, operationalScheduleAuthorityId, applyOperationalScheduleRequest } from "./operational-schedule-domain.mjs";
+import { captureOperationalScheduleRequest, authorizeOperationalScheduleRequest, operationalScheduleAuthorityId, applyOperationalScheduleRequest, operationalScheduleStore } from "./operational-schedule-domain.mjs";
 import { createOperationalMainCommitExecutor, inspectConfirmedCompactResult } from "./async-commit-executor-engine.mjs";
 import {
 	authorizeOperationalConsentRequest,
@@ -95,6 +100,8 @@ const unavailable = () =>
 	new Error("operational main coordinator context unavailable");
 const digest = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const contexts = new WeakMap();
+// Only the checked fixture loader can bind the real gateway to its context.
+const unsubscribeReceiptFixtureGateways = new WeakMap();
 const domainDecisions = new WeakMap();
 let productionLoaded = false;
 const ownedMainInodes = new Set();
@@ -258,6 +265,28 @@ function productionConfig() {
 	return { ...fixed, uid, gid, pinUid: 0, pinGid: 0, fixture: false };
 }
 
+const revisionRecoveryFields = ['operationId', 'operationType', 'expectedVersion', 'previousPosition', 'previousCommitment'];
+function sameRevisionRecoveryOperation(left, right) {
+  return revisionRecoveryFields.every(key => left[key] === right[key]);
+}
+
+async function discoverRevisionFixtureRecovery(client, head) {
+  const discovery = await client.discoverPrepared();
+  const operation = discovery.operation;
+  if (discovery.transport !== 'RESPONSE_RECEIVED' || !['PREPARED','CANCELLING'].includes(discovery.remoteState) ||
+      operation?.operationType !== campaignRevisionFixtureKind || !hash.test(operation.operationId)) throw unavailable();
+  const matchesPredecessor = operation.expectedVersion === head.version &&
+    operation.previousPosition === head.position && operation.previousCommitment === head.commitment;
+  const matchesLocalCancellation = discovery.remoteState === 'CANCELLING' &&
+    head.last?.operation_type === `cancel-${campaignRevisionFixtureKind}` &&
+    head.last.operation_id === operation.operationId && head.last.prior_commitment === operation.previousCommitment &&
+    BigInt(operation.expectedVersion) + 2n === BigInt(head.version) &&
+    BigInt(operation.previousPosition) + 1n === BigInt(head.position);
+  if (!matchesPredecessor && !matchesLocalCancellation) throw unavailable();
+  const observation = await client.observe(operation);
+  if (observation.transport !== 'RESPONSE_RECEIVED' || observation.remoteState !== discovery.remoteState) throw unavailable();
+  return operation;
+}
 async function load(config, client) {
 	const initial = fstatSync(config.mainFd, { bigint: true });
 	const inode = `${initial.dev}:${initial.ino}`;
@@ -273,7 +302,7 @@ async function load(config, client) {
 	ownedDescriptors.add(config.pinFd);
 	let db, verifier, key, authKey, mainCheckpointV2, migrationSource;
 	let context;
-    let lineageRecoveryRequired = false;
+    let lineageRecoveryRequired = false, uncommittedRevisionRecovery;
 	const credentials = [];
 	let closed = false;
 	const close = () => {
@@ -506,9 +535,11 @@ async function load(config, client) {
             if(!columns.some(row=>row.name==='key_id')||!columns.some(row=>row.name==='state')||db.prepare("SELECT 1 FROM logout_operations o LEFT JOIN logout_operation_keys k ON k.operation_id=o.operation_id WHERE k.key_id IS NULL OR k.key_id!=? OR k.state!='confirmed' LIMIT 1").get(anchor.authFingerprintKeyId)||db.prepare('SELECT 1 FROM logout_operation_keys k LEFT JOIN logout_operations o ON o.operation_id=k.operation_id WHERE o.operation_id IS NULL LIMIT 1').get())throw unavailable();
         }
         db.exec("BEGIN");
-		let head;
+		let head, revisionFixtureCatalogue = false;
 		try {
 			head = await inspectFreshnessJournal(verifier);
+            revisionFixtureCatalogue = config.fixture && campaignRevisionFixtureEnabled() &&
+              checkpointBusinessCatalogueHashV2(db) === FIXTURE_REVISION_RECEIPT_SCHEMA_PIN;
 		} finally {
 			if (db.isTransaction) db.exec("ROLLBACK");
 		}
@@ -533,15 +564,19 @@ async function load(config, client) {
                 if(finalized.transport!=="RESPONSE_RECEIVED" || finalized.remoteState!=="CONFIRMED") throw unavailable();
             } else {
                 const last=head.last;
-                if(!last || BigInt(last.version)<2n || BigInt(last.position)<1n ||
-                    last.position!==head.position || last.version!==head.version || last.commitment!==head.commitment || last.snapshot!==head.snapshot ||
-                    last.operation_type.startsWith("cancel-")) throw unavailable();
-                const causal={operationId:last.operation_id,operationType:last.operation_type,
-                    expectedVersion:String(BigInt(last.version)-2n),previousPosition:String(BigInt(last.position)-1n),
-                    previousCommitment:last.prior_commitment,position:last.position,nextCommitment:last.commitment};
-                finalized=await client.observeFinalizationPrepared(causal);
-                if(finalized.transport!=="RESPONSE_RECEIVED" || finalized.remoteState!=="PREPARED") throw unavailable();
-                lineageRecoveryRequired=true;
+                if(last && BigInt(last.version)>=2n && BigInt(last.position)>=1n &&
+                    last.position===head.position && last.version===head.version && last.commitment===head.commitment && last.snapshot===head.snapshot &&
+                    !last.operation_type.startsWith("cancel-")) {
+                    const causal={operationId:last.operation_id,operationType:last.operation_type,
+                        expectedVersion:String(BigInt(last.version)-2n),previousPosition:String(BigInt(last.position)-1n),
+                        previousCommitment:last.prior_commitment,position:last.position,nextCommitment:last.commitment};
+                    finalized=await client.observeFinalizationPrepared(causal);
+                    lineageRecoveryRequired=finalized.transport==="RESPONSE_RECEIVED" && finalized.remoteState==="PREPARED";
+                }
+                if (!lineageRecoveryRequired) {
+                    if (!revisionFixtureCatalogue) throw unavailable();
+                    uncommittedRevisionRecovery = await discoverRevisionFixtureRecovery(client, head);
+                }
             }
             check();
         }
@@ -591,6 +626,7 @@ async function load(config, client) {
 			verifier,
             mainCheckpointV2,
             lineageRecoveryRequired,
+            uncommittedRevisionRecovery,
 			key,
             authKey,
 			client,
@@ -603,6 +639,7 @@ async function load(config, client) {
 				head = value;
 			},
 		});
+		if (mainCheckpointV2 && revisionFixtureCatalogue) unsubscribeReceiptFixtureGateways.set(mainCheckpointV2, context);
 		return context;
 	} catch (error) {
 		close();
@@ -671,6 +708,13 @@ export function assertOperationalMainCoordinatorContext(context) {
 	});
 }
 
+export function assertOperationalUnsubscribeReceiptFixtureGateway(gateway) {
+  const context = unsubscribeReceiptFixtureGateways.get(gateway), state = contexts.get(context);
+  if (!campaignRevisionFixtureEnabled() || !state?.config.fixture || state.mainCheckpointV2 !== gateway ||
+      state.db.isTransaction !== true) throw unavailable();
+  assertOperationalMainCoordinatorContext(context);
+}
+
 export function assertOperationalMainProviderConfig(context, input) {
   const identity = assertOperationalMainCoordinatorContext(context);
   const config = captureProviderDiagnosticsConfig(input);
@@ -733,11 +777,14 @@ async function executeMainOperation(
 		!state ||
 		state.operationBusy ||
         (state.lineageRecoveryRequired && operationKind!=="reconcile-committed") ||
+        (state.uncommittedRevisionRecovery && operationKind!=="reconcile-uncommitted") ||
 		(state.domainBusy && !decision) ||
-		(state.recoveryRequired && ["consent-grant", "auth-session", "schedule-operation", "schedule-stage", "schedule-publish", "queue-operation", "queue-resume"].includes(operationKind))
+		(state.recoveryRequired && ["consent-grant", "auth-session", "schedule-operation", "schedule-stage", "schedule-publish", "queue-operation", "queue-resume", campaignRevisionFixtureKind].includes(operationKind))
 	)
 		throw unavailable();
-	if(["queue-operation","queue-resume"].includes(operationKind)&&!decision)throw unavailable();
+	if(["queue-operation","queue-resume",campaignRevisionFixtureKind].includes(operationKind)&&!decision)throw unavailable();
+	if(operationKind===campaignRevisionFixtureKind &&
+       (!campaignRevisionFixtureEnabled() || !state.config.fixture || !state.mainCheckpointV2)) throw unavailable();
 	const input =
 		operationKind === "consent-grant"
 			? exact(payload, ["contact", "purpose", "actor", "evidence"])
@@ -746,7 +793,8 @@ async function executeMainOperation(
 	state.operationBusy = true;
 	let executor;
 	try {
-        if(state.lineageRecoveryRequired && (await resolveOperationalSupervisorMode(session,context)).mode!=="recovery") throw unavailable();
+        if((state.lineageRecoveryRequired || state.uncommittedRevisionRecovery) &&
+            (await resolveOperationalSupervisorMode(session,context)).mode!=="recovery") throw unavailable();
 		const scope = await beginOperationalSupervisorScope(
 			session,
 			context,
@@ -796,7 +844,7 @@ async function executeMainOperation(
 		assertOperationalSupervisorScope(scope, context, operationKind);
 		await endOperationalSupervisorScope(scope, context);
 		state.check();
-		if (!["consent-grant", "auth-session", "schedule-operation", "schedule-stage", "schedule-publish", "queue-operation", "queue-resume"].includes(operationKind)) context.close();
+		if (!["consent-grant", "auth-session", "schedule-operation", "schedule-stage", "schedule-publish", "queue-operation", "queue-resume", campaignRevisionFixtureKind].includes(operationKind)) context.close();
 		return result;
 	} catch {
 		try {
@@ -867,6 +915,16 @@ export function applyOperationalConsentDecision(context, decision, tx) {
       return applyQueueControl(tx,args,value.request,value.plan);
     }
 	if (value.kind === "auth-session") return applyOperationalAuthRequest(tx,state.anchor,value.request,value.candidate,value.sessionMaterial,value.authFingerprint);
+	if (value.kind === campaignRevisionFixtureKind) {
+      const store = operationalScheduleStore(tx);
+      const bounds = operationalRevisionFixtureClockBounds(value.session, context, value.clock);
+      const {sessionNow} = fixtureCampaignRevisionClock(bounds, null);
+      const input = authorizeOperationalCampaignRevisionFixture(tx, state.anchor, value.request, sessionNow);
+      const receipt = inspectCampaignRevisionReceiptInTransaction(store, input);
+      if (receipt.authorityId !== value.authorityId || receipt.result) throw unavailable();
+      const {writeNow} = fixtureCampaignRevisionClock(bounds, campaignRevisionRequestWindowEndInTransaction(store, input));
+      return executeCampaignRevisionReceiptInTransaction(store, input, writeNow);
+    }
 	if (value.kind === "schedule-operation") return applyOperationalScheduleRequest(tx, state.anchor, value.request, value.authorityId);
 	const { args } = authorizeOperationalConsentRequest(
 		tx,
@@ -1026,9 +1084,9 @@ export async function executeOperationalAuthRequest(context,session,input) {
  }
 }
 
-// The FD7 operational handler uses the authenticated 0018 readset. Source
-// 0017 and V1 retain full audits in both phases; any other V2 schema fails
-// closed. This GET never persists an unsubscribe or authorizes an ACK/send.
+// FD7 uses the authenticated 0018 readset and admits 0019 through the
+// fixture-owned gateway only. Source 0017 and V1 retain full audits.
+// This GET never persists an unsubscribe or authorizes an ACK/send.
 async function executeOperationalPublicTokenLookupSelected(context,session,input){
  const request=capturePublicTokenLookup(input),state=contexts.get(context);
  if(!state||state.operationBusy||state.domainBusy||state.recoveryRequired)throw consentDomainFailure(503);
@@ -1119,8 +1177,88 @@ export async function executeOperationalSnsVerification(context,session,verifier
  }finally{state.domainBusy=false;}
 }
 
+const sameRevisionFixtureHead = (left, right) =>
+  ['version', 'position', 'commitment', 'snapshot'].every(key => left[key] === right[key]);
+
+// The executor binds both sides of its own read/write boundary to the
+// authenticated head used when issuing the private domain decision.
+export function assertOperationalCampaignRevisionFixtureRecovery(context, operation) {
+  const state = contexts.get(context);
+  if (!state) throw unavailable();
+  if (!state.uncommittedRevisionRecovery && operation.operationType !== campaignRevisionFixtureKind) return;
+  if (!campaignRevisionFixtureEnabled() || !state.config.fixture || !state.uncommittedRevisionRecovery ||
+      !sameRevisionRecoveryOperation(state.uncommittedRevisionRecovery, operation)) throw unavailable();
+  assertOperationalMainCoordinatorContext(context);
+}
+
+export function assertOperationalCampaignRevisionFixtureHead(context, decision, head) {
+  assertOperationalConsentDecision(context, decision, campaignRevisionFixtureKind);
+  if (!sameRevisionFixtureHead(domainDecisions.get(decision).head, head)) throw unavailable();
+}
+
+export async function executeOperationalCampaignRevisionFixture(context, session, input) {
+  const state = contexts.get(context);
+  if (!campaignRevisionFixtureEnabled() || !state?.config.fixture || !state.mainCheckpointV2 ||
+      state.operationBusy || state.domainBusy || state.recoveryRequired) throw consentDomainFailure(503);
+  const request = captureOperationalCampaignRevisionFixtureRequest(input);
+  state.domainBusy = true;
+  let decision;
+  const read = async action => {
+    state.db.exec('BEGIN');
+    try {
+      const head = await inspectFreshnessJournal(state.verifier);
+      assertOperationalSupervisorSession(session, context);
+      if (checkpointBusinessCatalogueHashV2(state.db) !== FIXTURE_REVISION_RECEIPT_SCHEMA_PIN) throw unavailable();
+      return action(head, operationalScheduleStore(state.db));
+    } finally {
+      if (state.db.isTransaction) state.db.exec('ROLLBACK');
+    }
+  };
+  try {
+    if ((await resolveOperationalSupervisorMode(session, context)).mode !== 'normal') throw consentDomainFailure(503);
+    const head = await read((local, store) => {
+      const args = authorizeOperationalCampaignRevisionFixture(state.db, state.anchor, request, Date.now());
+      // Capture the canonical request before authority I/O, without replaying
+      // a historical response until the remote head has been confirmed.
+      campaignRevisionRequestWindowEndInTransaction(store, args);
+      return local;
+    });
+    const observed = await state.client.observeHead({
+      expectedVersion: head.version, previousPosition: head.position, previousCommitment: head.commitment,
+    });
+    assertOperationalSupervisorSession(session, context);
+    if (observed.transport !== 'RESPONSE_RECEIVED' || observed.remoteState !== 'CONFIRMED') {
+      state.recoveryRequired = true;
+      throw consentDomainFailure(503);
+    }
+    const clock = await sampleOperationalSupervisorClock(session, context);
+    const receipt = await read((current, store) => {
+      if (!sameRevisionFixtureHead(head, current)) throw unavailable();
+      const bounds = operationalRevisionFixtureClockBounds(session, context, clock);
+      const {sessionNow} = fixtureCampaignRevisionClock(bounds, null);
+      const args = authorizeOperationalCampaignRevisionFixture(state.db, state.anchor, request, sessionNow);
+      const receipt = inspectCampaignRevisionReceiptInTransaction(store, args);
+      if (!receipt.result) fixtureCampaignRevisionClock(bounds, campaignRevisionRequestWindowEndInTransaction(store, args));
+      return receipt;
+    });
+    if (receipt.result) return receipt.result;
+    decision = Object.freeze({});
+    domainDecisions.set(decision, {kind: campaignRevisionFixtureKind, context, request, active: true, authorityId: receipt.authorityId, head, session, clock});
+    const result = await executeMainOperation(context, session, campaignRevisionFixtureKind, {}, decision);
+    return result.value;
+  } catch (error) {
+    if ([400, 401, 403, 404, 409].includes(error?.status)) throw error;
+    throw consentDomainFailure(503);
+  } finally {
+    if (decision) domainDecisions.get(decision).active = false;
+    state.domainBusy = false;
+  }
+}
+
 export async function executeOperationalQueueRequest(context,session,input,diagnostics){
  const request=captureOperationalQueueRequest(input),state=contexts.get(context);
+ const revisionInspect=request.operation===campaignRevisionInspectOperation;
+ if(revisionInspect&&(!state?.config.fixture||!state.mainCheckpointV2))throw consentDomainFailure(503);
  if(!state||state.operationBusy||state.domainBusy||state.recoveryRequired)throw consentDomainFailure(503);
  state.domainBusy=true;
  let decision,replayProof,resultProof;
@@ -1160,7 +1298,7 @@ export async function executeOperationalQueueRequest(context,session,input,diagn
    assertOperationalSupervisorSession(session,context);
   }finally{if(state.db.isTransaction)state.db.exec('ROLLBACK');}
   assertOperationalSupervisorSession(session,context);
-  if(['queue.report','queue.result'].includes(request.operation))return Object.freeze(result);
+  if(revisionInspect||['queue.report','queue.result'].includes(request.operation))return Object.freeze(result);
   if(result.result)return Object.freeze(result.result);
   const plan=result,args=authorizeOperationalQueueRequest(state.db,state.anchor,request);
   const kind=request.operation==='queue.control'&&request.payload.action==='resume'&&plan.mode!=='local'?'queue-resume':'queue-operation';
@@ -1314,6 +1452,7 @@ export async function executeOperationalScheduleTick(context,session,channel,inp
   const state=contexts.get(context);
   if(!state || state.operationBusy || state.domainBusy || state.recoveryRequired) throw unavailable();
   if(!state.config.fixture) return Object.freeze({state:"activation-closed"});
+  const receiptFixture=unsubscribeReceiptFixtureGateways.get(state.mainCheckpointV2)===context;
   state.domainBusy=true;
   let decision;
   try {
@@ -1324,7 +1463,7 @@ export async function executeOperationalScheduleTick(context,session,channel,inp
     const config=assertOperationalMainProviderConfig(context,inputConfig);
     const mode=await resolveOperationalSupervisorMode(session,context);
     if(mode.mode!=="normal" || !mode.providerDiagnosticsConfigured || !config.sendEnabled) return Object.freeze({state:"gate-closed"});
-    const observation=await refreshProviderDiagnostics(channel);
+    let observation=await refreshProviderDiagnostics(channel);
     if(!observation.ready) return Object.freeze({state:"provider-unavailable"});
     const clock=await sampleOperationalSupervisorClock(session,context);
     if(!clock.available) return Object.freeze({state:"clock-unavailable"});
@@ -1336,7 +1475,7 @@ export async function executeOperationalScheduleTick(context,session,channel,inp
     const remote=await state.client.observeHead({expectedVersion:head.version,previousPosition:head.position,previousCommitment:head.commitment});
     if(remote.transport!=="RESPONSE_RECEIVED" || remote.remoteState!=="CONFIRMED") {state.recoveryRequired=true;throw unavailable();}
     state.db.exec("BEGIN");
-    let args,window,kind,authorityId,incremental,incrementalRoot;
+    let args,window,kind,authorityId,incremental,incrementalRoot,preflightDataVersion;
     try {
       const current=await selectionHead();
       if(["version","position","commitment","snapshot"].some(key=>current[key]!==head[key]))throw unavailable();
@@ -1392,7 +1531,28 @@ export async function executeOperationalScheduleTick(context,session,channel,inp
         break;
       }
       if(!kind)return Object.freeze({state:"preflight-blocked",reason});
+      if(receiptFixture){
+        preflightDataVersion=state.db.prepare('PRAGMA main.data_version').get().data_version;
+        if(!Number.isSafeInteger(preflightDataVersion))throw unavailable();
+      }
     } finally {if(state.db.isTransaction)state.db.exec("ROLLBACK");}
+    if(receiptFixture){
+      // Bounded preflight can consume much of the provider observation's
+      // lifetime. Refresh outside SQLite and preserve the planned quota.
+      assertOperationalSupervisorSession(session,context);
+      const refreshed=await refreshProviderDiagnostics(channel);
+      assertOperationalSupervisorSession(session,context);
+      assertFreshProviderDiagnostics(channel,refreshed,config);
+      if(!Number.isSafeInteger(refreshed.remaining)||refreshed.remaining<args.remaining)throw unavailable();
+      state.db.exec("BEGIN");
+      try{
+        if(state.db.prepare('PRAGMA main.data_version').get().data_version!==preflightDataVersion)throw unavailable();
+        assertOperationalUnsubscribeReceiptFixtureGateway(state.mainCheckpointV2);
+        const current=inspectMainCheckpointV2IndexedHead(state.verifier,state.mainCheckpointV2);
+        if(["version","position","commitment","snapshot"].some(key=>current[key]!==head[key]))throw unavailable();
+      }finally{if(state.db.isTransaction)state.db.exec("ROLLBACK");}
+      observation=refreshed;
+    }
     decision=Object.freeze({});
     domainDecisions.set(decision,{kind,context,active:true,authorityId,args,window,channel,observation,providerConfig:config,incremental,incrementalRoot});
     const committed=await executeMainOperation(context,session,kind,{},decision);

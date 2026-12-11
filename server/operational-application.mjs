@@ -1,3 +1,6 @@
+import {campaignRevisionOperationIdValid, campaignRevisionWriteOperation, captureCampaignRevisionWritePayload, decodeCampaignRevisionWriteReply} from './campaign-revision-write-contract.mjs';
+import {campaignRevisionFixtureEnabled} from './intake/operational-campaign-revision-fixture.mjs';
+import {campaignRevisionInspectOperation, readCampaignRevisionInspection, validCampaignRevisionInspectId} from './campaign-approval-inspection-contract.mjs';
 import {InvalidIntakeRequest,validateManualConfirmation,validateOneClick} from './intake/protocol.mjs';
 // Dedicated application adapter. No database, authority or scope handles are
 // imported here; the authenticated FD7 owner decides every domain operation.
@@ -130,6 +133,55 @@ export function createOperationalApplication({ channel, appUrl }) {
       return res.json(JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes)));
     }catch{return res.status(503).json({error:'Resultado da fila indisponível. Consulte com a mesma intenção.'});}
   });
+  if (campaignRevisionFixtureEnabled()) {
+    app.get('/api/campaigns/:campaign/revisions/:revision', async (req, res) => {
+      const unavailable = {error: 'Operação indisponível.'};
+      if (queued >= 32) return res.status(503).json(unavailable);
+      const {campaign, revision} = req.params;
+      if (!validCampaignRevisionInspectId(campaign) || !validCampaignRevisionInspectId(revision)) {
+        return res.status(400).json({error: 'Operação inválida.'});
+      }
+      let session;
+      try { session = sessionCookie(req); }
+      catch { return res.status(400).json({error: 'Sessão inválida.'}); }
+      if (!session || Buffer.byteLength(session) > 4096) return res.status(401).json({error: 'Sessão indisponível.'});
+      try {
+        const response = await enqueueDomain({operation: campaignRevisionInspectOperation, operationId: randomUUID(), session, payload: {campaign, revision}});
+        if (response.status !== 200) {
+          return res.status([400, 401, 403, 404].includes(response.status) ? response.status : 503).json(unavailable);
+        }
+        return res.json(readCampaignRevisionInspection(response.result, revision));
+      } catch {
+        return res.status(503).json(unavailable);
+      }
+    });
+    app.post('/api/campaigns/:campaign/revision-operations/:operationId', async (req, res) => {
+      const unavailable = {error: 'Operação indisponível.'};
+      if (queued >= 32) return res.status(503).json(unavailable);
+      const {campaign, operationId} = req.params;
+      if (!validCampaignRevisionInspectId(campaign) || !campaignRevisionOperationIdValid(operationId)) {
+        return res.status(400).json({error: 'Operação inválida.'});
+      }
+      let session;
+      try { session = sessionCookie(req); }
+      catch { return res.status(400).json({error: 'Sessão inválida.'}); }
+      if (!session || Buffer.byteLength(session) > 4096) return res.status(401).json({error: 'Sessão indisponível.'});
+      let request;
+      try { request = captureCampaignRevisionWritePayload(req.body); }
+      catch { return res.status(400).json({error: 'Pedido inválido.'}); }
+      res.set('X-Posta-Operation-Id', operationId);
+      try {
+        const response = await enqueueDomain({operation: campaignRevisionWriteOperation, operationId, session, payload: {campaign, request}});
+        if (response.status !== 200) {
+          return res.status([400, 401, 403].includes(response.status) ? response.status : 503).json(unavailable);
+        }
+        const result = decodeCampaignRevisionWriteReply(response.result, request);
+        return res.status(result.status).json(result.body);
+      } catch {
+        return res.status(503).json(unavailable);
+      }
+    });
+  }
   app.get('/api/campaigns/:campaign/report',async(req,res)=>{
     if(queued>=32)return res.status(503).json({error:'Relatório indisponível.'});
     if(!/^[A-Za-z0-9._:-]{1,128}$/.test(req.params.campaign))return res.status(400).json({error:'Campanha inválida.'});

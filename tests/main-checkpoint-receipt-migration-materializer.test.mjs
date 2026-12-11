@@ -1,0 +1,775 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { chmodSync, constants, copyFileSync, cpSync, existsSync, fstatSync, lstatSync, mkdirSync, openSync, closeSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { backup, DatabaseSync } from 'node:sqlite';
+import test from 'node:test';
+import {
+  inspectReceiptMigrationSealedFile, materializeMainReceiptMigrationCandidate, verifyMainReceiptMigrationCandidate,
+} from '../scripts/main-checkpoint-receipt-migration-materializer.mjs';
+import { describeMainReceiptMigrationPlan, proveMainReceiptMigrationCandidate } from '../scripts/main-checkpoint-receipt-migration-plan.mjs';
+import {
+  closeMainReceiptCandidateContextFixture, inspectMainReceiptCandidateContextFixture, loadMainReceiptCandidateContextFixture,
+} from '../scripts/main-checkpoint-receipt-candidate-fixture-loader.mjs';
+import {
+  activateMainReceiptCandidateFixture, closeMainReceiptActivationFixture, createReceiptActivationAuthorityFixture,
+  electMainReceiptActivationBindingFixture, inspectMainReceiptActivationFixture,
+  inspectMainReceiptBindingElectionFixture, reopenMainReceiptActivationFixture,
+  closeMainReceiptPossessionFixture, inspectMainReceiptPossessionFixture, transferMainReceiptBindingElectionFixture,
+} from '../scripts/main-checkpoint-receipt-fixture-activation.mjs';
+import {
+  closeFreshnessJournalVerifier, createMainCheckpointV2JournalHeadVerifier, deriveFreshnessJournalEntryCommitment,
+} from '../server/intake/freshness-journal-verifier.mjs';
+import {
+  beginMainCheckpointV2Mutation, closeMainCheckpointV2Gateway, finishMainCheckpointV2Mutation, openMainCheckpointV2Gateway,
+} from '../server/intake/main-checkpoint-v2-gateway.mjs';
+import { parseMainCheckpointMigrationLink, parseMainCheckpointMigrationSeal } from '../server/intake/main-checkpoint-migration-contract.mjs';
+import { parseMainCheckpointAnchor } from '../server/intake/main-checkpoint-v2-anchor.mjs';
+import { executeOperationalMainOperation } from '../server/intake/operational-main-coordinator-context-engine.mjs';
+import { closeOperationalSupervisorSession } from '../server/intake/operational-supervisor-scope.mjs';
+import { loadMigrations } from '../server/migrations/runner.mjs';
+import { createMainV3Fixture, createMainV3Supervisor } from './helpers/operational-main-v3-fixture.mjs';
+import { createOperationalV2AuthorityFixture } from './helpers/operational-v2-authority-fixture.mjs';
+import { seedMigrationLedger } from './helpers/receipt-migration-fixture.mjs';
+
+const directoryFixtures={skip:process.platform!=='linux'};
+const headQuery='SELECT position,version,commitment,snapshot FROM posta_freshness_head';
+const marker='candidate-complete.json';
+const anchorName='candidate-anchor.json';
+const hash=bytes=>createHash('sha256').update(bytes).digest('hex');
+const intentName='activate-intent.json',terminalName='activate-terminal.json';
+const activationDir=path=>`${path}.activation`;
+const permissions=path=>lstatSync(path).mode&0o777;
+const flockHelper='import fcntl; fcntl.flock(3, fcntl.LOCK_EX|fcntl.LOCK_NB)';
+const competingWriter=[
+  'import fcntl, os, sys',
+  'fd=os.open(sys.argv[1],os.O_RDWR|os.O_NOFOLLOW)',
+  'try: fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)',
+  'except BlockingIOError: sys.exit(73)',
+].join('\n');
+
+async function sealedSnapshot(from,to,integrateWal=false){
+  const db=new DatabaseSync(from,{readOnly:true});
+  try{await backup(db,to);}finally{db.close();}
+  if(integrateWal){
+    const writer=new DatabaseSync(to);
+    try{
+      writer.exec('PRAGMA journal_mode=WAL; PRAGMA user_version=2');
+      assert.equal(existsSync(to+'-wal'),true);
+      assert.equal(writer.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get().busy,0);
+    }finally{writer.close();}
+  }
+  chmodSync(to,0o444);
+  return inspectReceiptMigrationSealedFile(to);
+}
+
+test('offline 0018 V2 materialization seals a distinct inode without granting host selection',directoryFixtures,async t=>{
+  const saved=Object.fromEntries(['NODE_ENV','POSTA_TEST_SLICE','AWS_LAMBDA_FUNCTION_NAME'].map(name=>[name,process.env[name]]));
+  t.after(()=>{for(const [key,value]of Object.entries(saved)){if(value===undefined)delete process.env[key];else process.env[key]=value;}});
+  const history=await loadMigrations();
+  const f=await createMainV3Fixture({staging:true,compact:true,runtimeStatus:true,reviewedBatchSchema:true,queueControls:true,revisionIdentity:true,
+    beforeSeal(db){seedMigrationLedger(db,history);}});
+  t.after(()=>f.close());
+  const oldPin=await sealedSnapshot(f.mainPath,join(f.root,'old-unconfirmed-for-handover.sqlite'));
+  const runtime=await f.load(),session=createMainV3Supervisor(runtime);
+  try{
+    const committed=await executeOperationalMainOperation(runtime,session,'consent-grant',{contact:'c',purpose:'marketing',actor:'actor',evidence:'synthetic fixture'});
+    assert.equal(committed.confirmed,true);
+    assert.equal(runtime.status().headPosition,'1');
+    assert.equal(f.confirmedOperationCounts().total,1);
+  }finally{
+    closeOperationalSupervisorSession(session);
+    runtime.close();
+  }
+  const sourcePin=await sealedSnapshot(f.mainPath,join(f.root,'selected-source.sqlite'),true);
+  const anchor=parseMainCheckpointAnchor(readFileSync(join(f.credentialDirectory,'posta-intake-main-anchor')));
+  const sourceKey=readFileSync(join(f.credentialDirectory,'posta-intake-main-integrity-key')),targetKey=Buffer.alloc(32,51);
+  t.after(()=>{sourceKey.fill(0);targetKey.fill(0);});
+  const fields=['installationId','tenantId','storeId','generationId','epochId','policyVersion','maxRows','maxBytes','maxJournalEntries','genesis'];
+  const source={...Object.fromEntries(fields.map(name=>[name,anchor[name]])),integrityKey:sourceKey};
+  const target={installationId:source.installationId,tenantId:source.tenantId,storeId:source.storeId,generationId:'receipt-generation',
+    epochId:'receipt-epoch',policyVersion:source.policyVersion,maxRows:source.maxRows,maxBytes:source.maxBytes,integrityKey:targetKey};
+  const plan=describeMainReceiptMigrationPlan({sourceSchemaVersion:'0018',targetSchemaVersion:'0019'});
+  const oldDb=new DatabaseSync(`file:${sourcePin.path}?mode=ro&immutable=1`,{readOnly:true});
+  let oldHead,evidence;
+  try{
+    oldHead={...oldDb.prepare(headQuery).get()};
+    evidence=await proveMainReceiptMigrationCandidate({source:{...source,db:oldDb,assertFence:()=>true},target,expectedHead:oldHead,plan});
+  }finally{oldDb.close();}
+  const authorityHead=await f.client.observeHead({
+    expectedVersion:oldHead.version,previousPosition:oldHead.position,previousCommitment:oldHead.commitment,
+  });
+  assert.equal(authorityHead.transport,'RESPONSE_RECEIVED');
+  assert.equal(authorityHead.remoteState,'CONFIRMED');
+  async function signFixtureHandover(snapshot){
+    process.env.NODE_ENV='production';
+    process.env.AWS_LAMBDA_FUNCTION_NAME='receipt-candidate-authority-fixture';
+    try{
+      return await createOperationalV2AuthorityFixture({genesisIntegrityKey:targetKey,handoverOverrides:{
+        oldGenerationId:source.generationId,oldEpochId:source.epochId,newGenerationId:target.generationId,newEpochId:target.epochId,
+        oldHead,newGenesis:{position:'0',version:String(BigInt(oldHead.version)+1n),snapshot,commitment:'0'.repeat(64)},
+      }});
+    }finally{
+      process.env.NODE_ENV='test';
+      delete process.env.AWS_LAMBDA_FUNCTION_NAME;
+    }
+  }
+  const signed=await signFixtureHandover(evidence.target.projectedRoot);
+  const outputDirectory=join(f.root,'candidate'),input={source,target,sourcePin,outputDirectory,plan,evidence,
+    verifiedHandover:signed.verifiedHandover,assertFence:()=>true};
+
+  let materialized;
+  const candidate=async()=>materialized??=await materializeMainReceiptMigrationCandidate(input);
+
+  await t.test('opens only the externally pinned E2 candidate inode for read-only inspection',async()=>{
+    const authorityCalls=[...f.calls];
+    const built=await candidate();
+    const canonicalPin={
+      protocol:'POSTA_MAIN_RECEIPT_CANDIDATE_EXTERNAL_PIN_V1',version:1,
+      completeSha256:hash(readFileSync(join(outputDirectory,marker))),
+      anchorSha256:hash(readFileSync(join(outputDirectory,anchorName))),
+    };
+    let pinIndex=0;
+    const pinFd=(override={},mode=0o444)=>{
+      const path=join(f.root,`fixture-f0-pin-${++pinIndex}`);
+      writeFileSync(path,JSON.stringify({...canonicalPin,...override})+'\n',{mode,flag:'wx'});
+      return openSync(path,constants.O_RDONLY|constants.O_NOFOLLOW);
+    };
+    const assertClosed=fd=>assert.throws(()=>fstatSync(fd),{code:'EBADF'});
+    const rejects=async(override={},pin=pinFd())=>{
+      await assert.rejects(loadMainReceiptCandidateContextFixture({...input,...override},pin));
+      assertClosed(pin);
+    };
+    const pin=pinFd(),context=await loadMainReceiptCandidateContextFixture(input,pin);
+    try{
+      const status=inspectMainReceiptCandidateContextFixture(context);
+      assert.deepEqual(status.head,signed.verifiedHandover.payload.newGenesis);
+      assert.equal(status.schemaHash,evidence.target.schemaHash);
+      assert.equal(status.indexCatalogHash,evidence.target.indexCatalogHash);
+      assert.deepEqual(status.profile,{
+        kind:'MAIN',schemaVersion:'0019',businessCatalogueSha256:plan.targetBusinessCatalogue,
+        ...evidence.target.identity,mainDev:built.targetFile.dev,mainIno:built.targetFile.ino,e2MaterialsSha256:built.e2MaterialsSha256,
+      });
+      assert.equal(status.scopeAvailable,false);
+      assert.equal(status.activationPermitted,false);
+      assert.equal(status.authorityCurrent,false);
+      assert.throws(()=>inspectMainReceiptCandidateContextFixture({...context}));
+      assert.deepEqual(inspectReceiptMigrationSealedFile(built.targetFile.path),built.targetFile);
+
+      const link=join(outputDirectory,'candidate-link.json'),originalLink=readFileSync(link);
+      chmodSync(link,0o600);
+      writeFileSync(link,Buffer.concat([originalLink.subarray(0,-1),Buffer.from(' ')]));
+      chmodSync(link,0o400);
+      try{
+        assert.throws(()=>inspectMainReceiptCandidateContextFixture(context));
+        assertClosed(pin);
+      }finally{
+        chmodSync(link,0o600);writeFileSync(link,originalLink);chmodSync(link,0o400);
+      }
+    }finally{closeMainReceiptCandidateContextFixture(context);}
+
+    await rejects({},pinFd({anchorSha256:'8'.repeat(64)}));
+    await rejects({},pinFd({completeSha256:'8'.repeat(64)}));
+    await rejects({},pinFd({version:2}));
+    await rejects({},pinFd({},0o600));
+    await rejects({sourcePin:oldPin});
+    await rejects({target:{...target,epochId:'foreign-fixture-epoch'}});
+    const conflicting=await signFixtureHandover('9'.repeat(64));
+    await rejects({verifiedHandover:conflicting.verifiedHandover});
+
+    const savedMarker=join(f.root,'f0-saved-marker');
+    renameSync(join(outputDirectory,marker),savedMarker);
+    try{await rejects();}finally{renameSync(savedMarker,join(outputDirectory,marker));}
+
+    const sidecar=sourcePin.path+'-wal';
+    writeFileSync(sidecar,'residual fixture WAL',{flag:'wx',mode:0o600});
+    try{await rejects();}finally{unlinkSync(sidecar);}
+
+    const copied=join(f.root,'f0-copied-bundle');
+    cpSync(outputDirectory,copied,{recursive:true});
+    chmodSync(copied,0o700);
+    const copiedPin=inspectReceiptMigrationSealedFile(join(copied,'candidate-main.sqlite'));
+    assert.equal(copiedPin.sha256,built.targetFile.sha256);
+    assert.notDeepEqual([copiedPin.dev,copiedPin.ino],[built.targetFile.dev,built.targetFile.ino]);
+    await rejects({outputDirectory:copied});
+    assert.deepEqual(inspectReceiptMigrationSealedFile(built.targetFile.path),built.targetFile);
+    assert.deepEqual(f.calls,authorityCalls);
+  });
+
+  await t.test('activates once under an exclusive fixture lease and reopens authenticated current state',async()=>{
+    let pinIndex=0;
+    async function setup(label){
+      const outputDirectory=join(f.root,label);
+      const selected={...input,outputDirectory};
+      const built=await materializeMainReceiptMigrationCandidate(selected);
+      const directory=activationDir(outputDirectory),leasePath=join(directory,'lease');
+      mkdirSync(directory,{mode:0o700});
+      writeFileSync(leasePath,'',{mode:0o600,flag:'wx'});
+      const backupPath=join(f.root,`${label}-backup.sqlite`);
+      copyFileSync(built.targetFile.path,backupPath);
+      chmodSync(backupPath,0o444);
+      const backupPin=inspectReceiptMigrationSealedFile(backupPath);
+      const pin={
+        protocol:'POSTA_MAIN_RECEIPT_CANDIDATE_EXTERNAL_PIN_V1',version:1,
+        completeSha256:hash(readFileSync(join(outputDirectory,marker))),
+        anchorSha256:hash(readFileSync(join(outputDirectory,anchorName))),
+      };
+      const openF0=async()=>{
+        const path=join(f.root,`f1a-pin-${++pinIndex}`);
+        writeFileSync(path,JSON.stringify(pin)+'\n',{mode:0o444,flag:'wx'});
+        return loadMainReceiptCandidateContextFixture(selected,openSync(path,constants.O_RDONLY|constants.O_NOFOLLOW));
+      };
+      const leaseFd=()=>{
+        const fd=openSync(leasePath,constants.O_RDWR|constants.O_NOFOLLOW);
+        const acquired=spawnSync('python3',['-c',flockHelper],{stdio:['ignore','ignore','pipe',fd]});
+        assert.equal(acquired.status,0,String(acquired.stderr));
+        return fd;
+      };
+      return {selected,built,directory,leasePath,backupPin,openF0,leaseFd};
+    }
+    const assertClosed=fd=>assert.throws(()=>fstatSync(fd),{code:'EBADF'});
+    const originalCalls=[...f.calls];
+    const live=await setup('f1a-live');
+    let remoteHead=signed.verifiedHandover.payload.newGenesis;
+    const observations=[],bindingCalls=[];
+    let bindingTransport=(_request,reply)=>reply;
+    const observeHead=async request=>({...request,transport:'RESPONSE_RECEIVED',remoteState:'CONFIRMED',head:remoteHead});
+    const confirmedAuthority=createReceiptActivationAuthorityFixture(signed.verifiedHandover,async request=>{
+      observations.push(request.op);
+      return observeHead(request);
+    },(request,reply)=>{
+      bindingCalls.push({request,reply});
+      return bindingTransport(request,reply);
+    });
+    const activate=async(bundle,authority=confirmedAuthority,override={},lease=bundle.leaseFd())=>{
+      const context=await bundle.openF0();
+      try{return await activateMainReceiptCandidateFixture({
+        candidate:{...bundle.selected,...override},context,leaseFd:lease,backupPin:bundle.backupPin,authority,
+      });}finally{closeMainReceiptCandidateContextFixture(context);}
+    };
+    const reopen=(bundle,authority=confirmedAuthority,leaseFd=bundle.leaseFd())=>reopenMainReceiptActivationFixture({
+      candidate:bundle.selected,authority,leaseFd,
+    });
+    const rejectedReopen=async(bundle,authority=confirmedAuthority)=>{
+      const fd=bundle.leaseFd();
+      await assert.rejects(reopen(bundle,authority,fd));
+      assertClosed(fd);
+    };
+    const terminalPath=bundle=>join(bundle.directory,terminalName);
+    const intentPath=bundle=>join(bundle.directory,intentName);
+    const changedArtifact=path=>{
+      const original=readFileSync(path);
+      const write=bytes=>{
+        chmodSync(path,0o600);
+        writeFileSync(path,bytes);
+        chmodSync(path,0o400);
+      };
+      return {
+        change:()=>write(Buffer.concat([original.subarray(0,-1),Buffer.from(' ')])),
+        restore:()=>write(original),
+      };
+    };
+    const authorityWithDrift=artifact=>{
+      const calls=[];
+      const authority=createReceiptActivationAuthorityFixture(signed.verifiedHandover,async request=>{
+        calls.push(request.op);
+        if(request.op==='observeFinalization'){
+          await new Promise(resolve=>setImmediate(resolve));
+          artifact.change();
+        }
+        return {...request,transport:'RESPONSE_RECEIVED',remoteState:'CONFIRMED',head:remoteHead};
+      });
+      return {authority,calls};
+    };
+
+    const other=await setup('f1a-other');
+    const context=await activate(live),activePath=live.built.targetFile.path;
+    let installed,election;
+    try{
+      installed=inspectMainReceiptActivationFixture(context);
+      assert.equal(installed.queryOnly,true);
+      assert.equal(installed.scopeAvailable,false);
+      assert.equal(installed.send,false);
+      assert.equal(installed.admission,false);
+      assert.deepEqual(installed.head,remoteHead);
+      assert.equal(installed.profile.e2MaterialsSha256,live.built.e2MaterialsSha256);
+      assert.equal(installed.profile.mainIno,live.built.targetFile.ino);
+      assert.equal(permissions(activePath),0o600);
+      assert.equal(hash(readFileSync(activePath)),live.built.targetFile.sha256);
+
+      const intent=readFileSync(intentPath(live)),terminal=readFileSync(terminalPath(live));
+      assert.equal(installed.profile.bindingSha256,hash(terminal));
+      for(const operation of ['activate','reopen']){
+        const contender=spawnSync('python3',['-c',competingWriter,live.leasePath,operation],{encoding:'utf8'});
+        assert.equal(contender.status,73,contender.stderr);
+      }
+      assert.deepEqual(readFileSync(intentPath(live)),intent);
+      assert.deepEqual(readFileSync(terminalPath(live)),terminal);
+      assert.throws(()=>inspectMainReceiptActivationFixture({...context}));
+
+      const competingCalls=[];
+      const otherAuthority=createReceiptActivationAuthorityFixture(signed.verifiedHandover,observeHead,(request,reply)=>{
+        const forgedReply={...reply,state:'ELECTED',winner:request.binding};
+        competingCalls.push({request,reply,forgedReply});
+        return forgedReply;
+      });
+      const otherContext=await activate(other,otherAuthority);
+      try{
+        const competing=inspectMainReceiptActivationFixture(otherContext);
+        for(const key of ['installationId','storeId','generationId','epochId']){
+          assert.equal(competing.profile[key],installed.profile[key]);
+        }
+        assert.notEqual(competing.profile.mainIno,installed.profile.mainIno);
+        assert.notEqual(competing.profile.bindingSha256,installed.profile.bindingSha256);
+
+        const casWritten=Promise.withResolvers(),releaseReply=Promise.withResolvers();
+        bindingTransport=async(request,reply)=>{
+          casWritten.resolve({request,reply});
+          await releaseReply.promise;
+          throw new Error('synthetic election response lost');
+        };
+        const lostReply=assert.rejects(electMainReceiptActivationBindingFixture(context),/synthetic election response lost/);
+        try{
+          const {request,reply}=await Promise.race([casWritten.promise,lostReply]);
+          assert.equal(request.op,'electBinding');
+          assert.equal(reply.state,'ELECTED');
+          await assert.rejects(electMainReceiptActivationBindingFixture(otherContext),{
+            message:'Ativação 0019 da fixture indisponível.',
+          });
+          assert.equal(competingCalls.length,1);
+          const contested=competingCalls[0];
+          assert.equal(contested.request.op,'electBinding');
+          assert.deepEqual(contested.request.scope,request.scope);
+          assert.equal(contested.request.binding.bindingSha256,competing.profile.bindingSha256);
+          assert.equal(contested.request.binding.mainIno,competing.profile.mainIno);
+          assert.equal(contested.reply.state,'CONFLICT');
+          assert.deepEqual(contested.reply.winner,request.binding);
+          assert.equal(contested.forgedReply.state,'ELECTED');
+          assert.deepEqual(contested.forgedReply.winner,contested.request.binding);
+        }finally{
+          releaseReply.resolve();
+          await lostReply;
+        }
+        assert.deepEqual(bindingCalls.map(({request})=>request.op),['electBinding']);
+
+        bindingTransport=(_request,reply)=>reply;
+        election=await electMainReceiptActivationBindingFixture(context);
+        const proof=inspectMainReceiptBindingElectionFixture(election);
+        assert.deepEqual(proof.binding,{
+          bindingSha256:installed.profile.bindingSha256,e2MaterialsSha256:installed.profile.e2MaterialsSha256,
+          mainDev:installed.profile.mainDev,mainIno:installed.profile.mainIno,handoverSha256:signed.verifiedHandover.digest,
+        });
+        assert.deepEqual(proof.head,installed.head);
+        assert.equal(proof.queryOnly,true);
+        assert.equal(proof.scopeAvailable,false);
+        assert.equal(proof.admission,false);
+        assert.equal(proof.send,false);
+        assert.throws(()=>inspectMainReceiptBindingElectionFixture({...election}));
+        assert.deepEqual(bindingCalls.map(({request})=>request.op),['electBinding','electBinding','observeBinding']);
+        const {request,reply:oldObservation}=bindingCalls.at(-1);
+        assert.equal(new Set(bindingCalls.map(call=>call.request.challenge)).size,3);
+        assert.deepEqual(Object.keys(request),['protocol','op','challenge','scope']);
+        assert.deepEqual(request.scope,proof.scope);
+        assert.deepEqual(oldObservation.winner,proof.binding);
+
+        bindingTransport=(next,reply)=>next.op==='observeBinding'?oldObservation:reply;
+        await assert.rejects(electMainReceiptActivationBindingFixture(context));
+        bindingTransport=(next,reply)=>next.op==='observeBinding'?{...reply,winner:{...reply.winner,mainIno:competing.profile.mainIno}}:reply;
+        await assert.rejects(electMainReceiptActivationBindingFixture(context));
+        bindingTransport=(_request,reply)=>reply;
+        assert.deepEqual(inspectMainReceiptBindingElectionFixture(await electMainReceiptActivationBindingFixture(context)),proof);
+      }finally{closeMainReceiptActivationFixture(otherContext);}
+    }finally{closeMainReceiptActivationFixture(context);}
+    assert.throws(()=>inspectMainReceiptBindingElectionFixture(election));
+    assert.deepEqual(observations,['observeHead','observeFinalization']);
+
+    await assert.rejects(live.openF0());
+    const markerDrift=changedArtifact(join(live.selected.outputDirectory,marker)),reopenDrift=authorityWithDrift(markerDrift);
+    const originalTerminal=readFileSync(terminalPath(live));
+    try{
+      await rejectedReopen(live,reopenDrift.authority);
+      assert.deepEqual(reopenDrift.calls,['observeHead','observeFinalization']);
+      assert.deepEqual(readFileSync(terminalPath(live)),originalTerminal);
+    }finally{markerDrift.restore();}
+    const inspectLease=live.leaseFd(),again=await reopen(live,confirmedAuthority,inspectLease);
+    try{
+      assert.deepEqual(inspectMainReceiptActivationFixture(again),installed);
+      const proof=await electMainReceiptActivationBindingFixture(again);
+      bindingTransport=async(request,reply)=>{
+        await new Promise(resolve=>setImmediate(resolve));
+        if(request.op==='observeBinding')markerDrift.change();
+        return reply;
+      };
+      await assert.rejects(electMainReceiptActivationBindingFixture(again));
+      assert.throws(()=>inspectMainReceiptBindingElectionFixture(proof));
+      assertClosed(inspectLease);
+    }finally{
+      bindingTransport=(_request,reply)=>reply;
+      markerDrift.restore();
+      closeMainReceiptActivationFixture(again);
+    }
+
+    const holding=Promise.withResolvers(),resume=Promise.withResolvers();
+    let holdHead=false;
+    const transferOps=[];
+    const transferAuthority=createReceiptActivationAuthorityFixture(signed.verifiedHandover,async request=>{
+      transferOps.push(request.op);
+      if(holdHead&&request.op==='observeHead'){
+        holding.resolve();
+        await resume.promise;
+      }
+      return observeHead(request);
+    },(request,reply)=>{
+      transferOps.push(request.op);
+      return reply;
+    });
+    const transferLease=live.leaseFd(),handoff=await reopen(live,transferAuthority,transferLease);
+    const handoffProof=await electMainReceiptActivationBindingFixture(handoff);
+    const anotherProof=await electMainReceiptActivationBindingFixture(handoff);
+    await assert.rejects(transferMainReceiptBindingElectionFixture({...handoffProof}));
+    transferOps.length=0;
+    holdHead=true;
+    const pending=transferMainReceiptBindingElectionFixture(handoffProof);
+    let possession;
+    try{
+      await Promise.race([holding.promise,pending]);
+      assert.deepEqual(transferOps,['observeHead']);
+      await assert.rejects(transferMainReceiptBindingElectionFixture(anotherProof));
+      fstatSync(transferLease);
+      resume.resolve();
+      possession=await pending;
+      assert.deepEqual(transferOps,['observeHead','observeFinalization','observeBinding']);
+      assert.throws(()=>inspectMainReceiptActivationFixture(handoff));
+      assert.throws(()=>inspectMainReceiptBindingElectionFixture(handoffProof));
+      assert.throws(()=>inspectMainReceiptBindingElectionFixture(anotherProof));
+      await assert.rejects(transferMainReceiptBindingElectionFixture(handoffProof));
+      assert.throws(()=>inspectMainReceiptPossessionFixture({...possession}));
+      const status=inspectMainReceiptPossessionFixture(possession);
+      assert.deepEqual(status.head,installed.head);
+      assert.equal(status.binding.bindingSha256,installed.profile.bindingSha256);
+      assert.equal(status.queryOnly,true);
+      assert.equal(status.scopeAvailable,false);
+      assert.deepEqual(Object.keys(status).sort(),['admission','binding','fixtureOnly','head','queryOnly','scope','scopeAvailable','send']);
+      closeMainReceiptActivationFixture(handoff);
+      fstatSync(transferLease);
+      closeMainReceiptPossessionFixture(possession);
+      assertClosed(transferLease);
+      assert.throws(()=>inspectMainReceiptPossessionFixture(possession));
+    }finally{
+      resume.resolve();
+      closeMainReceiptPossessionFixture(possession??await pending.catch(()=>undefined));
+      closeMainReceiptActivationFixture(handoff);
+    }
+
+    let loseAuthority=false;
+    const disconnected=createReceiptActivationAuthorityFixture(signed.verifiedHandover,async request=>{
+      if(loseAuthority&&request.op==='observeFinalization')throw new Error('synthetic transfer authority lost');
+      return observeHead(request);
+    });
+    const lostLease=live.leaseFd(),lostContext=await reopen(live,disconnected,lostLease);
+    try{
+      const proof=await electMainReceiptActivationBindingFixture(lostContext);
+      loseAuthority=true;
+      await assert.rejects(transferMainReceiptBindingElectionFixture(proof),/synthetic transfer authority lost/);
+      assert.throws(()=>inspectMainReceiptBindingElectionFixture(proof));
+      assertClosed(lostLease);
+    }finally{closeMainReceiptActivationFixture(lostContext);}
+
+    let forgeTransferBinding=false;
+    const forgeOps=[];
+    let forgedObservation;
+    const forgedAuthority=createReceiptActivationAuthorityFixture(signed.verifiedHandover,async request=>{
+      if(forgeTransferBinding)forgeOps.push(request.op);
+      return observeHead(request);
+    },(request,reply)=>{
+      if(!forgeTransferBinding)return reply;
+      forgeOps.push(request.op);
+      forgedObservation={...reply,winner:{...reply.winner,bindingSha256:hash(Buffer.from('forged terminal'))}};
+      return forgedObservation;
+    });
+    const forgedLease=live.leaseFd(),forgedContext=await reopen(live,forgedAuthority,forgedLease);
+    try{
+      const proof=await electMainReceiptActivationBindingFixture(forgedContext);
+      forgeTransferBinding=true;
+      await assert.rejects(transferMainReceiptBindingElectionFixture(proof),{
+        message:'Ativação 0019 da fixture indisponível.',
+      });
+      assert.deepEqual(forgeOps,['observeHead','observeFinalization','observeBinding']);
+      assert.equal(forgedObservation.state,'ELECTED');
+      assert.notEqual(forgedObservation.winner.bindingSha256,installed.profile.bindingSha256);
+      assert.throws(()=>inspectMainReceiptBindingElectionFixture(proof));
+      assertClosed(forgedLease);
+    }finally{closeMainReceiptActivationFixture(forgedContext);}
+
+    const driftLease=live.leaseFd(),driftContext=await reopen(live,confirmedAuthority,driftLease);
+    let drifted;
+    try{
+      drifted=await transferMainReceiptBindingElectionFixture(await electMainReceiptActivationBindingFixture(driftContext));
+      markerDrift.change();
+      assert.throws(()=>inspectMainReceiptPossessionFixture(drifted));
+      assertClosed(driftLease);
+    }finally{
+      markerDrift.restore();
+      closeMainReceiptPossessionFixture(drifted);
+      closeMainReceiptActivationFixture(driftContext);
+    }
+
+    // This test-only write driver stands in for a future authorized executor.
+    // It operates under a separate inherited lease and produces a valid V2
+    // head. It is deliberately not part of the F1a capability.
+    const writerLease=live.leaseFd(),writer=new DatabaseSync(activePath);
+    let journal,gateway,updated;
+    try{
+      const config={...target,db:writer,assertFence:()=>true,genesis:live.built.genesis,
+        maxJournalEntries:source.maxJournalEntries,resourceKind:'main',orderedSpool:false};
+      const {tenantId:_tenant,...journalConfig}=config;
+      journal=createMainCheckpointV2JournalHeadVerifier(journalConfig);
+      writer.exec('BEGIN IMMEDIATE');
+      gateway=openMainCheckpointV2Gateway({...config,expectedRoot:live.built.genesis.snapshot});
+      beginMainCheckpointV2Mutation(gateway,live.built.genesis.snapshot);
+      writer.prepare('INSERT INTO meta(key,value) VALUES(?,?)').run('f1a-fixture-current-head','synthetic authenticated mutation');
+      const snapshot=finishMainCheckpointV2Mutation(gateway).commitment;
+      const entry={position:'1',version:String(BigInt(live.built.genesis.version)+2n),operationId:'d'.repeat(64),
+        operationType:'consent-grant',previousCommitment:live.built.genesis.commitment,snapshot};
+      const commitment=deriveFreshnessJournalEntryCommitment(journal,entry);
+      writer.prepare('INSERT INTO posta_freshness_log VALUES(?,?,?,?,?,?,?)')
+        .run(entry.position,entry.version,entry.operationId,entry.operationType,entry.previousCommitment,snapshot,commitment);
+      writer.prepare('UPDATE posta_freshness_head SET position=?,version=?,commitment=?,snapshot=?')
+        .run(entry.position,entry.version,commitment,snapshot);
+      writer.exec('COMMIT');
+      updated={position:entry.position,version:entry.version,commitment,snapshot};
+    }finally{
+      if(gateway)closeMainCheckpointV2Gateway(gateway);
+      if(journal)closeFreshnessJournalVerifier(journal);
+      writer.close();closeSync(writerLease);
+    }
+
+    assert.notEqual(hash(readFileSync(activePath)),live.built.targetFile.sha256);
+    await rejectedReopen(live);
+    remoteHead=updated;
+    const advanced=await reopen(live);
+    let advancedPossession;
+    try{
+      const status=inspectMainReceiptActivationFixture(advanced);
+      assert.deepEqual(status.head,updated);
+      assert.deepEqual(status.profile,installed.profile);
+      advancedPossession=await transferMainReceiptBindingElectionFixture(await electMainReceiptActivationBindingFixture(advanced));
+      assert.deepEqual(inspectMainReceiptPossessionFixture(advancedPossession).head,updated);
+    }finally{
+      closeMainReceiptPossessionFixture(advancedPossession);
+      closeMainReceiptActivationFixture(advanced);
+    }
+
+    // The valid old genesis remains stale when the independent fixture
+    // authority is already at the new head.
+    const currentImage=readFileSync(activePath),genesisImage=readFileSync(live.backupPin.path);
+    writeFileSync(activePath,genesisImage);
+    try{await rejectedReopen(live);}finally{writeFileSync(activePath,currentImage);}
+
+    const sidecar=activePath+'-wal';
+    writeFileSync(sidecar,'fixture residual WAL',{flag:'wx',mode:0o600});
+    try{await rejectedReopen(live);}finally{unlinkSync(sidecar);}
+
+    const terminalFile=terminalPath(live),terminalImage=readFileSync(terminalFile);
+    unlinkSync(terminalFile);
+    try{await rejectedReopen(live);}finally{writeFileSync(terminalFile,terminalImage,{flag:'wx',mode:0o400});}
+    chmodSync(terminalFile,0o600);
+    writeFileSync(terminalFile,Buffer.concat([terminalImage.subarray(0,-1),Buffer.from(' ')]));
+    chmodSync(terminalFile,0o400);
+    try{await rejectedReopen(live);}
+    finally{chmodSync(terminalFile,0o600);writeFileSync(terminalFile,terminalImage);chmodSync(terminalFile,0o400);}
+
+    const displaced=join(f.root,'f1a-displaced-main.sqlite');
+    renameSync(activePath,displaced);
+    try{
+      copyFileSync(displaced,activePath);chmodSync(activePath,0o600);
+      await rejectedReopen(live);
+    }finally{renameSync(displaced,activePath);}
+
+    remoteHead=signed.verifiedHandover.payload.newGenesis;
+    const otherTerminal=terminalPath(other),otherBytes=readFileSync(otherTerminal);
+    chmodSync(otherTerminal,0o600);writeFileSync(otherTerminal,terminalImage);chmodSync(otherTerminal,0o400);
+    try{await rejectedReopen(other);}
+    finally{chmodSync(otherTerminal,0o600);writeFileSync(otherTerminal,otherBytes);chmodSync(otherTerminal,0o400);}
+
+    const materialRace=await setup('f1a-authority-e2-drift');
+    const linkDrift=changedArtifact(join(materialRace.selected.outputDirectory,'candidate-link.json'));
+    const activationDrift=authorityWithDrift(linkDrift),raceFd=materialRace.leaseFd();
+    try{
+      await assert.rejects(activate(materialRace,activationDrift.authority,{},raceFd));
+      assertClosed(raceFd);
+      assert.deepEqual(activationDrift.calls,['observeHead','observeFinalization']);
+      assert.equal(permissions(materialRace.built.targetFile.path),0o444);
+      assert.equal(existsSync(terminalPath(materialRace)),false);
+    }finally{linkDrift.restore();}
+    assert.equal(existsSync(intentPath(materialRace)),true);
+    await rejectedReopen(materialRace);
+    await assert.rejects(activate(materialRace));
+    assert.equal(existsSync(terminalPath(materialRace)),false);
+
+    for(const drift of ['intent','early-terminal']){
+      const bundle=await setup(`f1a-authority-${drift}`),path=bundle.built.targetFile.path,fd=bundle.leaseFd();
+      const before=lstatSync(path,{bigint:true}),terminalFile=terminalPath(bundle);
+      let changedIntent;
+      const change=()=>{
+        if(drift==='intent'){
+          changedIntent=changedArtifact(intentPath(bundle));
+          changedIntent.change();
+        }else{
+          writeFileSync(terminalFile,'premature terminal',{flag:'wx',mode:0o400});
+        }
+      };
+      const proof=authorityWithDrift({change});
+      try{
+        await assert.rejects(activate(bundle,proof.authority,{},fd));
+        assertClosed(fd);
+        assert.deepEqual(proof.calls,['observeHead','observeFinalization']);
+        assert.equal(permissions(path),0o444);
+        assert.equal(lstatSync(path,{bigint:true}).ctimeNs,before.ctimeNs);
+        assert.equal(existsSync(terminalFile),drift==='early-terminal');
+        if(drift==='early-terminal')assert.equal(readFileSync(terminalFile,'utf8'),'premature terminal');
+      }finally{changedIntent?.restore();}
+      await rejectedReopen(bundle);
+      await assert.rejects(activate(bundle));
+    }
+
+    const failures=[
+      ['authority-diverged',0o444,createReceiptActivationAuthorityFixture(signed.verifiedHandover,async request=>({
+        ...request,transport:'RESPONSE_RECEIVED',remoteState:'CONFIRMED',head:{...remoteHead,snapshot:'7'.repeat(64)},
+      }))],
+      ['authority-response-lost',0o444,createReceiptActivationAuthorityFixture(signed.verifiedHandover,async request=>({
+        ...request,transport:'UNKNOWN',remoteState:'UNCERTAIN',head:null,
+      }))],
+      ['before-chmod',0o444,confirmedAuthority],['after-chmod',0o600,confirmedAuthority],
+    ];
+    for(const [name,mode,authority] of failures){
+      const bundle=await setup(`f1a-${name}`),path=bundle.built.targetFile.path,fd=bundle.leaseFd();
+      let fault=false;
+      const assertFence=()=>{
+        if(name.endsWith('-chmod')&&existsSync(intentPath(bundle))&&permissions(path)===mode){fault=true;return false;}
+        return true;
+      };
+      await assert.rejects(activate(bundle,authority,{assertFence},fd));
+      assertClosed(fd);
+      if(name.endsWith('-chmod'))assert.equal(fault,true,name);
+      const durableIntent=readFileSync(intentPath(bundle)),stat=lstatSync(path,{bigint:true});
+      assert.equal(permissions(path),mode,name);
+      assert.equal(existsSync(terminalPath(bundle)),false,name);
+      assert.equal(hash(readFileSync(path)),bundle.built.targetFile.sha256,name);
+      await rejectedReopen(bundle,authority);
+      if(mode===0o444)await assert.rejects(activate(bundle));
+      else await assert.rejects(bundle.openF0());
+      assert.deepEqual(readFileSync(intentPath(bundle)),durableIntent,name);
+      assert.equal(lstatSync(path,{bigint:true}).ctimeNs,stat.ctimeNs,name);
+      assert.equal(existsSync(terminalPath(bundle)),false,name);
+    }
+    assert.deepEqual(f.calls,originalCalls);
+  });
+
+  await t.test('refuses residual WAL and SHM on the same pinned source',async()=>{
+    for(const suffix of ['-wal','-shm']){
+      const sourcePath=sourcePin.path,sidecar=sourcePath+suffix;
+      const outputDirectory=join(f.root,`pending${suffix}`);
+      assert.deepEqual(inspectReceiptMigrationSealedFile(sourcePath),sourcePin);
+      writeFileSync(sidecar,'residual SQLite fixture sidecar',{flag:'wx',mode:0o600});
+      try{
+        assert.throws(()=>inspectReceiptMigrationSealedFile(sourcePath),/Materialização candidata offline 0019 indisponível/);
+        await assert.rejects(materializeMainReceiptMigrationCandidate({...input,sourcePin,outputDirectory}),/Materialização candidata offline 0019 indisponível/);
+        assert.equal(existsSync(outputDirectory),false,suffix);
+      }finally{unlinkSync(sidecar);}
+      assert.deepEqual(inspectReceiptMigrationSealedFile(sourcePath),sourcePin);
+    }
+  });
+
+  await t.test('seals the candidate and refuses stale sources, tampering and incomplete seals',async()=>{
+    const built=await candidate();
+    assert.equal(built.candidateOnly,true);
+    assert.equal(built.authorityCurrent,false);
+    assert.equal(built.activationPermitted,false);
+    assert.notDeepEqual([sourcePin.dev,sourcePin.ino],[built.targetFile.dev,built.targetFile.ino]);
+    assert.deepEqual(built.genesis,signed.verifiedHandover.payload.newGenesis);
+    assert.deepEqual(verifyMainReceiptMigrationCandidate(input),built);
+    assert.deepEqual(inspectReceiptMigrationSealedFile(sourcePin.path),sourcePin);
+
+    const artifact=name=>readFileSync(join(outputDirectory,name));
+    const manifest=JSON.parse(artifact('candidate-manifest.json'));
+    assert.deepEqual(manifest.oldHead,oldHead);
+    assert.deepEqual(manifest.newGenesis,built.genesis);
+    assert.equal(manifest.target.sha256,built.targetFile.sha256);
+    assert.equal(manifest.planSha256,evidence.planSha256);
+    assert.equal(manifest.targetSchemaHash,evidence.target.schemaHash);
+    assert.equal(manifest.targetIndexCatalogHash,evidence.target.indexCatalogHash);
+    assert.throws(()=>parseMainCheckpointAnchor(artifact('candidate-anchor.json')));
+    assert.throws(()=>parseMainCheckpointMigrationLink(artifact('candidate-link.json')));
+    assert.throws(()=>parseMainCheckpointMigrationSeal(artifact('candidate-seal.json')));
+    const db=new DatabaseSync(built.targetFile.path,{readOnly:true});
+    try{
+      assert.deepEqual({...db.prepare(headQuery).get()},built.genesis);
+      for(const table of ['campaign_revision_receipts','posta_freshness_log'])assert.equal(db.prepare(`SELECT count(*) n FROM ${table}`).get().n,0);
+      assert.equal(db.prepare('SELECT count(*) n FROM schema_migrations').get().n,18);
+      assert.equal(db.prepare('SELECT count(*) n FROM intake_consent_audit').get().n,1);
+    }finally{db.close();}
+
+    for(const [name,override] of [
+      ['stale-source',{sourcePin:oldPin}],
+      ['foreign-generation',{target:{...target,generationId:'foreign'}}],
+      ['foreign-epoch',{target:{...target,epochId:'foreign'}}],
+      ['wrong-key',{target:{...target,integrityKey:Buffer.alloc(32,52)}}],
+      ['wrong-source-key',{source:{...source,integrityKey:Buffer.alloc(32,53)}}],
+      ['reused-key',{target:{...target,integrityKey:sourceKey}}],
+      ['mismatched-proof',{evidence:{...evidence,sourceMac:'7'.repeat(64)}}],
+      ['legacy-plan',{plan:{...plan,protocol:'POSTA_MAIN_MIGRATION_PLAN_V2',version:2}}],
+    ]){
+      const rejectedDirectory=join(f.root,name);
+      await assert.rejects(materializeMainReceiptMigrationCandidate({...input,...override,outputDirectory:rejectedDirectory}));
+      assert.equal(existsSync(rejectedDirectory),false,name);
+    }
+
+    for(const name of ['candidate-link.json','candidate-seal.json','candidate-handover.json']){
+      const path=join(outputDirectory,name),original=readFileSync(path);
+      chmodSync(path,0o600);
+      writeFileSync(path,Buffer.concat([original.subarray(0,-1),Buffer.from(' ')]));
+      chmodSync(path,0o400);
+      try{assert.throws(()=>verifyMainReceiptMigrationCandidate(input),undefined,name);}
+      finally{chmodSync(path,0o600);writeFileSync(path,original);chmodSync(path,0o400);}
+    }
+
+    const movedTarget=join(f.root,'moved-target.sqlite');
+    renameSync(built.targetFile.path,movedTarget);
+    try{
+      copyFileSync(movedTarget,built.targetFile.path);
+      chmodSync(built.targetFile.path,0o444);
+      assert.throws(()=>verifyMainReceiptMigrationCandidate(input));
+    }finally{renameSync(movedTarget,built.targetFile.path);}
+
+    const originalSource=join(f.root,'moved-source.sqlite');
+    renameSync(sourcePin.path,originalSource);
+    try{
+      copyFileSync(originalSource,sourcePin.path);
+      chmodSync(sourcePin.path,0o444);
+      await assert.rejects(materializeMainReceiptMigrationCandidate({...input,outputDirectory:join(f.root,'replaced-source')}));
+    }finally{renameSync(originalSource,sourcePin.path);}
+    // The original inode's ctime legitimately changed during rename, so use
+    // a separately pinned copy for the remaining fault-injection trials.
+    const currentSourcePin=inspectReceiptMigrationSealedFile(sourcePin.path);
+
+
+    for(const [phase,file] of [['before-seal','candidate-link.json'],['after-seal','candidate-seal.json']]){
+      const outputDirectory=join(f.root,phase);
+      let injected=false;
+      const assertFence=()=>{
+        if(existsSync(join(outputDirectory,file))){
+          injected=true;
+          assert.equal(existsSync(join(outputDirectory,marker)),false);
+          return false;
+        }
+        return true;
+      };
+      await assert.rejects(materializeMainReceiptMigrationCandidate({...input,sourcePin:currentSourcePin,outputDirectory,assertFence}));
+      assert.equal(injected,true,phase);
+      assert.equal(existsSync(outputDirectory),false,phase);
+    }
+    assert.deepEqual(inspectReceiptMigrationSealedFile(sourcePin.path),currentSourcePin);
+  });
+});

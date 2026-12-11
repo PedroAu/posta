@@ -1,3 +1,4 @@
+import {campaignRevisionFixtureKind, campaignRevisionFixtureEnabled} from './operational-campaign-revision-fixture.mjs';
 // Request construction for the candidate authority in ADR-018. This module is
 // deliberately not an AWS client, an attestor, a lock, or a source of truth.
 // It does not make the Posta intake operational and never grants ACK/clean.
@@ -31,7 +32,7 @@ function input(value) {
   const { table, installationId, storeId, generationId, epochId, operationId, operationType, expectedVersion, previousCommitment, previousPosition } = value;
   id(table); id(installationId); id(storeId); id(generationId); id(epochId); id(operationId);
   if (table.length < 3) throw new Error("invalid authority request");
-  if (!TYPES.has(operationType)) throw new Error("invalid authority request");
+  if (!TYPES.has(operationType) && !(campaignRevisionFixtureEnabled() && operationType === campaignRevisionFixtureKind)) throw new Error("invalid authority request");
   hash(previousCommitment);
   const v = unsigned(expectedVersion);
   return { table, installationId, storeId, generationId, epochId, operationId, operationType, expectedVersion: v, previousCommitment, previousPosition: unsigned(previousPosition) };

@@ -4,6 +4,17 @@ import { createStore } from "../server/db.mjs";
 import { APPROVAL_SCHEMA_SQL } from "../server/migrations/0002-campaign-approval.mjs";
 import { createCampaignRevision, approveCampaignRevision, inspectCampaignApproval, requireCampaignApproval } from "../server/campaign-approvals.mjs";
 
+import { createCampaignApprovalOperations } from "../server/campaign-approvals-engine.mjs";
+import { parseStoredCampaign } from "../server/campaign-content-contract.mjs";
+import { operationalScheduleStore } from "../server/intake/operational-schedule-domain.mjs";
+
+const {createCampaignRevisionInTransaction, approveCampaignRevisionInTransaction} = createCampaignApprovalOperations(parseStoredCampaign);
+const transactionInput = {
+  tenant: 't1', actor: 'u1', purpose: ' Curso ',
+  windowStart: '2026-11-10T08:00:00-03:00', windowEnd: '2026-11-10T10:00:00-03:00',
+  now: Date.parse('2026-11-10T12:00:00Z'),
+};
+
 function fixture() {
   const store = createStore(":memory:");
   store.db.exec(APPROVAL_SCHEMA_SQL);
@@ -99,4 +110,109 @@ test("invalidação durante reconstrução do snapshot impede aprovação mesmo 
     };
     assert.throws(() => requireCampaignApproval(store, input), /invalidada durante/);
   } finally { store.db.close(); }
+});
+
+test("revisar e aprovar usam somente as instruções da transação do chamador", () => {
+  const {store, campaign} = fixture();
+  const db = store.db;
+  const input = {...transactionInput, campaign: campaign.id};
+  // Match the MAIN statement view: prepare and the transaction state are
+  // exposed, while transaction commands stay with the caller.
+  const scopedStore = operationalScheduleStore({
+    get isTransaction() { return db.isTransaction; },
+    prepare: db.prepare.bind(db),
+  });
+  const old = createCampaignRevision(store, input);
+  const previousApproval = approveCampaignRevision(store, {...input, revision: old.id});
+  try {
+    db.exec('BEGIN IMMEDIATE');
+    const reviewed = createCampaignRevisionInTransaction(scopedStore, input);
+    const approvalInput = {...input, revision: reviewed.id};
+    const approved = approveCampaignRevisionInTransaction(scopedStore, approvalInput);
+    assert.equal(reviewed.versionHash, old.versionHash);
+    assert.equal(reviewed.audienceHash, old.audienceHash);
+    assert.deepEqual(reviewed.window, {
+      purpose: ' Curso ', windowStart: '2026-11-10T11:00:00.000Z', windowEnd: '2026-11-10T13:00:00.000Z',
+    });
+    assert.deepEqual(reviewed.counts, {requested: 1, eligible: 1, excluded: 0});
+    assert.deepEqual(approveCampaignRevisionInTransaction(scopedStore, approvalInput), {...approved, idempotent: true});
+    assert.equal(inspectCampaignApproval(store, {...input, revision: old.id}).invalidationReason, 'new_revision');
+    assert.equal(db.isTransaction, true);
+    db.exec('ROLLBACK');
+
+    const restored = inspectCampaignApproval(store, {...input, revision: old.id});
+    assert.equal(restored.current, true);
+    assert.equal(restored.approval.id, previousApproval.id);
+    assert.equal(restored.approval.invalidated_at, null);
+    assert.throws(() => inspectCampaignApproval(store, approvalInput), {status: 404});
+    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM campaign_revision_members WHERE revision=?').get(reviewed.id).n, 0);
+    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM campaign_approvals WHERE revision=?').get(reviewed.id).n, 0);
+
+    db.exec('BEGIN IMMEDIATE');
+    const committed = createCampaignRevisionInTransaction(scopedStore, input);
+    const committedInput = {...input, revision: committed.id};
+    const committedApproval = approveCampaignRevisionInTransaction(scopedStore, committedInput);
+    db.exec('COMMIT');
+    assert.equal(inspectCampaignApproval(store, committedInput).approval.id, committedApproval.id);
+    assert.equal(inspectCampaignApproval(store, {...input, revision: old.id}).invalidationReason, 'new_revision');
+    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM jobs').get().n, 0);
+  } finally {
+    if (db.isTransaction) db.exec('ROLLBACK');
+    db.close();
+  }
+});
+
+test("escritas contidas recusam transação ausente, relógio inválido, janela expirada e revisão fora do escopo", () => {
+  const {store, campaign} = fixture();
+  const db = store.db;
+  const input = {...transactionInput, campaign: campaign.id};
+  try {
+    const reviewed = createCampaignRevision(store, input);
+    const approvalInput = {...input, revision: reviewed.id};
+    const operational = operationalScheduleStore(db);
+    assert.throws(() => createCampaignRevisionInTransaction(operational, input), {status: 503});
+    assert.throws(() => approveCampaignRevisionInTransaction(operational, approvalInput), {status: 503});
+    db.exec('BEGIN IMMEDIATE');
+    for (const now of [undefined, NaN, Number.MAX_SAFE_INTEGER]) {
+      assert.throws(() => createCampaignRevisionInTransaction(operational, {...input, now}), {status: 503});
+      assert.throws(() => approveCampaignRevisionInTransaction(operational, {...approvalInput, now}), {status: 503});
+    }
+    const now = Date.parse(input.windowEnd);
+    assert.throws(() => createCampaignRevisionInTransaction(operational, {...input, now}), {status: 409});
+    assert.throws(() => approveCampaignRevisionInTransaction(operational, {...approvalInput, now}), {status: 409});
+    assert.throws(() => approveCampaignRevisionInTransaction(operational, {...approvalInput, tenant: 'outro'}), {status: 404});
+    assert.throws(() => approveCampaignRevisionInTransaction(operational, {...approvalInput, campaign: 'outro'}), {status: 404});
+    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM campaign_revisions').get().n, 1);
+    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM campaign_approvals').get().n, 0);
+  } finally {
+    if (db.isTransaction) db.exec('ROLLBACK');
+    db.close();
+  }
+});
+
+test("aprovação contida reavalia público e distingue inelegibilidade de falha de parsing", () => {
+  const {store, campaign} = fixture();
+  const db = store.db;
+  const input = {...transactionInput, campaign: campaign.id};
+  try {
+    const reviewed = createCampaignRevision(store, input);
+    const approvalInput = {...input, revision: reviewed.id};
+    db.exec('BEGIN IMMEDIATE');
+    const operational = operationalScheduleStore(db);
+    const malformed = {...operational, get: (...args) => ({...operational.get(...args), subject: 42})};
+    assert.throws(() => createCampaignRevisionInTransaction(malformed, input), {status: 503});
+    assert.throws(() => approveCampaignRevisionInTransaction(malformed, approvalInput), {status: 503});
+    const edited = {...operational, get: (...args) => ({...operational.get(...args), subject: 'Alterado'})};
+    assert.throws(() => approveCampaignRevisionInTransaction(edited, approvalInput), {status: 409});
+
+    const changed = {...operational, contacts: tenant => operational.contacts(tenant).map(contact => ({...contact, consent: false}))};
+    assert.throws(() => createCampaignRevisionInTransaction(changed, input), {status: 409});
+    assert.throws(() => approveCampaignRevisionInTransaction(changed, approvalInput), {status: 409});
+    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM campaign_revisions').get().n, 1);
+    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM campaign_approvals').get().n, 0);
+    assert.equal(db.isTransaction, true);
+  } finally {
+    if (db.isTransaction) db.exec('ROLLBACK');
+    db.close();
+  }
 });

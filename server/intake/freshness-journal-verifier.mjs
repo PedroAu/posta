@@ -1,3 +1,4 @@
+import {campaignRevisionFixtureKind, campaignRevisionFixtureEnabled} from './operational-campaign-revision-fixture.mjs';
 // Single internal verifier for the freshness journal used by both the runtime
 // executor and closed recovery. It authenticates one already-open, privately
 // owned SQLite connection. It never opens a path, mutates the database, grants
@@ -41,6 +42,8 @@ const journalTypes = new Set([
 	...baseTypes,
 	...[...baseTypes].map((type) => `cancel-${type}`),
 ]);
+const recognisedJournalType = value => journalTypes.has(value) ||
+  (campaignRevisionFixtureEnabled() && [campaignRevisionFixtureKind,`cancel-${campaignRevisionFixtureKind}`].includes(value));
 const configFields = Object.freeze([
 	"db",
 	"installationId",
@@ -590,7 +593,7 @@ export function deriveFreshnessJournalEntryCommitment(capability, input) {
 	if (
 		!hash.test(entry.previousCommitment ?? "") ||
 		!id.test(entry.operationId ?? "") ||
-		!journalTypes.has(entry.operationType) ||
+		!recognisedJournalType(entry.operationType) ||
 		!hash.test(entry.snapshot ?? "")
 	)
 		throw unavailable();
@@ -701,7 +704,7 @@ function inspectJournalState(state) {
 		);
 		if (
 			!id.test(row.operation_id) ||
-			!journalTypes.has(row.operation_type) ||
+			!recognisedJournalType(row.operation_type) ||
 			!hash.test(row.snapshot) ||
 			!hash.test(row.commitment) ||
 			row.prior_commitment !== current.commitment ||

@@ -1,8 +1,8 @@
-// Private, read-only proof for the exact 0018 public token lookup. Importing
-// this module does not select it for an operational coordinator.
+// Private read-only proof for the pinned public token lookup. The 0019
+// profile requires the gateway issued by the closed Linux fixture loader.
 import { createHash } from 'node:crypto';
-import { checkpointBusinessCatalogueHashV2 } from './stage-revision-identity-schema-v2.mjs';
-import { REVISION_IDENTITY_SCHEMA_PINS } from '../campaign-revision-identity-schema-compiled.mjs';
+import { classifyRevisionIdentityBusinessCatalogueV2 } from './stage-revision-identity-schema-v2.mjs';
+import { assertOperationalUnsubscribeReceiptFixtureGateway } from './operational-main-coordinator-context-engine.mjs';
 import { capturePublicTokenLookup } from './operational-public-token-domain.mjs';
 import { canonicalRowV2 } from './authenticated-row-multiset-v2.mjs';
 import { requireSynchronousGuard } from './guard-result.mjs';
@@ -189,9 +189,10 @@ export function proveOperationalUnsubscribeInspectInBatch(db, gateway, expectedR
     if (db.isTransaction !== true) fail();
   };
   check();
-  const schema = checkpointBusinessCatalogueHashV2(db);
-  if (schema === REVISION_IDENTITY_SCHEMA_PINS.source) return undefined;
-  if (schema !== REVISION_IDENTITY_SCHEMA_PINS.target) fail();
+  const schema = classifyRevisionIdentityBusinessCatalogueV2(db);
+  if (schema === '0017') return undefined;
+  if (schema === '0019') assertOperationalUnsubscribeReceiptFixtureGateway(gateway);
+  else if (schema !== '0018') fail();
   const catalogue = describeMainCheckpointV2Gateway(gateway).indexCatalogHash;
   const receipt = captureMainCheckpointV2ReadRoots(gateway, { expectedGlobalRoot: expectedRoot });
   const roots = describeMainCheckpointV2ReadRoots(gateway, receipt);

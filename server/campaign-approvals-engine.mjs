@@ -3,10 +3,35 @@ import { publishedJobsSource } from "./published-job-visibility.mjs";
 import { randomUUID } from "node:crypto";
 import { approvalIdentity, approvalWindowState, normalizeApprovalWindow } from "./campaign-approval-contract.mjs";
 import { checkCampaign, eligibleContacts, renderEmail } from "./domain-content.mjs";
+import {campaignRevisionRejections} from "./campaign-revision-write-contract.mjs";
+
+export const campaignApprovalSql = Object.freeze({
+  settings: "SELECT settings FROM tenants WHERE id=?",
+  suppressions: "SELECT email FROM suppressions WHERE tenant=?",
+  revision: "SELECT * FROM campaign_revisions WHERE tenant=? AND campaign=? AND id=?",
+  invalidateRevision: "UPDATE campaign_revisions SET invalidated_at=?,invalidation_reason='new_revision' WHERE tenant=? AND campaign=? AND invalidated_at IS NULL",
+  invalidateApproval: "UPDATE campaign_approvals SET invalidated_at=?,invalidation_reason='new_revision' WHERE tenant=? AND campaign=? AND invalidated_at IS NULL",
+  insertRevision: "INSERT INTO campaign_revisions(id,tenant,campaign,created_by,created_at,version_hash,audience_hash,payload,window_start,window_end) VALUES(?,?,?,?,?,?,?,?,?,?)",
+  historicalRevision: `SELECT r.* FROM campaign_revisions r JOIN campaign_revision_identity i
+      ON i.id=r.id AND i.tenant=r.tenant AND i.campaign=r.campaign
+      WHERE r.tenant=? AND r.campaign=? AND r.id=? AND r.created_by=? AND r.created_at=?`,
+  approvalScoped: "SELECT * FROM campaign_approvals WHERE tenant=? AND campaign=? AND revision=?",
+  insertApproval: "INSERT INTO campaign_approvals(id,tenant,campaign,revision,actor,approved_at) VALUES(?,?,?,?,?,?)",
+});
+
+const revisionRejections = new WeakMap();
+export const campaignRevisionRejectionCode = error => revisionRejections.get(error);
+function rejectRevision(code) {
+  const {status, error: message} = campaignRevisionRejections[code];
+  const error = Object.assign(new Error(message), {status});
+  revisionRejections.set(error, code);
+  return error;
+}
 
 export function createCampaignApprovalOperations(parseCampaign) {
 
 const conflict = (message) => Object.assign(new Error(message), { status: 409 });
+const unavailable = (message, cause) => Object.assign(new Error(message, {cause}), {status: 503});
 
 function atomic(db, fn) {
   db.exec("BEGIN IMMEDIATE");
@@ -14,20 +39,32 @@ function atomic(db, fn) {
   catch (error) { db.exec("ROLLBACK"); throw error; }
 }
 
-function snapshot(store, tenant, campaignId, window) {
+function snapshot(store, tenant, campaignId, window, strict = false) {
   const campaign = store.get(tenant, "campaigns", campaignId);
-  if (!campaign) throw Object.assign(new Error("Campanha não encontrada."), { status: 404 });
-  const content = parseCampaign(campaign);
+  if (!campaign) throw rejectRevision("campaign_not_found");
+  let content;
+  try {
+    content = parseCampaign(campaign);
+  } catch (error) {
+    if (strict) throw unavailable("Conteúdo da campanha indisponível.", error);
+    throw error;
+  }
   delete content.scheduledAt;
-  const settingsRow = store.db.prepare("SELECT settings FROM tenants WHERE id=?").get(tenant);
-  if (!settingsRow) throw conflict("Organização indisponível.");
+  const settingsRow = store.db.prepare(campaignApprovalSql.settings).get(tenant);
+  if (!settingsRow) {
+    if (strict) throw unavailable("Organização indisponível.");
+    throw conflict("Organização indisponível.");
+  }
   const settings = JSON.parse(settingsRow.settings);
+  if (strict && (typeof settings?.company !== "string" || typeof settings.address !== "string")) {
+    throw new Error("Configuração da organização indisponível.");
+  }
   const all = store.contacts(tenant);
   const fixedAudience = new Set(content.audienceEmails);
   const selected = content.audienceMode === "fixed"
     ? all.filter((c) => fixedAudience.has(c.email.toLowerCase()))
     : all.filter((c) => !content.segment || c.tag === content.segment);
-  const suppressed = new Set(store.db.prepare("SELECT email FROM suppressions WHERE tenant=?").all(tenant).map((r) => r.email.toLowerCase()));
+  const suppressed = new Set(store.db.prepare(campaignApprovalSql.suppressions).all(tenant).map((r) => r.email.toLowerCase()));
   const eligible = eligibleContacts(content, selected).filter((c) => !suppressed.has(c.email.toLowerCase()));
   const requested = content.audienceMode === "fixed"
     ? [...content.audienceEmails].sort()
@@ -41,7 +78,7 @@ function snapshot(store, tenant, campaignId, window) {
   const review = checkCampaign(content, selected, settings, { ready: true, sender: content.senderEmail });
   const checks = review.checks.filter((c) => c.label !== "Provedor e remetente configurados");
   if (!eligible.length || !checks.every((c) => c.ok) || (content.audienceMode === "fixed" && audience.excluded.length)) {
-    throw conflict("Campanha incompleta ou público não reconciliado.");
+    throw rejectRevision("campaign_ineligible");
   }
   const versionHash = approvalIdentity({ content, settings, window });
   const audienceHash = approvalIdentity(audience);
@@ -49,55 +86,126 @@ function snapshot(store, tenant, campaignId, window) {
 }
 
 function revisionFor(db, tenant, campaign, revision) {
-  const row = db.prepare("SELECT * FROM campaign_revisions WHERE tenant=? AND campaign=? AND id=?").get(tenant, campaign, revision);
-  if (!row) throw Object.assign(new Error("Revisão não encontrada."), { status: 404 });
+  const row = db.prepare(campaignApprovalSql.revision).get(tenant, campaign, revision);
+  if (!row) throw rejectRevision("revision_not_found");
   return row;
 }
 
-function sameRevision(store, row) {
+function sameRevision(store, row, strict = false) {
   if (row.invalidated_at) return false;
   const saved = JSON.parse(row.payload);
-  const current = snapshot(store, row.tenant, row.campaign, saved.window);
+  const current = snapshot(store, row.tenant, row.campaign, saved.window, strict);
   return current.versionHash === row.version_hash && current.audienceHash === row.audience_hash;
 }
 
-function createCampaignRevision(store, { tenant, actor, campaign, purpose, windowStart, windowEnd, now = Date.now() }) {
-  const window = normalizeApprovalWindow({ purpose, windowStart, windowEnd });
-  if (!Number.isFinite(now) || approvalWindowState(window, now) === "expired") throw conflict("Janela expirada ou relógio inválido.");
-  return atomic(store.db, () => {
-    const data = snapshot(store, tenant, campaign, window);
-    const id = randomUUID();
-    const createdAt = new Date(now).toISOString();
-    store.db.prepare("UPDATE campaign_revisions SET invalidated_at=?,invalidation_reason='new_revision' WHERE tenant=? AND campaign=? AND invalidated_at IS NULL").run(createdAt, tenant, campaign);
-    store.db.prepare("UPDATE campaign_approvals SET invalidated_at=?,invalidation_reason='new_revision' WHERE tenant=? AND campaign=? AND invalidated_at IS NULL").run(createdAt, tenant, campaign);
-    store.db.prepare("INSERT INTO campaign_revisions(id,tenant,campaign,created_by,created_at,version_hash,audience_hash,payload,window_start,window_end) VALUES(?,?,?,?,?,?,?,?,?,?)").run(id, tenant, campaign, actor, createdAt, data.versionHash, data.audienceHash, JSON.stringify(data), window.windowStart, window.windowEnd);
-    return { id, createdAt, versionHash: data.versionHash, audienceHash: data.audienceHash, window, checks: data.checks, counts: { requested: data.audience.requested.length, eligible: data.audience.eligible.length, excluded: data.audience.excluded.length } };
-  });
+function assertOperationalWriteContext(store, now) {
+  if (store?.db?.isTransaction !== true) throw unavailable("Transação indisponível.");
+  if (!Number.isSafeInteger(now) || !Number.isFinite(new Date(now).getTime())) {
+    throw unavailable("Relógio indisponível.");
+  }
 }
 
-function approveCampaignRevision(store, { tenant, actor, campaign, revision, now = Date.now() }) {
-  return atomic(store.db, () => {
-    const row = revisionFor(store.db, tenant, campaign, revision);
-    const { window } = JSON.parse(row.payload);
-    if (!Number.isFinite(now) || approvalWindowState(window, now) === "expired") throw conflict("Aprovação expirada ou relógio inválido.");
-    if (!sameRevision(store, row)) throw conflict("Revisão obsoleta; crie nova revisão.");
-    const existing = store.db.prepare("SELECT * FROM campaign_approvals WHERE revision=? AND tenant=?").get(revision, tenant);
-    if (existing) {
-      if (existing.invalidated_at) throw conflict("Aprovação invalidada; crie nova revisão.");
-      return { id: existing.id, revision, actor: existing.actor, approvedAt: existing.approved_at, idempotent: true };
+function reviewWindow({purpose, windowStart, windowEnd, now}) {
+  const window = normalizeApprovalWindow({purpose, windowStart, windowEnd});
+  if (!Number.isFinite(now) || approvalWindowState(window, now) === "expired") throw rejectRevision("review_window_expired");
+  return window;
+}
+
+function createCampaignRevisionLocked(store, {tenant, actor, campaign, now}, window, strict = false) {
+  const data = snapshot(store, tenant, campaign, window, strict);
+  const id = randomUUID();
+  const createdAt = new Date(now).toISOString();
+  store.db.prepare(campaignApprovalSql.invalidateRevision).run(createdAt, tenant, campaign);
+  store.db.prepare(campaignApprovalSql.invalidateApproval).run(createdAt, tenant, campaign);
+  store.db.prepare(campaignApprovalSql.insertRevision).run(id, tenant, campaign, actor, createdAt, data.versionHash, data.audienceHash, JSON.stringify(data), window.windowStart, window.windowEnd);
+  return campaignRevisionResult(id, createdAt, data);
+}
+
+function campaignRevisionResult(id, createdAt, {versionHash, audienceHash, window, checks, audience}) {
+  return {id, createdAt, versionHash, audienceHash, window, checks,
+    counts: {requested: audience.requested.length, eligible: audience.eligible.length, excluded: audience.excluded.length}};
+}
+
+function readHistoricalCampaignRevision(store, {tenant, actor, campaign, revision, recordedAt}) {
+  try {
+    const row = store.db.prepare(campaignApprovalSql.historicalRevision).get(tenant, campaign, revision, actor, recordedAt);
+    if (!row) throw unavailable("Vínculo do recibo indisponível.");
+    const payload = JSON.parse(row.payload);
+    assertStoredRevisionIdentity(row, payload);
+    const window = normalizeApprovalWindow(payload.window);
+    if (![payload.audience.requested, payload.audience.eligible, payload.audience.excluded, payload.checks].every(Array.isArray) ||
+        !payload.checks.every(check => typeof check?.label === "string" && typeof check.ok === "boolean")) {
+      throw unavailable("Projeção do recibo indisponível.");
     }
-    const id = randomUUID(), approvedAt = new Date(now).toISOString();
-    store.db.prepare("INSERT INTO campaign_approvals(id,tenant,campaign,revision,actor,approved_at) VALUES(?,?,?,?,?,?)").run(id, tenant, campaign, revision, actor, approvedAt);
-    return { id, revision, actor, approvedAt, idempotent: false };
-  });
+    const checks = payload.checks.map(({label, ok}) => ({label, ok}));
+    return campaignRevisionResult(row.id, row.created_at, {...payload, versionHash: row.version_hash, audienceHash: row.audience_hash, window, checks});
+  } catch (error) {
+    throw unavailable("Projeção do recibo indisponível.", error);
+  }
 }
 
-function inspectCampaignApproval(store, { tenant, campaign, revision, now = Date.now() }) {
+function createCampaignRevision(store, {tenant, actor, campaign, purpose, windowStart, windowEnd, now = Date.now()}) {
+  const window = reviewWindow({purpose, windowStart, windowEnd, now});
+  return atomic(store.db, () => createCampaignRevisionLocked(store, {tenant, actor, campaign, now}, window));
+}
+
+// The gateway owns the transaction and provides scoped inputs and wall time.
+function createCampaignRevisionInTransaction(store, args) {
+  assertOperationalWriteContext(store, args.now);
+  const window = reviewWindow(args);
+  return createCampaignRevisionLocked(store, args, window, true);
+}
+
+function assertStoredRevisionIdentity(row, payload) {
+  if (payload.window.windowStart !== row.window_start || payload.window.windowEnd !== row.window_end ||
+      approvalIdentity({content: payload.content, settings: payload.settings, window: payload.window}) !== row.version_hash ||
+      approvalIdentity(payload.audience) !== row.audience_hash) {
+    throw unavailable("Identidade da revisão indisponível.");
+  }
+}
+
+function approveCampaignRevisionLocked(store, {tenant, actor, campaign, revision, now}, strict = false) {
   const row = revisionFor(store.db, tenant, campaign, revision);
   const payload = JSON.parse(row.payload);
-  const approval = store.db.prepare("SELECT id,actor,approved_at,invalidated_at,invalidation_reason FROM campaign_approvals WHERE tenant=? AND revision=?").get(tenant, revision) || null;
+  if (strict) assertStoredRevisionIdentity(row, payload);
+  if (!Number.isFinite(now) || approvalWindowState(payload.window, now) === "expired") throw rejectRevision("approval_window_expired");
+  if (!sameRevision(store, row, strict)) throw rejectRevision("revision_obsolete");
+  const existing = strict
+    ? store.db.prepare(campaignApprovalSql.approvalScoped).get(tenant, campaign, revision)
+    : store.db.prepare("SELECT * FROM campaign_approvals WHERE revision=? AND tenant=?").get(revision, tenant);
+  if (existing) {
+    if (existing.invalidated_at) throw rejectRevision("approval_invalidated");
+    return {id: existing.id, revision, actor: existing.actor, approvedAt: existing.approved_at, idempotent: true};
+  }
+  const id = randomUUID(), approvedAt = new Date(now).toISOString();
+  store.db.prepare(campaignApprovalSql.insertApproval).run(id, tenant, campaign, revision, actor, approvedAt);
+  return {id, revision, actor, approvedAt, idempotent: false};
+}
+
+function approveCampaignRevision(store, {tenant, actor, campaign, revision, now = Date.now()}) {
+  return atomic(store.db, () => approveCampaignRevisionLocked(store, {tenant, actor, campaign, revision, now}));
+}
+
+function approveCampaignRevisionInTransaction(store, args) {
+  assertOperationalWriteContext(store, args.now);
+  return approveCampaignRevisionLocked(store, args, true);
+}
+
+function inspectCampaignApproval(store, { tenant, campaign, revision, now = Date.now(), strict = false }) {
+  const row = revisionFor(store.db, tenant, campaign, revision);
+  const payload = JSON.parse(row.payload);
+  if (strict) assertStoredRevisionIdentity(row, payload);
+  // Scheduled operations also use this engine through an existing fixed SQL
+  // statement catalogue. Keep that statement stable for legacy callers.
+  const approval = (strict
+    ? store.db.prepare("SELECT id,actor,approved_at,invalidated_at,invalidation_reason FROM campaign_approvals WHERE tenant=? AND campaign=? AND revision=?").get(tenant, campaign, revision)
+    : store.db.prepare("SELECT id,actor,approved_at,invalidated_at,invalidation_reason FROM campaign_approvals WHERE tenant=? AND revision=?").get(tenant, revision)) || null;
   let current = false;
-  try { current = sameRevision(store, row); } catch { current = false; }
+  try {
+    current = sameRevision(store, row, strict);
+  } catch (error) {
+    if (strict && !["campaign_not_found", "campaign_ineligible"].includes(campaignRevisionRejectionCode(error))) throw error;
+  }
   const { name, subject, preheader, senderName, senderEmail, replyTo, audienceMode, audienceName, segment, blocks } = payload.content;
   return { id: row.id, versionHash: row.version_hash, audienceHash: row.audience_hash, window: payload.window, content: { name, subject, preheader, senderName, senderEmail, replyTo, audienceMode, audienceName, segment, blocks }, footer: { company: payload.settings.company, address: payload.settings.address }, checks: payload.checks, counts: { requested: payload.audience.requested.length, eligible: payload.audience.eligible.length, excluded: payload.audience.excluded.length }, invalidatedAt: row.invalidated_at, invalidationReason: row.invalidation_reason, approval, current, windowState: approvalWindowState(payload.window, now) };
 }
@@ -160,5 +268,5 @@ function requireApprovedJob(store, { tenant, campaign, job, revision, status, ap
   if (row.mode !== campaignState.sendMode) throw conflict("Modo do job não corresponde à campanha aprovada.");
   return true;
 }
-return Object.freeze({createCampaignRevision,approveCampaignRevision,inspectCampaignApproval,inspectCampaignAudience,requireCampaignApproval,requireApprovedJob});
+return Object.freeze({createCampaignRevision,approveCampaignRevision,createCampaignRevisionInTransaction,approveCampaignRevisionInTransaction,readHistoricalCampaignRevision,inspectCampaignApproval,inspectCampaignAudience,requireCampaignApproval,requireApprovedJob});
 }

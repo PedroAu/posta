@@ -5,6 +5,7 @@ import {DatabaseSync} from 'node:sqlite';
 import {createMainV3Fixture,createMainV3Supervisor,createMainV3Diagnostics} from './helpers/operational-main-v3-fixture.mjs';
 import {createOperationalApplication} from '../server/operational-application.mjs';
 import {runOperationalDomainRequests} from '../server/intake/operational-domain-coordinator.mjs';
+import {runOperationalDomainRequestLoop} from '../server/intake/operational-domain-channel.mjs';
 import {executeOperationalScheduleTick} from '../server/intake/operational-main-coordinator-context-engine.mjs';
 import {closeOperationalSupervisorSession} from '../server/intake/operational-supervisor-scope.mjs';
 import {closeProviderDiagnosticsChannel} from '../server/intake/operational-provider-diagnostics-channel.mjs';
@@ -18,6 +19,57 @@ async function serve(context,supervisor){
  const server=createOperationalApplication({channel:pair.application,appUrl:'https://posta.example.invalid'}).listen(0,'127.0.0.1');await once(server,'listening');
  return {async request(path,cookie='posta_session=fixture-session'){const response=await fetch(`http://127.0.0.1:${server.address().port}${path}`,{headers:{cookie,Connection:'close'}});return {status:response.status,body:await response.json()};},async close(){pair.close();await loop;server.closeAllConnections();await new Promise(resolve=>server.close(resolve));}};
 }
+
+test('operational HTTP leaves campaign approval and manual sending closed before calling MAIN', async (t) => {
+  const previous = {NODE_ENV: process.env.NODE_ENV, POSTA_TEST_SLICE: process.env.POSTA_TEST_SLICE};
+  process.env.NODE_ENV = 'development';
+  process.env.POSTA_TEST_SLICE = '1';
+  t.after(() => {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+  const pair = domainChannelPair();
+  const operations = [];
+  const owner = { id: 'owner', name: 'Owner', email: 'owner@example.invalid', tenant: 'tenant', demo: false, workspace: 'Fixture' };
+  const loop = runOperationalDomainRequestLoop(pair.coordinator, ({ operation }) => {
+    operations.push(operation);
+    return { user: owner, demoAvailable: false, registrationAvailable: false };
+  }).catch(() => {});
+  const origin = 'https://posta.example.invalid';
+  const server = createOperationalApplication({ channel: pair.application, appUrl: origin }).listen(0, '127.0.0.1');
+  try {
+    await once(server, 'listening');
+    const base = `http://127.0.0.1:${server.address().port}`;
+    const headers = { origin, cookie: `posta_session=${'a'.repeat(64)}`, 'content-type': 'application/json' };
+    const campaign = '/api/campaigns/campaign';
+    const revisions = `${campaign}/revisions`;
+    const cases = [
+      ['POST', revisions, { purpose: 'Marketing', windowStart: '2030-01-01T10:00:00Z', windowEnd: '2030-01-01T11:00:00Z' }],
+      ['GET', `${revisions}/revision`],
+      ['POST', `${revisions}/revision/approve`, {}],
+      ['POST', `${campaign}/send-test`, { confirmName: 'Curso', email: owner.email }],
+      ['POST', `${campaign}/send`, { confirmName: 'Curso' }],
+    ];
+    for (const [method, path, body] of cases) {
+      const response = await fetch(`${base}${path}`, { method, headers, body: JSON.stringify(body) });
+      assert.equal(response.status, 503, `${method} ${path}`);
+      assert.deepEqual(await response.json(), { error: 'Operação indisponível.' });
+    }
+    assert.deepEqual(operations, []);
+
+    const session = await fetch(`${base}/api/session`, { headers });
+    assert.equal(session.status, 200);
+    assert.deepEqual((await session.json()).user, owner);
+    assert.deepEqual(operations, ['auth.inspect']);
+  } finally {
+    pair.close();
+    await loop;
+    server.closeAllConnections();
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
 test('normal HTTP report crosses FD7 and preserves legacy aggregate contract without recipient data',{skip:process.platform!=='linux'},async()=>{
  const f=await createMainV3Fixture({staging:true,compact:true,runtimeStatus:true,contacts:2});let context,supervisor,diagnostics,app;
  try{

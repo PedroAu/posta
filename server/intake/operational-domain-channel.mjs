@@ -1,7 +1,9 @@
+import {campaignRevisionInspectOperation, campaignRevisionInspectionTooLarge} from '../campaign-approval-inspection-contract.mjs';
 import { closeSync, fstatSync, readSync, writeSync } from "node:fs";
 import { capturePlainData } from "../plain-data.mjs";
 import { parseStrictJson } from "./strict-json.mjs";
 
+const responseMaximum = 4096;
 const protocol = "POSTA_DOMAIN_OPERATION_V1";
 const channels = new WeakMap();
 const loaded = new Set();
@@ -165,16 +167,23 @@ export async function runOperationalDomainRequestLoop(channel, handle) {
 					: 503;
 				result = { error: "Operação indisponível." };
 			}
-			await state.transport.write(
-				{
-					protocol,
-					sequence: request.sequence,
-					operationId: request.operationId,
-					status,
-					result,
-				},
-				4096,
-			);
+			const response = {
+				protocol,
+				sequence: request.sequence,
+				operationId: request.operationId,
+				status,
+				result,
+			};
+			if (request.operation === campaignRevisionInspectOperation && status === 200) {
+				// Budget the actual envelope, including the escaped JSON text,
+				// correlation fields and newline. A large revision is retryable.
+				try {
+					encodeOperationalDomainFrame(response, responseMaximum).fill(0);
+				} catch {
+					response.result = {inspection: campaignRevisionInspectionTooLarge};
+				}
+			}
+			await state.transport.write(response, responseMaximum);
 			if (status === 503) throw unavailable();
 		}
 	} finally {
@@ -206,6 +215,19 @@ export function createOperationalDomainChannelFixture(input) {
 	});
 	return channel;
 }
+// Use the real FD7 stream transport in isolated Linux fixture processes.
+export function loadOperationalDomainSocketFixture(role) {
+	if (
+		process.platform !== "linux" ||
+		process.env.NODE_ENV !== "test" ||
+		process.env.POSTA_TEST_SLICE !== "1" ||
+		process.env.AWS_LAMBDA_FUNCTION_NAME !== undefined ||
+		!fstatSync(7).isSocket()
+	)
+		throw unavailable();
+	const transport = socket(7);
+	return createOperationalDomainChannelFixture({role, ...transport});
+}
 export async function requestOperationalDomainOperation(channel, input) {
 	const state = channels.get(channel);
 	if (!state || state.role !== "application" || state.busy || state.closed)
@@ -220,7 +242,7 @@ export async function requestOperationalDomainOperation(channel, input) {
 	try {
 		const sequence = ++state.sequence;
 		await state.transport.write({ protocol, sequence, ...request }, 16384);
-		const response = exact(await state.transport.read(4096), [
+		const response = exact(await state.transport.read(responseMaximum), [
 			"protocol",
 			"sequence",
 			"operationId",

@@ -11,9 +11,9 @@ import { proveOperationalUnsubscribeInspect, finishOperationalUnsubscribeInspect
 import { inspectPublicTokenInSnapshot } from '../server/intake/operational-public-token-domain.mjs';
 import { CAMPAIGN_QUEUE_CONTROLS_SQL } from '../server/campaign-queue-controls-schema.mjs';
 
-async function fixture(revisionIdentity = true) {
+async function fixture(revisionIdentity = true, revisionReceipts = false) {
   const source = await createMainV3Fixture({ staging: true, compact: true, runtimeStatus: true,
-    reviewedBatchSchema: true, queueControls: true, revisionIdentity, contacts: 1 });
+    reviewedBatchSchema: true, queueControls: true, revisionIdentity, revisionReceipts, contacts: 1 });
   let db, gateway, rebuilt;
   try {
     db = new DatabaseSync(source.mainPath); db.exec('BEGIN');
@@ -179,5 +179,14 @@ test('unsupported token encoding fails closed before constructing an index prefi
   const f = await fixture();
   try {
     assert.throws(() => proveOperationalUnsubscribeInspect(f.db, f.gateway, f.root(), f.anchor, request('\ud800'), () => true), error => error.status === 503);
+  } finally { await f.close(); }
+});
+
+test('exact 0019 reconstructed gateway cannot select the closed fixture readset on its own', {skip: process.platform !== 'linux'}, async () => {
+  const f = await fixture(true, true);
+  try {
+    assert.throws(() => proveOperationalUnsubscribeInspect(
+      f.db, f.gateway, f.root(), f.anchor, request('absent'), () => true,
+    ), /unavailable/);
   } finally { await f.close(); }
 });

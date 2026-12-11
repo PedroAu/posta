@@ -78,3 +78,59 @@ test('CLI fala com servidor local e não segue redirecionamento', async () => {
     await new Promise((resolve) => server.close(resolve));
   }
 });
+
+test('CLI operacional repete somente quando solicitado e mantém caminho, UUID e pedido canônico', async () => {
+  const operationId = '12345678-1234-4234-8234-123456789abc';
+  const args = ['review', 'http://127.0.0.1:1234', 'campaign', '--operation', operationId];
+  const input = {
+    session: 'a'.repeat(64), tenant: 'foreign', purpose: ' Curso ',
+    windowStart: '2026-11-03T07:00:00-03:00', windowEnd: '2026-11-03T11:00:00-03:00',
+  };
+  const calls = [];
+  const result = {
+    id: '12345678-4321-4321-8321-123456789abc', createdAt: '2026-11-03T00:00:00.000Z',
+    versionHash: 'b'.repeat(64), audienceHash: 'c'.repeat(64),
+    window: {purpose: ' Curso ', windowStart: '2026-11-03T10:00:00.000Z', windowEnd: '2026-11-03T14:00:00.000Z'},
+    checks: [{label: 'Assunto preenchido', ok: true}], counts: {requested: 1, eligible: 1, excluded: 0},
+  };
+  const fetcher = async (url, options) => {
+    calls.push({path: url.pathname, body: JSON.parse(options.body), redirect: options.redirect});
+    if (calls.length === 1) throw new TypeError('lost response');
+    return {ok: true, status: 201, json: async () => result};
+  };
+  await assert.rejects(run(args, input, fetcher), {uncertain: true});
+  assert.equal(calls.length, 1);
+  assert.deepEqual(await run(args, input, fetcher), result);
+  assert.deepEqual(calls, Array(2).fill({
+    path: `/api/campaigns/campaign/revision-operations/${operationId}`,
+    body: {action: 'review', ...result.window}, redirect: 'error',
+  }));
+});
+
+test('CLI operacional diferencia 503 incerto de 409 com conflito ou cancelamento terminal', async () => {
+  const operationId = '12345678-1234-4234-8234-123456789abc';
+  const args = ['approve', 'http://127.0.0.1:1234', 'campaign', 'revision', '--operation', operationId];
+  const input = {session: 'a'.repeat(64)};
+  for (const [status, body, expected] of [
+    [503, {error: 'Operação indisponível.'}, {uncertain: true}],
+    [404, {error: 'Revisão não encontrada.'}, {httpStatus: 404}],
+    [409, {error: 'Chave vinculada a outro pedido.', reason: 'request_conflict'}, {httpStatus: 409, reason: 'request_conflict'}],
+    [409, {error: 'Operação cancelada na recuperação.', reason: 'recovered_cancellation'}, {httpStatus: 409, reason: 'recovered_cancellation'}],
+    [409, {reason: 'recovered_cancellation'}, {uncertain: true}],
+    [409, {error: 'Operação cancelada na recuperação.', reason: ['recovered_cancellation']}, {uncertain: true}],
+    [409, {error: 'Incompatível', reason: 'request_conflict'}, {uncertain: true}],
+    [404, {error: 'Incompatível'}, {uncertain: true}],
+  ]) {
+    const calls = [];
+    const fetcher = async (url, options) => {
+      calls.push(url.pathname);
+      assert.deepEqual(JSON.parse(options.body), {action: 'approve', revision: 'revision'});
+      return {ok: false, status, json: async () => body};
+    };
+    await assert.rejects(run(args, input, fetcher), expected);
+    assert.deepEqual(calls, [`/api/campaigns/campaign/revision-operations/${operationId}`]);
+  }
+  const invalid = async () => assert.fail('invalid CLI input must not reach HTTP');
+  await assert.rejects(run([...args.slice(0, -1), 'not-a-uuid'], input, invalid), /UUID v4/);
+  await assert.rejects(run(['inspect', ...args.slice(1)], input, invalid), /UUID v4/);
+});

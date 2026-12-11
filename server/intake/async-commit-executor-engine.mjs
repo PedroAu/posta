@@ -1,3 +1,5 @@
+import {campaignRevisionFixtureStatements} from './operational-campaign-revision-domain.mjs';
+import {campaignRevisionFixtureKind, campaignRevisionFixtureEnabled} from './operational-campaign-revision-fixture.mjs';
 import {operationalQueueStatements} from './operational-queue-controls.mjs';
 import {operationalAuthStatements} from './operational-auth-domain.mjs';
 import { scheduleStagingStatements } from "./operational-schedule-staging-statements.mjs";
@@ -13,7 +15,7 @@ import {SCHEDULE_CERTIFICATE_SQL} from './schedule-certificate-delta-v2.mjs';
 // authority or an irrevocable host fence and must not be used to grant ACK,
 // clean, cutover or permission to send. The caller must own a private SQLite
 // connection, trusted authority and continuous exclusion across every await.
-import { assertOperationalMainExecutorMaterial, applyOperationalConsentDecision,resolveOperationalCompactWriteDecision } from "./operational-main-coordinator-context-engine.mjs";
+import { assertOperationalMainExecutorMaterial, applyOperationalConsentDecision, resolveOperationalCompactWriteDecision, assertOperationalCampaignRevisionFixtureHead, assertOperationalCampaignRevisionFixtureRecovery } from "./operational-main-coordinator-context-engine.mjs";
 import { assertOperationalSupervisorScope } from "./operational-supervisor-scope.mjs";
 import { SESSION_USER_SQL } from "../session-identity.mjs";
 import { randomUUID, timingSafeEqual } from "node:crypto";
@@ -31,6 +33,8 @@ const MAX = (1n << 64n) - 1n;
 const ID = /^[A-Za-z0-9._-]{1,128}$/;
 const HASH = /^[a-f0-9]{64}$/;
 const types = new Set(["schema", "open", "nonce", "binding", "intent", "conflict", "quarantine", "replay-main", "replay-spool", "checkpoint", "provider-completion", "consent-grant", "auth-session", "schedule-operation", "schedule-stage", "schedule-publish", "queue-operation", "queue-resume"]);
+const supportedOperationType = value => types.has(value) ||
+  (campaignRevisionFixtureEnabled() && value === campaignRevisionFixtureKind);
 function number(s) {
   if (typeof s !== "string" || !/^(0|[1-9][0-9]{0,19})$/.test(s) || BigInt(s) > MAX) throw new Error("external journal unavailable");
   return BigInt(s);
@@ -136,6 +140,12 @@ for (const [sql,method] of [...scheduleStagingStatements,...scheduleOperationSta
   MAIN_STATEMENTS.set(sql,[method,[...(prior?.[1]??[]),"schedule-stage","schedule-publish"]]);
 }
 
+const campaignRevisionFixtureAcl = new Map(campaignRevisionFixtureStatements.map(([sql, method]) => [sql, [method, [campaignRevisionFixtureKind]]]));
+const campaignRevisionFixtureSavepoint = new Set([
+  'SAVEPOINT campaign_revision_effect', 'ROLLBACK TO campaign_revision_effect',
+  'RELEASE campaign_revision_effect', 'ROLLBACK TO campaign_revision_effect; RELEASE campaign_revision_effect',
+]);
+
 function transactionScope(db, fence, phase, statements) {
   let active = true;
   function check() {
@@ -147,7 +157,7 @@ function transactionScope(db, fence, phase, statements) {
     get isTransaction() { check(); return true; },
     exec(sql) {
       check();
-      if (!(phase === "consent-grant" && ["SAVEPOINT posta_grant_operation", "RELEASE posta_grant_operation", "ROLLBACK TO posta_grant_operation; RELEASE posta_grant_operation"].includes(sql)) && !(phase === "schedule-operation" && ["SAVEPOINT schedule_work", "RELEASE schedule_work", "ROLLBACK TO schedule_work; RELEASE schedule_work"].includes(sql))) throw new Error("transaction capability unavailable");
+      if (!(phase === "consent-grant" && ["SAVEPOINT posta_grant_operation", "RELEASE posta_grant_operation", "ROLLBACK TO posta_grant_operation; RELEASE posta_grant_operation"].includes(sql)) && !(phase === "schedule-operation" && ["SAVEPOINT schedule_work", "RELEASE schedule_work", "ROLLBACK TO schedule_work; RELEASE schedule_work"].includes(sql)) && !(phase === campaignRevisionFixtureKind && campaignRevisionFixtureSavepoint.has(sql))) throw new Error("transaction capability unavailable");
       db.exec(sql);
       check();
     },
@@ -237,6 +247,7 @@ export function createOperationalMainCommitExecutor(context, scope, material) {
     "queue-operation": executor.commitQueueOperation,
     "queue-resume": executor.commitQueueOperation,
     "schedule-operation": executor.commitScheduleOperation,
+    [campaignRevisionFixtureKind]: executor.commitCampaignRevisionFixture,
     "schedule-stage": executor.commitScheduleMaterialization,
     "schedule-publish": executor.commitScheduleMaterialization,
     "reconcile-committed": executor.reconcileCommitted,
@@ -279,6 +290,7 @@ function createCommitExecutor({ db, authority, assertFence, installationId, stor
   const consentCapability = Symbol("private consent rehearsal");
   const authCapability=Symbol("private authentication operation");
   const scheduleCapability = Symbol("private schedule operation");
+  const revisionCapability = Symbol("private fixture campaign revision operation");
 
   function fence() {
     if (closed || uncertain) throw new Error("external executor unavailable");
@@ -550,7 +562,8 @@ function createCommitExecutor({ db, authority, assertFence, installationId, stor
       const found = await callRecoveryAuthority(reference, () => authority.discoverPrepared());
       if (found?.transport !== "RESPONSE_RECEIVED" || !["PREPARED", "CANCELLING"].includes(found.remoteState) || !found.operation) throw new Error("external recovery unavailable");
       const op = found.operation;
-      if (!ID.test(op.operationId) || !types.has(op.operationType) || !HASH.test(op.previousCommitment)) throw new Error("external recovery unavailable");
+      if (operational) assertOperationalCampaignRevisionFixtureRecovery(operational.context, op);
+      if (!ID.test(op.operationId) || !supportedOperationType(op.operationType) || !HASH.test(op.previousCommitment)) throw new Error("external recovery unavailable");
       const previousVersion = number(op.expectedVersion), previousPosition = number(op.previousPosition);
       if (previousVersion > MAX - 2n || previousPosition >= MAX) throw new Error("external recovery unavailable");
       const already = head.last?.operation_id === op.operationId && head.last.operation_type === `cancel-${op.operationType}` && head.last.prior_commitment === op.previousCommitment && head.version === (previousVersion + 2n).toString() && head.position === (previousPosition + 1n).toString();
@@ -603,14 +616,16 @@ function createCommitExecutor({ db, authority, assertFence, installationId, stor
   async function run({ db: selected, phase }, action, capability) {
     if (closed || uncertain || busy || selected !== db || db.isTransaction !== false || typeof action !== "function") throw new Error("external executor unavailable");
     const phases = resourceKind === "spool" ? ["binding", "binding-check", "nonce", "intent", "conflict", "quarantine", "replay-spool", "replay-quarantine"] : ["replay-main", "schema-0009", "schema-0010", "provider-completion", "consent-grant", "auth-session", "schedule-operation", "schedule-stage", "schedule-publish", "queue-operation", "queue-resume"];
-    if (!phases.includes(phase)) throw new Error("external executor unavailable");
+    const revisionFixture = resourceKind === "main" && phase === campaignRevisionFixtureKind &&
+      campaignRevisionFixtureEnabled() && capability === revisionCapability;
+    if (!revisionFixture && !phases.includes(phase)) throw new Error("external executor unavailable");
     if (["schema-0009", "schema-0010"].includes(phase) && capability !== schemaCapability) throw new Error("external executor unavailable");
     if (phase === 'provider-completion' && capability !== providerCapability) throw new Error("external executor unavailable");
     if (['schedule-operation','schedule-stage','schedule-publish'].includes(phase) && capability !== scheduleCapability) throw new Error("external executor unavailable");
     if (['auth-session','queue-operation','queue-resume'].includes(phase) && capability !== authCapability) throw new Error('external executor unavailable');
     if (phase === 'consent-grant' && capability !== consentCapability) throw new Error("external executor unavailable");
     const operationType = ["schema-0009", "schema-0010"].includes(phase) ? "schema" : phase === "binding-check" ? "binding" : phase === "replay-quarantine" ? "quarantine" : phase;
-    if (!types.has(operationType)) throw new Error("external executor unavailable");
+    if (!supportedOperationType(operationType)) throw new Error("external executor unavailable");
     busy = true;
     let marker;
     let reserved = false;
@@ -624,6 +639,7 @@ function createCommitExecutor({ db, authority, assertFence, installationId, stor
       if(compactSelected){const read=proveCompact();previous=read.head;consumeMainCompactReadProof(mainCheckpointV2,read.proof);}
       else previous=resourceKind === "spool" && !orderedSpool ? verifyJournal() : await verifyJournal();
       verifyOwned(marker);
+      if (revisionFixture) assertOperationalCampaignRevisionFixtureHead(operational.context, operational.domainDecision, previous);
       db.exec("ROLLBACK");
       marker = undefined;
       fence();
@@ -651,7 +667,7 @@ function createCommitExecutor({ db, authority, assertFence, installationId, stor
       // The branded domain callback is synchronous and cannot issue transaction
       // control except its fixed inner grant savepoint. Releasing the outer
       // ownership marker per statement would destroy that inner rollback.
-      const statements=compactWriteProof?scopedScheduleStatements(compactSelected.step):resourceKind === "spool" ? SPOOL_STATEMENTS : MAIN_STATEMENTS;
+      const statements=compactWriteProof?scopedScheduleStatements(compactSelected.step):revisionFixture ? campaignRevisionFixtureAcl : resourceKind === "spool" ? SPOOL_STATEMENTS : MAIN_STATEMENTS;
       const scope = transactionScope(db, operational?.domainDecision ? transactionFence : () => verifyOwned(marker), phase, statements);
       let value;
       try { value = action(scope.view); }
@@ -777,6 +793,14 @@ function createCommitExecutor({ db, authority, assertFence, installationId, stor
     assertOperationalSupervisorScope(operational.scope,operational.context,'auth-session');
     return run({db,phase:'auth-session'},tx=>applyOperationalConsentDecision(operational.context,operational.domainDecision,tx),authCapability);
   }
+  async function commitCampaignRevisionFixture() {
+    const phase = campaignRevisionFixtureKind;
+    if (!campaignRevisionFixtureEnabled() || operational?.operationKind !== phase || !operational.domainDecision) {
+      throw new Error('operational campaign revision unavailable');
+    }
+    assertOperationalSupervisorScope(operational.scope, operational.context, phase);
+    return run({db, phase}, tx => applyOperationalConsentDecision(operational.context, operational.domainDecision, tx), revisionCapability);
+  }
   async function commitScheduleOperation() {
     if (!operational || operational.operationKind !== "schedule-operation" || !operational.domainDecision) throw new Error("operational schedule unavailable");
     assertOperationalSupervisorScope(operational.scope, operational.context, "schedule-operation");
@@ -805,7 +829,7 @@ function createCommitExecutor({ db, authority, assertFence, installationId, stor
     }, consentCapability);
   }
 
-  const result = Object.freeze({ run, verifyOrderedSpoolHead, inspectGenerationHandover, inspectNewGenerationHandover, rehearseSchema0009, rehearseCandidate0010, rehearseAcceptedProvider, rehearseConsentGrant, commitConsentGrant, commitQueueOperation, commitAuthOperation, commitScheduleOperation, commitScheduleMaterialization, reconcileCommitted, reconcileUncommitted, installRecoveryBarrier, status: () => Object.freeze({ clean: false, httpAcknowledgementPermitted: false, uncertain }), close() { if (!closed) closeFreshnessJournalVerifier(journalVerifier); closed = true; key.fill(0); } });
+  const result = Object.freeze({ run, verifyOrderedSpoolHead, inspectGenerationHandover, inspectNewGenerationHandover, rehearseSchema0009, rehearseCandidate0010, rehearseAcceptedProvider, rehearseConsentGrant, commitConsentGrant, commitQueueOperation, commitAuthOperation, commitScheduleOperation, commitCampaignRevisionFixture, commitScheduleMaterialization, reconcileCommitted, reconcileUncommitted, installRecoveryBarrier, status: () => Object.freeze({ clean: false, httpAcknowledgementPermitted: false, uncertain }), close() { if (!closed) closeFreshnessJournalVerifier(journalVerifier); closed = true; key.fill(0); } });
   async function withScopedGuard(guard, action, args) {
     if (closed || uncertain || busy || scopedGuard) throw new Error('external executor unavailable');
     scopedGuard = guard;

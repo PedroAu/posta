@@ -1,5 +1,41 @@
+import {campaignRevisionConflicts, campaignRevisionWriteOperation, captureCampaignRevisionWritePayload, encodeCampaignRevisionWriteReply} from '../campaign-revision-write-contract.mjs';
+import {capturePlainData} from '../plain-data.mjs';
+import {campaignRevisionFixtureEnabled} from './operational-campaign-revision-fixture.mjs';
+import {consentDomainFailure} from './operational-consent-domain.mjs';
+import {campaignRevisionInspectOperation} from '../campaign-approval-inspection-contract.mjs';
 import { runOperationalDomainRequestLoop, closeOperationalDomainChannel } from "./operational-domain-channel.mjs";
-import { executeOperationalPublicTokenLookup, executeOperationalPublicTokenLookupCandidateFixture, executeOperationalQueueRequest, executeOperationalQueueCleanupTick, executeOperationalAuthRequest, executeOperationalConsentRequest, executeOperationalScheduleRequest, executeOperationalScheduleTick } from "./operational-main-coordinator-context-engine.mjs";
+import { executeOperationalPublicTokenLookup, executeOperationalPublicTokenLookupCandidateFixture, executeOperationalQueueRequest, executeOperationalQueueCleanupTick, executeOperationalAuthRequest, executeOperationalConsentRequest, executeOperationalScheduleRequest, executeOperationalScheduleTick, executeOperationalCampaignRevisionFixture } from "./operational-main-coordinator-context-engine.mjs";
+
+async function writeCampaignRevision(context, supervisor, request) {
+  if (!campaignRevisionFixtureEnabled()) throw consentDomainFailure(503);
+  let payload, campaign;
+  try {
+    const envelope = capturePlainData(request.payload, ['campaign', 'request']);
+    campaign = envelope.campaign;
+    payload = captureCampaignRevisionWritePayload(envelope.request);
+  } catch {
+    throw consentDomainFailure(400);
+  }
+  let outcome;
+  try {
+    outcome = await executeOperationalCampaignRevisionFixture(context, supervisor, {
+      operationId: request.operationId, session: request.session, campaign, payload,
+    });
+  } catch (error) {
+    if (error?.status !== 409 || error.reason !== 'request_conflict') throw error;
+    outcome = {status: 409, body: campaignRevisionConflicts.request_conflict};
+  }
+  return encodeCampaignRevisionWriteReply(outcome, payload);
+}
+
+function selectHandler(operation, publicTokenLookup) {
+  if (operation === 'intake.unsubscribe.inspect') return publicTokenLookup;
+  if (operation === campaignRevisionWriteOperation) return writeCampaignRevision;
+  if (operation === campaignRevisionInspectOperation || operation?.startsWith('queue.')) return executeOperationalQueueRequest;
+  if (operation?.startsWith('auth.')) return executeOperationalAuthRequest;
+  if (operation?.startsWith('schedule.')) return executeOperationalScheduleRequest;
+  return executeOperationalConsentRequest;
+}
 
 // One admission queue owns the main connection. Each automatic step releases it
 // before the next timer, so already-arriving FD7 requests can run between batches.
@@ -10,7 +46,8 @@ async function runRequests(channel, context, supervisor, diagnostics, publicToke
     turn=result.catch(()=>{});
     return result;
   };
-  const requests=runOperationalDomainRequestLoop(channel,request=>serialize(()=>(request.operation==="intake.unsubscribe.inspect"?publicTokenLookup:request.operation?.startsWith("queue.")?executeOperationalQueueRequest:request.operation?.startsWith("auth.")?executeOperationalAuthRequest:request.operation?.startsWith("schedule.")?executeOperationalScheduleRequest:executeOperationalConsentRequest)(context,supervisor,request,diagnostics)));
+  const requests = runOperationalDomainRequestLoop(channel, request =>
+    serialize(() => selectHandler(request.operation, publicTokenLookup)(context, supervisor, request, diagnostics)));
 
   const automatic=(async()=>{
     while(!stopping) {

@@ -12,13 +12,12 @@ import {supportsStageBatchWriteSchemaV2} from './stage-batch-write-schema-v2.mjs
 import {applyProvedStageBatchV2} from './stage-batch-write-v2.mjs';
 import {expectedStageBatchChangesV2} from './stage-batch-delta-v2.mjs';
 import {supportsStageInitialSchemaV2} from './stage-initial-schema-v2.mjs';
-import {supportsStageRevisionIdentitySchemaV2} from './stage-revision-identity-schema-v2.mjs';
 import {applyProvedStageInitialV2} from './stage-initial-write-v2.mjs';
 import {expectedStageInitialChangesV2} from './stage-initial-delta-v2.mjs';
 import {expectedScheduleCertificateChangesV2,SCHEDULE_CERTIFICATE_SQL} from './schedule-certificate-delta-v2.mjs';
 import {approvalWindowState} from '../campaign-approval-contract.mjs';
 import {inspectScheduleMaterializationBaseline,stageValidatedScheduleBatch,publishValidatedScheduleStage,scheduleMaterializationIdentity,scheduleStepAuthorityId,SCHEDULE_BATCH_SIZE} from '../campaign-schedule-staging.mjs';
-import {describeMainCheckpointV2ReadRoots,pageMainCheckpointV2ReadSet,pageMainCheckpointV2RevisionMembers,proveMainCheckpointV2RevisionTail,withMainReadBatch,assertMainCheckpointV2ReadBatch,assertMainCheckpointV2GatewayDatabase,describeMainCheckpointV2Gateway,armMainStageBatchTransition} from './main-checkpoint-v2-gateway.mjs';
+import {describeMainCheckpointV2ReadRoots,pageMainCheckpointV2ReadSet,pageMainCheckpointV2RevisionMembers,proveMainCheckpointV2RevisionTail,withMainReadBatch,assertMainCheckpointV2ReadBatch,assertMainCheckpointV2GatewayDatabase,describeMainCheckpointV2Gateway,armMainStageBatchTransition,readMainScheduleRevisionIdentityProfile} from './main-checkpoint-v2-gateway.mjs';
 import {captureScheduleValidationRoots,assertScheduleValidationRoots,scheduleValidationRootIdentity} from './schedule-validation-roots-v2.mjs';
 const decisions=new WeakMap();
 const fail=reason=>{throw Object.assign(new Error('Materialização V2 indisponível.'),{status:409,reason});};
@@ -67,6 +66,9 @@ export function readScheduleMaterializationBatchV2(db,input,proof){
  if(proof.decision!==undefined && (!planned || planned.consumed || planned.gateway!==proof.gateway || argFields.some(key=>planned.args[key]!==args[key])))fail('decision_unavailable');
  if(db.isTransaction!==true)fail('transaction_unavailable');
  const {gateway,receipt}=proof,read=readers(gateway,receipt,proof.assertFence,proof.batchToken);
+ const revisionIdentityProfile=readMainScheduleRevisionIdentityProfile(gateway,proof.batchToken);
+ if(planned&&!planned.preparing&&planned.revisionIdentityProfile!==revisionIdentityProfile)fail('revision_profile_changed');
+ const profiledIdentity=['0018','0019'].includes(revisionIdentityProfile);
  const intent=read.one('read_intents_id_v1',[text(args.intentId)]);
  if(intent.tenant!==args.tenant)fail('intent_unavailable');
  const audit=read.audit(intent.id),created=audit.filter(row=>row.action==='create');
@@ -115,7 +117,7 @@ export function readScheduleMaterializationBatchV2(db,input,proof){
  if(counts && (counts.total!==stage.staged_count || counts.matching_mode!==counts.total || counts.fully_bound!==counts.total || counts.staged!==counts.total || counts.visible!==0 || campaignCounts?.total!==counts.total))fail('stage_inconsistent');
  if(cert?.state==='active' && cert.validated_count!==stage.staged_count && action!=='recertify'&&!action.startsWith('compact-'))fail('validation_incomplete');
  if(action==='publish' && (counts.total!==stage.total || cert.validated_count!==stage.total))fail('stage_incomplete');
- const identityParent=['initial','batch'].includes(action)&&supportsStageRevisionIdentitySchemaV2(db);
+ const identityParent=['initial','batch'].includes(action)&&profiledIdentity;
  if(planned&&!planned.preparing&&planned.identityParent!==identityParent)fail('revision_parent_changed');
  if(identityParent){
   // A proves only referential identity. B, its active validation, purpose,
@@ -132,7 +134,7 @@ export function readScheduleMaterializationBatchV2(db,input,proof){
   const attempt=read.one('read_attempts_intent_v1',[text(intent.id)],true);
   const mapping=read.one('read_revision_purpose_v1',[text(intent.revision)]);
   // The reviewed 0016 path retains its historical FK and full parent proof.
-  // Only exact 0018 replaces that dependency with authenticated A and B.
+  // Reviewed identity profiles replace that dependency with authenticated A and B.
   if(planned?.scopedStep==='batch'&&!identityParent){const revision=read.one('read_revisions_id_v1',[text(intent.revision)]);if(revision.tenant!==intent.tenant||revision.campaign!==intent.campaign)fail('revision_changed');}
   if(globalStage.tenant!==intent.tenant || globalStage.materialization_id!==identity || (attempt && (attempt.tenant!==intent.tenant||attempt.campaign!==intent.campaign)) || mapping.tenant!==intent.tenant || mapping.campaign!==intent.campaign || mapping.purpose_id!==checked.saved.window.purpose)fail('stage_changed');
   if(counts.queued!==0 || counts.processing!==0 || counts.pending_ses!==(intent.mode==='ses'?stage.staged_count:0) || campaignCounts.staged!==stage.staged_count || campaignCounts.queued!==0 || campaignCounts.processing!==0)fail('stage_inconsistent');
@@ -144,7 +146,7 @@ export function readScheduleMaterializationBatchV2(db,input,proof){
   purposeMapping=read.one('read_revision_purpose_v1',[text(intent.revision)],true);
   if(purposeMapping&&(purposeMapping.tenant!==intent.tenant||purposeMapping.campaign!==intent.campaign||purposeMapping.purpose_id!==checked.saved.window.purpose))fail('purpose_changed');
   // Old 0016/0017 purpose guards still consume the historical payload.
-  // Exact 0018 uses A plus B's authenticated purpose instead.
+  // Reviewed identity profiles use A plus B's authenticated purpose instead.
   if(planned?.scopedStep==='initial'&&!identityParent){
    const revision=read.one('read_revisions_id_v1',[text(intent.revision)]);
    if(revision.tenant!==intent.tenant||revision.campaign!==intent.campaign||JSON.parse(revision.payload).window?.purpose!==checked.saved.window.purpose)fail('revision_changed');
@@ -181,7 +183,7 @@ export function readScheduleMaterializationBatchV2(db,input,proof){
   }
  }
  let publishReady=false,publishScope=null,publishState=null,publishControl=null;
- const publishControlProfile=action==='publish'&&supportsStageRevisionIdentitySchemaV2(db);
+ const publishControlProfile=action==='publish'&&profiledIdentity;
  if(planned&&!planned.preparing&&planned.publishControlProfile!==publishControlProfile)fail('publication_profile_changed');
  if(publishControlProfile){
   publishControl=read.one('read_queue_control_state_v1',[text(intent.tenant),text(intent.campaign)],true);
@@ -214,10 +216,11 @@ export function readScheduleMaterializationBatchV2(db,input,proof){
   if(!planned?.stageNonce||!compactValidation.active)fail('stage_scope_unavailable');
   stageScope={singleton:1,intent_id:intent.id,materialization_id:identity,tenant:intent.tenant,campaign:intent.campaign,revision:intent.revision,phase:action,global_root:read.roots.globalRoot,dependency_roots:roots,validation_id:compactValidation.active.validation_id,nonce:planned.stageNonce};
  }
- return {read,intent,stage,cert,checked,roots,action,members,identity,compactValidation,counts,campaignCounts,quota,memberEpochs,stageScope,publishReady,publishScope,publishState,publishControlProfile,publishControl,initialReady,purposeMapping,identityParent};
+ return {read,intent,stage,cert,checked,roots,action,members,identity,compactValidation,counts,campaignCounts,quota,memberEpochs,stageScope,publishReady,publishScope,publishState,publishControlProfile,publishControl,initialReady,purposeMapping,identityParent,revisionIdentityProfile};
 }
 function actionIdentity(value){
  const fields=[value.compactValidation?.tip?.validation_id??null,value.compactValidation?.tip?.position??null,value.compactValidation?.active?.validation_id??null,value.cert?.round??0,value.cert?.validated_count??0,value.stage?.staged_count??0,value.cert?.cursor??null,scheduleValidationRootIdentity(value.roots)];
+ if(value.revisionIdentityProfile==='0019')fields.push(['receipt-fixture-profile','0019']);
  if(value.publishControlProfile)fields.push(['queue-control-0018',value.publishControl===null?null:['tenant','campaign','version','status'].map(key=>value.publishControl[key])]);
  return scheduleStepAuthorityId(value.identity,'v2-'+value.action,JSON.stringify(fields));
 }
@@ -227,8 +230,14 @@ export function prepareScheduleMaterializationV2(db,args,proof){
  decisions.set(decision,state);
  let current;
  try{current=readCurrent(db,values,{...proof,decision});}catch(error){decisions.delete(decision);throw error;}
- state.preparing=false;state.identityParent=current.identityParent;state.publishControlProfile=current.publishControlProfile;state.publishControl=current.publishControl===null?null:Object.freeze({...current.publishControl});const authorityId=actionIdentity(current);state.authorityId=authorityId;
- state.scopedStep=current.checked.compact&&(['compact-start','compact-page','compact-activate','certify','recertify','revalidate'].includes(current.action)||(current.action==='initial'&&current.initialReady&&current.stageScope&&supportsStageInitialSchemaV2(db))||(current.action==='batch'&&current.stageScope&&supportsStageBatchWriteSchemaV2(db))||(current.action==='publish'&&current.publishReady&&supportsSchedulePublishSchemaV2(db)))?current.action:null;
+ state.preparing=false;state.revisionIdentityProfile=current.revisionIdentityProfile;state.identityParent=current.identityParent;state.publishControlProfile=current.publishControlProfile;state.publishControl=current.publishControl===null?null:Object.freeze({...current.publishControl});const authorityId=actionIdentity(current);state.authorityId=authorityId;
+ const receiptFixture=current.revisionIdentityProfile==='0019';
+ state.scopedStep=current.checked.compact&&(
+  ['compact-start','compact-page','compact-activate','certify','recertify','revalidate'].includes(current.action)||
+  (current.action==='initial'&&current.initialReady&&current.stageScope&&(receiptFixture||supportsStageInitialSchemaV2(db)))||
+  (current.action==='batch'&&current.stageScope&&(receiptFixture||supportsStageBatchWriteSchemaV2(db)))||
+  (current.action==='publish'&&current.publishReady&&(receiptFixture||supportsSchedulePublishSchemaV2(db)))
+ )?current.action:null;
  return Object.freeze({decision,authorityId,operationKind:current.action==='publish'?'schedule-publish':'schedule-stage',step:current.action,window:Object.freeze({startsAt:new Date(Math.max(Date.parse(current.intent.due_at),Date.parse(current.checked.saved.window.windowStart))).toISOString(),endsAt:current.checked.saved.window.windowEnd})});
 }
 export function inspectCompactScheduleWriteSetV2(db,decision,proof){

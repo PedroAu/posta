@@ -1,3 +1,4 @@
+import {campaignRevisionFixtureKind, campaignRevisionFixtureEnabled} from './operational-campaign-revision-fixture.mjs';
 // The transport contract for the V2 operational authority.  This module is
 // deliberately only an envelope/canonicalisation boundary: it is not an
 // authority, a lock, a signer, an HTTP handler, or a production-readiness
@@ -172,7 +173,7 @@ function capturedPayload(method, value) {
 	string(result.operationId, coreId);
 	if (
 		typeof result.operationType !== "string" ||
-		!operationTypes.has(result.operationType)
+		!operationTypes.has(result.operationType) && !(campaignRevisionFixtureEnabled() && result.operationType === campaignRevisionFixtureKind)
 	)
 		throw unavailable();
 	uint64(result.expectedVersion);

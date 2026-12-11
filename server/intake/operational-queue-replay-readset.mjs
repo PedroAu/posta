@@ -1,8 +1,7 @@
 // Read-only historical queue.control receipts. No write, provider, cleanup,
 // SQL callback or caller-provided plain row is accepted as authority.
-import {checkpointBusinessCatalogueHashV2} from './stage-revision-identity-schema-v2.mjs';
-import {REVISION_IDENTITY_SCHEMA_PINS} from '../campaign-revision-identity-schema-compiled.mjs';
-import {assertMainCheckpointV2GatewayDatabase,captureMainCheckpointV2ReadRoots,describeMainCheckpointV2ReadRoots,pageMainCheckpointV2ReadSet} from './main-checkpoint-v2-gateway.mjs';
+import {classifyRevisionIdentityBusinessCatalogueV2} from './stage-revision-identity-schema-v2.mjs';
+import {assertMainCheckpointV2GatewayDatabase,assertMainQueueReceiptFixtureGateway,captureMainCheckpointV2ReadRoots,describeMainCheckpointV2ReadRoots,pageMainCheckpointV2ReadSet} from './main-checkpoint-v2-gateway.mjs';
 import {inspectOperationalSessionReadSet} from './operational-session-readset.mjs';
 import {inspectCompletedQueueControl} from './operational-queue-controls.mjs';
 import {canonicalRowV2} from './authenticated-row-multiset-v2.mjs';
@@ -24,11 +23,12 @@ function decode(item){
 export function proveOperationalQueueReplay(db,gateway,expectedRoot,anchor,request,now,assertFence){
  const fence=()=>{requireSynchronousGuard(assertFence(),'Queue replay unavailable.');assertMainCheckpointV2GatewayDatabase(gateway,db);if(db.isTransaction!==true)fail();};
  fence();if(request.operation!=='queue.control')fail();
- const schema=checkpointBusinessCatalogueHashV2(db);
- // Exactly known 0017 retains its historical full audit. Unknown catalogue,
- // missing evidence in 0018 or invalid proofs must never select that fallback.
- if(schema===REVISION_IDENTITY_SCHEMA_PINS.source)return undefined;
- if(schema!==REVISION_IDENTITY_SCHEMA_PINS.target)fail();
+ const schema=classifyRevisionIdentityBusinessCatalogueV2(db);
+ // The 0017 compatibility fallback is distinct from a complete absence
+ // proof on an indexed catalogue, which admits the existing write path.
+ if(schema==='0017')return undefined;
+ if(schema==='0019')assertMainQueueReceiptFixtureGateway(gateway);
+ else if(schema!=='0018')fail();
  const receipt=captureMainCheckpointV2ReadRoots(gateway,{expectedGlobalRoot:expectedRoot}),roots=describeMainCheckpointV2ReadRoots(gateway,receipt);
  if(![index,'read_sessions_token_v1','read_users_id_v1','read_tenants_id_v1'].every(id=>roots.indexes.some(value=>value.id===id)))fail();
  const session=inspectOperationalSessionReadSet(gateway,expectedRoot,anchor,request.session,now);fence();
@@ -41,13 +41,13 @@ export function proveOperationalQueueReplay(db,gateway,expectedRoot,anchor,reque
  const finalSession=inspectOperationalSessionReadSet(gateway,expectedRoot,anchor,request.session,Date.now());fence();
  if(!finalSession?.user)throw failure(401);if(JSON.stringify(finalSession.user)!==JSON.stringify(user))fail();
  if(describeMainCheckpointV2ReadRoots(gateway,receipt).globalRoot!==expectedRoot)fail();fence();
- const proof=Object.freeze({});proofs.set(proof,{db,gateway,root:expectedRoot,request:JSON.stringify(request),owner:anchor.ownerEmail,tenant:anchor.tenantId,user:JSON.stringify(user),row:canonicalRowV2(page.items[0].cells),result});return proof;
+ const proof=Object.freeze({});proofs.set(proof,{db,gateway,root:expectedRoot,schema,request:JSON.stringify(request),owner:anchor.ownerEmail,tenant:anchor.tenantId,user:JSON.stringify(user),row:canonicalRowV2(page.items[0].cells),result});return proof;
 }
 export function finishOperationalQueueReplay(proof,db,gateway,expectedRoot,anchor,request,now,assertFence){
  const before=proofs.get(proof);if(!before)fail();proofs.delete(proof);
  if(before.db!==db||before.gateway!==gateway||before.root!==expectedRoot||before.owner!==anchor.ownerEmail||before.tenant!==anchor.tenantId||before.request!==JSON.stringify(request))fail();
  const fresh=proveOperationalQueueReplay(db,gateway,expectedRoot,anchor,request,now,assertFence),after=proofs.get(fresh);if(fresh)proofs.delete(fresh);
- if(!after||before.user!==after.user||!before.row.equals(after.row))fail();
+ if(!after||before.schema!==after.schema||before.user!==after.user||!before.row.equals(after.row))fail();
  return Object.freeze(after.result);
 }
 export function closeOperationalQueueReplay(proof){if(proof)proofs.delete(proof);}

@@ -13,6 +13,9 @@ import { requestOperationalDomainOperation } from '../server/intake/operational-
 import { domainChannelPair } from './helpers/domain-channel-pair.mjs';
 import { checkpointBusinessCatalogueHashV2 } from '../server/intake/stage-revision-identity-schema-v2.mjs';
 import { REVISION_IDENTITY_SCHEMA_PINS } from '../server/campaign-revision-identity-schema-compiled.mjs';
+import { FIXTURE_REVISION_RECEIPT_SCHEMA_PIN } from '../server/intake/operational-campaign-revision-fixture.mjs';
+import { stageScheduleBatch, publishScheduleStage } from '../server/campaign-schedule-staging.mjs';
+import { operationalV2AuthorityFixtureIdentity as identity } from './helpers/operational-v2-authority-fixture.mjs';
 import { rebuildInstalledMainCheckpointV2, closeMainCheckpointV2 } from '../server/intake/main-checkpoint-v2.mjs';
 import { openMainCheckpointV2Gateway, closeMainCheckpointV2Gateway, computeMainCheckpointV2Gateway, beginMainCheckpointV2Mutation, finishMainCheckpointV2Mutation, pageMainCheckpointV2ReadSet } from '../server/intake/main-checkpoint-v2-gateway.mjs';
 import { createMainCheckpointV2JournalHeadVerifier, authenticateMainCheckpointV2JournalHead, deriveFreshnessJournalEntryCommitment, closeFreshnessJournalVerifier } from '../server/intake/freshness-journal-verifier.mjs';
@@ -122,6 +125,77 @@ test('effective FD7 consumes authenticated 128+1 cancel interval in exact target
     if (verifier) closeFreshnessJournalVerifier(verifier);
     if (db) { if (db.isTransaction) db.exec('ROLLBACK'); db.close(); }
     if (diagnostics) closeProviderDiagnosticsChannel(diagnostics.channel);
+    if (session) closeOperationalSupervisorSession(session);
+    context?.close(); await f.close();
+  }
+});
+
+test('fixture 0019 revalidates both pages of 128+1 and preserves rows and authenticated root', {skip: process.platform !== 'linux'}, async () => {
+  let token, intentId;
+  const f = await createMainV3Fixture({...options, revisionReceipts: true, beforeSeal(db) {
+    const intent = db.prepare('SELECT id,due_at FROM campaign_schedule_intents').get();
+    intentId = intent.id;
+    const args = {tenant: 'tenant', intentId, installationId: identity.installationId, generationId: identity.generationId,
+      ownerEmail: 'owner@example.invalid', now: Date.parse(intent.due_at) + 1, ready: true, sendEnabled: true,
+      providerMode: 'ses', appUrl: 'https://posta.example.invalid', sender: 'owner@example.invalid',
+      remaining: 10000, expectedCursor: null, expectedCount: 0};
+    // Prepare historical rows before sealing. The operational 0019 schedule
+    // selector is deliberately not involved in this readset fixture.
+    stageScheduleBatch(db, args);
+    publishScheduleStage(db, args);
+    token = db.prepare('SELECT token FROM jobs').get().token;
+    assert.equal(db.prepare('SELECT count(*) AS n FROM posta_visible_jobs WHERE token=?').get(token).n, 1);
+    const trigger = db.prepare("SELECT sql FROM sqlite_schema WHERE name='campaign_schedule_audit_no_replace'").get().sql;
+    db.exec('DROP TRIGGER campaign_schedule_audit_no_replace');
+    const insert = db.prepare('INSERT INTO campaign_schedule_audit VALUES(?,?,?,?,?,?,?)');
+    const cancelledAt = new Date(args.now + 1).toISOString();
+    for (let i = 0; i < 129; i++) insert.run(`fixture-cancel-${String(i).padStart(3, '0')}`, intentId, 'tenant', 'campaign', 'actor', 'cancel', cancelledAt);
+    db.exec(trigger);
+  }});
+  let context, session, pair, loop;
+  const readImage = () => {
+    const db = new DatabaseSync(f.mainPath, {readOnly: true});
+    try {
+      db.exec('BEGIN');
+      const anchor = JSON.parse(readFileSync(join(f.credentialDirectory, 'posta-intake-main-anchor')));
+      const key = Buffer.alloc(32, 19);
+      let rebuilt;
+      try {
+        const config = Object.fromEntries(['installationId', 'storeId', 'generationId', 'epochId', 'policyVersion', 'maxRows', 'maxBytes'].map(name => [name, anchor[name]]));
+        rebuilt = rebuildInstalledMainCheckpointV2({...config, db, integrityKey: key, assertFence: () => true});
+        const head = db.prepare('SELECT position,version,commitment,snapshot FROM posta_freshness_head').get();
+        assert.equal(rebuilt.root, head.snapshot);
+        return {head, hash: checkpointBusinessCatalogueHashV2(db),
+          rows: ['jobs', 'campaign_schedule_staged_jobs', 'campaign_schedule_staging', 'campaign_schedule_materializations', 'campaign_schedule_audit',
+            'campaign_revision_receipts', 'posta_freshness_log'].map(table => db.prepare(`SELECT * FROM ${table} ORDER BY 1`).all())};
+      } finally {
+        if (rebuilt) closeMainCheckpointV2(rebuilt);
+        key.fill(0);
+      }
+    } finally { if (db.isTransaction) db.exec('ROLLBACK'); db.close(); }
+  };
+  try {
+    const image = readImage();
+    assert.equal(image.hash, FIXTURE_REVISION_RECEIPT_SCHEMA_PIN);
+    assert.equal(image.rows[4].filter(row => row.intent_id === intentId && row.action === 'cancel').length, 129);
+    context = await f.load();
+    session = createMainV3Supervisor(context);
+    pair = domainChannelPair(); loop = runOperationalDomainRequests(pair.coordinator, context, session).catch(() => {});
+    const originalPrepare = DatabaseSync.prototype.prepare;
+    let verifiedAuditRows = 0, result;
+    DatabaseSync.prototype.prepare = function(sql, ...args) {
+      if (typeof sql === 'string' && sql.includes('FROM main."campaign_schedule_audit"')) verifiedAuditRows++;
+      return originalPrepare.call(this, sql, ...args);
+    };
+    const start = f.calls.length;
+    try { result = await requestOperationalDomainOperation(pair.application, request(token)); }
+    finally { DatabaseSync.prototype.prepare = originalPrepare; }
+    assert.deepEqual(result, {status: 200, result: {found: false}});
+    assert.equal(verifiedAuditRows, 258);
+    assert.deepEqual(f.calls.slice(start), ['observeHead']);
+    assert.deepEqual(readImage(), image);
+  } finally {
+    pair?.close(); if (loop) await loop;
     if (session) closeOperationalSupervisorSession(session);
     context?.close(); await f.close();
   }

@@ -1,3 +1,4 @@
+import {campaignRevisionFixtureKind, campaignRevisionFixtureEnabled} from './operational-campaign-revision-fixture.mjs';
 import { randomBytes } from "node:crypto";
 import {
 	closeSync,
@@ -70,10 +71,11 @@ function captureFrame(bytes) {
 	if (frame(value) !== bytes.toString("utf8")) throw unavailable();
 	return value;
 }
-function issueSession(transport, invocationId, bootId) {
+function issueSession(transport, invocationId, bootId, fixture = false) {
 	const session = Object.freeze({});
 	sessions.set(session, {
 		transport,
+		fixture,
 		invocationId,
 		bootId,
 		active: null,
@@ -195,7 +197,7 @@ export function createOperationalSupervisorSessionFixture(options) {
 		)
 	)
 		throw unavailable();
-	return issueSession(input, input.invocationId, input.bootId);
+	return issueSession(input, input.invocationId, input.bootId, true);
 }
 export async function beginOperationalSupervisorScope(
 	session,
@@ -205,14 +207,11 @@ export async function beginOperationalSupervisorScope(
 ) {
 	await resolveOperationalSupervisorMode(session, context);
 	const state = sessions.get(session);
-	if (
-		!state ||
-		state.closed ||
-		state.busy ||
-		state.active ||
-		!kinds.has(operationKind)
-	)
+	const revisionFixture = operationKind === campaignRevisionFixtureKind && state?.fixture && campaignRevisionFixtureEnabled();
+	if (!state || state.closed || state.busy || state.active || (!kinds.has(operationKind) && !revisionFixture)) {
 		throw unavailable();
+	}
+	if (revisionFixture && (state.mode.mode !== "normal" || !decision)) throw unavailable();
 	if (state.mode.mode === "recovery" && ["consent-grant", "auth-session", "schedule-operation", "schedule-stage", "schedule-publish", "queue-operation", "queue-resume"].includes(operationKind))
 		throw unavailable();
 	const main = assertOperationalMainCoordinatorContext(context);
@@ -444,20 +443,31 @@ export async function sampleOperationalSupervisorClock(session, context) {
 
 // Derive a conservative interval at consumption time. No local Date.now value
 // is promoted into a trusted clock, and a cloned record cannot authorize work.
-export function assertOperationalSupervisorClock(session, context, sample, window) {
+export function operationalRevisionFixtureClockBounds(session, context, sample) {
+  if (!campaignRevisionFixtureEnabled() || !sessions.get(session)?.fixture) throw unavailable();
+  return trustedClockBounds(session, context, sample);
+}
+
+function trustedClockBounds(session, context, sample) {
   const state = sessions.get(session), observed = clockSamples.get(sample);
-  const bounds = exact(window, ["startsAt", "endsAt"]);
-  if (typeof bounds.startsAt !== "string" || typeof bounds.endsAt !== "string") throw unavailable();
-  const low = Date.parse(bounds.startsAt), high = Date.parse(bounds.endsAt);
   if (!state || state.closed || state.busy || !observed || observed.state !== state || observed.context !== context ||
-      observed.version !== state.clockVersion || !sample.available || typeof bounds.startsAt !== "string" || typeof bounds.endsAt !== "string" ||
-      !Number.isSafeInteger(low) || !Number.isSafeInteger(high) || low >= high) throw unavailable();
+      observed.version !== state.clockVersion || !sample.available) throw unavailable();
   assertOperationalMainCoordinatorContext(context);
   state.transport.poll();
   const now = process.hrtime.bigint();
   if (now < observed.end || now - observed.start >= 60000000000n) throw unavailable();
-  const lower = BigInt(sample.clock.lowerNs) + now - observed.end;
-  const upper = BigInt(sample.clock.upperNs) + now - observed.start;
+  return {
+    lower: BigInt(sample.clock.lowerNs) + now - observed.end,
+    upper: BigInt(sample.clock.upperNs) + now - observed.start,
+  };
+}
+
+export function assertOperationalSupervisorClock(session, context, sample, window) {
+  const {startsAt, endsAt} = exact(window, ["startsAt", "endsAt"]);
+  const low = Date.parse(startsAt), high = Date.parse(endsAt);
+  if (typeof startsAt !== "string" || typeof endsAt !== "string" ||
+      !Number.isSafeInteger(low) || !Number.isSafeInteger(high) || low >= high) throw unavailable();
+  const {lower, upper} = trustedClockBounds(session, context, sample);
   if (lower < BigInt(low) * 1000000n || upper >= BigInt(high) * 1000000n) throw unavailable();
   return Object.freeze({ lowerNs: String(lower), upperNs: String(upper) });
 }

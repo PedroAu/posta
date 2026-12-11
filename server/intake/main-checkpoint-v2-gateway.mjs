@@ -11,10 +11,11 @@ import { inspectScheduleIndexDefinitionsV2, buildScheduleIndexesV2, snapshotSche
 import { requireSynchronousGuard } from "./guard-result.mjs";
 import { readSetPrefixV2 } from "./readset-index-catalogue-v2.mjs";
 import { readScheduleMaterializationBatchV2, inspectScopedScheduleWriteSetV2, assertCompactScheduleWriteCompletedV2, takeStageBatchTransitionExpectationV2 } from "./schedule-materialization-v2.mjs";
-import { resolveOperationalCompactWriteDecision } from "./operational-main-coordinator-context-engine.mjs";
+import { resolveOperationalCompactWriteDecision, assertOperationalUnsubscribeReceiptFixtureGateway as assertBoundReceiptFixture } from "./operational-main-coordinator-context-engine.mjs";
 import { inspectMainCheckpointV2IndexedHead } from "./freshness-journal-verifier.mjs";
 import { randomUUID } from "node:crypto";
 import {assertSchedulePublishSchemaV2} from './schedule-publish-schema-v2.mjs';
+import {classifyRevisionIdentityBusinessCatalogueV2} from './stage-revision-identity-schema-v2.mjs';
 import { assertStageBatchWriteSchemaV2 } from './stage-batch-write-schema-v2.mjs';
 import { assertStageInitialSchemaV2 } from './stage-initial-schema-v2.mjs';
 import { assertCompactWriteSchemaV2 } from "./compact-write-schema-v2.mjs";
@@ -90,6 +91,19 @@ export function assertMainCheckpointV2ReadBatch(capability, token) {
   if (!batch || batch !== state.readBatch || !batch.active) fail();
   checkReadBatch(state); return true;
 }
+function scheduleRevisionIdentityProfile(state, capability) {
+  const profile = classifyRevisionIdentityBusinessCatalogueV2(state.options.db);
+  if (profile === '0019') assertBoundReceiptFixture(capability);
+  else if (state.options.db.prepare("SELECT 1 FROM main.sqlite_schema WHERE name='campaign_revision_receipts'").get()) fail();
+  return profile;
+}
+
+export function readMainScheduleRevisionIdentityProfile(capability, token) {
+  assertMainCheckpointV2ReadBatch(capability, token);
+  const batch = readBatches.get(token);
+  if (batch.kind !== 'schedule-materialization') fail();
+  return batch.revisionIdentityProfile;
+}
 // Fixed synchronous dispatch, not a user-supplied callback or arbitrary SQL.
 // The domain gets a revocable read token; the DB is never returned or exposed
 // through this entrypoint. A batch can run inside an otherwise writable scope
@@ -101,7 +115,9 @@ export function withMainReadBatch(capability, receipt, input) {
   const current = snapshot(state.options);
   if (current.root !== evidence.root || current.schema !== state.schema) fail();
   const token = Object.freeze({ protocol: "POSTA_MAIN_READ_BATCH_V2" });
-  const batch = { active: true, snapshot: current, changes: changeCounter(state), dataVersion: dataVersion(state), checks: 0 };
+  const revisionIdentityProfile = scheduleRevisionIdentityProfile(state, capability);
+  const batch = {kind: "schedule-materialization", revisionIdentityProfile, active: true, snapshot: current,
+    changes: changeCounter(state), dataVersion: dataVersion(state), checks: 0};
   readBatches.set(token, batch); state.readBatch = batch;
   try {
     const result = readScheduleMaterializationBatchV2(state.options.db, request.args, { gateway: capability, receipt, batchToken: token, assertFence: request.assertFence, decision: request.decision });
@@ -141,6 +157,15 @@ export function assertMainQueueResultReadBatch(capability, token) {
   const state = stateFor(capability), batch = readBatches.get(token);
   if (!batch || batch !== state.readBatch || batch.kind !== "queue-result" || !batch.active) fail();
   checkReadBatch(state); return true;
+}
+// The only 0019 brand is attached by the private fixture loader in D1.
+export function assertMainQueueReceiptFixtureGateway(capability) {
+  stateFor(capability);
+  assertBoundReceiptFixture(capability);
+}
+export function assertMainQueueResultReceiptFixtureBatch(capability, token) {
+  assertMainQueueResultReadBatch(capability, token);
+  assertMainQueueReceiptFixtureGateway(capability);
 }
 // A public token is only a lookup key. This dispatcher supplies the original
 // gateway and keeps one authenticated snapshot for the fixed synchronous read.
@@ -188,10 +213,15 @@ export function proveMainCompactWriteReadSet(capability,context,decision,supervi
  if(!selected || selected.gateway!==capability)fail();
  const head=inspectMainCheckpointV2IndexedHead(verifier,capability);
  if(head.snapshot!==selected.root)fail();
+ const receiptFixture = scheduleRevisionIdentityProfile(state, capability) === '0019';
  if(!state.compactSchemaProven){assertCompactWriteSchemaV2(state.options.db);state.compactSchemaProven=true;}
- if(selected.step==='batch'&&!state.batchSchemaProven){assertStageBatchWriteSchemaV2(state.options.db);state.batchSchemaProven=true;}
- if(selected.step==='initial'&&!state.initialSchemaProven){assertStageInitialSchemaV2(state.options.db);state.initialSchemaProven=true;}
- if(selected.step==='publish'&&!state.publishSchemaProven){assertSchedulePublishSchemaV2(state.options.db);state.publishSchemaProven=true;}
+ // For this marked fixture the exact 0019 business pin covers the same
+ // DDL as 0018 plus the additive receipt table. Old DB-only pins stay fixed.
+ if(!receiptFixture){
+  if(selected.step==='batch'&&!state.batchSchemaProven){assertStageBatchWriteSchemaV2(state.options.db);state.batchSchemaProven=true;}
+  if(selected.step==='initial'&&!state.initialSchemaProven){assertStageInitialSchemaV2(state.options.db);state.initialSchemaProven=true;}
+  if(selected.step==='publish'&&!state.publishSchemaProven){assertSchedulePublishSchemaV2(state.options.db);state.publishSchemaProven=true;}
+ }
  const marker=`posta_compact_${randomUUID().replaceAll('-','')}`;
  state.options.db.exec(`SAVEPOINT ${marker}`);
  const proof=Object.freeze({}),record={context,decision,supervisorScope,domainDecision:selected.decision,operationId:selected.operationId,step:selected.step,head,marker,phase:'reading'};

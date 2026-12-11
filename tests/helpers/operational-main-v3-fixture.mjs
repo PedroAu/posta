@@ -1,3 +1,4 @@
+import {approveCampaignRevision, createCampaignRevision} from '../../server/campaign-approvals.mjs';
 import {seedScheduleControlProbes} from './schedule-benchmark-probes.mjs';
 import {CAMPAIGN_QUEUE_CONTROLS_SQL} from '../../server/campaign-queue-controls-schema.mjs';
 import {CAMPAIGN_RUNTIME_STATUS_SCHEMA_SQL} from '../../server/campaign-runtime-status-schema.mjs';
@@ -6,6 +7,7 @@ import {hashPasswordCredential} from '../../server/password-credential.mjs';
 import {CAMPAIGN_REVISION_COMPACT_SQL,CAMPAIGN_REVISION_VALIDATION_SQL} from '../../server/campaign-revision-compact-schema.mjs';
 import {backfillCampaignRevisionCompactOffline} from '../../server/campaign-revision-compact-offline.mjs';
 import {loadMigrations} from '../../server/migrations/runner.mjs';
+import fixtureRevisionReceiptMigration from '../../server/migrations/fixtures/0019-campaign-revision-receipts.mjs';
 import {describeMainCheckpointV2MigrationPlan,applyMainCheckpointV2MigrationPlan} from '../../server/intake/main-checkpoint-v2-migration-plan.mjs';
 import { seedOperationalScheduleFixture,populateOperationalScheduleFixture } from './operational-schedule-seed.mjs';
 import { CAMPAIGN_SCHEDULE_STAGING_SQL } from '../../server/campaign-schedule-staging-schema.mjs';
@@ -34,9 +36,31 @@ import {loadOperationalMainCoordinatorContextFixture,executeOperationalMainOpera
 import {runOperationalCoordinatorRecovery} from '../../server/intake/operational-coordinator-recovery.mjs';
 import {createOperationalSupervisorSessionFixture,closeOperationalSupervisorSession} from '../../server/intake/operational-supervisor-scope.mjs';
 const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
-export async function createMainV3Fixture({finalized=true,holdConfirmation=false,staging=false,compact=false,contacts=3,planned=false,auth=false,beforeObserveHead,sessionView=false,runtimeStatus=false,scheduleOperationId,reviewedBatchSchema=false,queueControls=false,queueLocal=false,probeCampaigns=false,revisionIdentity=false,benchmarkAudience=0}={}) {
+export function addApprovedRevisionToMainFixture(db, campaign, now, blockText) {
+  const created = new Date(now).toISOString();
+  const {data} = db.prepare("SELECT data FROM entities WHERE tenant='tenant' AND id='campaign'").get();
+  const content = JSON.parse(data);
+  if (blockText) content.blocks[0].content = blockText;
+  db.prepare('INSERT INTO entities VALUES(?,?,?,?,?)').run(campaign, 'tenant', 'campaigns', JSON.stringify(content), created);
+  const args = {
+    tenant: 'tenant', actor: 'actor', campaign, now, purpose: 'Cursos',
+    windowStart: created, windowEnd: new Date(now + 60_000).toISOString(),
+  };
+  db.exec('COMMIT');
+  const store = operationalScheduleStore(db);
+  try {
+    const {id} = createCampaignRevision(store, args);
+    approveCampaignRevision(store, {...args, revision: id});
+    return id;
+  } finally {
+    db.exec('BEGIN');
+  }
+}
+
+export async function createMainV3Fixture({finalized=true,holdConfirmation=false,staging=false,compact=false,contacts=3,planned=false,auth=false,beforeObserveHead,sessionView=false,runtimeStatus=false,scheduleOperationId,reviewedBatchSchema=false,queueControls=false,queueLocal=false,probeCampaigns=false,revisionIdentity=false,revisionReceipts=false,benchmarkAudience=0,beforeSeal,revisionRecoveryProbe}={}) {
  if(reviewedBatchSchema&&(!runtimeStatus||auth||planned))throw new Error('reviewed batch requires complete 0016 fixture');
  if(revisionIdentity&&(!reviewedBatchSchema||!queueControls))throw new Error('revision identity requires complete 0018 fixture');
+ if(revisionReceipts&&(!revisionIdentity||sessionView))throw new Error('revision receipts require complete 0018 fixture');
  if(probeCampaigns&&!queueControls)throw new Error('Control probes require schema0017.');
  if(runtimeStatus&&(!staging||!compact||planned))throw new Error('runtime fixture requires matching compact source/target');
  if(auth){if(planned)throw new Error('auth fixture requires separately initialized schema');staging=true;}
@@ -56,7 +80,10 @@ export async function createMainV3Fixture({finalized=true,holdConfirmation=false
    db.exec(FRESHNESS_JOURNAL_SCHEMA.head+';'+FRESHNESS_JOURNAL_SCHEMA.log);
    migrationPlanBytes=Buffer.from(JSON.stringify(describeMainCheckpointV2MigrationPlan({sourceSchemaVersion:'0010',now}))+'\n');
   }else if(reviewedBatchSchema){
-   db.exec('BEGIN');for(const m of (await loadMigrations()).filter(m=>m.id<=(revisionIdentity?'0018':'0016'))){m.up(db);m.validateSchema(db);}db.exec('COMMIT');
+   db.exec('BEGIN');
+   for(const m of (await loadMigrations()).filter(m=>m.id<=(revisionIdentity?'0018':'0016'))){m.up(db);m.validateSchema(db);}
+   if(revisionReceipts)fixtureRevisionReceiptMigration.up(db);
+   db.exec('COMMIT');
    seed=populateOperationalScheduleFixture(db,{now,contacts});
    db.exec(FRESHNESS_JOURNAL_SCHEMA.head+';'+FRESHNESS_JOURNAL_SCHEMA.log+'; BEGIN');backfillCampaignRevisionCompactOffline(db,{now});db.exec('COMMIT');
   }else{
@@ -80,6 +107,7 @@ export async function createMainV3Fixture({finalized=true,holdConfirmation=false
   if(!staging||auth||planned)throw new Error('partial session catalogue fixture unavailable');
   db.exec('ALTER TABLE sessions RENAME TO session_storage; CREATE VIEW sessions AS SELECT token,user,expires FROM session_storage');
  }
+ if(beforeSeal)beforeSeal(db);
  const oldHead={position:'0',version:'41',commitment:'a'.repeat(64),snapshot:computeMainCommitment(options(db,false)).commitment};
  db.prepare('INSERT INTO posta_freshness_head VALUES(1,?,?,?,?)').run(...Object.values(oldHead));db.exec('COMMIT');db.close();
  copyFileSync(sourcePath,mainPath);db=new DatabaseSync(mainPath);db.exec('BEGIN');
@@ -103,32 +131,61 @@ export async function createMainV3Fixture({finalized=true,holdConfirmation=false
  writeFileSync(join(credentialDirectory,'posta-intake-main-migration-source-key'),sourceKey,{mode:0o400});
  writeFileSync(pinPath,sha(anchor)+'\n',{mode:0o444});chmodSync(migration,0o550);chmodSync(mainPath,0o600);
  const calls=[],confirmedTypes=new Map();let remoteHead={...genesis},prepared,lastConfirm,phase='CONFIRMED';
- const client=createOperationalV2DispatchClient({bindings:authority.bindings,verifiedHandover:authority.verifiedHandover,channel:createOperationalV2DispatchChannelFixture({async exchange(method,body){
+ const connectAuthority=()=>createOperationalV2DispatchClient({bindings:authority.bindings,verifiedHandover:authority.verifiedHandover,channel:createOperationalV2DispatchChannelFixture({async exchange(method,body){
   const request=captureOperationalV2AuthorityRequest(method,JSON.parse(body));calls.push(method);let remoteState='UNCERTAIN';
   if(method==='observeHead'||method==='observeFinalization'){
    if(method==='observeHead'&&beforeObserveHead)await beforeObserveHead();
-   remoteState=(method!=='observeFinalization'||finalized)&&phase==='CONFIRMED'&&request.payload.expectedVersion===remoteHead.version&&request.payload.previousPosition===remoteHead.position&&request.payload.previousCommitment===remoteHead.commitment?'CONFIRMED':'UNCERTAIN';
+   remoteState=(method!=='observeFinalization'||finalized)&&['CONFIRMED','CANCELLED'].includes(phase)&&request.payload.expectedVersion===remoteHead.version&&request.payload.previousPosition===remoteHead.position&&request.payload.previousCommitment===remoteHead.commitment?'CONFIRMED':'UNCERTAIN';
   }
-  else if(method==='observeFinalizationPrepared'){remoteState=finalized&&phase==='PREPARED'&&lastConfirm&&Object.keys(lastConfirm).every(name=>request.payload[name]===lastConfirm[name])?'PREPARED':'UNCERTAIN';}
-  else if(method==='discoverPrepared'){remoteState=phase;}
-  else if(method==='reserve'){assert.equal(phase,'CONFIRMED');prepared=request.payload;phase='PREPARED';}
-  else if(method==='observe')remoteState=phase;
+  else if(method==='observeFinalizationPrepared'){
+   const current=prepared&&Object.keys(prepared).every(name=>request.payload[name]===prepared[name]);
+   remoteState=finalized&&phase==='PREPARED'&&current&&lastConfirm&&Object.keys(lastConfirm).every(name=>request.payload[name]===lastConfirm[name])?'PREPARED':'UNCERTAIN';
+  }
+  else if(method==='discoverPrepared'){remoteState=['PREPARED','CANCELLING'].includes(phase)?phase:'UNCERTAIN';}
+  else if(method==='reserve'){assert.ok(['CONFIRMED','CANCELLED'].includes(phase));prepared=request.payload;phase='PREPARED';}
+  else if(method==='observe'){
+   const matches=prepared&&Object.keys(prepared).every(field=>request.payload[field]===prepared[field]);
+   remoteState=revisionReceipts&&request.payload.operationType==='campaign-revision'&&!matches?'UNCERTAIN':phase;
+  }
+  else if(method==='claimCancellation' && revisionReceipts){
+   assert.equal(phase,'PREPARED');assert.deepEqual(request.payload,prepared);phase='CANCELLING';
+  }
+  else if(method==='finalizeCancellation' && revisionReceipts){
+   assert.equal(phase,'CANCELLING');
+   for(const field of Object.keys(prepared))assert.equal(request.payload[field],prepared[field]);
+   remoteHead={position:request.payload.position,version:String(BigInt(request.payload.expectedVersion)+2n),commitment:request.payload.nextCommitment};
+   phase='CANCELLED';
+  }
   else if(method==='confirm'){assert.equal(request.payload.operationId,prepared.operationId);lastConfirm=request.payload;if(!holdConfirmation){remoteHead={position:request.payload.position,version:String(BigInt(request.payload.expectedVersion)+2n),commitment:request.payload.nextCommitment};confirmedTypes.set(prepared.operationId,prepared.operationType);phase='CONFIRMED';}}
   else throw new Error('Unexpected '+method);
-  return Buffer.from(JSON.stringify(buildOperationalV2AuthorityResponse(method,request,body,{transport:'RESPONSE_RECEIVED',remoteState,...(method==='discoverPrepared'&&phase==='PREPARED'?{operation:prepared}:{}),clean:false,admission:false,ack:false})));
+  const defaultReply={transport:'RESPONSE_RECEIVED',remoteState,...(method==='discoverPrepared'&&['PREPARED','CANCELLING'].includes(phase)?{operation:prepared}:{}),clean:false,admission:false,ack:false};
+  const probe=revisionReceipts?revisionRecoveryProbe?.(method,request.payload,defaultReply):undefined;
+  return Buffer.from(JSON.stringify(buildOperationalV2AuthorityResponse(method,request,body,probe??defaultReply)));
  }})});
- return {root,migration,mainPath,sourcePath,credentialDirectory,calls,client,confirmedOperationCounts(){const schedule=[...confirmedTypes.values()].filter(type=>['schedule-stage','schedule-publish'].includes(type)).length;return {schedule,other:confirmedTypes.size-schedule,total:confirmedTypes.size};},holdConfirm(){holdConfirmation=true;},releaseConfirm(){holdConfirmation=false;},forceUnknownObserveHead(){phase='UNCERTAIN';},confirmRemotely(){remoteHead={position:lastConfirm.position,version:String(BigInt(lastConfirm.expectedVersion)+2n),commitment:lastConfirm.nextCommitment};phase='CONFIRMED';},confirmSyntheticFixtureHead(head){assert.equal(process.env.POSTA_TEST_SLICE,'1');assert.equal(head.position,String(BigInt(remoteHead.position)+1n));assert.equal(head.version,String(BigInt(remoteHead.version)+2n));remoteHead={position:head.position,version:head.version,commitment:head.commitment};phase='CONFIRMED';},replacePrepared(){prepared={...prepared,operationId:"different-operation"};lastConfirm=null;},async load(){return loadOperationalMainCoordinatorContextFixture({mainPath,pinPath,credentialDirectory,mainFd:openSync(mainPath,'r+'),pinFd:openSync(pinPath,'r'),uid:process.getuid(),gid:process.getgid()},client);},async close(){await client.closeAndWait();sourceKey.fill(0);targetKey.fill(0);chmodSync(migration,0o700);rmSync(root,{recursive:true,force:true});}};
+ const client=connectAuthority();
+ const loadWithClient=selected=>loadOperationalMainCoordinatorContextFixture({mainPath,pinPath,credentialDirectory,
+  mainFd:openSync(mainPath,'r+'),pinFd:openSync(pinPath,'r'),uid:process.getuid(),gid:process.getgid()},selected);
+ async function probeRecoveryReopen(){
+  assert.equal(revisionReceipts,true);
+  const probe=connectAuthority();let context;
+  try{context=await loadWithClient(probe);return context.status();}
+  finally{context?.close();await probe.closeAndWait();}
+ }
+ return {root,migration,mainPath,sourcePath,credentialDirectory,calls,client,probeRecoveryReopen,confirmedOperationCounts(){const schedule=[...confirmedTypes.values()].filter(type=>['schedule-stage','schedule-publish'].includes(type)).length;return {schedule,other:confirmedTypes.size-schedule,total:confirmedTypes.size};},holdConfirm(){holdConfirmation=true;},releaseConfirm(){holdConfirmation=false;},setRevisionRecoveryCancelling(){assert.equal(revisionReceipts,true);assert.equal(prepared?.operationType,'campaign-revision');assert.equal(phase,'PREPARED');phase='CANCELLING';},forceUnknownObserveHead(){phase='UNCERTAIN';},confirmRemotely(){remoteHead={position:lastConfirm.position,version:String(BigInt(lastConfirm.expectedVersion)+2n),commitment:lastConfirm.nextCommitment};phase='CONFIRMED';},confirmSyntheticFixtureHead(head){assert.equal(process.env.POSTA_TEST_SLICE,'1');assert.equal(head.position,String(BigInt(remoteHead.position)+1n));assert.equal(head.version,String(BigInt(remoteHead.version)+2n));remoteHead={position:head.position,version:head.version,commitment:head.commitment};phase='CONFIRMED';},replacePrepared(){prepared={...prepared,operationId:"different-operation"};lastConfirm=null;},load(){return loadWithClient(client);},async close(){await client.closeAndWait();sourceKey.fill(0);targetKey.fill(0);chmodSync(migration,0o700);rmSync(root,{recursive:true,force:true});}};
 }
-export function createMainV3Supervisor(context,mode='normal',scheduler=false,certificate=false) {
+export function createMainV3Supervisor(context,mode='normal',scheduler=false,certificate=false,fixtureClockErrorNs=10000000n) {
  const main=assertOperationalMainCoordinatorContext(context),identity={localGeneration:'22222222-2222-4222-8222-222222222222',bootId:'11111111-1111-4111-8111-111111111111',supervisorInvocationId:'2'.repeat(32),coordinatorInvocationId:'1'.repeat(32),releaseSha256:'4'.repeat(64),...Object.fromEntries(['installationId','generationId','epochId','storeId','mainDev','mainIno'].map(name=>[name,main[name]]))};
  const canonical=value=>value&&typeof value==='object'?Object.fromEntries(Object.keys(value).sort().map(key=>[key,canonical(value[key])])):value;
- return createOperationalSupervisorSessionFixture({invocationId:'1'.repeat(32),bootId:identity.bootId,close(){},poll(){},async exchange(request){const real=BigInt(Date.now())*1000000n,clock={source:'linux-adjtimex',bootId:identity.bootId,kernelState:0,kernelStatus:0,realtimeNs:String(real),monotonicNs:String(process.hrtime.bigint()),maxErrorNs:'10000000',lowerNs:String(real-10000000n),upperNs:String(real+10000000n)};
+ return createOperationalSupervisorSessionFixture({invocationId:'1'.repeat(32),bootId:identity.bootId,close(){},poll(){},async exchange(request){const real=BigInt(Date.now())*1000000n,clock={source:'linux-adjtimex',bootId:identity.bootId,kernelState:0,kernelStatus:0,realtimeNs:String(real),monotonicNs:String(process.hrtime.bigint()),maxErrorNs:String(fixtureClockErrorNs),lowerNs:String(real-fixtureClockErrorNs),upperNs:String(real+fixtureClockErrorNs)};
  const response={...request,...(request.op==='mode'?{mode,recoveryRequestSha256:mode==='recovery'?'5'.repeat(64):null,identity,...(certificate?{protocol:'POSTA_SUPERVISOR_OPERATION_SCOPE_V4',providerDiagnosticsConfigured:mode==='normal',ingressConfigured:mode==='normal',certificateConfigured:mode==='normal'}:scheduler?{protocol:'POSTA_SUPERVISOR_OPERATION_SCOPE_V2',providerDiagnosticsConfigured:true}:{})}:request.op==='clock'?{identity,available:true,clock}:request.op==='begin'?{scopeId:'3'.repeat(64),identity,...(scheduler&&['schedule-stage','schedule-publish','queue-resume'].includes(request.operationKind)?{clock}:{})}:{ended:true})};return Buffer.from(JSON.stringify(canonical(response))+'\n');}});
 }
-export function createMainV3Diagnostics(context) {
+export function createMainV3Diagnostics(context, onRead) {
   const identity=assertOperationalMainCoordinatorContext(context),uuid='11111111-1111-4111-8111-111111111111';
   const config={protocol:'POSTA_PROVIDER_DIAGNOSTICS_CONFIG_V1',installationId:identity.installationId,generationId:identity.generationId,epochId:identity.epochId,tenantId:identity.tenantId,sender:'owner@example.invalid',region:'us-east-2',accountId:'123456789012',roleArn:'arn:aws:iam::123456789012:role/ReadOnlyPosta',identity:'example.invalid',configurationSet:'posta-marketing',topicArn:'arn:aws:sns:us-east-2:123456789012:posta',subscriptionArn:`arn:aws:sns:us-east-2:123456789012:posta:${uuid}`,appUrl:'https://posta.example.invalid',ownerEmail:'owner@example.invalid',sendEnabled:true,providerMode:'ses'};
   let request;
-  const channel=createProviderDiagnosticsChannelFixture({role:'coordinator',config,async write(value){request=value;},async read(){return {...request,diagnostic:{configuration:providerDiagnosticBinding(config),checkedAt:new Date().toISOString(),ready:true,remaining:1000,maxSendRate:1,reason:'observed'}};},close(){}});
+  const channel=createProviderDiagnosticsChannelFixture({role:'coordinator',config,async write(value){request=value;},async read(){
+   const diagnostic={configuration:providerDiagnosticBinding(config),checkedAt:new Date().toISOString(),ready:true,remaining:1000,maxSendRate:1,reason:'observed'};
+   return {...request,diagnostic:onRead?await onRead(request.sequence,diagnostic):diagnostic};
+  },close(){}});
   return {channel,config};
 }

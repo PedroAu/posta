@@ -13,8 +13,8 @@ import { checkpointBusinessCatalogueHashV2 } from '../server/intake/stage-revisi
 import { REVISION_IDENTITY_SCHEMA_PINS } from '../server/campaign-revision-identity-schema-compiled.mjs';
 
 const enabled = process.platform === 'linux';
-const options = revisionIdentity => ({ staging: true, compact: true, runtimeStatus: true,
-  reviewedBatchSchema: true, queueControls: true, revisionIdentity, contacts: 1 });
+const options = (revisionIdentity, revisionReceipts = false) => ({ staging: true, compact: true, runtimeStatus: true,
+  reviewedBatchSchema: true, queueControls: true, revisionIdentity, revisionReceipts, contacts: 1 });
 const request = (token = 'absent-token') => ({ operation: 'intake.unsubscribe.inspect', operationId: randomUUID(), session: '', payload: { token } });
 const observations = f => f.calls.filter(method => method === 'observeHead').length;
 
@@ -148,6 +148,69 @@ test('effective FD7 target0018 refuses a revoked FD6 session after observeHead',
     const failed = await requestOperationalDomainOperation(pair.application, request());
     assert.equal(failed.status, 503);
     assert.deepEqual(Object.keys(failed.result), ['error']);
+    assert.equal(f.calls.filter(method => method === 'reserve').length, 0);
+  });
+});
+
+test('effective FD7 in target0019 refuses profile injection and unpinned catalogue without fallback', {skip: !enabled}, async () => {
+  const f = await createMainV3Fixture(options(true, true));
+  await withPublicLoop(f, async ({pair}) => {
+    const before = observations(f);
+    const forged = {...request(), payload: {token: 'absent-token', profile: '0019'}};
+    assert.equal((await requestOperationalDomainOperation(pair.application, forged)).status, 400);
+    assert.equal(observations(f), before);
+    assert.deepEqual(await requestOperationalDomainOperation(pair.application, request()), {status: 200, result: {found: false}});
+    const db = new DatabaseSync(f.mainPath);
+    try { db.exec('CREATE INDEX fixture_receipt_unexpected ON campaign_revision_receipts(action)'); } finally { db.close(); }
+    const failed = await requestOperationalDomainOperation(pair.application, request());
+    assert.equal(failed.status, 503);
+    assert.deepEqual(Object.keys(failed.result), ['error']);
+    assert.equal(observations(f), before + 1);
+    assert.equal(f.calls.filter(method => method === 'reserve').length, 0);
+  });
+});
+
+test('effective FD7 in target0019 refuses FD6 revocation between the two proofs', {skip: !enabled}, async () => {
+  let revoke = false, session;
+  const f = await createMainV3Fixture({
+    ...options(true, true), beforeObserveHead() { if (revoke) closeOperationalSupervisorSession(session); },
+  });
+  await withPublicLoop(f, async ({session: held, pair}) => {
+    session = held;
+    revoke = true;
+    const before = observations(f);
+    const failed = await requestOperationalDomainOperation(pair.application, request());
+    assert.equal(failed.status, 503);
+    assert.deepEqual(Object.keys(failed.result), ['error']);
+    assert.equal(observations(f), before + 1);
+    assert.equal(f.calls.filter(method => method === 'reserve').length, 0);
+  });
+});
+
+test('effective FD7 in target0019 refuses matched job drift after observeHead', {skip: !enabled}, async () => {
+  let armed = false, f;
+  const token = 'fixture-0019-token';
+  f = await createMainV3Fixture({...options(true, true), beforeSeal(db) {
+    db.prepare(`INSERT INTO jobs(id,tenant,campaign,contact,email,status,mode,html,subject,sender,reply_to,token,created)
+      VALUES('fixture-job','tenant','campaign','fixture-contact','person@example.invalid','queued','ses','','','','',?,'2026-12-10T00:00:00.000Z')`).run(token);
+  }, beforeObserveHead() {
+    if (!armed) return;
+    const db = new DatabaseSync(f.mainPath);
+    try {
+      const triggers = db.prepare("SELECT name,sql FROM sqlite_schema WHERE type='trigger' AND tbl_name='jobs'").all();
+      for (const trigger of triggers) db.exec(`DROP TRIGGER "${trigger.name}"`);
+      db.prepare("UPDATE jobs SET html='<p>changed after proof</p>' WHERE id='fixture-job'").run();
+      for (const trigger of triggers) db.exec(trigger.sql);
+    } finally { db.close(); }
+  }});
+  await withPublicLoop(f, async ({pair}) => {
+    assert.deepEqual(await requestOperationalDomainOperation(pair.application, request(token)), {status: 200, result: {found: true}});
+    armed = true;
+    const before = observations(f);
+    const failed = await requestOperationalDomainOperation(pair.application, request(token));
+    assert.equal(failed.status, 503);
+    assert.deepEqual(Object.keys(failed.result), ['error']);
+    assert.equal(observations(f), before + 1);
     assert.equal(f.calls.filter(method => method === 'reserve').length, 0);
   });
 });

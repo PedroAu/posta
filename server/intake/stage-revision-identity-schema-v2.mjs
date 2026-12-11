@@ -3,6 +3,7 @@
 // extra triggers or indexes on those objects are not silently discarded.
 import {createHash} from 'node:crypto';
 import {mainCheckpointMigrationCatalogue} from './main-checkpoint-migration-catalogue.mjs';
+import {FIXTURE_REVISION_RECEIPT_SCHEMA_PIN} from './operational-campaign-revision-fixture.mjs';
 import {REVISION_IDENTITY_SCHEMA_PINS} from '../campaign-revision-identity-schema-compiled.mjs';
 import {ROW_MULTISET_V2_SQL} from './persistent-row-multiset-v2.mjs';
 import {ORDERED_INDEX_V2_SQL} from './ordered-index-v2.mjs';
@@ -20,3 +21,13 @@ export function checkpointBusinessCatalogueHashV2(db){
 }
 
 export function supportsStageRevisionIdentitySchemaV2(db){return checkpointBusinessCatalogueHashV2(db)===REVISION_IDENTITY_SCHEMA_PINS.target;}
+
+
+// Recognizing the content of a catalogue does not grant an operation profile.
+export function classifyRevisionIdentityBusinessCatalogueV2(db) {
+ const hash=checkpointBusinessCatalogueHashV2(db);
+ if(hash===REVISION_IDENTITY_SCHEMA_PINS.source)return '0017';
+ if(hash===REVISION_IDENTITY_SCHEMA_PINS.target)return '0018';
+ if(hash===FIXTURE_REVISION_RECEIPT_SCHEMA_PIN)return '0019';
+ return undefined;
+}

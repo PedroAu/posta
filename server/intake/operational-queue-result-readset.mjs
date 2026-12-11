@@ -1,7 +1,6 @@
 // Fixed read-only queue.result proof. No cache, write, provider or cleanup.
-import {checkpointBusinessCatalogueHashV2} from './stage-revision-identity-schema-v2.mjs';
-import {REVISION_IDENTITY_SCHEMA_PINS} from '../campaign-revision-identity-schema-compiled.mjs';
-import {assertMainCheckpointV2GatewayDatabase,assertMainQueueResultReadBatch,withMainQueueResultReadBatch,captureMainCheckpointV2ReadRoots,describeMainCheckpointV2ReadRoots,pageMainCheckpointV2ReadSet} from './main-checkpoint-v2-gateway.mjs';
+import {classifyRevisionIdentityBusinessCatalogueV2} from './stage-revision-identity-schema-v2.mjs';
+import {assertMainCheckpointV2GatewayDatabase,assertMainQueueResultReadBatch,assertMainQueueResultReceiptFixtureBatch,withMainQueueResultReadBatch,captureMainCheckpointV2ReadRoots,describeMainCheckpointV2ReadRoots,pageMainCheckpointV2ReadSet} from './main-checkpoint-v2-gateway.mjs';
 import {inspectOperationalSessionReadSet} from './operational-session-readset.mjs';
 import {inspectCompletedQueueResult} from './operational-queue-controls.mjs';
 import {mergeCampaignRuntimeStatus} from '../campaign-runtime-status.mjs';
@@ -32,9 +31,10 @@ export function proveOperationalQueueResult(db,gateway,expectedRoot,anchor,reque
 export function proveOperationalQueueResultInBatch(db,gateway,expectedRoot,anchor,request,now,assertFence,batchToken){
  const fence=()=>{requireSynchronousGuard(assertFence(),'Queue result unavailable.');assertMainCheckpointV2GatewayDatabase(gateway,db);assertMainQueueResultReadBatch(gateway,batchToken);if(db.isTransaction!==true)fail();};
  fence();if(request.operation!=='queue.result')fail();
- const schema=checkpointBusinessCatalogueHashV2(db);
- if(schema===REVISION_IDENTITY_SCHEMA_PINS.source)return undefined;
- if(schema!==REVISION_IDENTITY_SCHEMA_PINS.target)fail();
+ const schema=classifyRevisionIdentityBusinessCatalogueV2(db);
+ if(schema==='0017')return undefined;
+ if(schema==='0019')assertMainQueueResultReceiptFixtureBatch(gateway,batchToken);
+ else if(schema!=='0018')fail();
  const receipt=captureMainCheckpointV2ReadRoots(gateway,{expectedGlobalRoot:expectedRoot}),roots=describeMainCheckpointV2ReadRoots(gateway,receipt);
  if(!required.every(id=>roots.indexes.some(value=>value.id===id)))fail();
  const session=inspectOperationalSessionReadSet(gateway,expectedRoot,anchor,request.session,now);fence();
