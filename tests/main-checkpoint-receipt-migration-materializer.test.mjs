@@ -885,6 +885,19 @@ async function verifyReceiptMigrationFixture(t,approvalScenario,sameGenerationSc
       assert.equal(proof.projectionSha256,digest(expected));
       assert.deepEqual(JSON.parse(encode(proof.observation)),expected);
       assert.equal(proof.observation.materialDigests.length,7);
+      if(process.env.POSTA_TEST_PROVE_NATIVE_CLOSED_E2==='1'){
+        const native=spawnSync('/usr/bin/python3',['-I','-B','/workspace/tests/linux/probe-operational-closed-e2-preopen.py'],{
+          input:JSON.stringify({projection:encode(proof.observation),projectionSha256:proof.projectionSha256,
+            projectionPin:encode({protocol:'POSTA_MAIN_RECEIPT_CLOSED_PROJECTION_PIN_V1',version:1,
+              projectionSha256:proof.projectionSha256})}),encoding:'utf8',timeout:30000,
+        });
+        assert.equal(native.status,0,native.stderr||String(native.error));
+        assert.deepEqual([sourcePin,built.targetFile].map(readImage).map(({seal,...data})=>({sha256:seal.sha256,...data})),
+          before.map(({seal,...data})=>({sha256:seal.sha256,...data})));
+        assert.deepEqual(f.calls,calls);
+        t.diagnostic(`POSTA_NATIVE_CLOSED_E2 ${JSON.stringify(JSON.parse(native.stdout))}`);
+        return;
+      }
       if(process.env.POSTA_TEST_EXPORT_CLOSED_PROJECTION_PIN==='1'){
         t.diagnostic(`POSTA_CLOSED_E2_PIN ${JSON.stringify({protocol:'POSTA_MAIN_RECEIPT_CLOSED_PROJECTION_PIN_V1',
           version:1,projectionSha256:proof.projectionSha256})}`);

@@ -615,6 +615,23 @@ def _prepare_and_init():
     )
     if Path("/fixture-deps/closed-e2-projection-pin.json").is_file():
         _run(["/usr/bin/python3", "-I", "-B", str(CLOSED_PROBE), "--stage-e2-pair"], timeout=10)
+    if os.environ.get("POSTA_SYSTEMD_NATIVE_CLOSED_E2_FIXTURE") == "1":
+        if os.environ.get("POSTA_SYSTEMD_CLOSED_APPLICATION_FIXTURE") != "1":
+            raise RuntimeError("native E2 proof requires the CLOSED pair fixture")
+        originals = Path("/run/posta-closed-e2-originals")
+        originals.mkdir(mode=0o700)
+        result = subprocess.run(["/fixture-deps/node", "--test", "--test-reporter=tap",
+            "--test-name-pattern=projects the genuine offline",
+            str(ROOT / "tests/main-checkpoint-receipt-migration-materializer.test.mjs")],
+            env={**os.environ, "TMPDIR": str(originals), "POSTA_TEST_PROVE_NATIVE_CLOSED_E2": "1"},
+            capture_output=True, text=True, timeout=60, check=False)
+        prefix = "# POSTA_NATIVE_CLOSED_E2 "
+        lines = [line.removeprefix(prefix) for line in result.stdout.splitlines() if line.startswith(prefix)]
+        if result.returncode or len(lines) != 1:
+            raise RuntimeError(result.stdout + result.stderr)
+        prepared["nativeClosedE2"] = json.loads(lines[0])
+        Path("/run/posta-systemd-composition-prepared.json").write_text(
+            json.dumps(prepared, sort_keys=True) + "\n", encoding="ascii")
     # systemd 252 builds credentials in a short-lived child mount namespace.
     # Its credential mount must propagate back to PID 1 inside this container.
     # Docker's private /run tmpfs otherwise leaves only root-owned placeholders.
@@ -1169,7 +1186,7 @@ print(json.dumps({'login':200,'loginRetrySameSession':True,'wrongPassword':401,'
     return json.loads(value.stdout)
 
 
-def _outer(domain=False, recovery=False, refuse_mutation=False, application=False, refuse_application=False, diagnostics=False, diagnostics_positive=False, diagnostics_loss=False, checkpoint_v3=False, checkpoint_refuse=False, checkpoint_v4=False, auth_only=False, ingress=False, certificate=False, certificate_tls=False, closed_application=False, projection_pin=None):
+def _outer(domain=False, recovery=False, refuse_mutation=False, application=False, refuse_application=False, diagnostics=False, diagnostics_positive=False, diagnostics_loss=False, checkpoint_v3=False, checkpoint_refuse=False, checkpoint_v4=False, auth_only=False, ingress=False, certificate=False, certificate_tls=False, closed_application=False, projection_pin=None, native_closed_e2=False):
     if sys.platform != "darwin" or os.geteuid() == 0:
         raise RuntimeError("operational V2 systemd composition unavailable")
     selected = _selected()
@@ -1233,6 +1250,8 @@ def _outer(domain=False, recovery=False, refuse_mutation=False, application=Fals
             "POSTA_SYSTEMD_APPLICATION_FIXTURE=" + ("1" if application else "0"),
             "-e",
             "POSTA_SYSTEMD_CLOSED_APPLICATION_FIXTURE=" + ("1" if closed_application else "0"),
+            "-e",
+            "POSTA_SYSTEMD_NATIVE_CLOSED_E2_FIXTURE=" + ("1" if native_closed_e2 else "0"),
             "-e",
             "POSTA_SYSTEMD_DIAGNOSTICS_FIXTURE=" + ("1" if diagnostics else "0"),
             "-e", "POSTA_SYSTEMD_INGRESS_FIXTURE=" + ("1" if ingress else "0"),
@@ -1302,7 +1321,12 @@ def _outer(domain=False, recovery=False, refuse_mutation=False, application=Fals
                     "/workspace/" + str(CLOSED_PROBE.relative_to(ROOT)),
                     *(["--verify-e2-pair"] if projection_pin is not None else [])], check=True, stdout=subprocess.PIPE,
                     text=True, timeout=35)
-                print(proof.stdout.strip())
+                observed = json.loads(proof.stdout)
+                if native_closed_e2:
+                    prepared_result = _docker(["exec", name, "cat", "/run/posta-systemd-composition-prepared.json"],
+                                              check=True, capture_output=True, text=True, timeout=5)
+                    observed["nativeClosedE2"] = json.loads(prepared_result.stdout)["nativeClosedE2"]
+                print(json.dumps(observed, sort_keys=True))
                 return
             if auth_only:
                 if not _all_active(states,dependencies):raise RuntimeError('auth composition unavailable')
@@ -1598,6 +1622,8 @@ def main():
         _outer(application=True, closed_application=True)
     elif len(sys.argv) == 3 and sys.argv[1] == "--closed-e2-pair":
         _outer(application=True, closed_application=True, projection_pin=Path(sys.argv[2]))
+    elif sys.argv[1:] == ["--closed-e2-native-preopen"]:
+        _outer(application=True, closed_application=True, native_closed_e2=True)
     else:
         raise RuntimeError("operational V2 systemd composition unavailable")
 
