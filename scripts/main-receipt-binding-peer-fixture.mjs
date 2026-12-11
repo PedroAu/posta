@@ -6,6 +6,7 @@ import {parseStrictJson} from '../server/intake/strict-json.mjs';
 import {capturePlainData} from '../server/plain-data.mjs';
 import {
   claimMainReceiptSupervisorSessionFixtureChannel, receiptSupervisorReviewFixtureProtocol, receiptSupervisorReviewWriteFixtureProtocol,
+  receiptSupervisorApprovalWriteFixtureProtocol,
 } from '../server/intake/operational-main-receipt-supervisor-fixture.mjs';
 
 const peers=new WeakMap();
@@ -109,7 +110,9 @@ async function startFixturePeer(scope,supervisorInput,operationBootstrapFd,compo
     if(compound){
       stdio[8]=operationBootstrapFd;
       stdio[9]='pipe';
-      args.push(compound.reviewWrite?'--compound-review-write-bootstrap':'--compound-bootstrap');
+      const launchFlag=compound.writeAction==='approve'?'--compound-approval-write-bootstrap':
+        compound.writeAction==='review'?'--compound-review-write-bootstrap':'--compound-bootstrap';
+      args.push(launchFlag);
     }
   }else if(operationBootstrapFd!==undefined){
     stdio[7]='ignore';
@@ -164,18 +167,21 @@ async function startFixturePeer(scope,supervisorInput,operationBootstrapFd,compo
   try{
     const ready=await next();
     const operationEnabled=operationBootstrapFd!==undefined&&!compound;
-    const reviewWrite=compound?.reviewWrite===true;
+    const reviewWrite=compound?.writeAction==='review';
+    const approvalWrite=compound?.writeAction==='approve';
     if(ready.protocol!=='POSTA_RECEIPT_BINDING_PEER_FIXTURE_V1'||
-       Object.keys(ready).length!==(reviewWrite?10:compound?9:operationEnabled?7:6)||
-       ready.compoundReviewWrite!==(reviewWrite?true:undefined)||
+       Object.keys(ready).length!==(reviewWrite||approvalWrite?10:compound?9:operationEnabled?7:6)||
+       ready.compoundReviewWrite!==(reviewWrite?true:undefined)||ready.compoundApprovalWrite!==(approvalWrite?true:undefined)||
        ready.operationEnabled!==(operationEnabled?true:undefined)||ready.supervisorEnabled!==Boolean(supervisorPin)||
        (compound&&(ready.instance!==compound.instance||canonical(ready.compound)!==canonical(compound.profile)))||
        typeof ready.instance!=='string'||!/^[0-9a-f]{64}$/.test(ready.instance)||
        canonical(ready.scope)!==frame)throw fail();
     let reviewBootstrap,reviewSessionId;
     if(compound){
-      const seed=capturePlainData(ready.compoundSeed,seedFields);
-      if(Object.keys(seed).length!==seedFields.length||seed.action!=='review'||
+      const fields=approvalWrite?[...seedFields,'revision']:seedFields;
+      const seed=capturePlainData(ready.compoundSeed,fields);
+      if(Object.keys(seed).length!==fields.length||seed.action!==(approvalWrite?'approve':'review')||
+         (approvalWrite&&(typeof seed.revision!=='string'||!/^[A-Za-z0-9._:-]{1,128}$/.test(seed.revision)))||
          typeof ready.compoundSessionId!=='string'||!/^[a-f0-9]{32}$/.test(ready.compoundSessionId)||
          typeof seed.operationId!=='string'||!/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(seed.operationId)||
          [seed.authorityId,seed.requestDigest].some(value=>typeof value!=='string'||!/^[a-f0-9]{64}$/.test(value)))throw fail();
@@ -189,7 +195,7 @@ async function startFixturePeer(scope,supervisorInput,operationBootstrapFd,compo
     const peer=Object.freeze({});
     const identity=Object.freeze({instance:ready.instance,authorityPid:authority.pid,scope:profile,
       ...(operationEnabled?{operationEnabled:true}:{}),...(compound?{compoundActivation:true}:{}),
-      ...(reviewWrite?{compoundReviewWrite:true}:{})});
+      ...(reviewWrite?{compoundReviewWrite:true}:{}),...(approvalWrite?{compoundApprovalWrite:true}:{})});
     peers.set(peer,{pins:[bridge,authority,supervisor],identity,sentinel,sentinelInode:fdPin(sentinel),
       reviewBootstrap,reviewSessionId,supervisorFd,supervisorInode:supervisorPin?fdPin(supervisorFd):null,supervisorClaimed:false,supervisorSocket:child.stdio[6],
       probe:Buffer.alloc(1),close,get closed(){return closed;},
@@ -287,11 +293,13 @@ function takeSupervisorChannel(peer,branded){
         assertLive();
         const socket=state.supervisorSocket,outgoing=Buffer.from(canonical(capturePlainData(request)));
         const frame=parseStrictJson(outgoing,{maxBytes:limit,maxDepth:4});
-        const review=frame?.op==='beginReview'||frame?.protocol===receiptSupervisorReviewFixtureProtocol;
-        const write=['beginReviewWrite','confirmCommittedReview','observeCommittedReview'].includes(frame?.op)||
+        const inspection=frame?.op==='beginReview'||frame?.protocol===receiptSupervisorReviewFixtureProtocol;
+        const review=['beginReviewWrite','confirmCommittedReview','observeCommittedReview'].includes(frame?.op)||
           frame?.protocol===receiptSupervisorReviewWriteFixtureProtocol;
-        if((review||write)&&(!branded||!state.reviewSessionId||frame.sessionId!==state.reviewSessionId||
-           write!==(state.identity.compoundReviewWrite===true)))throw fail();
+        const approval=['beginApprovalWrite','confirmCommittedApproval','observeCommittedApproval'].includes(frame?.op)||
+          frame?.protocol===receiptSupervisorApprovalWriteFixtureProtocol;
+        if((inspection||review||approval)&&(!branded||!state.reviewSessionId||frame.sessionId!==state.reviewSessionId||
+           review!==(state.identity.compoundReviewWrite===true)||approval!==(state.identity.compoundApprovalWrite===true)))throw fail();
         return await new Promise((resolve,reject)=>{
           let received=Buffer.alloc(0);
           const finish=(error,response)=>{

@@ -24,6 +24,8 @@ ATTESTATION_PROTOCOL = "POSTA_MAIN_RECEIPT_FIXTURE_ACTIVATION_ATTESTATION_V1"
 ATTESTATION_FIELDS = ("instance", "scope", "binding", "profileSha256", "predecessor")
 OPERATION_BOOTSTRAP = "POSTA_MAIN_RECEIPT_FIXTURE_OPERATION_BOOTSTRAP_V1"
 REVIEW_WRITE_BOOTSTRAP = "POSTA_MAIN_RECEIPT_FIXTURE_REVIEW_WRITE_BOOTSTRAP_V2"
+APPROVAL_WRITE_BOOTSTRAP = "POSTA_MAIN_RECEIPT_FIXTURE_APPROVAL_WRITE_BOOTSTRAP_V3"
+REVISION_ID = re.compile(r"[A-Za-z0-9._:-]{1,128}")
 REVIEW_WRITE_PROTOCOL = "POSTA_MAIN_RECEIPT_FIXTURE_REVIEW_WRITE_AUTHORITY_V1"
 OPERATION_FIELDS = ("instance", "scope", "binding", "profileSha256", "predecessor", "seed")
 HEAD_FIELDS = ("position", "version", "commitment", "snapshot")
@@ -163,7 +165,7 @@ def bootstrap_file_stamp(fd, path):
     return stamp
 
 
-def read_operation_bootstrap(fd, scope, launcher_pid, review_write=False):
+def read_operation_bootstrap(fd, scope, launcher_pid, review_write=False, approval_write=False):
     fixture_required()
     path = os.readlink(f"/proc/self/fd/{fd}")
     if (fd < 3 or not os.path.isabs(path) or os.path.realpath(path) != path
@@ -178,8 +180,10 @@ def read_operation_bootstrap(fd, scope, launcher_pid, review_write=False):
     expected_launcher = {
         "pid": launcher_pid, "startTime": process_identity(launcher_pid)[1], "bootId": boot_id,
     }
+    expected_protocol = (APPROVAL_WRITE_BOOTSTRAP if approval_write
+                         else REVIEW_WRITE_BOOTSTRAP if review_write else OPERATION_BOOTSTRAP)
     if (set(profile) != {"protocol", "launcher", *OPERATION_FIELDS}
-            or profile["protocol"] != (REVIEW_WRITE_BOOTSTRAP if review_write else OPERATION_BOOTSTRAP)
+            or profile["protocol"] != expected_protocol
             or scope_key(profile["scope"]) != scope_key(scope)
             or profile["launcher"] != expected_launcher or not matches(HEX64, profile["instance"])
             or not matches(HEX64, profile["profileSha256"])):
@@ -188,14 +192,18 @@ def read_operation_bootstrap(fd, scope, launcher_pid, review_write=False):
     valid_head(profile["predecessor"])
     if profile["predecessor"]["position"] != "0" or int(profile["predecessor"]["version"]) > 2**64 - 3:
         raise unavailable()
-    valid_review_seed(profile["seed"])
+    valid_review_seed(profile["seed"], approval_write)
     return profile
 
 
-def valid_review_seed(seed):
-    if (not isinstance(seed, dict) or set(seed) != {"operationId", "authorityId", "action", "requestDigest"}
-            or seed["action"] != "review" or not matches(UUID4, seed["operationId"])
-            or not all(matches(HEX64, seed[field]) for field in ("authorityId", "requestDigest"))):
+def valid_review_seed(seed, approval=False):
+    fields = {"operationId", "authorityId", "action", "requestDigest"}
+    if approval:
+        fields.add("revision")
+    if (not isinstance(seed, dict) or set(seed) != fields or seed["action"] != ("approve" if approval else "review")
+            or not matches(UUID4, seed["operationId"])
+            or not all(matches(HEX64, seed[field]) for field in ("authorityId", "requestDigest"))
+            or (approval and not matches(REVISION_ID, seed["revision"]))):
         raise unavailable()
 
 
@@ -379,7 +387,7 @@ class BindingAuthority:
 
 def serve(elect_fd, observe_fd, ready_fd, elect_pid, observe_pid, scope,
           operation_bootstrap_fd=None, expected_bootstrap_digest=None, operation_attestation=False,
-          review_write=False):
+          review_write=False, approval_write=False):
     fixture_required()
     if (min(elect_fd, observe_fd, ready_fd) < 3 or len({elect_fd, observe_fd, ready_fd}) != 3
             or min(elect_pid, observe_pid) <= 1 or elect_pid == observe_pid
@@ -389,7 +397,7 @@ def serve(elect_fd, observe_fd, ready_fd, elect_pid, observe_pid, scope,
     operation_bootstrap = None
     if ((operation_bootstrap_fd is None) != (expected_bootstrap_digest is None)
             or (operation_attestation and operation_bootstrap_fd is None)
-            or (review_write and not operation_attestation)):
+            or (review_write and not operation_attestation) or (approval_write and not review_write)):
         raise unavailable()
     if operation_bootstrap_fd is not None:
         if (operation_bootstrap_fd in (elect_fd, observe_fd, ready_fd) or elect_pid != os.getppid()
@@ -397,7 +405,7 @@ def serve(elect_fd, observe_fd, ready_fd, elect_pid, observe_pid, scope,
             raise unavailable()
         try:
             launcher_pid, _ = process_identity(elect_pid)
-            operation_bootstrap = read_operation_bootstrap(operation_bootstrap_fd, scope, launcher_pid, review_write)
+            operation_bootstrap = read_operation_bootstrap(operation_bootstrap_fd, scope, launcher_pid, review_write, approval_write)
             if operation_bootstrap_digest(operation_bootstrap) != expected_bootstrap_digest:
                 raise unavailable()
         finally:
@@ -448,13 +456,15 @@ def main():
     parser.add_argument("--operation-bootstrap-sha256")
     parser.add_argument("--operation-attestation", action="store_true")
     parser.add_argument("--review-write", action="store_true")
+    parser.add_argument("--approval-write", action="store_true")
     for field in SCOPE_FIELDS:
         parser.add_argument(f"--{field}", required=True)
     args = parser.parse_args()
     try:
         serve(args.elect_fd, args.observe_fd, args.ready_fd, args.elect_pid, args.observe_pid,
               {field: getattr(args, field) for field in SCOPE_FIELDS},
-              args.operation_bootstrap_fd, args.operation_bootstrap_sha256, args.operation_attestation, args.review_write)
+              args.operation_bootstrap_fd, args.operation_bootstrap_sha256, args.operation_attestation,
+              args.review_write, args.approval_write)
     except (OSError, ValueError, RuntimeError, RecursionError):
         return 1
     return 1

@@ -25,6 +25,7 @@ AUTHORITY = BRIDGE.PROTOCOL
 PROTOCOL = "POSTA_MAIN_RECEIPT_FIXTURE_SUPERVISOR_FD6_V2"
 REVIEW_PROTOCOL = "POSTA_MAIN_RECEIPT_FIXTURE_REVIEW_GRANT_FD6_V1"
 REVIEW_WRITE_PROTOCOL = "POSTA_MAIN_RECEIPT_FIXTURE_REVIEW_WRITE_GRANT_FD6_V1"
+APPROVAL_WRITE_PROTOCOL = "POSTA_MAIN_RECEIPT_FIXTURE_APPROVAL_WRITE_GRANT_FD6_V1"
 REVIEW_TTL_MS = 5000
 DIRECTORY = BRIDGE.ACTIVATION_DIRECTORY
 ACTIVATION_SIGNAL_PROTOCOL = "POSTA_MAIN_RECEIPT_FIXTURE_ACTIVATION_COMPLETE_V1"
@@ -36,7 +37,7 @@ PROFILE = {"schemaVersion": "0019", "possibleKind": "campaign-revision",
            "queryOnly": True, "snapshotOnly": True, "scopeAvailable": False, "leaseObserved": True}
 
 
-def startup_profile(compound):
+def startup_profile(compound, approval_write):
     profile = AUTHORITY.parse_frame(sys.stdin.buffer.readline(AUTHORITY.LIMIT + 1))
     fields = {"scope", "instance", "nodePid", "authorityPid", "nodeStart", "authorityStart", "bridgeStart", "pin"}
     if compound:
@@ -57,7 +58,7 @@ def startup_profile(compound):
     if compound:
         AUTHORITY.valid_binding(profile["compoundBinding"])
         AUTHORITY.valid_head(profile["compoundPredecessor"])
-        AUTHORITY.valid_review_seed(profile["compoundSeed"])
+        AUTHORITY.valid_review_seed(profile["compoundSeed"], approval_write)
         if not AUTHORITY.matches(AUTHORITY.HEX32, profile["compoundSessionId"]):
             raise AUTHORITY.unavailable()
     return profile
@@ -224,10 +225,12 @@ def grant_review(request, profile, observer, authority_cred, reprove, review_wri
     return response
 
 
-def review_commit_reply(request, issued, profile, observer, authority_cred, reprove):
+def review_commit_reply(request, issued, profile, observer, authority_cred, reprove, approval_write):
     fields = {"protocol", "op", "scope", "challenge", "sessionId", "grantId", "successor", "proofDigest"}
-    if (set(request) != fields or request["protocol"] != REVIEW_WRITE_PROTOCOL
-            or request["op"] not in ("confirmCommittedReview", "observeCommittedReview")
+    protocol = APPROVAL_WRITE_PROTOCOL if approval_write else REVIEW_WRITE_PROTOCOL
+    ops = (("confirmCommittedApproval", "observeCommittedApproval") if approval_write
+           else ("confirmCommittedReview", "observeCommittedReview"))
+    if (set(request) != fields or request["protocol"] != protocol or request["op"] not in ops
             or any(request[field] != issued[field] for field in ("scope", "sessionId", "grantId"))
             or not AUTHORITY.matches(AUTHORITY.HEX32, request["challenge"])
             or not AUTHORITY.matches(AUTHORITY.HEX64, request["proofDigest"])):
@@ -240,7 +243,8 @@ def review_commit_reply(request, issued, profile, observer, authority_cred, repr
         raise AUTHORITY.unavailable()
     reprove()
     confirm = {**review_operation(profile), "protocol": AUTHORITY.REVIEW_WRITE_PROTOCOL,
-               "op": request["op"], "challenge": secrets.token_hex(16), "sessionId": request["sessionId"],
+               "op": "confirmCommittedReview" if request["op"] == ops[0] else "observeCommittedReview",
+               "challenge": secrets.token_hex(16), "sessionId": request["sessionId"],
                "grantId": request["grantId"], "successor": successor, "proofDigest": request["proofDigest"]}
     outgoing = AUTHORITY.canonical(confirm)
     if observer.send(outgoing) != len(outgoing):
@@ -253,7 +257,7 @@ def review_commit_reply(request, issued, profile, observer, authority_cred, repr
     return AUTHORITY.canonical({**request, **tags})
 
 
-def serve(observe_fd, ready_fd, signal_fd=None, review_write=False):
+def serve(observe_fd, ready_fd, signal_fd=None, review_write=False, approval_write=False):
     AUTHORITY.fixture_required()
     if (min(observe_fd, ready_fd) <= 2 or len({observe_fd, ready_fd, 6, DIRECTORY}) != 4
             or not stat.S_ISFIFO(os.fstat(0).st_mode) or not stat.S_ISFIFO(os.fstat(ready_fd).st_mode)):
@@ -263,7 +267,7 @@ def serve(observe_fd, ready_fd, signal_fd=None, review_write=False):
         raise AUTHORITY.unavailable()
     if compound and (signal_fd != BRIDGE.ACTIVATION_COMPLETE or signal_fd in (observe_fd, ready_fd)):
         raise AUTHORITY.unavailable()
-    profile = startup_profile(compound)
+    profile = startup_profile(compound, approval_write)
     bridge_pid = os.getppid()
     with ExitStack() as owned:
         fd6 = owned.enter_context(socket.socket(fileno=6))
@@ -346,13 +350,15 @@ def serve(observe_fd, ready_fd, signal_fd=None, review_write=False):
                         raise AUTHORITY.unavailable()
                     check_peers()
 
-                response = review_commit_reply(request, issued_review, profile, observer, authority_cred, reprove_commit)
+                response = review_commit_reply(request, issued_review, profile, observer, authority_cred, reprove_commit, approval_write)
                 if len(response) > AUTHORITY.LIMIT:
                     raise AUTHORITY.unavailable()
                 fd6.sendall(response)
                 continue
             mode = (request.get("protocol"), request.get("op"))
-            review = mode == ((REVIEW_WRITE_PROTOCOL, "beginReviewWrite") if review_write else (REVIEW_PROTOCOL, "beginReview"))
+            begin = ((APPROVAL_WRITE_PROTOCOL, "beginApprovalWrite") if approval_write
+                     else (REVIEW_WRITE_PROTOCOL, "beginReviewWrite") if review_write else (REVIEW_PROTOCOL, "beginReview"))
+            review = mode == begin
             if (set(request) != {"protocol", "op", "challenge", "sessionId", "scope"}
                     or (mode != (PROTOCOL, "hello") and not (review and completed_chain is not None
                         and request["sessionId"] == profile["compoundSessionId"]))
@@ -406,9 +412,10 @@ def serve(observe_fd, ready_fd, signal_fd=None, review_write=False):
 if __name__ == "__main__":
     try:
         args = sys.argv[1:]
-        review_write = len(args) == 4 and args[3] == "--review-write"
+        review_write = len(args) == 4 and args[3] in ("--review-write", "--approval-write")
+        approval_write = review_write and args[3] == "--approval-write"
         if len(args) not in (2, 3) and not review_write:
             raise AUTHORITY.unavailable()
-        serve(int(args[0]), int(args[1]), int(args[2]) if len(args) >= 3 else None, review_write)
+        serve(int(args[0]), int(args[1]), int(args[2]) if len(args) >= 3 else None, review_write, approval_write)
     except (IndexError, OSError, ValueError, RuntimeError, RecursionError):
         sys.exit(1)
