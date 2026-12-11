@@ -243,7 +243,7 @@ export function handoffMainReceiptPossessionFixture(possession,destination){
   const observation=inspectMainReceiptPossessionFixture(possession);
   const {state,authority}=possessions.get(possession);
   receiveMainReceiptPossessionFixture(destination,{
-    state,observation,
+    state,observation,bindingPeer:authority.bindingPeer,
     checkRuntime(){
       assertBindingAuthorityLive(authority);
       assertActivationRuntimeFence(state);

@@ -59,6 +59,13 @@ export async function openMainReceiptCoordinatorFixture(possession){
   }finally{pending.delete(context);}
 }
 
+export async function inspectMainReceiptCoordinatorForSupervisorFixture(context,peer){
+  requireFixture();
+  const owned=contexts.get(context);
+  if(!owned||owned.bindingPeer!==peer)fail();
+  return inspectMainReceiptCoordinatorFixture(context);
+}
+
 export async function inspectMainReceiptCoordinatorFixture(context){
   requireFixture();
   const owned=contexts.get(context);

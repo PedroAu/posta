@@ -31,9 +31,13 @@ import {
   closeMainReceiptCoordinatorFixture, inspectMainReceiptCoordinatorFixture, openMainReceiptCoordinatorFixture,
 } from '../server/intake/operational-main-receipt-possession-fixture.mjs';
 import {
+  closeMainReceiptSupervisorSessionFixture, createMainReceiptSupervisorSessionFixture,
+  handshakeMainReceiptSupervisorFixture, inspectMainReceiptSupervisorProofFixture,
+} from '../server/intake/operational-main-receipt-supervisor-fixture.mjs';
+import {
   closeMainReceiptBindingPeerFixture, inspectMainReceiptBindingPeerFixture, startMainReceiptBindingPeerFixture,
 } from '../scripts/main-receipt-binding-peer-fixture.mjs';
-import { closeOperationalSupervisorSession } from '../server/intake/operational-supervisor-scope.mjs';
+import { assertOperationalSupervisorSession, closeOperationalSupervisorSession } from '../server/intake/operational-supervisor-scope.mjs';
 import { loadMigrations } from '../server/migrations/runner.mjs';
 import { createMainV3Fixture, createMainV3Supervisor } from './helpers/operational-main-v3-fixture.mjs';
 import { createOperationalV2AuthorityFixture } from './helpers/operational-v2-authority-fixture.mjs';
@@ -108,12 +112,12 @@ test('offline 0018 V2 materialization seals a distinct inode without granting ho
   });
   assert.equal(authorityHead.transport,'RESPONSE_RECEIVED');
   assert.equal(authorityHead.remoteState,'CONFIRMED');
-  async function signFixtureHandover(snapshot){
+  async function signFixtureHandover(snapshot,handoverTarget=target){
     process.env.NODE_ENV='production';
     process.env.AWS_LAMBDA_FUNCTION_NAME='receipt-candidate-authority-fixture';
     try{
-      return await createOperationalV2AuthorityFixture({genesisIntegrityKey:targetKey,handoverOverrides:{
-        oldGenerationId:source.generationId,oldEpochId:source.epochId,newGenerationId:target.generationId,newEpochId:target.epochId,
+      return await createOperationalV2AuthorityFixture({genesisIntegrityKey:handoverTarget.integrityKey,handoverOverrides:{
+        oldGenerationId:source.generationId,oldEpochId:source.epochId,newGenerationId:handoverTarget.generationId,newEpochId:handoverTarget.epochId,
         oldHead,newGenesis:{position:'0',version:String(BigInt(oldHead.version)+1n),snapshot,commitment:'0'.repeat(64)},
       }});
     }finally{
@@ -203,6 +207,117 @@ test('offline 0018 V2 materialization seals a distinct inode without granting ho
     assert.deepEqual(f.calls,authorityCalls);
   });
 
+  let pinIndex=0;
+  async function setup(label,base=input){
+    const outputDirectory=join(f.root,label);
+    const selected={...base,outputDirectory};
+    const built=await materializeMainReceiptMigrationCandidate(selected);
+    const directory=activationDir(outputDirectory),leasePath=join(directory,'lease');
+    mkdirSync(directory,{mode:0o700});
+    writeFileSync(leasePath,'',{mode:0o600,flag:'wx'});
+    const backupPath=join(f.root,`${label}-backup.sqlite`);
+    copyFileSync(built.targetFile.path,backupPath);
+    chmodSync(backupPath,0o444);
+    const backupPin=inspectReceiptMigrationSealedFile(backupPath);
+    const pin={
+      protocol:'POSTA_MAIN_RECEIPT_CANDIDATE_EXTERNAL_PIN_V1',version:1,
+      completeSha256:hash(readFileSync(join(outputDirectory,marker))),
+      anchorSha256:hash(readFileSync(join(outputDirectory,anchorName))),
+    };
+    const openF0=async()=>{
+      const path=join(f.root,`f1a-pin-${++pinIndex}`);
+      writeFileSync(path,JSON.stringify(pin)+'\n',{mode:0o444,flag:'wx'});
+      return loadMainReceiptCandidateContextFixture(selected,openSync(path,constants.O_RDONLY|constants.O_NOFOLLOW));
+    };
+    const leaseFd=()=>{
+      const fd=openSync(leasePath,constants.O_RDWR|constants.O_NOFOLLOW);
+      const acquired=spawnSync('python3',['-c',flockHelper],{stdio:['ignore','ignore','pipe',fd]});
+      assert.equal(acquired.status,0,String(acquired.stderr));
+      return fd;
+    };
+    return {selected,built,directory,leasePath,backupPin,openF0,leaseFd};
+  }
+  const assertClosed=fd=>assert.throws(()=>fstatSync(fd),{code:'EBADF'});
+
+  await t.test('authenticates the dedicated supervisor snapshot on a real MAIN possession',async fixtureTest=>{
+    const supervisorTarget={...target,generationId:'receipt-supervisor-generation',
+      epochId:'receipt-supervisor-epoch',integrityKey:Buffer.alloc(32,54)};
+    fixtureTest.after(()=>supervisorTarget.integrityKey.fill(0));
+    const sourceDb=new DatabaseSync(`file:${sourcePin.path}?mode=ro&immutable=1`,{readOnly:true});
+    let supervisorEvidence;
+    try{
+      supervisorEvidence=await proveMainReceiptMigrationCandidate({
+        source:{...source,db:sourceDb,assertFence:()=>true},target:supervisorTarget,expectedHead:oldHead,plan,
+      });
+    }finally{sourceDb.close();}
+    const {verifiedHandover}=await signFixtureHandover(supervisorEvidence.target.projectedRoot,supervisorTarget);
+    const handover=verifiedHandover.payload;
+    const authorityCalls=[...f.calls];
+    const bundle=await setup('f1b3c1-supervisor',{
+      ...input,target:supervisorTarget,evidence:supervisorEvidence,verifiedHandover,
+    });
+    const path=bundle.built.targetFile.path;
+    assert.equal(permissions(path),0o444);
+    const scope={installationId:handover.installationId,storeId:handover.storeId,
+      generationId:handover.newGenerationId,epochId:handover.newEpochId};
+    const peer=await startMainReceiptBindingPeerFixture(scope);
+    fixtureTest.after(()=>closeMainReceiptBindingPeerFixture(peer));
+    const syntheticAuthority=createReceiptActivationAuthorityFixture(verifiedHandover,async request=>({
+      ...request,transport:'RESPONSE_RECEIVED',remoteState:'CONFIRMED',head:handover.newGenesis,
+    }),peer);
+    const f0=await bundle.openF0(),leaseFd=bundle.leaseFd();
+    let activated,possession,coordinator,supervisorSession;
+    try{
+      activated=await activateMainReceiptCandidateFixture({
+        candidate:bundle.selected,context:f0,leaseFd,backupPin:bundle.backupPin,authority:syntheticAuthority,
+      });
+      assert.equal(permissions(path),0o600);
+      const elected=await electMainReceiptActivationBindingFixture(activated);
+      const binding={
+        bindingSha256:hash(readFileSync(join(bundle.directory,terminalName))),
+        e2MaterialsSha256:bundle.built.e2MaterialsSha256,
+        mainDev:bundle.built.targetFile.dev,mainIno:bundle.built.targetFile.ino,
+        handoverSha256:verifiedHandover.digest,
+      };
+      assert.deepEqual(inspectMainReceiptBindingElectionFixture(elected).binding,binding);
+      possession=await transferMainReceiptBindingElectionFixture(elected);
+      coordinator=await openMainReceiptCoordinatorFixture(possession);
+      supervisorSession=createMainReceiptSupervisorSessionFixture(peer);
+      assert.throws(()=>createMainReceiptSupervisorSessionFixture(peer));
+      await assert.rejects(handshakeMainReceiptSupervisorFixture({...supervisorSession},coordinator));
+      const supervisorProof=await handshakeMainReceiptSupervisorFixture(supervisorSession,coordinator);
+      await assert.rejects(handshakeMainReceiptSupervisorFixture(supervisorSession,coordinator));
+      await assert.rejects(inspectMainReceiptSupervisorProofFixture({...supervisorProof}));
+      assert.throws(()=>assertOperationalMainCoordinatorContext(coordinator));
+      assert.throws(()=>assertOperationalSupervisorSession(supervisorSession,coordinator));
+      await assert.rejects(executeOperationalMainOperation(coordinator,supervisorSession,'campaign-revision',{}));
+      assert.deepEqual(await inspectMainReceiptSupervisorProofFixture(supervisorProof),{
+        schemaVersion:'0019',possibleKind:'campaign-revision',queryOnly:true,snapshotOnly:true,scopeAvailable:false,
+        scope,binding,head:handover.newGenesis,
+      });
+      process.kill(inspectMainReceiptBindingPeerFixture(peer).authorityPid,'SIGKILL');
+      const until=Date.now()+5000;
+      while(Date.now()<until){
+        try{inspectMainReceiptBindingPeerFixture(peer);}
+        catch{break;}
+        await new Promise(resolve=>setTimeout(resolve,10));
+      }
+      assert.throws(()=>inspectMainReceiptBindingPeerFixture(peer));
+      await assert.rejects(inspectMainReceiptSupervisorProofFixture(supervisorProof));
+      await assert.rejects(inspectMainReceiptCoordinatorFixture(coordinator));
+      assertClosed(leaseFd);
+      assert.equal(hash(readFileSync(path)),bundle.built.targetFile.sha256);
+      assert.deepEqual(f.calls,authorityCalls);
+    }finally{
+      closeMainReceiptSupervisorSessionFixture(supervisorSession);
+      closeMainReceiptCoordinatorFixture(coordinator);
+      closeMainReceiptPossessionFixture(possession);
+      closeMainReceiptActivationFixture(activated);
+      closeMainReceiptCandidateContextFixture(f0);
+      closeMainReceiptBindingPeerFixture(peer);
+    }
+  });
+
   await t.test('activates once under an exclusive fixture lease and reopens authenticated current state',async activationTest=>{
     const handover=signed.verifiedHandover.payload;
     const scope={installationId:handover.installationId,storeId:handover.storeId,
@@ -216,37 +331,6 @@ test('offline 0018 V2 materialization seals a distinct inode without granting ho
     assert.deepEqual(startup.map(result=>result.status),['fulfilled','rejected']);
     const peer=startup[0].value;
     const makeAuthority=(statement,exchange,hook)=>createReceiptActivationAuthorityFixture(statement,exchange,peer,hook);
-    let pinIndex=0;
-    async function setup(label){
-      const outputDirectory=join(f.root,label);
-      const selected={...input,outputDirectory};
-      const built=await materializeMainReceiptMigrationCandidate(selected);
-      const directory=activationDir(outputDirectory),leasePath=join(directory,'lease');
-      mkdirSync(directory,{mode:0o700});
-      writeFileSync(leasePath,'',{mode:0o600,flag:'wx'});
-      const backupPath=join(f.root,`${label}-backup.sqlite`);
-      copyFileSync(built.targetFile.path,backupPath);
-      chmodSync(backupPath,0o444);
-      const backupPin=inspectReceiptMigrationSealedFile(backupPath);
-      const pin={
-        protocol:'POSTA_MAIN_RECEIPT_CANDIDATE_EXTERNAL_PIN_V1',version:1,
-        completeSha256:hash(readFileSync(join(outputDirectory,marker))),
-        anchorSha256:hash(readFileSync(join(outputDirectory,anchorName))),
-      };
-      const openF0=async()=>{
-        const path=join(f.root,`f1a-pin-${++pinIndex}`);
-        writeFileSync(path,JSON.stringify(pin)+'\n',{mode:0o444,flag:'wx'});
-        return loadMainReceiptCandidateContextFixture(selected,openSync(path,constants.O_RDONLY|constants.O_NOFOLLOW));
-      };
-      const leaseFd=()=>{
-        const fd=openSync(leasePath,constants.O_RDWR|constants.O_NOFOLLOW);
-        const acquired=spawnSync('python3',['-c',flockHelper],{stdio:['ignore','ignore','pipe',fd]});
-        assert.equal(acquired.status,0,String(acquired.stderr));
-        return fd;
-      };
-      return {selected,built,directory,leasePath,backupPin,openF0,leaseFd};
-    }
-    const assertClosed=fd=>assert.throws(()=>fstatSync(fd),{code:'EBADF'});
     const originalCalls=[...f.calls];
     const live=await setup('f1a-live');
     let remoteHead=signed.verifiedHandover.payload.newGenesis;

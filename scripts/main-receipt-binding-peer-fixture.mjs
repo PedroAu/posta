@@ -63,7 +63,7 @@ export async function startMainReceiptBindingPeerFixture(scope){
   const frame=canonical(profile);
   if(launches.has(frame))throw fail();
   launches.add(frame);
-  const child=spawn('python3',['-I','-B',source,frame],{stdio:['pipe','pipe','inherit','pipe']});
+  const child=spawn('python3',['-I','-B',source,frame],{stdio:['pipe','pipe','inherit','pipe','ignore','ignore','pipe']});
   let closed=false,pending,received=Buffer.alloc(0),tail=Promise.resolve();
   const close=()=>{
     if(closed)return;
@@ -72,6 +72,7 @@ export async function startMainReceiptBindingPeerFixture(scope){
     pending=undefined;
     child.stdin.end();
     child.stdio[3].destroy();
+    child.stdio[6].destroy();
   };
   child.on('error',close);
   child.on('exit',close);
@@ -79,6 +80,9 @@ export async function startMainReceiptBindingPeerFixture(scope){
   child.stdout.on('error',close);
   child.stdout.on('end',close);
   child.stdio[3].on('error',close);
+  child.stdio[6].on('error',close);
+  child.stdio[6].on('end',close);
+  child.stdio[6].on('close',close);
   child.stdout.on('data',chunk=>{
     if(closed)return;
     received=Buffer.concat([received,chunk]);
@@ -105,14 +109,16 @@ export async function startMainReceiptBindingPeerFixture(scope){
   try{
     const ready=await next();
     if(ready.protocol!=='POSTA_RECEIPT_BINDING_PEER_FIXTURE_V1'||
-       Object.keys(ready).length!==4||typeof ready.instance!=='string'||!/^[0-9a-f]{64}$/.test(ready.instance)||
+       Object.keys(ready).length!==5||typeof ready.instance!=='string'||!/^[0-9a-f]{64}$/.test(ready.instance)||
        canonical(ready.scope)!==frame)throw fail();
-    const bridge=processPin(child.pid),authority=processPin(ready.authorityPid);
-    if(bridge.parent!==process.pid||authority.parent!==bridge.pid)throw fail();
-    const sentinel=child.stdio[3]._handle?.fd;
+    const bridge=processPin(child.pid),authority=processPin(ready.authorityPid),supervisor=processPin(ready.supervisorPid);
+    if(bridge.parent!==process.pid||authority.parent!==bridge.pid||supervisor.parent!==bridge.pid||
+       authority.pid===supervisor.pid)throw fail();
+    const sentinel=child.stdio[3]._handle?.fd,supervisorFd=child.stdio[6]._handle?.fd;
     const peer=Object.freeze({});
     const identity=Object.freeze({instance:ready.instance,authorityPid:authority.pid,scope:profile});
-    peers.set(peer,{pins:[bridge,authority],identity,sentinel,sentinelInode:fdPin(sentinel),
+    peers.set(peer,{pins:[bridge,authority,supervisor],identity,sentinel,sentinelInode:fdPin(sentinel),
+      supervisorFd,supervisorInode:fdPin(supervisorFd),supervisorClaimed:false,supervisorSocket:child.stdio[6],
       probe:Buffer.alloc(1),close,get closed(){return closed;},
       exchange(request){
         const queued=tail.then(async()=>{
@@ -135,4 +141,63 @@ export async function startMainReceiptBindingPeerFixture(scope){
 export async function exchangeMainReceiptBindingPeerFixture(peer,request){
   inspectMainReceiptBindingPeerFixture(peer);
   return peers.get(peer).exchange(request);
+}
+
+// One dedicated fixture Unix channel. Its child endpoint is inherited as FD6
+// by the supervisor; the Node end uses the launcher-owned descriptor.
+export function takeMainReceiptSupervisorChannelFixture(peer){
+  inspectMainReceiptBindingPeerFixture(peer);
+  const state=peers.get(peer);
+  if(state.supervisorClaimed)throw fail();
+  state.supervisorClaimed=true;
+  const assertLive=()=>{
+    inspectMainReceiptBindingPeerFixture(peer);
+    if(state.supervisorSocket.destroyed||state.supervisorSocket.readableEnded||
+       fdPin(state.supervisorFd)!==state.supervisorInode)throw fail();
+  };
+  let busy=false;
+  return Object.freeze({
+    assertLive,
+    close:state.close,
+    async exchange(request){
+      if(busy)throw fail();
+      busy=true;
+      try{
+        assertLive();
+        const socket=state.supervisorSocket,outgoing=Buffer.from(canonical(request));
+        if(outgoing.length>limit)throw fail();
+        return await new Promise((resolve,reject)=>{
+          let received=Buffer.alloc(0);
+          const finish=(error,response)=>{
+            clearTimeout(timer);
+            socket.off('data',collect);
+            socket.off('end',closed);
+            socket.off('close',closed);
+            if(error)reject(error);else resolve(response);
+          };
+          const closed=()=>finish(fail());
+          const collect=chunk=>{
+            try{
+              received=Buffer.concat([received,chunk]);
+              if(received.length>limit)throw fail();
+              const nl=received.indexOf(10);
+              if(nl===-1)return;
+              if(nl!==received.length-1)throw fail();
+              const response=parseStrictJson(received,{maxBytes:limit,maxDepth:4});
+              if(canonical(response)!==received.toString('ascii'))throw fail();
+              assertLive();
+              finish(null,response);
+              socket.resume();
+            }catch(error){finish(error);}
+          };
+          const timer=setTimeout(closed,5000);
+          socket.on('data',collect);
+          socket.once('end',closed);
+          socket.once('close',closed);
+          socket.write(outgoing,error=>{if(error)finish(error);});
+        });
+      }catch{state.close();throw fail();}
+      finally{busy=false;}
+    },
+  });
 }

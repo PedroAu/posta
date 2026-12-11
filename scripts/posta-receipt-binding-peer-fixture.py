@@ -19,6 +19,16 @@ PROTOCOL = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(PROTOCOL)
 READY_PROTOCOL = "POSTA_RECEIPT_BINDING_PEER_FIXTURE_V1"
 SENTINEL = 3
+FD6 = 6
+SUPERVISOR = Path(__file__).with_name("posta-receipt-supervisor-fd6-fixture.py")
+
+
+def process_start(pid):
+    raw = Path(f"/proc/{pid}/stat").read_text(encoding="ascii")
+    fields = raw[raw.rfind(")") + 2:].split()
+    if len(fields) < 20 or fields[0] not in "RSDTtIW" or not fields[19].isdigit():
+        raise PROTOCOL.unavailable()
+    return fields[19]
 
 
 def peer_frame(connection, peer):
@@ -76,13 +86,22 @@ def launch(scope):
         elect_peer.setsockopt(socket.SOL_SOCKET, socket.SO_PASSCRED, 1)
         elect_peer.settimeout(2)
 
-        # F1b3b has no FD6 supervisor yet. Keep its reserved observer role in
-        # a distinct process that shares its lifetime with this bridge.
-        observer = owned.enter_context(subprocess.Popen(
-            [sys.executable, "-I", "-B", "-c", "import sys; sys.stdin.buffer.read()"],
-            pass_fds=(observe_peer.fileno(),), stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
-        ))
+        # Arm credential capture before handing the child end of FD6 to its
+        # sole owner. The bridge never answers a request on this channel.
+        supervisor_read, supervisor_write = os.pipe()
+        supervisor_ready = owned.enter_context(os.fdopen(supervisor_read, "rb", buffering=0))
+        supervisor_sender = owned.enter_context(os.fdopen(supervisor_write, "wb", buffering=0))
+        with socket.socket(fileno=FD6) as fd6:
+            if fd6.family != socket.AF_UNIX or fd6.type != socket.SOCK_STREAM:
+                raise PROTOCOL.unavailable()
+            fd6.setsockopt(socket.SOL_SOCKET, socket.SO_PASSCRED, 1)
+            observer = owned.enter_context(subprocess.Popen(
+                [sys.executable, "-I", "-B", str(SUPERVISOR), str(observe_peer.fileno()), str(supervisor_sender.fileno())],
+                pass_fds=(observe_peer.fileno(), FD6, supervisor_sender.fileno()),
+                stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
+            ))
         owned.callback(stop, observer)
+        supervisor_sender.close()
         observe_peer.close()
 
         read_fd, write_fd = os.pipe()
@@ -106,9 +125,18 @@ def launch(scope):
         owned.callback(os.close, service_pidfd)
         if not select.select([ready], [], [], 3)[0] or ready.read(1) != b"1":
             raise PROTOCOL.unavailable()
+        instance = secrets.token_hex(32)
+        observer.stdin.write(PROTOCOL.canonical({
+            "scope": scope, "instance": instance, "nodePid": parent, "authorityPid": service.pid,
+            "nodeStart": process_start(parent), "authorityStart": process_start(service.pid),
+            "bridgeStart": process_start(os.getpid()),
+        }))
+        observer.stdin.close()
+        if not select.select([supervisor_ready], [], [], 3)[0] or supervisor_ready.read(1) != b"1":
+            raise PROTOCOL.unavailable()
         sys.stdout.buffer.write(PROTOCOL.canonical({
-            "protocol": READY_PROTOCOL, "instance": secrets.token_hex(32),
-            "authorityPid": service.pid, "scope": scope,
+            "protocol": READY_PROTOCOL, "instance": instance,
+            "authorityPid": service.pid, "supervisorPid": observer.pid, "scope": scope,
         }))
         sys.stdout.buffer.flush()
 
