@@ -238,6 +238,49 @@ class ReceiptBindingAuthorityFixtureTest(unittest.TestCase):
         reject(authority, operation("confirmOperation", successor=successor), True)
         reject(authority, operation("confirmOperation", successor=successor))
 
+    def test_write_mode_confirms_exact_proof_for_credentialed_observer_only(self):
+        spec = importlib.util.spec_from_file_location("receipt_binding_authority_fixture_write", SOURCE)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        profile = {
+            "instance": "d" * 64, "scope": SCOPE, "binding": WINNER, "profileSha256": "e" * 64,
+            "predecessor": {"position": "0", "version": "42", "commitment": "f" * 64, "snapshot": "1" * 64},
+            "seed": {"operationId": "11111111-2222-4333-8444-555555555555", "authorityId": "2" * 64,
+                     "action": "review", "requestDigest": "3" * 64},
+        }
+        evidence = {key: profile[key] for key in module.ATTESTATION_FIELDS}
+        evidence.update(protocol=module.ATTESTATION_PROTOCOL, intentSha256="4" * 64)
+        authority = module.BindingAuthority(SCOPE, profile, operation_attestation=True, review_write=True)
+        authority.reply(request("electBinding", binding=WINNER), True)
+        stage = authority.reply(request("stageActivation", **evidence), False)
+        authority.reply(request("finalizeActivation", witness=stage["witness"], **evidence), False)
+        proof = {"grantId": "5" * 64, "sessionId": "6" * 32, "proofDigest": "7" * 64,
+                 "successor": {"position": "1", "version": "44", "commitment": "a" * 64, "snapshot": "b" * 64}}
+
+        def call(op, **fields):
+            return request(op, **{"protocol": module.REVIEW_WRITE_PROTOCOL, **profile, **proof, **fields})
+
+        with self.assertRaises(RuntimeError):
+            authority.reply(call("confirmCommittedReview"), False)
+        self.assertEqual(authority.reply(request("reserveOperation", protocol=module.OPERATION_PROTOCOL, **profile),
+                                         True)["state"], "PREPARED")
+        with self.assertRaises(RuntimeError):
+            authority.reply(call("confirmCommittedReview"), True)
+        with self.assertRaises(RuntimeError):
+            authority.reply(call("observeCommittedReview"), False)
+        with self.assertRaises(RuntimeError):
+            authority.reply(call("confirmCommittedReview", successor={**proof["successor"], "position": "2"}), False)
+        self.assertEqual(authority.operation.state, "PREPARED")
+        confirmed = authority.reply(call("confirmCommittedReview"), False)
+        self.assertIs(confirmed["sqliteCommitVerified"], False)
+        self.assertEqual(confirmed["state"], "CONFIRMED")
+        for field in ("grantId", "sessionId", "proofDigest"):
+            with self.subTest(field=field), self.assertRaises(RuntimeError):
+                authority.reply(call("observeCommittedReview", **{field: "b" * len(proof[field])}), False)
+        observed = authority.reply(call("observeCommittedReview"), False)
+        self.assertEqual({key: observed[key] for key in proof}, proof)
+        self.assertEqual(observed["state"], "CONFIRMED")
+
     def test_neither_endpoint_can_begin_a_scope(self):
         for is_observer in (False, True):
             with self.subTest(observer=is_observer), harness() as (authority, elector, observer, _):

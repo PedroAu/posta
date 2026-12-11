@@ -272,6 +272,7 @@ export function handoffMainReceiptPossessionFixture(possession,destination){
       await confirmAuthority(authority,observation.head,check);
       await exchangeBinding(check,authority,observation.scope,'observeBinding',observation.binding);
     },
+    commitReview:(pinFd,input,seed,guard,clock)=>commitOwnedCompoundReview(state,pinFd,input,seed,guard,clock),
     close:()=>closeActivationState(state),
   });
   possessions.delete(possession);
@@ -827,6 +828,7 @@ function seededReviewFence(review,full=true){
   }
   if(journal)assertSeededReviewJournal(journal);
   if(review.reentered)fail();
+  review.guard?.();
   return true;
 }
 
@@ -865,15 +867,88 @@ export function executeSeededMainReceiptReviewFixture(port,input){
   if(!review)fail();
   reviewPorts.delete(port);
   runningReviews.set(port,review);
+  try{return executeLocalSeededReview(review,input);}
+  finally{runningReviews.delete(port);closeSeededReviewState(review);}
+}
+
+function reviewClock(review,windowEnd){
+  if(review.clock)return review.clock(windowEnd);
+  const now=Date.now();
+  return {sessionNow:now,writeNow:now};
+}
+
+function assertReviewSeedIdentity(review,request,identity){
+  const seed=review.seed;
+  if(seed&&(!equal(seed,identity,['action','authorityId','requestDigest'])||request.operationId!==seed.operationId))fail();
+}
+
+function uncertainReviewCommit(cause){
+  return Object.assign(new Error('Commit da revisão da fixture 0019 indeterminado.',{cause}),{status:503,indeterminate:true});
+}
+
+function commitOwnedCompoundReview(state,pinFd,input,seed,guard,clock){
+  const authority=authorities.get(state.authority);
+  if(!inspectMainReceiptBindingPeerFixture(authority?.bindingPeer).compoundReviewWrite||
+     !Number.isSafeInteger(pinFd)||pinFd<3||[state.mainFd,state.lease.fd,state.lease.dirFd].includes(pinFd))fail();
+  let review;
+  try{
+    guard();
+    assertActivationState(state);
+    const pin=readSeededReviewPin(pinFd);
+    assertSeededReviewPin(state,pin);
+    if(!equal(seed,pin.value,['operationId','requestDigest']))fail();
+    review={state,pin,pinFd,seed,guard,clock,checkpoint:()=>true};
+    const committed=executeLocalSeededReview(review,input);
+    const dataVersion=()=>state.db.prepare('PRAGMA main.data_version').get().data_version;
+    const postCommitDataVersion=dataVersion();
+    if(state.db.isTransaction!==false||!Number.isSafeInteger(postCommitDataVersion)||postCommitDataVersion<0)fail();
+    const version=assertActivationRuntimeFence(state);
+    if(dataVersion()!==postCommitDataVersion)fail();
+    const read=(reauthorize=false)=>{
+      if(state.db.isTransaction!==false||!equal(assertActivationRuntimeFence(state),version,stableFields)||
+         dataVersion()!==postCommitDataVersion)fail();
+      const snapshot=authenticateMainReceiptFixtureHead(
+        state.db,state.journalConfig,state.history.verified.genesis,state.lease,head=>{
+          const {authorized,local}=committed;
+          if(!equal(head,local.head,headFields))fail();
+          const row=state.db.prepare('SELECT operation_type,prior_commitment,position,version,snapshot,commitment FROM main.posta_freshness_log WHERE operation_id=?')
+            .get(seed.authorityId);
+          if(!row||row.operation_type!==campaignRevisionFixtureKind||row.prior_commitment!==state.status.head.commitment||
+             !equal(row,head,headFields))fail();
+          const store=seededReviewStore(state.db,()=>assertPinnedActivationInode(state));
+          if(reauthorize){
+            const identity=authorizeSeededReview(store.db,pin,committed.request,clock(null,true).sessionNow);
+            assertReviewSeedIdentity(review,identity.input,identity.identity);
+          }
+          const historical=inspectCampaignRevisionReceiptInTransaction(store,authorized);
+          if(historical.authorityId!==seed.authorityId||historical.result?.status!==201||
+             !canonical(historical.result).equals(canonical(local.result)))fail();
+          return Object.freeze({head,receipt:historical.result});
+        },
+      );
+      if(dataVersion()!==postCommitDataVersion||!equal(assertActivationRuntimeFence(state),version,stableFields))fail();
+      return snapshot;
+    };
+    return Object.freeze({snapshot:read(),reprove:read,close:()=>closeActivationState(state)});
+  }catch(error){
+    if(review?.commitAttempted&&!error.indeterminate)throw uncertainReviewCommit(error);
+    throw error;
+  }finally{closeFds(pinFd);}
+}
+
+function executeLocalSeededReview(review,input){
   const {state,pin}=review,{db,journalConfig}=state;
-  let verifier,gateway,writable=false;
+  let verifier,gateway,writable=false,commitAttempted=false;
   try{
     const request=captureOperationalCampaignRevisionFixtureRequest(input);
     seededReviewFence(review);
     if(!equal(request,pin.value,['campaign','operationId'])||db.isTransaction!==false||
        db.prepare('PRAGMA query_only').get().query_only!==1)fail();
     db.exec('BEGIN');
-    try{authorizeSeededReview(db,pin,request,Date.now());}
+    try{
+      const {input:authorized,identity}=authorizeSeededReview(db,pin,request,reviewClock(review,null).sessionNow);
+      assertReviewSeedIdentity(review,authorized,identity);
+    }
     finally{db.exec('ROLLBACK');}
     seededReviewFence(review);
     const fence=()=>{if(db.isTransaction!==true)fail();return seededReviewFence(review,false);};
@@ -895,10 +970,11 @@ export function executeSeededMainReceiptReviewFixture(port,input){
     rejectSidecars(state.mainPath);
     beginMainCheckpointV2Mutation(gateway,head.snapshot);
     const store=seededReviewStore(db,fence);
-    const now=Date.now();
-    const {input:authorized,identity}=authorizeSeededReview(store.db,pin,request,now);
+    const clock=reviewClock(review,request.payload.windowEnd);
+    const {input:authorized,identity}=authorizeSeededReview(store.db,pin,request,clock.sessionNow);
+    assertReviewSeedIdentity(review,authorized,identity);
     if(inspectCampaignRevisionReceiptInTransaction(store,authorized).result)fail();
-    const result=executeCampaignRevisionReceiptInTransaction(store,authorized,now);
+    const result=executeCampaignRevisionReceiptInTransaction(store,authorized,clock.writeNow);
     if(result.status!==201)fail();
     review.journal=findSeededReviewJournal(state);
     const snapshot=finishMainCheckpointV2Mutation(gateway).commitment;
@@ -914,14 +990,23 @@ export function executeSeededMainReceiptReviewFixture(port,input){
     if(update.changes!==1)fail();
     requireSynchronousGuard(review.checkpoint('before-commit'),'Revisão local indisponível.',false);
     seededReviewFence(review);
+    if(review.clock){
+      const current=authorizeSeededReview(store.db,pin,request,reviewClock(review,request.payload.windowEnd).sessionNow);
+      assertReviewSeedIdentity(review,current.input,current.identity);
+    }
     fence();
+    commitAttempted=true;
+    review.commitAttempted=true;
     db.exec('COMMIT');
     writable=false;
     rejectSidecars(state.mainPath);
-    return Object.freeze({locallyCommitted:true,authorityConfirmed:false,scopeAvailable:false,
+    const local=Object.freeze({locallyCommitted:true,authorityConfirmed:false,scopeAvailable:false,
       admission:false,ack:false,send:false,head:Object.freeze({position,version,commitment,snapshot}),result});
+    return review.clock?Object.freeze({local,authorized,request}):local;
+  }catch(error){
+    if(review.clock&&commitAttempted)throw uncertainReviewCommit(error);
+    throw error;
   }finally{
-    runningReviews.delete(port);
     try{
       if(writable){
         try{if(gateway)abortMainCheckpointV2Mutation(gateway);}
@@ -934,7 +1019,7 @@ export function executeSeededMainReceiptReviewFixture(port,input){
       try{if(gateway)closeMainCheckpointV2Gateway(gateway);}
       finally{
         if(verifier)closeFreshnessJournalVerifier(verifier);
-        closeSeededReviewState(review);
+        if(review.clock&&db.isTransaction===false)db.exec('PRAGMA query_only=ON');
       }
     }
   }

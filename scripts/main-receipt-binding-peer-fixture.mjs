@@ -288,7 +288,8 @@ function takeSupervisorChannel(peer,branded){
         const socket=state.supervisorSocket,outgoing=Buffer.from(canonical(capturePlainData(request)));
         const frame=parseStrictJson(outgoing,{maxBytes:limit,maxDepth:4});
         const review=frame?.op==='beginReview'||frame?.protocol===receiptSupervisorReviewFixtureProtocol;
-        const write=frame?.op==='beginReviewWrite'||frame?.protocol===receiptSupervisorReviewWriteFixtureProtocol;
+        const write=['beginReviewWrite','confirmCommittedReview','observeCommittedReview'].includes(frame?.op)||
+          frame?.protocol===receiptSupervisorReviewWriteFixtureProtocol;
         if((review||write)&&(!branded||!state.reviewSessionId||frame.sessionId!==state.reviewSessionId||
            write!==(state.identity.compoundReviewWrite===true)))throw fail();
         return await new Promise((resolve,reject)=>{

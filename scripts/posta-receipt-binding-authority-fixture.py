@@ -285,11 +285,42 @@ class BindingAuthority:
         self.operation = OperationAuthority(operation_bootstrap) if operation_bootstrap is not None else None
         self.attestation = ActivationAttestation(operation_bootstrap) if operation_attestation else None
         self.review_write = review_write
+        self.review_commit = None
 
     def spend_challenge(self, challenge):
         if not matches(HEX32, challenge) or challenge in self.seen or len(self.seen) >= MAX_CHALLENGES:
             raise unavailable()
         self.seen.add(challenge)
+
+    def write_review_reply(self, request):
+        op = request["op"]
+        if op == "observeWriteReview":
+            observed = self.operation.reply({**request, "protocol": OPERATION_PROTOCOL, "op": "observeOperation"},
+                                            self.winner)
+            return {**observed, "protocol": REVIEW_WRITE_PROTOCOL, "op": op}
+        if op not in ("confirmCommittedReview", "observeCommittedReview"):
+            raise unavailable()
+        fields = ("grantId", "sessionId", "proofDigest", "successor")
+        if (set(request) != {"protocol", "op", "challenge", *OPERATION_FIELDS, *fields}
+                or not matches(HEX64, request["grantId"]) or not matches(HEX32, request["sessionId"])
+                or not matches(HEX64, request["proofDigest"])):
+            raise unavailable()
+        proof = {field: request[field] for field in fields}
+        if self.review_commit is not None and self.review_commit != proof:
+            raise unavailable()
+        valid_head(proof["successor"])
+        inner = {key: request[key] for key in ("challenge", *OPERATION_FIELDS)}
+        if op == "confirmCommittedReview":
+            result = self.operation.reply({**inner, "protocol": OPERATION_PROTOCOL,
+                                           "op": "confirmOperation", "successor": proof["successor"]}, self.winner)
+            self.review_commit = proof
+        else:
+            if self.review_commit is None:
+                raise unavailable()
+            result = self.operation.reply({**inner, "protocol": OPERATION_PROTOCOL, "op": "observeOperation"}, self.winner)
+        if result["state"] != "CONFIRMED" or result["successor"] != proof["successor"]:
+            raise unavailable()
+        return {**result, **proof, "protocol": REVIEW_WRITE_PROTOCOL, "op": op}
 
     def reply(self, request, may_elect):
         operation = request.get("op")
@@ -301,13 +332,10 @@ class BindingAuthority:
             self.spend_challenge(challenge)
             return self.attestation.reply(request)
         if protocol == REVIEW_WRITE_PROTOCOL:
-            if (may_elect or not self.review_write or self.attestation is None
-                    or not self.attestation.finalized or operation != "observeWriteReview"):
+            if may_elect or not self.review_write or self.attestation is None or not self.attestation.finalized:
                 raise unavailable()
             self.spend_challenge(challenge)
-            observed = self.operation.reply({**request, "protocol": OPERATION_PROTOCOL, "op": "observeOperation"},
-                                            self.winner)
-            return {**observed, "protocol": protocol, "op": operation}
+            return self.write_review_reply(request)
         if protocol == OPERATION_PROTOCOL:
             if self.operation is None:
                 raise unavailable()

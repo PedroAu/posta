@@ -4,6 +4,7 @@ import {
 } from './freshness-journal-verifier.mjs';
 import {closeMainCheckpointV2Gateway, describeMainCheckpointV2Gateway, openMainCheckpointV2Gateway} from './main-checkpoint-v2-gateway.mjs';
 import {checkpointBusinessCatalogueHashV2} from './stage-revision-identity-schema-v2.mjs';
+import {claimMainReceiptWriteCommitTicketFixture} from './operational-main-receipt-supervisor-fixture.mjs';
 
 const pending=new WeakSet(), contexts=new WeakMap();
 const fail=()=>{throw new Error('Contexto MAIN da fixture 0019 indisponível.');};
@@ -13,7 +14,7 @@ function requireFixture(){
   if(!campaignRevisionFixtureEnabled())fail();
 }
 
-export function authenticateMainReceiptFixtureHead(db,journalConfig,genesis,lease){
+export function authenticateMainReceiptFixtureHead(db,journalConfig,genesis,lease,read){
   requireFixture();
   const {schemaHash,indexCatalogHash,...identity}=journalConfig;
   const config={...identity,db,genesis,assertFence:lease.check,resourceKind:'main',orderedSpool:false};
@@ -26,7 +27,10 @@ export function authenticateMainReceiptFixtureHead(db,journalConfig,genesis,leas
     const catalogue=describeMainCheckpointV2Gateway(gateway);
     if(checkpointBusinessCatalogueHashV2(db)!==FIXTURE_REVISION_RECEIPT_SCHEMA_PIN||
        catalogue.schemaHash!==schemaHash||catalogue.indexCatalogHash!==indexCatalogHash)fail();
-    return Object.freeze(Object.fromEntries(headFields.map(field=>[field,head[field]])));
+    const tuple=Object.freeze(Object.fromEntries(headFields.map(field=>[field,head[field]])));
+    if(read===undefined)return tuple;
+    if(db.prepare('PRAGMA query_only').get().query_only!==1)fail();
+    return read(tuple);
   }finally{
     if(gateway)closeMainCheckpointV2Gateway(gateway);
     closeFreshnessJournalVerifier(verifier);
@@ -64,6 +68,16 @@ export async function inspectMainReceiptCoordinatorForSupervisorFixture(context,
   const owned=contexts.get(context);
   if(!owned||owned.bindingPeer!==peer)fail();
   return inspectMainReceiptCoordinatorFixture(context);
+}
+
+export function commitMainReceiptCoordinatorFixture(context,ticket,pinFd,input){
+  requireFixture();
+  const owned=contexts.get(context);
+  if(!owned)fail();
+  const {seed,guard,clock}=claimMainReceiptWriteCommitTicketFixture(ticket,context);
+  contexts.delete(context);
+  try{return owned.commitReview(pinFd,input,seed,guard,clock);}
+  catch(error){owned.close();throw error;}
 }
 
 export async function inspectMainReceiptCoordinatorFixture(context){

@@ -133,6 +133,15 @@ test('dedicated supervisor Unix wire only observes the authority winner', {skip:
     await assert.rejects(channel.exchange(request),{message:'Processo autoritativo da fixture 0019 indisponível.'});
   });
 
+  await t.test('raw C2 facet refuses the write confirmation and observation commands',async t=>{
+    for(const op of ['confirmCommittedReview','observeCommittedReview']){
+      const {peer,hello,channel,binding}=await start(op,t);
+      await elect(peer,hello.scope,binding);
+      const request={...hello,op,protocol:receiptSupervisorReviewWriteFixtureProtocol,grantId:'a'.repeat(64)};
+      await assert.rejects(channel.exchange(request),{message:'Processo autoritativo da fixture 0019 indisponível.'});
+    }
+  });
+
   const invalid=[
     ...['V1','V2','V3','V4'].map(version=>[version,{protocol:`POSTA_SUPERVISOR_OPERATION_SCOPE_${version}`}]),
     ['begin',{op:'begin'}],['proposal',{winner:winnerTemplate}],

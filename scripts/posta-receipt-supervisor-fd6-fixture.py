@@ -194,11 +194,15 @@ def attest_activation(observer, authority_cred, evidence, reprove):
     exchange("finalizeActivation", witness=witness)
 
 
+def review_operation(profile):
+    return {"instance": profile["instance"], "scope": profile["scope"],
+            "binding": profile["compoundBinding"], "profileSha256": profile["pin"]["profileSha256"],
+            "predecessor": profile["compoundPredecessor"], "seed": profile["compoundSeed"]}
+
+
 def grant_review(request, profile, observer, authority_cred, reprove, review_write):
     deadline = time.monotonic_ns() + REVIEW_TTL_MS * 1_000_000
-    operation = {"instance": profile["instance"], "scope": profile["scope"],
-                 "binding": profile["compoundBinding"], "profileSha256": profile["pin"]["profileSha256"],
-                 "predecessor": profile["compoundPredecessor"], "seed": profile["compoundSeed"]}
+    operation = review_operation(profile)
     authority_protocol = AUTHORITY.REVIEW_WRITE_PROTOCOL if review_write else AUTHORITY.OPERATION_PROTOCOL
     authority_op = "observeWriteReview" if review_write else "observeOperation"
     observe = {"protocol": authority_protocol, "op": authority_op, "challenge": secrets.token_hex(16), **operation}
@@ -211,12 +215,42 @@ def grant_review(request, profile, observer, authority_cred, reprove, review_wri
     if AUTHORITY.canonical(observed) != AUTHORITY.canonical(expected):
         raise AUTHORITY.unavailable()
     reprove()
-    privilege = {"inspectionOnly": True} if not review_write else {"inspectionOnly": False, "fixtureWriteOnly": True}
-    response = AUTHORITY.canonical({**request, **operation, "grantId": secrets.token_hex(32),
-        "kind": "campaign-revision", "ttlMs": REVIEW_TTL_MS, "scopeAvailable": False, **privilege})
+    privilege = ({"inspectionOnly": False, "fixtureWriteOnly": True, "wallUnixNs": str(time.time_ns())}
+                 if review_write else {"inspectionOnly": True})
+    response = {**request, **operation, "grantId": secrets.token_hex(32), "kind": "campaign-revision",
+                "ttlMs": REVIEW_TTL_MS, "scopeAvailable": False, **privilege}
     if time.monotonic_ns() >= deadline:
         raise AUTHORITY.unavailable()
     return response
+
+
+def review_commit_reply(request, issued, profile, observer, authority_cred, reprove):
+    fields = {"protocol", "op", "scope", "challenge", "sessionId", "grantId", "successor", "proofDigest"}
+    if (set(request) != fields or request["protocol"] != REVIEW_WRITE_PROTOCOL
+            or request["op"] not in ("confirmCommittedReview", "observeCommittedReview")
+            or any(request[field] != issued[field] for field in ("scope", "sessionId", "grantId"))
+            or not AUTHORITY.matches(AUTHORITY.HEX32, request["challenge"])
+            or not AUTHORITY.matches(AUTHORITY.HEX64, request["proofDigest"])):
+        raise AUTHORITY.unavailable()
+    successor = request["successor"]
+    AUTHORITY.valid_head(successor)
+    pre = profile["compoundPredecessor"]
+    if (int(successor["position"]) != int(pre["position"]) + 1
+            or int(successor["version"]) != int(pre["version"]) + 2):
+        raise AUTHORITY.unavailable()
+    reprove()
+    confirm = {**review_operation(profile), "protocol": AUTHORITY.REVIEW_WRITE_PROTOCOL,
+               "op": request["op"], "challenge": secrets.token_hex(16), "sessionId": request["sessionId"],
+               "grantId": request["grantId"], "successor": successor, "proofDigest": request["proofDigest"]}
+    outgoing = AUTHORITY.canonical(confirm)
+    if observer.send(outgoing) != len(outgoing):
+        raise AUTHORITY.unavailable()
+    result = AUTHORITY.credentialled_packet(observer, authority_cred)
+    tags = {"state": "CONFIRMED", "transport": "RESPONSE_RECEIVED", "simulatorOnly": True, "sqliteCommitVerified": False}
+    if AUTHORITY.canonical(result) != AUTHORITY.canonical({**confirm, **tags}):
+        raise AUTHORITY.unavailable()
+    reprove()
+    return AUTHORITY.canonical({**request, **tags})
 
 
 def serve(observe_fd, ready_fd, signal_fd=None, review_write=False):
@@ -262,6 +296,7 @@ def serve(observe_fd, ready_fd, signal_fd=None, review_write=False):
         node_cred = (profile["nodePid"], os.getuid(), os.getgid())
         authority_cred = (profile["authorityPid"], os.getuid(), os.getgid())
         completed = False
+        issued_review = None
         signal = None
         if compound:
             signal = owned.enter_context(socket.socket(fileno=signal_fd))
@@ -300,9 +335,22 @@ def serve(observe_fd, ready_fd, signal_fd=None, review_write=False):
             frame = BRIDGE.peer_frame(fd6, node_cred)
             if frame is None:
                 return
-            if completed:
-                raise AUTHORITY.unavailable()
             request = AUTHORITY.parse_frame(frame)
+            if completed:
+                if not review_write or issued_review is None:
+                    raise AUTHORITY.unavailable()
+
+                def reprove_commit():
+                    check_peers()
+                    if activation_chain(profile) != completed_chain or select.select([fd6], [], [], 0)[0]:
+                        raise AUTHORITY.unavailable()
+                    check_peers()
+
+                response = review_commit_reply(request, issued_review, profile, observer, authority_cred, reprove_commit)
+                if len(response) > AUTHORITY.LIMIT:
+                    raise AUTHORITY.unavailable()
+                fd6.sendall(response)
+                continue
             mode = (request.get("protocol"), request.get("op"))
             review = mode == ((REVIEW_WRITE_PROTOCOL, "beginReviewWrite") if review_write else (REVIEW_PROTOCOL, "beginReview"))
             if (set(request) != {"protocol", "op", "challenge", "sessionId", "scope"}
@@ -325,7 +373,8 @@ def serve(observe_fd, ready_fd, signal_fd=None, review_write=False):
                         raise AUTHORITY.unavailable()
                     check_peers()
 
-                response = grant_review(request, profile, observer, authority_cred, reprove_grant, review_write)
+                issued_review = grant_review(request, profile, observer, authority_cred, reprove_grant, review_write)
+                response = AUTHORITY.canonical(issued_review)
                 if len(response) > AUTHORITY.LIMIT:
                     raise AUTHORITY.unavailable()
                 fd6.sendall(response)

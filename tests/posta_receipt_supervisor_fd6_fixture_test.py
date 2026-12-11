@@ -57,11 +57,30 @@ COMPOUND_NODE = r"""
 import {Socket} from 'node:net';
 import {createInterface} from 'node:readline';
 for await(const line of createInterface({input:process.stdin})){
-  const {slot,frame}=JSON.parse(line);
+  const {slot,frame,wrongClaim}=JSON.parse(line);
   const channel=new Socket({fd:slot,readable:true,writable:true,allowHalfOpen:true});
   const received=[];
   const answer=await new Promise((resolve,reject)=>{
-    channel.on('data',chunk=>received.push(chunk));
+    let sent=false;
+    channel.on('data',chunk=>{
+      received.push(chunk);
+      if(!wrongClaim||!Buffer.concat(received).includes(10))return;
+      if(sent){
+        resolve(Buffer.concat(received).toString());
+        return;
+      }
+      sent=true;
+      const grant=JSON.parse(Buffer.concat(received).toString());
+      console.log(JSON.stringify(JSON.stringify(grant)));
+      received.length=0;
+      const commit={protocol:grant.protocol,op:'confirmCommittedReview',scope:grant.scope,
+        challenge:'f'.repeat(32),sessionId:grant.sessionId,grantId:grant.grantId,
+        successor:{position:'1',version:'44',commitment:'a'.repeat(64),snapshot:'b'.repeat(64)},
+        proofDigest:'9'.repeat(64)};
+      commit[wrongClaim]='0'.repeat(commit[wrongClaim].length);
+      channel.write(JSON.stringify(commit,(_key,value)=>value&&typeof value==='object'?
+        Object.fromEntries(Object.entries(value).sort(([a],[b])=>a<b?-1:a>b?1:0)):value)+'\n');
+    });
     channel.on('end',()=>resolve(Buffer.concat(received).toString()));
     channel.on('error',error=>error.code==='ECONNRESET'?resolve(''):reject(error));
     if(frame&&slot===9)channel.end(frame);
@@ -166,9 +185,10 @@ class LiteralFd6FixtureTest(unittest.TestCase):
             fcntl.flock(lease.fileno(), fcntl.LOCK_EX)
             binding = write_chain(directory, lease)
             stage_fault = attack in ("lost-stage-ack", "lost-final-ack", "stage-ack-unlock")
-            supervisor_write = attack in ("write-use-inspect", "write-cas-read-only")
-            authority_write = attack == "write-use-inspect"
-            review_after_signal = attack in ("review-absent", "review-wrong-session", "review-caller-field",
+            wrong_claim = {"confirm-wrong-grant": "grantId", "confirm-wrong-session": "sessionId"}.get(attack)
+            supervisor_write = bool(wrong_claim) or attack in ("write-use-inspect", "write-cas-read-only")
+            authority_write = bool(wrong_claim) or attack == "write-use-inspect"
+            review_after_signal = bool(wrong_claim) or attack in ("review-absent", "review-wrong-session", "review-caller-field",
                                                "review-lease-unlock", "review-peer-loss", "write-use-inspect",
                                                "inspect-use-write", "write-cas-read-only")
             compound = stage_fault or review_after_signal or attack in (
@@ -339,10 +359,15 @@ class LiteralFd6FixtureTest(unittest.TestCase):
                         review["sessionId"] = "0" * 32
                     if attack == "review-caller-field":
                         review["seed"] = SEED
-                    if attack in ("inspect-use-write", "write-cas-read-only"):
+                    if wrong_claim or attack in ("inspect-use-write", "write-cas-read-only"):
                         review.update(protocol=REVIEW_WRITE, op="beginReviewWrite")
-                    main_send.write(wire({"slot": 6, "frame": wire(review)}).encode("ascii"))
+                    main_send.write(wire({"slot": 6, "frame": wire(review), "wrongClaim": wrong_claim}).encode("ascii"))
                     main_send.close()
+                    if wrong_claim:
+                        issued = json.loads(json.loads(receive(main_received)))
+                        self.assertIs(issued["fixtureWriteOnly"], True)
+                        self.assertEqual(issued["sessionId"], REVIEW_SESSION)
+                        self.assertRegex(issued["grantId"], r"^[a-f0-9]{64}$")
                     if controlled:
                         observed = json.loads(receive(query_reader))
                         self.assertEqual(observed, request("observeOperation", protocol=OPERATION,
@@ -468,6 +493,11 @@ class LiteralFd6FixtureTest(unittest.TestCase):
 
     def test_review_grant_rejects_crossed_modes_with_prepared_operation(self):
         for attack in ("inspect-use-write", "write-use-inspect", "write-cas-read-only"):
+            with self.subTest(attack=attack):
+                self.assertIsNone(self.run_exchange(attack))
+
+    def test_commit_confirmation_refuses_swapped_grant_and_session(self):
+        for attack in ("confirm-wrong-grant", "confirm-wrong-session"):
             with self.subTest(attack=attack):
                 self.assertIsNone(self.run_exchange(attack))
 

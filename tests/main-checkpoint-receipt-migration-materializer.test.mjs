@@ -3,6 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { chmodSync, constants, copyFileSync, cpSync, existsSync, fstatSync, lstatSync, mkdirSync, openSync, closeSync, readFileSync, renameSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { Socket } from 'node:net';
 import { performance } from 'node:perf_hooks';
 import { backup, DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
@@ -40,6 +41,7 @@ import {
   handshakeMainReceiptSupervisorFixture, inspectMainReceiptSupervisorProofFixture,
   inspectMainReceiptSupervisorReviewGrantFixture, requestMainReceiptSupervisorReviewGrantFixture,
   inspectMainReceiptSupervisorReviewWriteGrantFixture, requestMainReceiptSupervisorReviewWriteGrantFixture,
+  executeMainReceiptSupervisorReviewWriteFixture, replayMainReceiptSupervisorCommittedReviewFixture,
 } from '../server/intake/operational-main-receipt-supervisor-fixture.mjs';
 import {
   closeMainReceiptBindingPeerFixture, exchangeMainReceiptBindingPeerFixture,
@@ -276,8 +278,8 @@ test('offline 0018 V2 materialization seals a distinct inode without granting ho
   }
   const assertClosed=fd=>assert.throws(()=>fstatSync(fd),{code:'EBADF'});
 
-  async function verifyCompoundReviewSession(fixtureTest,helloFirst,write=false){
-    const label=write?'c3c2c1-write':helloFirst?'c3c2b-hello':'c3c2b-review';
+  async function verifyCompoundReviewSession(fixtureTest,helloFirst,write=false,effect=null){
+    const label=effect?`c3c2c2-${effect}`:write?'c3c2c1-write':helloFirst?'c3c2b-hello':'c3c2b-review';
     const compoundTarget={...target,generationId:label,epochId:label,integrityKey:Buffer.alloc(32,write?58:helloFirst?57:56)};
     fixtureTest.after(()=>compoundTarget.integrityKey.fill(0));
     const compoundSource=new DatabaseSync(`file:${sourcePin.path}?mode=ro&immutable=1`,{readOnly:true});
@@ -389,6 +391,120 @@ test('offline 0018 V2 materialization seals a distinct inode without granting ho
           scope,binding,head:predecessor,seed:operation.seed,
         });
         assert.throws(()=>assertOperationalSupervisorSession(writeGrant,coordinator));
+        if(effect){
+          const commitPinFd=openSync(reviewPinPath,constants.O_RDONLY|constants.O_NOFOLLOW);
+          const oracle=()=>{
+            const db=new DatabaseSync(path,{readOnly:true});
+            try{
+              return {head:{...db.prepare(headQuery).get()},
+                receipts:db.prepare('SELECT authority_id,request_digest,action,operation_id FROM campaign_revision_receipts').all().map(row=>({...row})),
+                journal:db.prepare('SELECT count(*) AS n FROM posta_freshness_log').get().n,
+                jobs:db.prepare('SELECT count(*) AS n FROM jobs').get().n};
+            }finally{db.close();}
+          };
+          const before=oracle();
+          try{
+            await assert.rejects(executeMainReceiptSupervisorReviewWriteFixture({...writeGrant},coordinator,commitPinFd,seededRequest));
+            await assert.rejects(executeMainReceiptSupervisorReviewWriteFixture(writeGrant,{},commitPinFd,seededRequest));
+            if(effect==='lost-response'){
+              await assert.rejects(async()=>{
+                await executeMainReceiptSupervisorReviewWriteFixture(writeGrant,coordinator,commitPinFd,seededRequest);
+                throw new Error('discarded application response');
+              },/discarded application response/);
+              const after=oracle(),committedSha=hash(readFileSync(path));
+              assert.notEqual(committedSha,bundle.built.targetFile.sha256);
+              assert.equal(after.journal,before.journal+1);
+              assert.equal(after.jobs,before.jobs);
+              assert.deepEqual(after.receipts,[{
+                authority_id:seededAuthorityId,request_digest:requestDigest,action:'review',operation_id:seededRequest.operationId,
+              }]);
+              await assert.rejects(executeMainReceiptSupervisorReviewWriteFixture(writeGrant,coordinator,commitPinFd,seededRequest));
+              await assert.rejects(inspectMainReceiptSupervisorReviewWriteGrantFixture(writeGrant));
+              await assert.rejects(replayMainReceiptSupervisorCommittedReviewFixture(writeGrant,{
+                ...seededRequest,payload:{...seededRequest.payload,purpose:'Outro propósito'},
+              }));
+              const replay=await replayMainReceiptSupervisorCommittedReviewFixture(writeGrant,seededRequest);
+              assert.deepEqual(replay.head,after.head);
+              assert.equal(replay.result.status,201);
+              assert.equal(replay.replay,true);
+              assert.equal(replay.authorityConfirmed,true);
+              assert.equal(replay.sqliteCommitVerified,false);
+              assert.equal(replay.send,false);
+              assert.deepEqual(oracle(),after);
+              assert.equal(hash(readFileSync(path)),committedSha);
+            }else if(['authority-loss','confirmation-aba','commit-uncertain'].includes(effect)){
+              let sampled=false;
+              let fault;
+              if(effect==='commit-uncertain'){
+                const exec=DatabaseSync.prototype.exec;
+                fault=fixtureTest.mock.method(DatabaseSync.prototype,'exec',function(sql,...args){
+                  const result=exec.call(this,sql,...args);
+                  if(sql==='COMMIT'&&this.location('main')===path){
+                    sampled=true;
+                    throw new Error('commit reply lost after SQLite committed');
+                  }
+                  return result;
+                });
+              }else{
+                const write=Socket.prototype.write;
+                fault=fixtureTest.mock.method(Socket.prototype,'write',function(data,...args){
+                  if(Buffer.isBuffer(data)&&data.includes('"op":"confirmCommittedReview"')){
+                    sampled=true;
+                    if(effect==='authority-loss')process.kill(identity.authorityPid,'SIGKILL');
+                    else{
+                      const external=new DatabaseSync(path);
+                      try{
+                        const original=external.prepare('PRAGMA user_version').get().user_version;
+                        external.exec(`PRAGMA user_version=${original+1}`);
+                        external.exec(`PRAGMA user_version=${original}`);
+                      }finally{external.close();}
+                    }
+                  }
+                  return write.call(this,data,...args);
+                });
+              }
+              try{
+                await assert.rejects(executeMainReceiptSupervisorReviewWriteFixture(writeGrant,coordinator,commitPinFd,seededRequest),
+                  {status:503,indeterminate:true});
+              }finally{fault.mock.restore();}
+              assert.equal(sampled,true);
+              const after=oracle();
+              assert.equal(after.journal,before.journal+1);
+              assert.equal(after.receipts.length,1);
+              assert.equal(after.jobs,before.jobs);
+              await assert.rejects(executeMainReceiptSupervisorReviewWriteFixture(writeGrant,coordinator,commitPinFd,seededRequest));
+              await assert.rejects(replayMainReceiptSupervisorCommittedReviewFixture(writeGrant,seededRequest));
+              assert.deepEqual(oracle(),after);
+            }else{
+              const request=effect==='seed-mismatch'?{...seededRequest,payload:{...seededRequest.payload,purpose:'Outro propósito'}}:seededRequest;
+              let reachedWriteTransaction=false;
+              let tick,begin;
+              if(effect==='ttl-in-transaction'){
+                const now=performance.now.bind(performance),exec=DatabaseSync.prototype.exec;
+                tick=fixtureTest.mock.method(performance,'now',()=>now()+(reachedWriteTransaction?5000:0));
+                begin=fixtureTest.mock.method(DatabaseSync.prototype,'exec',function(sql,...args){
+                  const result=exec.call(this,sql,...args);
+                  if(sql==='PRAGMA query_only=OFF; BEGIN IMMEDIATE'&&this.location('main')===path){
+                    assert.equal(this.isTransaction,true);
+                    reachedWriteTransaction=true;
+                  }
+                  return result;
+                });
+              }
+              try{await assert.rejects(executeMainReceiptSupervisorReviewWriteFixture(writeGrant,coordinator,commitPinFd,request));}
+              finally{begin?.mock.restore();tick?.mock.restore();}
+              if(effect==='ttl-in-transaction')assert.equal(reachedWriteTransaction,true);
+              await assert.rejects(executeMainReceiptSupervisorReviewWriteFixture(writeGrant,coordinator,commitPinFd,seededRequest));
+              await assert.rejects(replayMainReceiptSupervisorCommittedReviewFixture(writeGrant,seededRequest));
+              assert.deepEqual(oracle(),before);
+              assert.equal(hash(readFileSync(path)),bundle.built.targetFile.sha256);
+            }
+          }finally{
+            try{closeSync(commitPinFd);}catch(error){assert.equal(error.code,'EBADF');}
+          }
+          assert.deepEqual(f.calls,authorityCalls);
+          return;
+        }
         await assert.rejects(callOperation('confirmOperation',{successor:{
           position:'1',version:String(BigInt(predecessor.version)+2n),commitment:'a'.repeat(64),snapshot:'b'.repeat(64),
         }}),{message:'Processo autoritativo da fixture 0019 indisponível.'});
@@ -486,6 +602,18 @@ test('offline 0018 V2 materialization seals a distinct inode without granting ho
     fixtureTest=>verifyCompoundReviewSession(fixtureTest,true));
   await t.test('separates the write-mode grant from read-only review and leaves the E2 image unchanged',
     fixtureTest=>verifyCompoundReviewSession(fixtureTest,false,true));
+  await t.test('commits E2 review once and recovers a discarded response by read-only replay',
+    fixtureTest=>verifyCompoundReviewSession(fixtureTest,false,true,'lost-response'));
+  await t.test('burns a write grant on a changed review digest without recording any effect',
+    fixtureTest=>verifyCompoundReviewSession(fixtureTest,false,true,'seed-mismatch'));
+  await t.test('does not repeat a committed review after losing the authority at confirmation',
+    fixtureTest=>verifyCompoundReviewSession(fixtureTest,false,true,'authority-loss'));
+  await t.test('does not report confirmation after an external SQLite ABA during confirmation',
+    fixtureTest=>verifyCompoundReviewSession(fixtureTest,false,true,'confirmation-aba'));
+  await t.test('does not repeat a review after an indeterminate SQLite COMMIT reply',
+    fixtureTest=>verifyCompoundReviewSession(fixtureTest,false,true,'commit-uncertain'));
+  await t.test('rolls back when the write grant expires inside BEGIN IMMEDIATE',
+    fixtureTest=>verifyCompoundReviewSession(fixtureTest,false,true,'ttl-in-transaction'));
 
   await t.test('authenticates the dedicated supervisor snapshot on a real MAIN possession',async fixtureTest=>{
     const supervisorTarget={...target,generationId:'receipt-supervisor-generation',
