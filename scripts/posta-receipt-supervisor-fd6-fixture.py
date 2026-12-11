@@ -27,7 +27,9 @@ REVIEW_PROTOCOL = "POSTA_MAIN_RECEIPT_FIXTURE_REVIEW_GRANT_FD6_V1"
 REVIEW_WRITE_PROTOCOL = "POSTA_MAIN_RECEIPT_FIXTURE_REVIEW_WRITE_GRANT_FD6_V1"
 APPROVAL_WRITE_PROTOCOL = "POSTA_MAIN_RECEIPT_FIXTURE_APPROVAL_WRITE_GRANT_FD6_V1"
 REVIEW_APPROVAL_PROTOCOL = "POSTA_MAIN_RECEIPT_FIXTURE_REVIEW_APPROVAL_PREPARE_FD6_V4"
+APPROVAL_INSPECTION_PROTOCOL = "POSTA_MAIN_RECEIPT_FIXTURE_APPROVAL_INSPECTION_GRANT_FD6_V4"
 REVIEW_TTL_MS = 5000
+APPROVAL_INSPECTION_TTL_MS = 5000
 DIRECTORY = BRIDGE.ACTIVATION_DIRECTORY
 ACTIVATION_SIGNAL_PROTOCOL = "POSTA_MAIN_RECEIPT_FIXTURE_ACTIVATION_COMPLETE_V1"
 TERMINAL = "POSTA_MAIN_RECEIPT_FIXTURE_ACTIVATION_TERMINAL_V2"
@@ -320,6 +322,36 @@ def exchange_review_approval(request, tags, observer, authority_cred, reprove):
     reprove()
 
 
+def grant_approval_inspection(request, issued, profile, observer, authority_cred, reprove, confirmed):
+    deadline = time.monotonic_ns() + APPROVAL_INSPECTION_TTL_MS * 1_000_000
+    fields = {"protocol", "op", "scope", "challenge", "sessionId", "parentGrantId", "predecessor", "parentProofDigest"}
+    if (set(request) != fields or request["protocol"] != APPROVAL_INSPECTION_PROTOCOL
+            or request["op"] != "beginPreparedApprovalInspection" or confirmed is None
+            or request["scope"] != issued["scope"] or request["sessionId"] != issued["sessionId"]
+            or request["parentGrantId"] != issued["grantId"]
+            or request["predecessor"] != confirmed["successor"]
+            or request["parentProofDigest"] != confirmed["proofDigest"]
+            or not AUTHORITY.matches(AUTHORITY.HEX32, request["challenge"])):
+        raise AUTHORITY.unavailable()
+    intent = profile["approvalIntent"]
+    seed = AUTHORITY.derive_approval_seed(request["scope"], intent, confirmed["receipt"]["revision"])
+    observe = {**review_operation(profile), "protocol": AUTHORITY.REVIEW_APPROVAL_PROTOCOL,
+               "op": "observePreparedApproval", "challenge": secrets.token_hex(16), "seed": seed,
+               **{field: request[field] for field in ("sessionId", "parentGrantId", "parentProofDigest", "predecessor")}}
+    tags = {"state": "PREPARED", "successor": None, "scopeAvailable": False, "transport": "RESPONSE_RECEIVED",
+            "simulatorOnly": True, "sqliteCommitVerified": False}
+    exchange_review_approval(observe, tags, observer, authority_cred, reprove)
+    grant_id = secrets.token_hex(32)
+    if grant_id == issued["grantId"]:
+        raise AUTHORITY.unavailable()
+    response = {**request, **tags, "grantId": grant_id, "seed": seed, "instance": profile["instance"],
+                "binding": profile["compoundBinding"], "kind": "campaign-revision", "inspectionOnly": True,
+                "fixtureWriteOnly": False, "ttlMs": APPROVAL_INSPECTION_TTL_MS, "wallUnixNs": str(time.time_ns())}
+    if time.monotonic_ns() >= deadline:
+        raise AUTHORITY.unavailable()
+    return AUTHORITY.canonical(response)
+
+
 def serve(observe_fd, ready_fd, signal_fd=None, review_write=False, approval_write=False, review_approval=False):
     AUTHORITY.fixture_required()
     if (min(observe_fd, ready_fd) <= 2 or len({observe_fd, ready_fd, 6, DIRECTORY}) != 4
@@ -366,6 +398,7 @@ def serve(observe_fd, ready_fd, signal_fd=None, review_write=False, approval_wri
         issued_review = None
         confirmed_review = None
         approval_prepared = False
+        approval_inspection_started = False
         signal = None
         if compound:
             signal = owned.enter_context(socket.socket(fileno=signal_fd))
@@ -415,7 +448,13 @@ def serve(observe_fd, ready_fd, signal_fd=None, review_write=False, approval_wri
                         raise AUTHORITY.unavailable()
                     check_peers()
 
-                if review_approval:
+                if request.get("protocol") == APPROVAL_INSPECTION_PROTOCOL:
+                    if not review_approval or not approval_prepared or approval_inspection_started:
+                        raise AUTHORITY.unavailable()
+                    approval_inspection_started = True
+                    response = grant_approval_inspection(request, issued_review, profile, observer, authority_cred,
+                                                         reprove_commit, confirmed_review)
+                elif review_approval:
                     response, confirmed_review, approval_prepared = review_approval_reply(
                         request, issued_review, profile, observer, authority_cred, reprove_commit,
                         confirmed_review, approval_prepared)

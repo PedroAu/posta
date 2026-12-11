@@ -125,6 +125,12 @@ class ReviewApprovalFrames:
                       seed=self.approval)
         return {**request("prepareApproval", **fields), **changes}
 
+    def observe_prepared(self, **changes):
+        frame = self.prepare()
+        del frame["parentReviewOperationId"]
+        frame.update(op="observePreparedApproval", parentGrantId="5" * 64, parentProofDigest="7" * 64)
+        return {**frame, **changes}
+
 
 def stop(process):
     if process.poll() is None:
@@ -385,6 +391,10 @@ class ReceiptBindingAuthorityFixtureTest(unittest.TestCase):
             self.assertEqual(result, {**prepare, "state": "PREPARED", "successor": None, "scopeAvailable": False,
                                       "transport": "RESPONSE_RECEIVED", "simulatorOnly": True,
                                       "sqliteCommitVerified": False})
+            observe = frames.observe_prepared()
+            self.assertEqual(exchange(service, observer, observe, observer=True),
+                             {**observe, "state": "PREPARED", "successor": None, "scopeAvailable": False,
+                              "transport": "RESPONSE_RECEIVED", "simulatorOnly": True, "sqliteCommitVerified": False})
             self.assertEqual(elect(request("observeBinding"))["winner"], WINNER)
             self.assertIsNone(exchange(service, observer, frames.prepare(), observer=True))
 
@@ -411,6 +421,8 @@ class ReceiptBindingAuthorityFixtureTest(unittest.TestCase):
         first_confirmation = frames.confirm()
         authority.reply(first_confirmation, False)
         with self.assertRaises(RuntimeError):
+            authority.reply(frames.observe_prepared(), False)
+        with self.assertRaises(RuntimeError):
             authority.reply(frames.confirm(receipt={**frames.receipt, "revision": "different-revision"}), False)
         for field, value in (("position", "2"), ("version", "45"), ("commitment", "9" * 64), ("snapshot", "9" * 64)):
             with self.subTest(field=field), self.assertRaises(RuntimeError):
@@ -432,6 +444,15 @@ class ReceiptBindingAuthorityFixtureTest(unittest.TestCase):
             authority.reply(frames.prepare(), True)
         self.assertIsNone(authority.review_approval.approval)
         self.assertEqual(authority.reply(frames.prepare(), False)["seed"], frames.approval)
+        for changes in (
+            {"parentGrantId": "9" * 64}, {"parentProofDigest": "9" * 64}, {"sessionId": "9" * 32},
+            {"predecessor": {**frames.successor, "snapshot": "9" * 64}}, {"seed": different_revision},
+        ):
+            with self.subTest(changes=changes), self.assertRaises(RuntimeError):
+                authority.reply(frames.observe_prepared(**changes), False)
+        with self.assertRaises(RuntimeError):
+            authority.reply(frames.observe_prepared(), True)
+        self.assertEqual(authority.reply(frames.observe_prepared(), False)["state"], "PREPARED")
         with self.assertRaises(RuntimeError):
             authority.reply(frames.prepare(op="confirmApproval"), False)
         observed = authority.reply(request("observeBinding"), False)

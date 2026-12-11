@@ -16,11 +16,14 @@ export const receiptSupervisorReviewFixtureProtocol='POSTA_MAIN_RECEIPT_FIXTURE_
 export const receiptSupervisorReviewWriteFixtureProtocol='POSTA_MAIN_RECEIPT_FIXTURE_REVIEW_WRITE_GRANT_FD6_V1';
 export const receiptSupervisorApprovalWriteFixtureProtocol='POSTA_MAIN_RECEIPT_FIXTURE_APPROVAL_WRITE_GRANT_FD6_V1';
 export const receiptSupervisorReviewApprovalFixtureProtocol='POSTA_MAIN_RECEIPT_FIXTURE_REVIEW_APPROVAL_PREPARE_FD6_V4';
+export const receiptSupervisorApprovalInspectionFixtureProtocol='POSTA_MAIN_RECEIPT_FIXTURE_APPROVAL_INSPECTION_GRANT_FD6_V4';
 const reviewTtlMs=5000;
+const approvalInspectionTtlMs=5000;
 const expectedProfile=Object.freeze({schemaVersion:'0019',possibleKind:'campaign-revision',
   queryOnly:true,snapshotOnly:true,scopeAvailable:false,leaseObserved:true});
 const sessions=new WeakMap(), pendingChannels=new WeakMap(), proofs=new WeakMap();
 const reviewGrants=new WeakMap(), reviewWriteGrants=new WeakMap(), approvalWriteGrants=new WeakMap();
+const approvalInspectionGrants=new WeakMap();
 const commitTickets=new WeakMap(), committedReviews=new WeakMap();
 const fail=()=>{throw new Error('Handshake FD6 da fixture 0019 indisponível.');};
 
@@ -346,6 +349,7 @@ export async function prepareMainReceiptSupervisorApprovalFixture(grant,...extra
     sameRecord(seed,expectedSeed);
     const audited=committed.reprove(true);
     if(proofDigest(entry,audited)!==digest||sessionState(session)!==state)fail();
+    active.prepared=Object.freeze({seed:expectedSeed,head:audited.head,parentProofDigest:digest});
     return Object.freeze({...tags,head:audited.head,seed:expectedSeed});
   }catch(error){
     closeMainReceiptSupervisorSessionFixture(session);
@@ -355,9 +359,78 @@ export async function prepareMainReceiptSupervisorApprovalFixture(grant,...extra
   }finally{active.preparing=false;}
 }
 
+function reprovePreparedApproval(active,sampleSessionClock){
+  const {entry,committed,prepared}=active,{session,state}=entry;
+  if(sessionState(session)!==state)fail();
+  const audited=committed.reprove(true,sampleSessionClock);
+  sameRecord(audited.head,prepared.head);
+  if(proofDigest(entry,audited)!==prepared.parentProofDigest||sessionState(session)!==state)fail();
+}
+
+export async function requestMainReceiptSupervisorApprovalInspectionGrantFixture(reviewGrant,...extra){
+  const active=committedReviews.get(reviewGrant);
+  if(extra.length||!active?.prepared||active.replaying||active.inspectionGrantSpent)fail();
+  active.inspectionGrantSpent=true;
+  active.issuingInspectionGrant=true;
+  const {entry,prepared}=active,{session,state}=entry;
+  try{
+    reprovePreparedApproval(active);
+    const challenge=randomBytes(16).toString('hex');
+    const request=Object.freeze({protocol:receiptSupervisorApprovalInspectionFixtureProtocol,
+      op:'beginPreparedApprovalInspection',scope:entry.observed.scope,sessionId:state.sessionId,
+      parentGrantId:entry.inspected.grantId,predecessor:prepared.head,parentProofDigest:prepared.parentProofDigest,challenge});
+    const deadline=performance.now()+approvalInspectionTtlMs;
+    const sent=process.hrtime.bigint();
+    const reply=await state.channel.exchange(request);
+    const received=process.hrtime.bigint();
+    checkGrantFence(session,state,deadline);
+    const tags={state:'PREPARED',successor:null,scopeAvailable:false,transport:'RESPONSE_RECEIVED',
+      simulatorOnly:true,sqliteCommitVerified:false,inspectionOnly:true,fixtureWriteOnly:false,
+      kind:'campaign-revision',ttlMs:approvalInspectionTtlMs,instance:state.identity.instance};
+    const {scope,predecessor,binding,seed,grantId,wallUnixNs,...header}=capturePlainData(reply,
+      [...Object.keys(request),...Object.keys(tags),'binding','seed','grantId','wallUnixNs']);
+    const {scope:expectedScope,predecessor:expectedHead,...expectedHeader}=request;
+    if(typeof grantId!=='string'||!/^[0-9a-f]{64}$/.test(grantId)||grantId===request.parentGrantId||
+       typeof wallUnixNs!=='string'||!/^[1-9][0-9]{14,18}$/.test(wallUnixNs)||received<sent)fail();
+    sameRecord(header,{...expectedHeader,...tags});
+    sameRecord(scope,expectedScope);
+    sameRecord(predecessor,expectedHead);
+    sameRecord(binding,entry.observed.binding);
+    sameRecord(seed,prepared.seed);
+    const inspected=Object.freeze({grantId,parentGrantId:request.parentGrantId,scope:expectedScope,head:expectedHead,
+      binding:entry.observed.binding,seed:prepared.seed,kind:tags.kind,ttlMs:tags.ttlMs,queryOnly:true,
+      inspectionOnly:true,fixtureWriteOnly:false,scopeAvailable:false});
+    const evidence={active,session,state,deadline,sent,received,wall:BigInt(wallUnixNs),inspected};
+    reprovePreparedApproval(active,()=>clockFromGrant(evidence,null).sessionNow);
+    checkGrantFence(session,state,deadline);
+    const grant=Object.freeze({});
+    approvalInspectionGrants.set(grant,evidence);
+    return grant;
+  }catch(error){
+    closeMainReceiptSupervisorSessionFixture(session);
+    throw Object.assign(new Error('Inspeção da aprovação da fixture 0019 indisponível.',{cause:error}),{status:503});
+  }finally{active.issuingInspectionGrant=false;}
+}
+
+export async function inspectMainReceiptSupervisorApprovalInspectionGrantFixture(grant,...extra){
+  const item=approvalInspectionGrants.get(grant);
+  if(extra.length||!item)fail();
+  const {active,session,state,deadline,inspected}=item;
+  if(active.replaying)fail();
+  try{
+    reprovePreparedApproval(active,()=>clockFromGrant(item,null).sessionNow);
+    checkGrantFence(session,state,deadline);
+    return inspected;
+  }catch(error){
+    approvalInspectionGrants.delete(grant);
+    closeMainReceiptSupervisorSessionFixture(session);
+    throw error;
+  }
+}
+
 async function replayCommitted(grant,input,action){
   const active=committedReviews.get(grant);
-  if(!active||active.replaying||active.preparing||active.entry.inspected.seed.action!==action)fail();
+  if(!active||active.replaying||active.preparing||active.issuingInspectionGrant||active.entry.inspected.seed.action!==action)fail();
   const {entry,committed,request}=active;
   const {payload,...header}=operationRequest(input,action);
   const {payload:expectedPayload,...expectedHeader}=request;

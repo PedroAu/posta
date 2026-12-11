@@ -74,12 +74,19 @@ for await(const line of createInterface({input:process.stdin})){
       const grant=JSON.parse(Buffer.concat(received).toString());
       console.log(JSON.stringify(JSON.stringify(grant)));
       received.length=0;
-      const commit={protocol:grant.protocol,op:'confirmCommittedReview',scope:grant.scope,
-        challenge:'f'.repeat(32),sessionId:grant.sessionId,grantId:grant.grantId,
-        successor:{position:'1',version:'44',commitment:'a'.repeat(64),snapshot:'b'.repeat(64)},
-        proofDigest:'9'.repeat(64)};
-      commit[wrongClaim]='0'.repeat(commit[wrongClaim].length);
-      channel.write(JSON.stringify(commit,(_key,value)=>value&&typeof value==='object'?
+      const head={position:'1',version:'44',commitment:'a'.repeat(64),snapshot:'b'.repeat(64)};
+      const common={scope:grant.scope,challenge:'f'.repeat(32),sessionId:grant.sessionId};
+      let next;
+      if(wrongClaim==='v4Inspection') {
+        next={...common,protocol:'POSTA_MAIN_RECEIPT_FIXTURE_APPROVAL_INSPECTION_GRANT_FD6_V4',
+          op:'beginPreparedApprovalInspection',parentGrantId:grant.grantId,predecessor:head,
+          parentProofDigest:'9'.repeat(64)};
+      } else {
+        next={...common,protocol:grant.protocol,op:'confirmCommittedReview',grantId:grant.grantId,
+          successor:head,proofDigest:'9'.repeat(64)};
+        next[wrongClaim]='0'.repeat(next[wrongClaim].length);
+      }
+      channel.write(JSON.stringify(next,(_key,value)=>value&&typeof value==='object'?
         Object.fromEntries(Object.entries(value).sort(([a],[b])=>a<b?-1:a>b?1:0)):value)+'\n');
     });
     channel.on('end',()=>resolve(Buffer.concat(received).toString()));
@@ -186,8 +193,10 @@ class LiteralFd6FixtureTest(unittest.TestCase):
             fcntl.flock(lease.fileno(), fcntl.LOCK_EX)
             binding = write_chain(directory, lease)
             stage_fault = attack in ("lost-stage-ack", "lost-final-ack", "stage-ack-unlock")
-            wrong_claim = {"confirm-wrong-grant": "grantId", "confirm-wrong-session": "sessionId"}.get(attack)
-            approval_mode = attack == "approval-tries-review"
+            wrong_claim = {"confirm-wrong-grant": "grantId", "confirm-wrong-session": "sessionId",
+                           "review-tries-v4-inspection": "v4Inspection",
+                           "approval-tries-v4-inspection": "v4Inspection"}.get(attack)
+            approval_mode = attack in ("approval-tries-review", "approval-tries-v4-inspection")
             crossed_approval = attack in ("approval-tries-review", "review-tries-approval")
             seed = {**SEED, "action": "approve", "revision": "seeded-revision"} if approval_mode else SEED
             supervisor_write = bool(wrong_claim) or crossed_approval or attack in ("write-use-inspect", "write-cas-read-only")
@@ -368,7 +377,7 @@ class LiteralFd6FixtureTest(unittest.TestCase):
                         review["seed"] = SEED
                     if wrong_claim or attack in ("inspect-use-write", "write-cas-read-only", "approval-tries-review"):
                         review.update(protocol=REVIEW_WRITE, op="beginReviewWrite")
-                    if attack == "review-tries-approval":
+                    if attack in ("review-tries-approval", "approval-tries-v4-inspection"):
                         review.update(protocol=APPROVAL_WRITE, op="beginApprovalWrite")
                     main_send.write(wire({"slot": 6, "frame": wire(review), "wrongClaim": wrong_claim}).encode("ascii"))
                     main_send.close()
@@ -512,6 +521,11 @@ class LiteralFd6FixtureTest(unittest.TestCase):
 
     def test_approval_and_review_wire_modes_reject_each_other_with_exact_prepared_seed(self):
         for attack in ("review-tries-approval", "approval-tries-review"):
+            with self.subTest(attack=attack):
+                self.assertIsNone(self.run_exchange(attack))
+
+    def test_legacy_grants_cannot_request_v4_approval_inspection_on_literal_fd6(self):
+        for attack in ("review-tries-v4-inspection", "approval-tries-v4-inspection"):
             with self.subTest(attack=attack):
                 self.assertIsNone(self.run_exchange(attack))
 

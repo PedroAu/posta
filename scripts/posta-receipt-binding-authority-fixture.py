@@ -303,6 +303,8 @@ class ReviewApprovalPreparation:
         op = request["op"]
         if op == "prepareApproval" and not may_elect:
             return self.prepare_approval(request)
+        if op == "observePreparedApproval" and not may_elect:
+            return self.observe_prepared_approval(request)
         if (op == "reserveReview" and may_elect) or (op == "observeReview" and not may_elect):
             expected = {"protocol", "op", "challenge", *OPERATION_FIELDS}
             if set(request) != expected:
@@ -349,6 +351,21 @@ class ReviewApprovalPreparation:
         if request["seed"] != seed:
             raise unavailable()
         self.approval = {"seed": seed, "predecessor": self.review.successor, "state": "PREPARED"}
+        return self.prepared_approval_status(request)
+
+    def observe_prepared_approval(self, request):
+        fields = {"protocol", "op", "challenge", *OPERATION_CONTEXT_FIELDS,
+                  "sessionId", "parentGrantId", "parentProofDigest", "predecessor", "seed"}
+        if (set(request) != fields or self.review.state != "CONFIRMED" or self.approval is None
+                or any(request[field] != value for field, value in self.context.items())
+                or request["sessionId"] != self.review_proof["sessionId"]
+                or request["parentGrantId"] != self.review_proof["grantId"]
+                or request["parentProofDigest"] != self.review_proof["proofDigest"]
+                or any(request[field] != self.approval[field] for field in ("predecessor", "seed"))):
+            raise unavailable()
+        return self.prepared_approval_status(request)
+
+    def prepared_approval_status(self, request):
         return {**request, **self.approval, "successor": None, "scopeAvailable": False,
                 "transport": "RESPONSE_RECEIVED", "simulatorOnly": True, "sqliteCommitVerified": False}
 

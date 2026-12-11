@@ -47,6 +47,8 @@ import {
   requestMainReceiptSupervisorApprovalWriteGrantFixture, inspectMainReceiptSupervisorApprovalWriteGrantFixture,
   executeMainReceiptSupervisorApprovalWriteFixture, replayMainReceiptSupervisorCommittedApprovalFixture,
   prepareMainReceiptSupervisorApprovalFixture, receiptSupervisorReviewApprovalFixtureProtocol,
+  requestMainReceiptSupervisorApprovalInspectionGrantFixture, inspectMainReceiptSupervisorApprovalInspectionGrantFixture,
+  receiptSupervisorApprovalInspectionFixtureProtocol,
 } from '../server/intake/operational-main-receipt-supervisor-fixture.mjs';
 import {
   closeMainReceiptBindingPeerFixture, exchangeMainReceiptBindingPeerFixture,
@@ -72,7 +74,8 @@ const hash=bytes=>createHash('sha256').update(bytes).digest('hex');
 const intentName='activate-intent.json',terminalName='activate-terminal.json';
 const approvalModes=['legitimate','stale','tenant','purpose','revision-mismatch','audience','suppression','certain-expired','uncertain-window','late-window'];
 const sameGenerationModes=['legitimate','forged-revision','forged-parent','forged-predecessor','authority-loss',
-  'lease-loss','raw-c2','sqlite-aba'];
+  'lease-loss','raw-c2','sqlite-aba','grant-legitimate','grant-session','grant-head','grant-seed',
+  'grant-authority-loss','grant-lease-loss','grant-timeout','grant-clock','grant-raw-c2'];
 const activationDir=path=>`${path}.activation`;
 const permissions=path=>lstatSync(path).mode&0o777;
 const flockHelper='import fcntl; fcntl.flock(3, fcntl.LOCK_EX|fcntl.LOCK_NB)';
@@ -226,7 +229,10 @@ async function verifySameGenerationPreparation({fixtureTest,scenario,coordinator
   try{
     const grant=await requestMainReceiptSupervisorReviewWriteGrantFixture(supervisorSession,coordinator);
     await assert.rejects(prepareMainReceiptSupervisorApprovalFixture(grant));
+    await assert.rejects(requestMainReceiptSupervisorApprovalInspectionGrantFixture(grant));
     await assert.rejects(requestMainReceiptSupervisorApprovalWriteGrantFixture(supervisorSession,coordinator));
+    const reviewGrantId=scenario.startsWith('grant-')?
+      (await inspectMainReceiptSupervisorReviewWriteGrantFixture(grant)).grantId:undefined;
     const review=await executeMainReceiptSupervisorReviewWriteFixture(grant,coordinator,pinFd,seededRequest);
     assert.equal(review.authorityConfirmed,true);
     assert.equal(review.result.status,201);
@@ -239,7 +245,13 @@ async function verifySameGenerationPreparation({fixtureTest,scenario,coordinator
     assert.equal(after.jobs,before.jobs);
     await assert.rejects(prepareMainReceiptSupervisorApprovalFixture({...grant}));
     await assert.rejects(prepareMainReceiptSupervisorApprovalFixture(grant,{revision:'caller-selected'}));
-    if(scenario==='legitimate'){
+    await assert.rejects(requestMainReceiptSupervisorApprovalInspectionGrantFixture(grant));
+    if(scenario.startsWith('grant-')){
+      const prepared=await prepareMainReceiptSupervisorApprovalFixture(grant);
+      assert.deepEqual(prepared.head,review.head);
+      await verifySameGenerationApprovalInspection({fixtureTest,scenario,coordinator,supervisorSession,grant,
+        reviewGrantId,prepared,peer,identity,leaseFd,canonical,binding,scope,path});
+    }else if(scenario==='legitimate'){
       const {installationId,storeId}=scope;
       const {operationId,tenant,actor,campaign}=approvalIntent;
       const expected=describeCampaignRevisionReceiptRequest({installationId,storeId,tenant,actor,campaign,operationId,
@@ -316,6 +328,102 @@ async function verifySameGenerationPreparation({fixtureTest,scenario,coordinator
   }
 }
 
+async function verifySameGenerationApprovalInspection({fixtureTest,scenario,coordinator,supervisorSession,grant,
+  reviewGrantId,prepared,peer,identity,leaseFd,canonical,binding,scope,path}){
+  const issue=requestMainReceiptSupervisorApprovalInspectionGrantFixture;
+  const inspect=inspectMainReceiptSupervisorApprovalInspectionGrantFixture;
+  await assert.rejects(issue({...grant}));
+  await assert.rejects(issue(grant,{seed:prepared.seed,ttlMs:20_000}));
+  await assert.rejects(inspect(grant));
+  if(scenario==='grant-legitimate'){
+    const lease=fstatSync(leaseFd,{bigint:true});
+    const now=performance.now.bind(performance);
+    let offset=5001;
+    const inspectionClock=fixtureTest.mock.method(performance,'now',()=>now()+offset);
+    try{
+      const [issued,duplicate]=await Promise.allSettled([issue(grant),issue(grant)]);
+      if(issued.status==='rejected')throw issued.reason;
+      assert.equal(duplicate.status,'rejected');
+      const capability=issued.value;
+      assert.deepEqual(capability,{});
+      const {grantId,...status}=await inspect(capability);
+      assert.match(grantId,/^[a-f0-9]{64}$/);
+      assert.notEqual(grantId,reviewGrantId);
+      assert.deepEqual(status,{parentGrantId:reviewGrantId,scope,binding,head:prepared.head,seed:prepared.seed,
+        kind:'campaign-revision',ttlMs:5000,queryOnly:true,inspectionOnly:true,fixtureWriteOnly:false,scopeAvailable:false});
+      await assert.rejects(inspect({...capability}));
+      await assert.rejects(inspectMainReceiptSupervisorReviewWriteGrantFixture(capability));
+      await assert.rejects(inspectMainReceiptSupervisorApprovalWriteGrantFixture(capability));
+      await assert.rejects(executeMainReceiptSupervisorApprovalWriteFixture(capability,coordinator,-1,{}));
+      await assert.rejects(requestMainReceiptSupervisorApprovalWriteGrantFixture(supervisorSession,coordinator));
+      assert.equal(inspectMainReceiptBindingPeerFixture(peer),identity);
+      const currentLease=fstatSync(leaseFd,{bigint:true});
+      assert.equal(currentLease.dev,lease.dev);
+      assert.equal(currentLease.ino,lease.ino);
+      assert.equal(lstatSync(path,{bigint:true}).ino.toString(),binding.mainIno);
+      offset+=5001;
+      await assert.rejects(inspect(capability));
+      await assert.rejects(inspect(capability));
+    }finally{inspectionClock.mock.restore();}
+    return;
+  }
+  await verifyApprovalInspectionFault({fixtureTest,scenario,issue,grant,reviewGrantId,identity,leaseFd,canonical,path});
+}
+
+async function verifyApprovalInspectionFault({fixtureTest,scenario,issue,grant,reviewGrantId,identity,leaseFd,canonical,path}){
+  let intercepted=false,delivered=false,auditCrossed=false;
+  const op='"op":"beginPreparedApprovalInspection"';
+  const write=Socket.prototype.write,emit=Socket.prototype.emit,now=performance.now.bind(performance);
+  const outgoing=fixtureTest.mock.method(Socket.prototype,'write',function(data,...args){
+    if(!Buffer.isBuffer(data)||!data.includes(op))return write.call(this,data,...args);
+    intercepted=true;
+    const frame=JSON.parse(data);
+    if(scenario==='grant-session')frame.sessionId=randomUUID().replaceAll('-','');
+    if(scenario==='grant-head')frame.predecessor.snapshot='0'.repeat(64);
+    if(scenario==='grant-authority-loss')process.kill(identity.authorityPid,'SIGKILL');
+    if(scenario==='grant-lease-loss'){
+      const unlock=spawnSync('python3',['-c','import fcntl; fcntl.flock(3, fcntl.LOCK_UN)'],
+        {stdio:['ignore','ignore','pipe',leaseFd]});
+      assert.equal(unlock.status,0,String(unlock.stderr));
+    }
+    return write.call(this,Buffer.from(canonical(frame)),...args);
+  });
+  const incoming=fixtureTest.mock.method(Socket.prototype,'emit',function(event,...args){
+    const [chunk]=args;
+    if(event==='data'&&Buffer.isBuffer(chunk)&&chunk.includes(op)){
+      delivered=true;
+      const reply=JSON.parse(chunk);
+      assert.match(reply.wallUnixNs,/^[1-9][0-9]{14,18}$/);
+      assert.notEqual(reply.grantId,reviewGrantId);
+      if(scenario==='grant-seed')reply.seed.requestDigest='0'.repeat(64);
+      if(scenario==='grant-clock')reply.wallUnixNs=String(BigInt(reply.wallUnixNs)+1_000_000_000_000n);
+      args[0]=Buffer.from(canonical(reply));
+    }
+    return emit.call(this,event,...args);
+  });
+  let deadlineClock,sessionClock,sql;
+  if(scenario==='grant-timeout'){
+    deadlineClock=fixtureTest.mock.method(performance,'now',()=>now()+(delivered?5000:0));
+  }
+  if(scenario==='grant-clock'){
+    const tick=process.hrtime.bigint.bind(process.hrtime),prepare=DatabaseSync.prototype.prepare;
+    sessionClock=fixtureTest.mock.method(process.hrtime,'bigint',()=>tick()+(auditCrossed?1_000_000_000_000n:0n));
+    sql=fixtureTest.mock.method(DatabaseSync.prototype,'prepare',function(query){
+      if(delivered&&query==='PRAGMA main.data_version'&&this.location('main')===path)auditCrossed=true;
+      return prepare.call(this,query);
+    });
+  }
+  try{await assert.rejects(issue(grant),{status:503});}
+  finally{
+    sql?.mock.restore();sessionClock?.mock.restore();deadlineClock?.mock.restore();
+    incoming.mock.restore();outgoing.mock.restore();
+  }
+  assert.equal(intercepted,true);
+  if(['grant-seed','grant-timeout','grant-clock'].includes(scenario))assert.equal(delivered,true);
+  if(scenario==='grant-clock')assert.equal(auditCrossed,true);
+  await assert.rejects(issue(grant));
+}
+
 async function sealedSnapshot(from,to,integrateWal=false){
   const db=new DatabaseSync(from,{readOnly:true});
   try{await backup(db,to);}finally{db.close();}
@@ -336,7 +444,8 @@ async function verifyReceiptMigrationFixture(t,approvalScenario,sameGenerationSc
   t.after(()=>{for(const [key,value]of Object.entries(saved)){if(value===undefined)delete process.env[key];else process.env[key]=value;}});
   const history=await loadMigrations();
   const shortOwnerExpiry=Date.now()+1800000;
-  const seededRequest={session:'fixture-session',campaign:'campaign',operationId:randomUUID(),payload:{
+  const seededRequest={session:sameGenerationScenario==='grant-clock'?'short-owner':'fixture-session',
+    campaign:'campaign',operationId:randomUUID(),payload:{
     action:'review',purpose:'Cursos',windowStart:new Date(Date.now()+60000).toISOString(),
     windowEnd:new Date(Date.now()+3600000).toISOString(),
   }};
@@ -563,6 +672,7 @@ async function verifyReceiptMigrationFixture(t,approvalScenario,sameGenerationSc
   async function verifyCompoundReviewSession(fixtureTest,helloFirst,write=false,effect=null){
     const approval=effect===approvalScenario?seededApproval:undefined;
     const sameGeneration=Boolean(sameGenerationScenario);
+    const rawFacet=sameGenerationScenario==='raw-c2'||sameGenerationScenario==='grant-raw-c2';
     const label=sameGeneration?`e2-review-approve-${sameGenerationScenario}`:
       approval?`e2-approve-${effect}`:effect?`c3c2c2-${effect}`:write?'c3c2c1-write':helloFirst?'c3c2b-hello':'c3c2b-review';
     const compoundTarget={...target,generationId:label,epochId:label,integrityKey:Buffer.alloc(32,approval?70+approvalModes.indexOf(effect):write?58:helloFirst?57:56)};
@@ -611,7 +721,7 @@ async function verifyReceiptMigrationFixture(t,approvalScenario,sameGenerationSc
         write?launchCompoundReceiptWriteActivationFixture:launchCompoundReceiptActivationFixture;
       let rawSessionId;
       let readReady;
-      if(sameGenerationScenario==='raw-c2'){
+      if(rawFacet){
         const emit=Socket.prototype.emit;
         readReady=fixtureTest.mock.method(Socket.prototype,'emit',function(event,...args){
           const [chunk]=args;
@@ -667,7 +777,7 @@ async function verifyReceiptMigrationFixture(t,approvalScenario,sameGenerationSc
       possession=await transferMainReceiptBindingElectionFixture(proof);
       coordinator=await openMainReceiptCoordinatorFixture(possession);
       assert.throws(()=>takeMainReceiptSupervisorSessionChannelFixture(peer,Object.freeze({})));
-      if(sameGenerationScenario!=='raw-c2')supervisorSession=createMainReceiptSupervisorSessionFixture(peer);
+      if(!rawFacet)supervisorSession=createMainReceiptSupervisorSessionFixture(peer);
       assert.throws(()=>assertOperationalMainCoordinatorContext(coordinator));
       assert.throws(()=>assertOperationalSupervisorSession(supervisorSession,coordinator));
       const operationProtocol=sameGeneration?'POSTA_MAIN_RECEIPT_FIXTURE_REVIEW_APPROVAL_AUTHORITY_V4':
@@ -681,19 +791,23 @@ async function verifyReceiptMigrationFixture(t,approvalScenario,sameGenerationSc
         protocol:operationProtocol,op:reserveOp,challenge:reserved.challenge,...operation,
         transport:'RESPONSE_RECEIVED',state:'PREPARED',successor:null,simulatorOnly:true,sqliteCommitVerified:false,
       });
-      if(sameGenerationScenario==='raw-c2'){
+      if(rawFacet){
         assert.equal(typeof rawSessionId,'string');
         const raw=takeMainReceiptSupervisorChannelFixture(peer);
+        const isGrant=sameGenerationScenario==='grant-raw-c2';
+        const op=isGrant?'beginPreparedApprovalInspection':'prepareApproval';
         let forwarded=false;
         const write=Socket.prototype.write;
         const wire=fixtureTest.mock.method(Socket.prototype,'write',function(data,...args){
-          if(Buffer.isBuffer(data)&&data.includes('"op":"prepareApproval"'))forwarded=true;
+          if(Buffer.isBuffer(data)&&data.includes(`"op":"${op}"`))forwarded=true;
           return write.call(this,data,...args);
         });
         try{
-          await assert.rejects(raw.exchange({protocol:receiptSupervisorReviewApprovalFixtureProtocol,op:'prepareApproval',
-            scope,sessionId:rawSessionId,grantId:'2'.repeat(64),challenge:'3'.repeat(32),successor:predecessor,
-            proofDigest:'4'.repeat(64)}));
+          const header={scope,sessionId:rawSessionId,challenge:'3'.repeat(32)};
+          const fields=isGrant?{protocol:receiptSupervisorApprovalInspectionFixtureProtocol,parentGrantId:'2'.repeat(64),
+            predecessor,parentProofDigest:'4'.repeat(64)}:{protocol:receiptSupervisorReviewApprovalFixtureProtocol,
+            grantId:'2'.repeat(64),successor:predecessor,proofDigest:'4'.repeat(64)};
+          await assert.rejects(raw.exchange({op,...header,...fields}));
           assert.equal(forwarded,false);
           assert.throws(()=>inspectMainReceiptBindingPeerFixture(peer));
           assert.equal(hash(readFileSync(path)),bundle.built.targetFile.sha256);

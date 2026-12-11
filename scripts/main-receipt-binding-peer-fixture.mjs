@@ -7,6 +7,7 @@ import {capturePlainData} from '../server/plain-data.mjs';
 import {
   claimMainReceiptSupervisorSessionFixtureChannel, receiptSupervisorReviewFixtureProtocol, receiptSupervisorReviewWriteFixtureProtocol,
   receiptSupervisorApprovalWriteFixtureProtocol, receiptSupervisorReviewApprovalFixtureProtocol,
+  receiptSupervisorApprovalInspectionFixtureProtocol,
 } from '../server/intake/operational-main-receipt-supervisor-fixture.mjs';
 
 const peers=new WeakMap();
@@ -307,7 +308,12 @@ function takeSupervisorChannel(peer,branded){
         const approval=['beginApprovalWrite','confirmCommittedApproval','observeCommittedApproval'].includes(frame?.op)||
           frame?.protocol===receiptSupervisorApprovalWriteFixtureProtocol;
         const reviewApproval=frame?.protocol===receiptSupervisorReviewApprovalFixtureProtocol;
-        if(['reserveReview','observeReview','confirmReview'].includes(frame?.op))throw fail();
+        const approvalInspection=frame?.protocol===receiptSupervisorApprovalInspectionFixtureProtocol;
+        if(['reserveReview','observeReview','confirmReview','observePreparedApproval'].includes(frame?.op))throw fail();
+        if(approvalInspection||frame?.op==='beginPreparedApprovalInspection'){
+          if(!approvalInspection||frame?.op!=='beginPreparedApprovalInspection'||!branded||
+             state.identity.compoundReviewApproval!==true||frame.sessionId!==state.reviewSessionId)throw fail();
+        }
         if(reviewApproval||frame?.op==='prepareApproval'){
           if(!reviewApproval||!branded||state.identity.compoundReviewApproval!==true||
              frame.sessionId!==state.reviewSessionId)throw fail();

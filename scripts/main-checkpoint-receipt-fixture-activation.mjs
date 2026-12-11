@@ -950,7 +950,7 @@ function commitOwnedCompoundReview(state,pinFd,input,seed,guard,clock){
     if(state.db.isTransaction!==false||!Number.isSafeInteger(postCommitDataVersion)||postCommitDataVersion<0)fail();
     const version=assertActivationRuntimeFence(state);
     if(dataVersion()!==postCommitDataVersion)fail();
-    const read=(reauthorize=false)=>{
+    const read=(reauthorize=false,sampleSessionClock)=>{
       if(state.db.isTransaction!==false||!equal(assertActivationRuntimeFence(state),version,stableFields)||
          dataVersion()!==postCommitDataVersion)fail();
       const snapshot=authenticateMainReceiptFixtureHead(
@@ -963,7 +963,8 @@ function commitOwnedCompoundReview(state,pinFd,input,seed,guard,clock){
              !equal(row,head,headFields))fail();
           const store=seededReviewStore(state.db,()=>assertPinnedActivationInode(state));
           if(reauthorize){
-            const identity=authorizeSeededReview(store.db,pin,committed.request,clock(null,true).sessionNow);
+            const sessionNow=sampleSessionClock?sampleSessionClock():clock(null,true).sessionNow;
+            const identity=authorizeSeededReview(store.db,pin,committed.request,sessionNow);
             assertReviewSeedIdentity(review,identity.input,identity.identity);
           }
           const historical=inspectCampaignRevisionReceiptInTransaction(store,authorized);
