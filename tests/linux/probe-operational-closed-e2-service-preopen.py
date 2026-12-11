@@ -2,6 +2,7 @@
 """Provision genuine F0 as the coordinator UID and exercise the candidate unit."""
 
 from contextlib import ExitStack, contextmanager
+import base64
 import importlib.util
 import json
 import os
@@ -11,6 +12,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 
 
 ROOT = Path("/workspace")
@@ -20,9 +22,13 @@ TOOLS = Path("/run/posta-closed-e2-service-tools")
 AUTH = Path("/run/posta-closed-e2-service-authority")
 PIN = AUTH / "posta-closed-e2-service-pin"
 UNIT = "posta-intake-closed-e2-preopen.service"
+NODE_UNIT = "posta-intake-closed-e2-node.service"
+NODE_RELEASES = Path("/opt/posta/releases/closed-e2-node-fixture")
+PYTHON = "/usr/bin/python3"
 ID = 23101
 SOURCES = ("posta_main_receipt_closed_pair_fixture.py", "posta_main_receipt_closed_e2_openat_fixture.py",
            "posta-intake-closed-e2-preopen-service.py")
+NODE_SOURCES = (*SOURCES, "posta_intake_coordinator_openat.py")
 SPEC = importlib.util.spec_from_file_location("posta_preopen_fixture_provisioner", Path(__file__).with_name(
     "probe-operational-closed-e2-preopen.py"))
 STAGE = importlib.util.module_from_spec(SPEC)
@@ -45,17 +51,19 @@ def replace(path, raw):
     protected_file(path, raw)
 
 
-def setup():
+def setup(*, node=False):
     BASE.mkdir(mode=0o700)
     os.chown(BASE, ID, ID)
     AUTH.mkdir(mode=0o700)
     TOOLS.mkdir(mode=0o555)
     CONTROL.mkdir(mode=0o550)
     os.chown(CONTROL, 0, ID)
-    for name in SOURCES:
-        protected_file(TOOLS / name, (ROOT / "scripts" / name).read_bytes())
-    unit_source = ROOT / "tests/fixtures/systemd" / UNIT
-    protected_file(Path("/etc/systemd/system") / UNIT, unit_source.read_bytes(), 0o644)
+    for name in NODE_SOURCES if node else SOURCES:
+        mode = 0o555 if node and name == SOURCES[-1] else 0o444
+        protected_file(TOOLS / name, (ROOT / "scripts" / name).read_bytes(), mode)
+    unit = NODE_UNIT if node else UNIT
+    unit_source = ROOT / "tests/fixtures/systemd" / unit
+    protected_file(Path("/etc/systemd/system") / unit, unit_source.read_bytes(), 0o644)
     run("systemctl", "daemon-reload")
 
 
@@ -97,7 +105,7 @@ def read_wire(pipe):
     return json.loads(raw)
 
 
-def staged_input(pipe):
+def staged_input(pipe, *, node=False):
     wire = read_wire(pipe)
     projection_raw = wire["projection"].encode("ascii")
     records = STAGE.package_bound_records(projection_raw, wire["projectionPin"].encode("ascii"), wire["projectionSha256"])
@@ -106,7 +114,23 @@ def staged_input(pipe):
     trust = {"protocol": "POSTA_CLOSED_E2_SERVICE_PREOPEN_PIN_V1", "version": 1,
              "modules": {name: digest((TOOLS / name).read_bytes()) for name in SOURCES},
              "controls": {name: digest(value) for name, value in records.items()}}
-    protected_file(PIN, encode(trust))
+    if node:
+        staged = run(PYTHON, "-I", "-B", str(ROOT / "tests/linux/package-closed-e2-node-fixture.py"), check=False)
+        require(staged.returncode == 0, staged.stderr)
+        package = json.loads(staged.stdout)
+        selection = package["selection"].encode("ascii")
+        require((AUTH / "node-selection.json").read_bytes() == selection, "fixture installer selection did not persist")
+        trust["protocol"] = "POSTA_CLOSED_E2_SERVICE_NODE_CAPSULE_V1"
+        trust["modules"]["posta_intake_coordinator_openat.py"] = digest(
+            (TOOLS / "posta_intake_coordinator_openat.py").read_bytes())
+        trust["release"] = {"selectionSha256": digest(selection), "manifestSha256": package["manifestSha256"],
+                            "projectionSha256": digest(projection_raw), "pairSha256": digest(records["declaration"])}
+        capsule = encode(trust)
+        protected_file(TOOLS / "node-capsule.json", capsule)
+        protected_file(PIN, encode({"protocol": "POSTA_CLOSED_E2_SERVICE_NODE_BOOT_PIN_V1",
+                                    "version": 1, "capsuleSha256": digest(capsule)}))
+    else:
+        protected_file(PIN, encode(trust))
     return records, json.loads(projection_raw)
 
 
@@ -159,6 +183,148 @@ def verify_service(result, projection):
         file = projection[role]["file"]
         require({key: file[key] for key in result["originals"][role]} == result["originals"][role],
                 "candidate did not verify the sealed coordinator-owned inode")
+
+
+def node_report():
+    run("systemctl", "stop", NODE_UNIT, check=False)
+    run("systemctl", "reset-failed", NODE_UNIT, check=False)
+    report = AUTH / "result.json"
+    report.unlink(missing_ok=True)
+    errors = AUTH / "node-errors.log"
+    errors.unlink(missing_ok=True)
+    run("systemctl", "start", "--no-block", NODE_UNIT)
+    deadline = time.monotonic() + 12
+    while time.monotonic() < deadline:
+        if report.exists():
+            raw = report.read_bytes()
+            if raw.endswith(b"\n"):
+                try:
+                    lines = [json.loads(line) for line in raw.splitlines()]
+                except ValueError as error:
+                    raise RuntimeError("unexpected selected Node report: " + raw[-2000:].decode(errors="replace")) from error
+                if len(lines) >= 2 or (lines and "refused" in lines[0]):
+                    return lines
+        time.sleep(.05)
+    tail = report.read_text() if report.exists() else ""
+    stderr = errors.read_text() if errors.exists() else ""
+    raise RuntimeError("selected Node candidate reported no observation: " + (tail + "\n" + stderr)[-4000:])
+
+
+def verify_node(lines, projection):
+    require(len(lines) == 2, f"expected two private Node events, got {lines}")
+    denial, observation = lines
+    pid = observation["pid"]
+    require(type(pid) is int and pid > 1 and denial == {
+        "protocol": "POSTA_CLOSED_E2_LOADER_DENIAL_V1", "pid": pid, "sqliteRefused": True},
+        "same-process selected loader denial was not proven")
+    state = dict(line.split("=", 1) for line in run("systemctl", "show",
+        "--property=MainPID,ControlGroup,InvocationID,DropInPaths,FragmentPath,ProtectSystem,ReadOnlyPaths",
+        NODE_UNIT).stdout.splitlines())
+    proc = Path(f"/proc/{pid}")
+    status = dict(line.split(":", 1) for line in (proc / "status").read_text().splitlines() if ":" in line)
+    require(state["MainPID"] == str(pid) and state["ControlGroup"] == "/system.slice/" + NODE_UNIT and
+            state["InvocationID"] == observation["invocation"] and state["DropInPaths"] == "" and
+            state["FragmentPath"] == "/etc/systemd/system/" + NODE_UNIT and state["ProtectSystem"] == "strict" and
+            set(state["ReadOnlyPaths"].split()) == {str(BASE), str(CONTROL), str(TOOLS), str(NODE_RELEASES)} and
+            (proc / "cgroup").read_text().splitlines() == ["0::" + state["ControlGroup"]] and
+            status["Uid"].split() == status["Gid"].split() == [str(ID)] * 4 and
+            status["NoNewPrivs"].strip() == "1" and
+            all(int(status[name], 16) == 0 for name in ("CapInh", "CapPrm", "CapEff", "CapBnd", "CapAmb")),
+            "selected Node process role mismatch")
+    require(observation["protocol"] == "POSTA_CLOSED_E2_NODE_OBSERVATION_V1" and observation["node"] == "v22.23.5" and
+            observation["fixtureOnly"] is True and
+            all(observation[key] is False for key in ("selectionActive", "scopeAvailable", "authorityCurrent", "sqliteOpened", "send")),
+            "selected Node asserted an unexpected domain capability")
+    for role, fd in (("source", 9), ("target", 4)):
+        file = projection[role]["file"]
+        descriptor = proc / "fd" / str(fd)
+        flags = next(line.split()[1] for line in (proc / "fdinfo" / str(fd)).read_text().splitlines()
+                     if line.startswith("flags:"))
+        current = STAGE.GATE._stamp(descriptor.stat())
+        require(os.path.samefile(descriptor, file["path"]) and os.readlink(descriptor) == file["path"] and
+                int(flags, 8) & os.O_ACCMODE == os.O_RDONLY and
+                all(file[key] == value for key, value in current.items()) and
+                observation[role] == {"fd": fd, **{key: file[key] for key in ("dev", "ino", "sha256")}},
+                "selected Node did not retain the original E2 read-only FD")
+    selection = json.loads((AUTH / "node-selection.json").read_bytes())
+    selected = Path(selection["releaseDir"])
+    manifest_raw = (selected / "release-manifest.json").read_bytes()
+    require(digest(manifest_raw) == selection["manifestSha256"], "observed wrong runtime manifest")
+    artifacts = json.loads(manifest_raw)["artifacts"]
+    for fd, name in ((19, "bin/node"), (20, "app/intake-coordinator-context.mjs"),
+                     (21, "app/intake-loader.mjs"), (22, "app/intake-bootstrap.mjs")):
+        descriptor = proc / "fd" / str(fd)
+        require(os.path.samefile(descriptor, selected / name) and digest(descriptor.read_bytes()) == artifacts[name]["sha256"],
+                f"observed wrong selected runtime FD{fd}")
+    require(os.path.samefile(proc / "exe", proc / "fd/19"), "selected Node exec did not use FD19")
+    loader = base64.b64encode((proc / "fd/21").read_bytes())
+    argv = (proc / "cmdline").read_bytes().split(b"\0")[:-1]
+    require(argv == [b"/proc/self/fd/19", b"--no-addons", b"--permission", b"--allow-worker",
+                     b"--disable-warning=ExperimentalWarning", b"--allow-fs-read=/proc/self/fd/20",
+                     b"--allow-fs-read=/proc/self/fd/22", b"--experimental-loader=data:text/javascript;base64," + loader,
+                     b"--import=posta:intake-bootstrap", b"--input-type=module", b"--eval=import 'posta:intake-entry';"],
+            "selected runtime permissions or loader argv mismatch")
+    fds = {fd.name: os.readlink(fd) for fd in (proc / "fd").iterdir()}
+    require(fds.get("0") == "/dev/null" and fds.get("1") == str(AUTH / "result.json") and
+            fds.get("2") == str(AUTH / "node-errors.log") and
+            all(target == "/dev/null" or target.startswith(("anon_inode:", "pipe:["))
+                for fd, target in fds.items() if fd not in {"0", "1", "2", "4", "9", "19", "20", "21", "22"}),
+            "selected Node has a forbidden extra descriptor")
+    return {**observation, "sameProcessSqliteDenied": True, "execFd19Verified": True,
+            "selectedRuntimeFds": [19, 20, 21, 22], "forbiddenCapabilitiesAbsent": True, "capsZero": True}
+
+
+def rejected_node(reason, *, read_artifact=None):
+    lines = node_report()
+    require(len(lines) == 1 and reason in lines[0].get("refused", "") and lines[0].get("originalOpens") == 0,
+            f"invalid Node candidate advanced or opened an original: {lines}")
+    if read_artifact is not None:
+        require(lines[0]["releaseReads"][-1:] == [read_artifact], "candidate did not attempt the selected mutated artifact")
+    else:
+        require(not lines[0]["releaseReads"], "invalid boot material reached selected artifacts")
+
+
+def node_negatives():
+    selection_path = AUTH / "node-selection.json"
+    selection_raw = selection_path.read_bytes()
+    selection = json.loads(selection_raw)
+    selected = Path(selection["releaseDir"])
+    for name in ("app/intake-loader.mjs", "app/intake-bootstrap.mjs"):
+        artifact = selected / name
+        original = artifact.read_bytes()
+        replace(artifact, original + b"\n// unselected sentinel\n")
+        rejected_node("candidate release disagrees with selected manifest", read_artifact=artifact.name)
+        replace(artifact, original)
+
+    capsule_path = TOOLS / "node-capsule.json"
+    capsule = capsule_path.read_bytes()
+    boot = PIN.read_bytes()
+    mismatch = json.loads(capsule)
+    mismatch["release"]["projectionSha256"] = mismatch["release"]["pairSha256"]
+    wrong_crosslink = encode(mismatch)
+    replace(capsule_path, wrong_crosslink)
+    boot_fields = json.loads(boot)
+    replace(PIN, encode({**boot_fields, "capsuleSha256": digest(wrong_crosslink)}))
+    rejected_node("Node capsule does not bind the E2 projection and historical pair")
+    replace(PIN, boot)
+    alternate = json.loads(capsule)
+    manifest = json.loads((selected / "release-manifest.json").read_bytes())
+    name = "app/intake-bootstrap.mjs"
+    bootstrap = (selected / name).read_bytes() + b"\n// coherent alternate release\n"
+    manifest["artifacts"][name].update(sha256=digest(bootstrap), size=len(bootstrap))
+    manifest_raw = encode(manifest)
+    manifest_sha = digest(manifest_raw)
+    alt_release = NODE_RELEASES / ("sha256-" + manifest_sha)
+    shutil.copytree(selected, alt_release)
+    replace(alt_release / name, bootstrap)
+    replace(alt_release / "release-manifest.json", manifest_raw)
+    alt_selection = encode({**selection, "releaseDir": str(alt_release), "manifestSha256": manifest_sha})
+    alternate["release"].update(selectionSha256=digest(alt_selection), manifestSha256=manifest_sha)
+    replace(selection_path, alt_selection)
+    replace(capsule_path, encode(alternate))
+    rejected_node("independent Node capsule pin mismatch")
+    replace(selection_path, selection_raw)
+    replace(capsule_path, capsule)
 
 
 def config_descriptor(stack, record):
@@ -234,7 +400,9 @@ def negatives(records, projection):
 
 
 def main():
-    setup()
+    require(sys.argv[1:] in ([], ["--node"]), "unknown service probe mode")
+    node = bool(sys.argv[1:])
+    setup(node=node)
     with ExitStack() as stack:
         root, upstream, admin_output = stack.enter_context(produce())
         output = admin_output
@@ -248,7 +416,7 @@ def main():
             reject_donor_inputs(source, record)
             config = config_descriptor(stack, record)
             child, pipe, output = stack.enter_context(produce(coordinator=True, source=source, config=config))
-            records, projection = staged_input(pipe)
+            records, projection = staged_input(pipe, node=node)
             copied = projection["source"]["file"]
             require(copied["sha256"] == donor["sha256"] and copied["size"] == donor["size"] and
                     (copied["dev"], copied["ino"]) != (donor["dev"], donor["ino"]) and copied["uid"] == str(ID),
@@ -262,6 +430,18 @@ def main():
                       "posta-authority-v2-dispatch.service", "posta-witness-observe.service")
             require(all(run("systemctl", "show", "--property=MainPID", "--value", unit).stdout.strip() == "0"
                         for unit in legacy), "ordinary coordinator composition started")
+            if node:
+                result = verify_node(node_report(), projection)
+                run("systemctl", "stop", NODE_UNIT)
+                node_negatives()
+                final = verify_node(node_report(), projection)
+                run("systemctl", "stop", NODE_UNIT)
+                require(final["source"] == result["source"] and final["target"] == result["target"],
+                        "selected Node negatives changed the originals")
+                print(json.dumps({**result, "unit": NODE_UNIT, "installedCoordinator": False,
+                                  "mutatedArtifactsAndAlternateCapsuleRefusedBeforeOpen": True,
+                                  "producersExitedBeforeUnit": True}, sort_keys=True))
+                return
             code, result = invoke()
             require(code == 0, f"candidate pre-open failed: {result}")
             verify_service(result, projection)

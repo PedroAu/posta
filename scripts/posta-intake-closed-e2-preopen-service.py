@@ -16,11 +16,15 @@ import types
 
 UNIT = "posta-intake-closed-e2-preopen.service"
 CREDENTIALS = f"/run/credentials/{UNIT}"
+NODE_UNIT = "posta-intake-closed-e2-node.service"
+NODE_CREDENTIALS = f"/run/credentials/{NODE_UNIT}"
+NODE_RELEASES = "/opt/posta/releases/closed-e2-node-fixture"
 TOOLS = "/run/posta-closed-e2-service-tools"
 UID = GID = 23101
 PIN = "posta-closed-e2-service-pin"
 PRIVILEGED = "/run/posta-closed-e2-service-authority"
 MODULES = ("posta_main_receipt_closed_pair_fixture.py", "posta_main_receipt_closed_e2_openat_fixture.py")
+RELEASE = "posta_intake_coordinator_openat.py"
 ENTRY = "posta-intake-closed-e2-preopen-service.py"
 _DIR = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 _FILE = os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK
@@ -62,8 +66,21 @@ def read_pinned(directory, name, *, owners, mode, limit):
         return raw
 
 
-def read_trust():
-    directory = os.open(CREDENTIALS, _DIR)
+def exact_json(raw):
+    value = json.loads(raw.decode("ascii"))
+    require(type(value) is dict and
+            (json.dumps(value, sort_keys=True, separators=(",", ":")) + "\n").encode("ascii") == raw,
+            "invalid canonical service material")
+    return value
+
+
+def hashes(values):
+    return type(values) is dict and all(type(value) is str and re.fullmatch(r"[0-9a-f]{64}", value)
+                                         for value in values.values())
+
+
+def read_trust(*, node=False):
+    directory = os.open(NODE_CREDENTIALS if node else CREDENTIALS, _DIR)
     try:
         info = os.fstat(directory)
         require(info.st_uid in (0, UID) and info.st_gid in (0, GID) and
@@ -71,24 +88,43 @@ def read_trust():
         raw = read_pinned(directory, PIN, owners=(0, UID), mode=0o400, limit=4096)
     finally:
         os.close(directory)
-    trust = json.loads(raw.decode("ascii"))
-    require((json.dumps(trust, sort_keys=True, separators=(",", ":")) + "\n").encode("ascii") == raw and
-            trust.keys() == {"protocol", "version", "modules", "controls"} and
-            trust["protocol"] == "POSTA_CLOSED_E2_SERVICE_PREOPEN_PIN_V1" and
-            type(trust["version"]) is int and trust["version"] == 1 and
-            type(trust["modules"]) is dict and trust["modules"].keys() == {*MODULES, ENTRY} and
-            type(trust["controls"]) is dict and
-            all(type(value) is str and re.fullmatch(r"[0-9a-f]{64}", value)
-                for value in (*trust["modules"].values(), *trust["controls"].values())),
+    trust = exact_json(raw)
+    if node:
+        require(trust.keys() == {"protocol", "version", "capsuleSha256"} and
+                trust["protocol"] == "POSTA_CLOSED_E2_SERVICE_NODE_BOOT_PIN_V1" and
+                type(trust["version"]) is int and trust["version"] == 1 and
+                hashes({"capsule": trust["capsuleSha256"]}), "invalid independent Node boot pin")
+        tools = module_directory()
+        try:
+            capsule = read_pinned(tools, "node-capsule.json", owners=(0,), mode=0o444, limit=8192)
+        finally:
+            os.close(tools)
+        require(hashlib.sha256(capsule).hexdigest() == trust["capsuleSha256"], "independent Node capsule pin mismatch")
+        trust = exact_json(capsule)
+        require(hashes(trust["release"]) and trust["release"].keys() ==
+                {"selectionSha256", "manifestSha256", "projectionSha256", "pairSha256"},
+                "invalid candidate release binding")
+    extras = {"release"} if node else set()
+    modules = {*MODULES, ENTRY, RELEASE} if node else {*MODULES, ENTRY}
+    protocol = "POSTA_CLOSED_E2_SERVICE_NODE_CAPSULE_V1" if node else "POSTA_CLOSED_E2_SERVICE_PREOPEN_PIN_V1"
+    require(trust.keys() == {"protocol", "version", "modules", "controls"} | extras and
+            trust["protocol"] == protocol and type(trust["version"]) is int and trust["version"] == 1 and
+            hashes(trust["modules"]) and trust["modules"].keys() == modules and hashes(trust["controls"]),
             "invalid independent service credential")
+    if node:
+        require(trust["release"]["projectionSha256"] == trust["controls"].get("projection") and
+                trust["release"]["pairSha256"] == trust["controls"].get("declaration"),
+                "Node capsule does not bind the E2 projection and historical pair")
     return trust
 
 
-def load_verified_modules(trust):
+def load_verified_modules(trust, *, node=False):
     directory = module_directory()
     try:
-        captured = {name: read_pinned(directory, name, owners=(0,), mode=0o444, limit=65536)
-                    for name in (*MODULES, ENTRY)}
+        names = (*MODULES, ENTRY, RELEASE) if node else (*MODULES, ENTRY)
+        captured = {name: read_pinned(directory, name, owners=(0,),
+                                     mode=0o555 if node and name == ENTRY else 0o444, limit=262144)
+                    for name in names}
         require(all(hashlib.sha256(raw).hexdigest() == trust["modules"][name] for name, raw in captured.items()),
                 "service module hash mismatch")
     finally:
@@ -100,7 +136,12 @@ def load_verified_modules(trust):
         if module is gate:
             module._VERIFIED_PAIR_CONTRACT = pair
         exec(compile(captured[name], module.__file__, "exec"), module.__dict__)
-    return gate
+    if not node:
+        return gate, None
+    release = types.ModuleType("posta_service_verified_release")
+    release.__file__ = TOOLS + "/" + RELEASE
+    exec(compile(captured[RELEASE], release.__file__, "exec"), release.__dict__)
+    return gate, release
 
 
 def require_denied(path, flags):
@@ -113,19 +154,104 @@ def require_denied(path, flags):
         raise ValueError("service unexpectedly accessed a protected path")
 
 
+def exec_selected_node(trust, invocation, gate, release):
+    binding = trust["release"]
+    artifacts = {19: "bin/node", 20: "app/intake-coordinator-context.mjs",
+                 21: "app/intake-loader.mjs", 22: "app/intake-bootstrap.mjs"}
+    copies = {}
+    try:
+        with ExitStack() as stack:
+            def opened(path, flags):
+                fd = os.open(path, flags)
+                stack.callback(os.close, fd)
+                return fd
+
+            credentials = opened(NODE_CREDENTIALS, _DIR)
+            selection = read_pinned(credentials, release.SELECTION, owners=(UID,), mode=0o400, limit=4096)
+            require(hashlib.sha256(selection).hexdigest() == binding["selectionSha256"] and
+                    exact_json(selection)["manifestSha256"] == binding["manifestSha256"],
+                    "candidate selection differs from capsule")
+            releases = opened(NODE_RELEASES, _DIR)
+            release._directory(releases, (0,), (0o555,))
+            launcher = TOOLS + "/" + ENTRY
+            unit = "/etc/systemd/system/" + NODE_UNIT
+            overrides = tuple(base + "/" + NODE_UNIT + ".d" for base in
+                              ("/etc/systemd/system", "/run/systemd/system", "/usr/lib/systemd/system", "/lib/systemd/system"))
+            try:
+                contract = release.prepare_release_contract(
+                    credentials, releases, opened(launcher, _FILE), opened("/proc/self/exe", os.O_RDONLY | os.O_CLOEXEC),
+                    opened(unit, _FILE), releases_root=NODE_RELEASES, fixture_only=True, launcher_path=launcher,
+                    python_path="/proc/self/exe", unit_path=unit, override_paths=overrides)
+            except (RuntimeError, OSError) as error:
+                raise ValueError("candidate release disagrees with selected manifest") from error
+            stack.callback(release.close_release_contract, contract)
+            require(os.pread(contract["selection_fd"], 4097, 0) == selection and
+                    contract["release_name"] == "sha256-" + binding["manifestSha256"], "retained selection changed")
+            release_path = NODE_RELEASES + "/" + contract["release_name"]
+            named_edges = {NODE_RELEASES: stamp(os.fstat(releases)),
+                           release_path: stamp(os.fstat(contract["release_fd"])),
+                           release_path + "/release-manifest.json": stamp(os.fstat(contract["manifest_fd"])),
+                           **{release_path + "/" + name: stamp(os.fstat(fd))
+                              for name, fd in contract["directory_fds"].items()}}
+            selected_stamps = {fd: stamp(os.fstat(contract["artifact_fds"][relative])) for fd, relative in artifacts.items()}
+            named_edges.update({release_path + "/" + relative: selected_stamps[fd] for fd, relative in artifacts.items()})
+            loader = release._loader_data_url(contract)
+            with gate.closed_e2_service_originals_fixture(trust["controls"]) as (originals, control):
+                inputs = {4: originals["target"], 9: originals["source"],
+                          **{fd: contract["artifact_fds"][relative] for fd, relative in artifacts.items()}}
+                for target, fd in inputs.items():
+                    copies[target] = fcntl.fcntl(fd, fcntl.F_DUPFD_CLOEXEC, 64)
+                require(read_trust(node=True) == trust, "independent Node credential changed")
+                release.revalidate_release_contract(contract, credentials, releases)
+        for target, fd in copies.items():
+            os.dup2(fd, target, inheritable=True)
+        with gate.closed_e2_service_originals_fixture(trust["controls"], expected_control=control):
+            require(all(stamp(os.stat(path, follow_symlinks=False)) == expected
+                        for path, expected in named_edges.items()) and
+                    all(stamp(os.fstat(fd)) == expected for fd, expected in selected_stamps.items()),
+                    "candidate release name or descriptor drifted")
+        allowed = {0, 1, 2, 4, 9, *artifacts}
+        for name in os.listdir("/proc/self/fd"):
+            fd = int(name)
+            if fd not in allowed:
+                try:
+                    os.close(fd)
+                except OSError as error:
+                    if error.errno != errno.EBADF:
+                        raise
+        copies.clear()
+        require({int(name) for name in os.listdir("/proc/self/fd")
+                 if os.path.lexists("/proc/self/fd/" + name)} == allowed, "unexpected Node exec descriptors")
+        runtime = "/proc/self/fd/19"
+        os.execve(runtime, (
+            runtime, "--no-addons", "--permission", "--allow-worker", "--disable-warning=ExperimentalWarning",
+            "--allow-fs-read=/proc/self/fd/20",
+            "--allow-fs-read=/proc/self/fd/22", "--experimental-loader=" + loader,
+            "--import=posta:intake-bootstrap", "--input-type=module", "--eval=import 'posta:intake-entry';",
+        ), {"PATH": "/usr/bin:/bin", "LC_ALL": "C", "NODE_ENV": "production", "INVOCATION_ID": invocation})
+    finally:
+        for fd in copies.values():
+            os.close(fd)
+
+
 def main():
+    credential_path = os.environ.get("CREDENTIALS_DIRECTORY")
+    node = credential_path == NODE_CREDENTIALS
     require(sys.platform == "linux" and sys.argv[1:] == [] and Path("/.dockerenv").is_file() and
             os.getresuid() == (UID, UID, UID) and os.getresgid() == (GID, GID, GID) and
-            os.environ.get("CREDENTIALS_DIRECTORY") == CREDENTIALS, "unexpected candidate unit identity")
+            credential_path in (CREDENTIALS, NODE_CREDENTIALS), "unexpected candidate unit identity")
     status = dict(line.split(":", 1) for line in Path("/proc/self/status").read_text().splitlines() if ":" in line)
     require(status["Uid"].split() == [str(UID)] * 4 and status["Gid"].split() == [str(GID)] * 4 and
             all(int(status[name], 16) == 0 for name in ("CapInh", "CapPrm", "CapEff", "CapBnd", "CapAmb")) and
             status["NoNewPrivs"].strip() == "1", "candidate unit has elevated privileges")
     invocation = os.environ.get("INVOCATION_ID")
     require(invocation and re.fullmatch(r"[0-9a-f]{32}", invocation), "invalid candidate invocation")
-    trust = read_trust()
-    gate = load_verified_modules(trust)
+    trust = read_trust(node=node)
+    gate, release = load_verified_modules(trust, node=node)
     require_denied(PRIVILEGED + "/" + PIN, os.O_RDONLY | os.O_NOFOLLOW)
+    if node:
+        exec_selected_node(trust, invocation, gate, release)
+        return
     fixed = {"source": 9, "target": 4}
     with ExitStack() as close:
         with gate.closed_e2_service_originals_fixture(trust["controls"]) as (originals, control):
@@ -155,14 +281,19 @@ def main():
 
 if __name__ == "__main__":
     original_opens = []
+    release_reads = []
 
     def audit(event, args):
-        if event == "open" and isinstance(args[0], str) and (".sqlite" in args[0] or "spool" in args[0]):
-            original_opens.append(args[0])
+        if event == "open" and isinstance(args[0], str):
+            if ".sqlite" in args[0] or "spool" in args[0]:
+                original_opens.append(args[0])
+            elif args[0] in ("intake-loader.mjs", "intake-bootstrap.mjs"):
+                release_reads.append(args[0])
 
     sys.addaudithook(audit)
     try:
         main()
-    except (OSError, ValueError, TypeError, KeyError) as error:
-        print(json.dumps({"refused": str(error), "originalOpens": len(original_opens)}, sort_keys=True))
+    except (OSError, ValueError, RuntimeError, TypeError, KeyError) as error:
+        print(json.dumps({"refused": str(error), "originalOpens": len(original_opens), "releaseReads": release_reads},
+                         sort_keys=True))
         sys.exit(1)

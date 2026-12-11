@@ -1,0 +1,27 @@
+[Unit]
+Description=Posta disposable CLOSED E2 selected Node verifier
+ConditionPathExists=/.dockerenv
+
+[Service]
+Type=simple
+User=posta-intake-coordinator
+Group=posta-intake-coordinator
+ExecStart=/usr/bin/python3 -I -B /run/posta-closed-e2-service-tools/posta-intake-closed-e2-preopen-service.py
+LoadCredential=posta-closed-e2-service-pin:/run/posta-closed-e2-service-authority/posta-closed-e2-service-pin
+LoadCredential=posta-intake-coordinator-release-selection:/run/posta-closed-e2-service-authority/node-selection.json
+StandardInput=null
+StandardOutput=truncate:/run/posta-closed-e2-service-authority/result.json
+StandardError=truncate:/run/posta-closed-e2-service-authority/node-errors.log
+ProtectSystem=strict
+ProtectHome=yes
+ReadOnlyPaths=/run/posta-closed-e2-service-originals /run/posta-closed-e2-service-controls /run/posta-closed-e2-service-tools /opt/posta/releases/closed-e2-node-fixture
+InaccessiblePaths=/run/posta-closed-e2-service-authority /var/lib/posta-intake-coordinator
+PrivateNetwork=yes
+PrivateDevices=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+UMask=0077
+Restart=no
+TimeoutStartSec=15s

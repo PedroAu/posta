@@ -1,0 +1,38 @@
+// Measured candidate entry. No database library or service channel.
+import { createHash } from 'node:crypto';
+import { fstatSync, readSync } from 'node:fs';
+
+function original(fd) {
+  const first = fstatSync(fd, { bigint: true });
+  if (!first.isFile() || first.uid !== 23101n || first.gid !== 23101n ||
+      first.mode !== 0o100444n || first.nlink !== 1n || first.size < 512n || first.size > 67108864n) {
+    throw new Error('CLOSED E2 original descriptor mismatch');
+  }
+  const digest = createHash('sha256');
+  const buffer = Buffer.alloc(65536);
+  for (let offset = 0; offset < Number(first.size);) {
+    const count = readSync(fd, buffer, 0, Math.min(buffer.length, Number(first.size) - offset), offset);
+    if (count === 0) throw new Error('CLOSED E2 original ended early');
+    digest.update(buffer.subarray(0, count));
+    offset += count;
+  }
+  const last = fstatSync(fd, { bigint: true });
+  if (last.ino !== first.ino || last.dev !== first.dev || last.size !== first.size ||
+      last.ctimeNs !== first.ctimeNs || last.mtimeNs !== first.mtimeNs || last.mode !== first.mode ||
+      last.uid !== first.uid || last.gid !== first.gid || last.nlink !== first.nlink) {
+    throw new Error('CLOSED E2 original descriptor drifted');
+  }
+  return {fd, dev:String(first.dev), ino:String(first.ino), sha256:digest.digest('hex')};
+}
+
+if (process.version !== 'v22.23.5' || process.geteuid() !== 23101 || process.getegid() !== 23101) {
+  throw new Error('CLOSED E2 Node identity mismatch');
+}
+
+console.log(JSON.stringify({protocol:'POSTA_CLOSED_E2_NODE_OBSERVATION_V1',
+  pid:process.pid, invocation:process.env.INVOCATION_ID, node:process.version,
+  source:original(9), target:original(4), fixtureOnly:true, selectionActive:false,
+  scopeAvailable:false, authorityCurrent:false, sqliteOpened:false, send:false}));
+
+// Keep the exact systemd PID observable without creating a listening channel.
+await new Promise(resolve=>setTimeout(resolve,5000));
