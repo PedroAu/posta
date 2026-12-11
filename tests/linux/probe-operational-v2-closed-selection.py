@@ -4,6 +4,7 @@
 import base64
 import ctypes
 import hashlib
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -12,6 +13,7 @@ import socket
 import sqlite3
 import struct
 import subprocess
+import sys
 import time
 import urllib.error
 import urllib.request
@@ -86,20 +88,22 @@ def connected_pair(coordinator, application):
 def selected_release(unit, live, service, launcher, policy):
     proc = Path(f"/proc/{live['pid']}")
     path = INTAKE / f"{service}-release-selection.json"
-    selection = json.loads(path.read_bytes())
+    selection_raw = path.read_bytes()
+    selection = json.loads(selection_raw)
     release = Path(selection["releaseDir"])
     manifest_path = release / "release-manifest.json"
-    manifest_digest = sha(manifest_path)
+    manifest_raw = manifest_path.read_bytes()
+    manifest_digest = hashlib.sha256(manifest_raw).hexdigest()
     require(release.name == "sha256-" + selection["manifestSha256"] and
             manifest_digest == selection["manifestSha256"], f"{unit} content address mismatch")
     cred = proc / "root/run/credentials" / unit / path.stem
-    require(cred.read_bytes() == path.read_bytes(), f"{unit} selection credential drift")
+    require(cred.read_bytes() == selection_raw, f"{unit} selection credential drift")
     launcher_path = Path("/opt/posta/libexec") / launcher
     unit_path = Path("/etc/systemd/system") / unit
     require(sha(launcher_path) == selection["launcherSha256"] == policy["artifacts"][str(launcher_path)] and
             sha(unit_path) == selection["unitSha256"] == policy["fragments"][unit] and
             sha(Path("/usr/bin/python3")) == selection["pythonSha256"], f"{unit} launcher/unit/interpreter hash mismatch")
-    manifest = json.loads(manifest_path.read_bytes())
+    manifest = json.loads(manifest_raw)
     artifacts = {
         19: "bin/node", 20: "app/intake-coordinator-context.mjs",
         21: "app/intake-loader.mjs", 22: "app/intake-bootstrap.mjs",
@@ -118,7 +122,108 @@ def selected_release(unit, live, service, launcher, policy):
         require(b"POSTA_CLOSED_FD7_READY" in entry and b"runOperationalDomainRequests" not in entry and
                 b"executeOperationalQueueCleanupTick" not in entry and b"executeOperationalScheduleTick" not in entry,
                 "selected coordinator includes automatic domain behavior")
-    return manifest_digest
+    require(path.read_bytes() == selection_raw and manifest_path.read_bytes() == manifest_raw,
+            f"{unit} changed during release measurement")
+    return selection_raw, manifest_raw
+
+
+PROJECTION_PIN = Path("/fixture-deps/closed-e2-projection-pin.json")
+PAIR_DECLARATION = Path("/run/posta-fixture-closed-e2-pair.json")
+PAIR_PIN = Path("/run/posta-fixture-closed-e2-pair-pin.json")
+POLICY = Path("/opt/posta-supervisor/lib/posta-role-policy-v2.json")
+INTEGRITY = Path("/opt/posta-supervisor/lib/posta-supervisor-v2-integrity.json")
+
+
+def _pair_contract():
+    path = Path("/workspace/scripts/posta_main_receipt_closed_pair_fixture.py")
+    spec = importlib.util.spec_from_file_location("posta_closed_pair_fixture", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _canonical(value):
+    return (json.dumps(value, sort_keys=True, separators=(",", ":")) + "\n").encode("ascii")
+
+
+def _digest(raw):
+    return hashlib.sha256(raw).hexdigest()
+
+
+def _declaration_pin(module, raw):
+    return _canonical({"protocol": module.DECLARATION_PIN, "version": 1, "declarationSha256": _digest(raw)})
+
+
+def stage_offline_e2_pair():
+    # PID 1 is still the fixture preparer. Use installer outputs, before any
+    # role process exists; later probes cannot recompute the trusted pin.
+    require(os.getppid() == 1, "offline E2 declaration requires the fixture preparer")
+    prepared = json.loads(Path("/run/posta-systemd-composition-prepared.json").read_bytes())
+    module = _pair_contract()
+    policy_raw, integrity_raw = POLICY.read_bytes(), INTEGRITY.read_bytes()
+    projection_pin = PROJECTION_PIN.read_bytes()
+    releases = {}
+    for role, service, install, build in (
+        ("application", "posta-application", prepared["application"]["install"], prepared["application"]["build"]),
+        ("coordinator", "posta-intake-coordinator", prepared["install"], prepared["build"]),
+    ):
+        raw = (INTAKE / f"{service}-release-selection.json").read_bytes()
+        value = json.loads(raw)
+        require(install["fixtureOnly"] is False and install["selectionSha256"] == _digest(raw) and
+                install["releaseDir"] == value["releaseDir"], f"{service} selection differs from installed release")
+        manifest = Path(install["releaseDir"]) / "release-manifest.json"
+        manifest_sha = sha(manifest)
+        require(build["manifestSha256"] == value["manifestSha256"] == manifest_sha,
+                f"{service} installed manifest differs from packaged manifest")
+        releases[role] = {"selectionSha256": install["selectionSha256"], "manifestSha256": manifest_sha}
+    declaration = _canonical({
+        "protocol": module.DECLARATION, "version": 1, "mode": "CLOSED",
+        "projectionSha256": json.loads(projection_pin)["projectionSha256"], **releases,
+        "policy": {"profile": module.PROFILE, "version": 5, "rolePolicySha256": _digest(policy_raw),
+                   "integrityManifestSha256": _digest(integrity_raw)},
+    })
+    for path, raw in ((PAIR_DECLARATION, declaration), (PAIR_PIN, _declaration_pin(module, declaration))):
+        with path.open("xb") as stream:
+            stream.write(raw)
+            os.fchmod(stream.fileno(), 0o444)
+
+
+def _read_preprovisioned(path, limit):
+    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+    fields = ("st_dev", "st_ino", "st_uid", "st_gid", "st_mode", "st_nlink", "st_size", "st_mtime_ns", "st_ctime_ns")
+    with os.fdopen(os.open(path, flags), "rb") as stream:
+        info = os.fstat(stream.fileno())
+        require(info.st_uid == info.st_gid == 0 and info.st_nlink == 1 and info.st_mode == 0o100444 and
+                0 < info.st_size <= limit, "offline pair declaration and pin require protected fixture inputs")
+        raw = stream.read(limit + 1)
+        opened, named = os.fstat(stream.fileno()), path.lstat()
+        require(len(raw) == info.st_size and
+                all(getattr(info, key) == getattr(opened, key) == getattr(named, key) for key in fields),
+                "offline pair declaration or pin drifted")
+        return raw
+
+
+def offline_e2_pair(measured, policy_raw, integrity_raw):
+    module = _pair_contract()
+    raw, expected_pin = _read_preprovisioned(PAIR_DECLARATION, 4096), _read_preprovisioned(PAIR_PIN, 512)
+    declaration = json.loads(raw)
+    application_selection, application_manifest = measured[APPLICATION]
+    coordinator_selection, coordinator_manifest = measured[COORDINATOR]
+    inputs = {"application_selection": application_selection, "application_manifest": application_manifest,
+              "coordinator_selection": coordinator_selection, "coordinator_manifest": coordinator_manifest,
+              "role_policy": policy_raw, "integrity_manifest": integrity_raw, "projection_pin": PROJECTION_PIN.read_bytes()}
+    result = module.verify_closed_e2_pair_fixture(raw, declaration_pin=expected_pin, **inputs)
+    swapped = _canonical({**declaration, "application": declaration["coordinator"], "coordinator": declaration["application"]})
+    swapped_bytes = {**inputs, "application_selection": coordinator_selection, "application_manifest": coordinator_manifest,
+                     "coordinator_selection": application_selection, "coordinator_manifest": application_manifest}
+    for attempted_pin in (expected_pin, _declaration_pin(module, swapped)):
+        try:
+            module.verify_closed_e2_pair_fixture(swapped, declaration_pin=attempted_pin, **swapped_bytes)
+        except ValueError:
+            continue
+        raise RuntimeError("offline pair admitted swapped measured roles")
+    return {**result, "pairPinPreprovisioned": True, "measuredRoleSwapRefused": True, "e2AttachedToLivePair": False}
+
 
 
 def application_isolation(application):
@@ -233,22 +338,29 @@ def wait_ready():
 def main():
     require(os.geteuid() == 0 and Path("/.dockerenv").is_file() and
             os.environ.get("POSTA_SYSTEMD_CLOSED_APPLICATION_FIXTURE") == "1", "disposable fixture required")
-    policy_path = Path("/opt/posta-supervisor/lib/posta-role-policy-v2.json")
-    integrity = json.loads(Path("/opt/posta-supervisor/lib/posta-supervisor-v2-integrity.json").read_bytes())
+    args = sys.argv[1:]
+    require(args in ([], ["--verify-e2-pair"], ["--stage-e2-pair"]), "unknown CLOSED probe mode")
+    if args == ["--stage-e2-pair"]:
+        stage_offline_e2_pair()
+        return
+    policy_raw = POLICY.read_bytes()
+    integrity_raw = INTEGRITY.read_bytes()
+    integrity = json.loads(integrity_raw)
     require(integrity["policyVersion"] == 5 and integrity["rolePolicy"] ==
-            {"path": str(policy_path), "sha256": sha(policy_path)}, "integrity manifest does not pin Policy5")
-    policy = json.loads(policy_path.read_bytes())
+            {"path": str(POLICY), "sha256": _digest(policy_raw)}, "integrity manifest does not pin Policy5")
+    policy = json.loads(policy_raw)
     require((policy["version"], policy["profile"]) == (5, "RoleProfileV2"), "Policy5 required")
     wait_ready()
     runner = {COORDINATOR: 23101, APPLICATION: 23106}
     roles = {unit: role(unit, identity) for unit, identity in runner.items()}
     connected_pair(roles[COORDINATOR], roles[APPLICATION])
-    selections = {
+    measured = {
         COORDINATOR: selected_release(COORDINATOR, roles[COORDINATOR], "posta-intake-coordinator",
                                      "posta-intake-coordinator-openat.py", policy),
         APPLICATION: selected_release(APPLICATION, roles[APPLICATION], "posta-application",
                                      "posta-operational-application-openat.py", policy),
     }
+    selections = {unit: hashlib.sha256(manifest).hexdigest() for unit, (_, manifest) in measured.items()}
     application_fds = application_isolation(roles[APPLICATION])
     before = snapshot()
     require(before["head"][0] == "0" and not any(before["counts"].values()), "CLOSED baseline already mutated")
@@ -283,11 +395,12 @@ def main():
     require(log.splitlines().count("POSTA_CLOSED_FD7_READY") == 1 and
             [line for line in log.splitlines() if line.startswith("POSTA_CLOSED_FD7_DENIED")] ==
             ["POSTA_CLOSED_FD7_DENIED queue.report"] * 2, "CLOSED invocation did not receive exactly two FD7 requests")
+    pair = {"offlineE2Pair": offline_e2_pair(measured, policy_raw, integrity_raw)} if args else {}
     print(json.dumps({"profile": "RoleProfileV2", "policyVersion": 5, "selections": selections,
           "roles": roles, "closedHttp": len(requests), "fd7Denials": 2, "idleSeconds": idle_seconds,
           "fd7KernelPeerCredentialsVerified": True, "applicationFds": application_fds,
           "applicationSqliteDenied": True, "applicationPrivateFileAccessDenied": True,
-          "unchanged": before, "awsUsed": False, "send": False, "productionReady": False}, sort_keys=True))
+          "unchanged": before, "awsUsed": False, "send": False, "productionReady": False, **pair}, sort_keys=True))
 
 
 if __name__ == "__main__":

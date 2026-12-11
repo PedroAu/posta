@@ -885,6 +885,10 @@ async function verifyReceiptMigrationFixture(t,approvalScenario,sameGenerationSc
       assert.equal(proof.projectionSha256,digest(expected));
       assert.deepEqual(JSON.parse(encode(proof.observation)),expected);
       assert.equal(proof.observation.materialDigests.length,7);
+      if(process.env.POSTA_TEST_EXPORT_CLOSED_PROJECTION_PIN==='1'){
+        t.diagnostic(`POSTA_CLOSED_E2_PIN ${JSON.stringify({protocol:'POSTA_MAIN_RECEIPT_CLOSED_PROJECTION_PIN_V1',
+          version:1,projectionSha256:proof.projectionSha256})}`);
+      }
       assert.throws(()=>inspectClosedMainReceiptProjectionFixture({...projection}));
       duringFence=()=>{
         duringFence=()=>{};

@@ -613,6 +613,8 @@ def _prepare_and_init():
     Path("/run/posta-systemd-composition-prepared.json").write_text(
         json.dumps(prepared, sort_keys=True) + "\n", encoding="ascii"
     )
+    if Path("/fixture-deps/closed-e2-projection-pin.json").is_file():
+        _run(["/usr/bin/python3", "-I", "-B", str(CLOSED_PROBE), "--stage-e2-pair"], timeout=10)
     # systemd 252 builds credentials in a short-lived child mount namespace.
     # Its credential mount must propagate back to PID 1 inside this container.
     # Docker's private /run tmpfs otherwise leaves only root-owned placeholders.
@@ -1167,7 +1169,7 @@ print(json.dumps({'login':200,'loginRetrySameSession':True,'wrongPassword':401,'
     return json.loads(value.stdout)
 
 
-def _outer(domain=False, recovery=False, refuse_mutation=False, application=False, refuse_application=False, diagnostics=False, diagnostics_positive=False, diagnostics_loss=False, checkpoint_v3=False, checkpoint_refuse=False, checkpoint_v4=False, auth_only=False, ingress=False, certificate=False, certificate_tls=False, closed_application=False):
+def _outer(domain=False, recovery=False, refuse_mutation=False, application=False, refuse_application=False, diagnostics=False, diagnostics_positive=False, diagnostics_loss=False, checkpoint_v3=False, checkpoint_refuse=False, checkpoint_v4=False, auth_only=False, ingress=False, certificate=False, certificate_tls=False, closed_application=False, projection_pin=None):
     if sys.platform != "darwin" or os.geteuid() == 0:
         raise RuntimeError("operational V2 systemd composition unavailable")
     selected = _selected()
@@ -1181,6 +1183,16 @@ def _outer(domain=False, recovery=False, refuse_mutation=False, application=Fals
         modules = ROOT / "node_modules"
         container_modules = modules.resolve(strict=True) if modules.is_symlink() else Path("/workspace/node_modules")
         module_mount = ["--mount", f"type=bind,src={modules.resolve()},dst={container_modules},readonly"] if modules.is_symlink() else []
+        projection_mount = []
+        if projection_pin is not None:
+            with projection_pin.open("rb") as stream:
+                raw_pin = stream.read(513)
+            if not 0 < len(raw_pin) <= 512:
+                raise RuntimeError("offline E2 projection pin unavailable")
+            pinned_input = dependencies / "closed-e2-projection-pin.json"
+            pinned_input.write_bytes(raw_pin)
+            pinned_input.chmod(0o444)
+            projection_mount = ["--mount", f"type=bind,src={pinned_input},dst=/fixture-deps/closed-e2-projection-pin.json,readonly"]
         command = [
             "run",
             "-d",
@@ -1234,6 +1246,7 @@ def _outer(domain=False, recovery=False, refuse_mutation=False, application=Fals
             "--mount",
             f"type=bind,src={ROOT},dst=/workspace,readonly",
             *module_mount,
+            *projection_mount,
             "--mount",
             f"type=bind,src={esbuild},dst={container_modules}/esbuild/bin/esbuild,readonly",
             "--mount",
@@ -1286,7 +1299,8 @@ def _outer(domain=False, recovery=False, refuse_mutation=False, application=Fals
                 if not _all_active(states, dependencies):
                     raise RuntimeError("closed fixture roles unavailable")
                 proof = _docker(["exec", name, "/usr/bin/python3", "-I", "-B",
-                    "/workspace/" + str(CLOSED_PROBE.relative_to(ROOT))], check=True, stdout=subprocess.PIPE,
+                    "/workspace/" + str(CLOSED_PROBE.relative_to(ROOT)),
+                    *(["--verify-e2-pair"] if projection_pin is not None else [])], check=True, stdout=subprocess.PIPE,
                     text=True, timeout=35)
                 print(proof.stdout.strip())
                 return
@@ -1582,6 +1596,8 @@ def main():
         _outer(application=True)
     elif sys.argv[1:] == ["--closed-application-selection"]:
         _outer(application=True, closed_application=True)
+    elif len(sys.argv) == 3 and sys.argv[1] == "--closed-e2-pair":
+        _outer(application=True, closed_application=True, projection_pin=Path(sys.argv[2]))
     else:
         raise RuntimeError("operational V2 systemd composition unavailable")
 
