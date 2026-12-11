@@ -8,6 +8,7 @@ import {
   claimMainReceiptSupervisorSessionFixtureChannel, receiptSupervisorReviewFixtureProtocol, receiptSupervisorReviewWriteFixtureProtocol,
   receiptSupervisorApprovalWriteFixtureProtocol, receiptSupervisorReviewApprovalFixtureProtocol,
   receiptSupervisorApprovalInspectionFixtureProtocol,
+  receiptSupervisorApprovalContinuationFixtureProtocol,
 } from '../server/intake/operational-main-receipt-supervisor-fixture.mjs';
 
 const peers=new WeakMap();
@@ -309,7 +310,13 @@ function takeSupervisorChannel(peer,branded){
           frame?.protocol===receiptSupervisorApprovalWriteFixtureProtocol;
         const reviewApproval=frame?.protocol===receiptSupervisorReviewApprovalFixtureProtocol;
         const approvalInspection=frame?.protocol===receiptSupervisorApprovalInspectionFixtureProtocol;
-        if(['reserveReview','observeReview','confirmReview','observePreparedApproval'].includes(frame?.op))throw fail();
+        const continuation=frame?.protocol===receiptSupervisorApprovalContinuationFixtureProtocol;
+        if(['reserveReview','observeReview','confirmReview','observePreparedApproval','armApproval',
+          'confirmApproval','observeApproval'].includes(frame?.op))throw fail();
+        if(continuation||frame?.op==='beginPreparedApprovalWrite'){
+          if(!continuation||!['beginPreparedApprovalWrite','confirmCommittedApproval','observeCommittedApproval'].includes(frame?.op)||
+             !branded||state.identity.compoundReviewApproval!==true||frame.sessionId!==state.reviewSessionId)throw fail();
+        }
         if(approvalInspection||frame?.op==='beginPreparedApprovalInspection'){
           if(!approvalInspection||frame?.op!=='beginPreparedApprovalInspection'||!branded||
              state.identity.compoundReviewApproval!==true||frame.sessionId!==state.reviewSessionId)throw fail();
@@ -318,7 +325,7 @@ function takeSupervisorChannel(peer,branded){
           if(!reviewApproval||!branded||state.identity.compoundReviewApproval!==true||
              frame.sessionId!==state.reviewSessionId)throw fail();
         }else if(review&&state.identity.compoundReviewApproval===true)throw fail();
-        if((inspection||review||approval)&&(!branded||!state.reviewSessionId||frame.sessionId!==state.reviewSessionId||
+        if(!continuation&&(inspection||review||approval)&&(!branded||!state.reviewSessionId||frame.sessionId!==state.reviewSessionId||
            review!==(state.identity.compoundReviewWrite===true)||approval!==(state.identity.compoundApprovalWrite===true)))throw fail();
         return await new Promise((resolve,reject)=>{
           let received=Buffer.alloc(0);

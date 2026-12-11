@@ -290,7 +290,7 @@ class OperationAuthority:
 
 
 class ReviewApprovalPreparation:
-    """Two typed slots in the original CAS. Approval can only become PREPARED."""
+    """Two typed slots in the original CAS, with separate confirmation proofs."""
 
     def __init__(self, profile):
         self.context = {field: profile[field] for field in OPERATION_CONTEXT_FIELDS}
@@ -298,6 +298,8 @@ class ReviewApprovalPreparation:
         self.intent = profile["approvalIntent"]
         self.review_proof = None
         self.approval = None
+        self.approval_grant = None
+        self.approval_proof = None
 
     def reply(self, request, may_elect, elected):
         op = request["op"]
@@ -305,6 +307,8 @@ class ReviewApprovalPreparation:
             return self.prepare_approval(request)
         if op == "observePreparedApproval" and not may_elect:
             return self.observe_prepared_approval(request)
+        if op in ("armApproval", "confirmApproval", "observeApproval") and not may_elect:
+            return self.approval_write_reply(request)
         if (op == "reserveReview" and may_elect) or (op == "observeReview" and not may_elect):
             expected = {"protocol", "op", "challenge", *OPERATION_FIELDS}
             if set(request) != expected:
@@ -353,9 +357,9 @@ class ReviewApprovalPreparation:
         self.approval = {"seed": seed, "predecessor": self.review.successor, "state": "PREPARED"}
         return self.prepared_approval_status(request)
 
-    def observe_prepared_approval(self, request):
+    def check_approval_frame(self, request, extra_fields=()):
         fields = {"protocol", "op", "challenge", *OPERATION_CONTEXT_FIELDS,
-                  "sessionId", "parentGrantId", "parentProofDigest", "predecessor", "seed"}
+                  "sessionId", "parentGrantId", "parentProofDigest", "predecessor", "seed", *extra_fields}
         if (set(request) != fields or self.review.state != "CONFIRMED" or self.approval is None
                 or any(request[field] != value for field, value in self.context.items())
                 or request["sessionId"] != self.review_proof["sessionId"]
@@ -363,7 +367,55 @@ class ReviewApprovalPreparation:
                 or request["parentProofDigest"] != self.review_proof["proofDigest"]
                 or any(request[field] != self.approval[field] for field in ("predecessor", "seed"))):
             raise unavailable()
+
+    def observe_prepared_approval(self, request):
+        self.check_approval_frame(request)
+        if self.approval["state"] != "PREPARED":
+            raise unavailable()
         return self.prepared_approval_status(request)
+
+    def approval_write_reply(self, request):
+        op = request["op"]
+        if op == "armApproval":
+            self.check_approval_frame(request, ("grantId",))
+            if (self.approval["state"] != "PREPARED" or self.approval_grant is not None
+                    or not matches(HEX64, request["grantId"]) or request["grantId"] == request["parentGrantId"]):
+                raise unavailable()
+            self.approval_grant = request["grantId"]
+            return self.prepared_approval_status(request)
+        fields = ("grantId", "successor", "proofDigest", "receipt")
+        self.check_approval_frame(request, fields)
+        if (self.approval_grant is None or request["grantId"] != self.approval_grant
+                or not matches(HEX64, request["proofDigest"])):
+            raise unavailable()
+        proof = {field: request[field] for field in fields}
+        successor, predecessor = proof["successor"], self.approval["predecessor"]
+        valid_head(successor)
+        if (int(successor["position"]) != int(predecessor["position"]) + 1
+                or int(successor["version"]) != int(predecessor["version"]) + 2):
+            raise unavailable()
+        self.check_approval_receipt(proof["receipt"])
+        if self.approval_proof is not None:
+            if self.approval_proof != proof:
+                raise unavailable()
+        elif op == "confirmApproval":
+            self.approval_proof = proof
+            self.approval["state"] = "CONFIRMED"
+        else:
+            raise unavailable()
+        return {**self.prepared_approval_status(request), "successor": successor}
+
+    def check_approval_receipt(self, receipt):
+        if not isinstance(receipt, dict) or set(receipt) != {"status", "approvalId", "revision", "rejectCode"}:
+            raise unavailable()
+        if receipt["status"] == 200:
+            if (not matches(UUID4, receipt["approvalId"]) or receipt["revision"] != self.approval["seed"]["revision"]
+                    or receipt["rejectCode"] is not None):
+                raise unavailable()
+        elif (receipt["status"] != 409 or receipt["approvalId"] is not None or receipt["revision"] is not None
+              or receipt["rejectCode"] not in ("campaign_ineligible", "revision_obsolete", "approval_invalidated",
+                                               "approval_window_expired")):
+            raise unavailable()
 
     def prepared_approval_status(self, request):
         return {**request, **self.approval, "successor": None, "scopeAvailable": False,

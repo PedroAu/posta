@@ -17,6 +17,7 @@ export const receiptSupervisorReviewWriteFixtureProtocol='POSTA_MAIN_RECEIPT_FIX
 export const receiptSupervisorApprovalWriteFixtureProtocol='POSTA_MAIN_RECEIPT_FIXTURE_APPROVAL_WRITE_GRANT_FD6_V1';
 export const receiptSupervisorReviewApprovalFixtureProtocol='POSTA_MAIN_RECEIPT_FIXTURE_REVIEW_APPROVAL_PREPARE_FD6_V4';
 export const receiptSupervisorApprovalInspectionFixtureProtocol='POSTA_MAIN_RECEIPT_FIXTURE_APPROVAL_INSPECTION_GRANT_FD6_V4';
+export const receiptSupervisorApprovalContinuationFixtureProtocol='POSTA_MAIN_RECEIPT_FIXTURE_APPROVAL_WRITE_GRANT_FD6_V4';
 const reviewTtlMs=5000;
 const approvalInspectionTtlMs=5000;
 const expectedProfile=Object.freeze({schemaVersion:'0019',possibleKind:'campaign-revision',
@@ -24,6 +25,7 @@ const expectedProfile=Object.freeze({schemaVersion:'0019',possibleKind:'campaign
 const sessions=new WeakMap(), pendingChannels=new WeakMap(), proofs=new WeakMap();
 const reviewGrants=new WeakMap(), reviewWriteGrants=new WeakMap(), approvalWriteGrants=new WeakMap();
 const approvalInspectionGrants=new WeakMap();
+const approvalContinuationGrants=new WeakMap(),committedContinuations=new WeakMap();
 const commitTickets=new WeakMap(), committedReviews=new WeakMap();
 const fail=()=>{throw new Error('Handshake FD6 da fixture 0019 indisponível.');};
 
@@ -299,7 +301,7 @@ async function executeWriteGrant(grant,context,pinFd,input,grants){
     committed=commitMainReceiptCoordinatorFixture(context,ticket,pinFd,request);
     state.closeCommit=committed.close;
     const result=await exchangeCommittedReview(entry,committed,false);
-    committedReviews.set(grant,{entry,committed,request,replaying:false});
+    committedReviews.set(grant,{entry,committed,request,busy:false});
     return result;
   }catch(error){
     closeMainReceiptSupervisorSessionFixture(session);
@@ -318,9 +320,9 @@ export async function replayMainReceiptSupervisorCommittedApprovalFixture(grant,
 
 export async function prepareMainReceiptSupervisorApprovalFixture(grant,...extra){
   const active=committedReviews.get(grant);
-  if(extra.length||!active||active.replaying||active.prepareSpent||!active.entry.state.identity.compoundReviewApproval)fail();
+  if(extra.length||!active||active.busy||active.prepareSpent||!active.entry.state.identity.compoundReviewApproval)fail();
   active.prepareSpent=true;
-  active.preparing=true;
+  active.busy=true;
   const {entry,committed}=active,{session,state}=entry;
   let dispatched=false;
   try{
@@ -356,7 +358,7 @@ export async function prepareMainReceiptSupervisorApprovalFixture(grant,...extra
     if(dispatched)throw Object.assign(new Error('Preparo da aprovação da fixture 0019 indeterminado.',{cause:error}),
       {status:503,indeterminate:true});
     throw error;
-  }finally{active.preparing=false;}
+  }finally{active.busy=false;}
 }
 
 function reprovePreparedApproval(active,sampleSessionClock){
@@ -368,16 +370,27 @@ function reprovePreparedApproval(active,sampleSessionClock){
 }
 
 export async function requestMainReceiptSupervisorApprovalInspectionGrantFixture(reviewGrant,...extra){
+  if(extra.length)fail();
+  return requestPreparedApprovalGrant(reviewGrant,false);
+}
+
+export async function requestMainReceiptSupervisorPreparedApprovalWriteGrantFixture(reviewGrant,...extra){
+  if(extra.length)fail();
+  return requestPreparedApprovalGrant(reviewGrant,true);
+}
+
+async function requestPreparedApprovalGrant(reviewGrant,write){
   const active=committedReviews.get(reviewGrant);
-  if(extra.length||!active?.prepared||active.replaying||active.inspectionGrantSpent)fail();
-  active.inspectionGrantSpent=true;
-  active.issuingInspectionGrant=true;
+  if(!active?.prepared||active.busy||active.approvalGrantSpent)fail();
+  active.approvalGrantSpent=true;
+  active.busy=true;
   const {entry,prepared}=active,{session,state}=entry;
   try{
     reprovePreparedApproval(active);
     const challenge=randomBytes(16).toString('hex');
-    const request=Object.freeze({protocol:receiptSupervisorApprovalInspectionFixtureProtocol,
-      op:'beginPreparedApprovalInspection',scope:entry.observed.scope,sessionId:state.sessionId,
+    const protocol=write?receiptSupervisorApprovalContinuationFixtureProtocol:receiptSupervisorApprovalInspectionFixtureProtocol;
+    const op=write?'beginPreparedApprovalWrite':'beginPreparedApprovalInspection';
+    const request=Object.freeze({protocol,op,scope:entry.observed.scope,sessionId:state.sessionId,
       parentGrantId:entry.inspected.grantId,predecessor:prepared.head,parentProofDigest:prepared.parentProofDigest,challenge});
     const deadline=performance.now()+approvalInspectionTtlMs;
     const sent=process.hrtime.bigint();
@@ -385,7 +398,7 @@ export async function requestMainReceiptSupervisorApprovalInspectionGrantFixture
     const received=process.hrtime.bigint();
     checkGrantFence(session,state,deadline);
     const tags={state:'PREPARED',successor:null,scopeAvailable:false,transport:'RESPONSE_RECEIVED',
-      simulatorOnly:true,sqliteCommitVerified:false,inspectionOnly:true,fixtureWriteOnly:false,
+      simulatorOnly:true,sqliteCommitVerified:false,inspectionOnly:!write,fixtureWriteOnly:write,
       kind:'campaign-revision',ttlMs:approvalInspectionTtlMs,instance:state.identity.instance};
     const {scope,predecessor,binding,seed,grantId,wallUnixNs,...header}=capturePlainData(reply,
       [...Object.keys(request),...Object.keys(tags),'binding','seed','grantId','wallUnixNs']);
@@ -399,50 +412,129 @@ export async function requestMainReceiptSupervisorApprovalInspectionGrantFixture
     sameRecord(seed,prepared.seed);
     const inspected=Object.freeze({grantId,parentGrantId:request.parentGrantId,scope:expectedScope,head:expectedHead,
       binding:entry.observed.binding,seed:prepared.seed,kind:tags.kind,ttlMs:tags.ttlMs,queryOnly:true,
-      inspectionOnly:true,fixtureWriteOnly:false,scopeAvailable:false});
+      inspectionOnly:!write,fixtureWriteOnly:write,scopeAvailable:false});
     const evidence={active,session,state,deadline,sent,received,wall:BigInt(wallUnixNs),inspected};
     reprovePreparedApproval(active,()=>clockFromGrant(evidence,null).sessionNow);
     checkGrantFence(session,state,deadline);
     const grant=Object.freeze({});
-    approvalInspectionGrants.set(grant,evidence);
+    const grants=write?approvalContinuationGrants:approvalInspectionGrants;
+    grants.set(grant,evidence);
     return grant;
   }catch(error){
     closeMainReceiptSupervisorSessionFixture(session);
-    throw Object.assign(new Error('Inspeção da aprovação da fixture 0019 indisponível.',{cause:error}),{status:503});
-  }finally{active.issuingInspectionGrant=false;}
+    throw Object.assign(new Error('Grant da aprovação da fixture 0019 indisponível.',{cause:error}),{status:503});
+  }finally{active.busy=false;}
 }
 
 export async function inspectMainReceiptSupervisorApprovalInspectionGrantFixture(grant,...extra){
-  const item=approvalInspectionGrants.get(grant);
-  if(extra.length||!item)fail();
+  if(extra.length)fail();
+  return inspectPreparedApprovalGrant(grant,approvalInspectionGrants);
+}
+
+export async function inspectMainReceiptSupervisorPreparedApprovalWriteGrantFixture(grant,...extra){
+  if(extra.length)fail();
+  return inspectPreparedApprovalGrant(grant,approvalContinuationGrants);
+}
+
+function inspectPreparedApprovalGrant(grant,grants){
+  const item=grants.get(grant);
+  if(!item)fail();
   const {active,session,state,deadline,inspected}=item;
-  if(active.replaying)fail();
+  if(active.busy)fail();
   try{
     reprovePreparedApproval(active,()=>clockFromGrant(item,null).sessionNow);
     checkGrantFence(session,state,deadline);
     return inspected;
   }catch(error){
-    approvalInspectionGrants.delete(grant);
+    grants.delete(grant);
     closeMainReceiptSupervisorSessionFixture(session);
     throw error;
   }
 }
 
+function unavailableApprovalContinuation(cause){
+  return Object.assign(new Error('Confirmação da aprovação V4 da fixture 0019 indeterminada.',{cause}),
+    {status:503,indeterminate:true});
+}
+
+async function exchangeApprovalContinuation(item,committed,replay){
+  const {active,session,state,inspected}=item,{prepared}=active;
+  if(sessionState(session)!==state)fail();
+  const sample=()=>clockFromGrant(item,null,true).sessionNow;
+  const snapshot=committed.reprove(replay,sample);
+  const digest=value=>createHash('sha256').update(JSON.stringify(['POSTA_MAIN_RECEIPT_FIXTURE_APPROVAL_WRITE_PROOF_V4',
+    state.identity.instance,state.sessionId,inspected.grantId,inspected.parentGrantId,inspected.scope,
+    inspected.binding,prepared.parentProofDigest,inspected.seed,inspected.head,value.head,value.projection,value.receipt])).digest('hex');
+  const proof=digest(snapshot);
+  if(proof!==digest(committed.snapshot))fail();
+  const request=Object.freeze({protocol:receiptSupervisorApprovalContinuationFixtureProtocol,
+    op:replay?'observeCommittedApproval':'confirmCommittedApproval',challenge:randomBytes(16).toString('hex'),
+    sessionId:state.sessionId,scope:inspected.scope,grantId:inspected.grantId,parentGrantId:inspected.parentGrantId,
+    predecessor:inspected.head,successor:snapshot.head,proofDigest:proof,receipt:snapshot.projection});
+  const reply=await state.channel.exchange(request);
+  const tags={state:'CONFIRMED',scopeAvailable:false,transport:'RESPONSE_RECEIVED',simulatorOnly:true,sqliteCommitVerified:false};
+  const {scope,predecessor,successor,receipt,...header}=capturePlainData(reply,[...Object.keys(request),...Object.keys(tags)]);
+  const {scope:expectedScope,predecessor:expectedPredecessor,successor:expectedSuccessor,receipt:expectedReceipt,...expected}=request;
+  sameRecord(header,{...expected,...tags});
+  sameRecord(scope,expectedScope);
+  sameRecord(predecessor,expectedPredecessor);
+  sameRecord(successor,expectedSuccessor);
+  sameRecord(receipt,expectedReceipt);
+  const audited=committed.reprove(replay,sample);
+  if(digest(audited)!==proof||sessionState(session)!==state)fail();
+  return Object.freeze({locallyCommitted:true,authorityConfirmed:true,simulatorOnly:true,sqliteCommitVerified:false,
+    scopeAvailable:false,admission:false,ack:false,send:false,replay,head:audited.head,result:audited.receipt});
+}
+
+export async function executeMainReceiptSupervisorPreparedApprovalWriteFixture(grant,...extra){
+  const item=approvalContinuationGrants.get(grant);
+  if(extra.length||!item||item.active.busy||!approvalContinuationGrants.delete(grant))fail();
+  const {active,session,state,deadline,inspected}=item;
+  active.busy=true;
+  let committed;
+  try{
+    const clock=(windowEnd,replay)=>clockFromGrant(item,windowEnd,replay);
+    const guard=()=>checkGrantFence(session,state,deadline);
+    guard();
+    committed=active.committed.approve(state.channel.reviewBootstrap.approvalIntent,inspected.seed,inspected.head,guard,clock);
+    const result=await exchangeApprovalContinuation(item,committed,false);
+    committedContinuations.set(grant,{item,committed});
+    return result;
+  }catch(error){
+    closeMainReceiptSupervisorSessionFixture(session);
+    if(committed&&!error.indeterminate)throw unavailableApprovalContinuation(error);
+    throw error;
+  }finally{active.busy=false;}
+}
+
+export async function replayMainReceiptSupervisorPreparedApprovalWriteFixture(grant,...extra){
+  const replay=committedContinuations.get(grant);
+  if(extra.length||!replay||replay.item.active.busy)fail();
+  const {item,committed}=replay,{active,session}=item;
+  active.busy=true;
+  try{return await exchangeApprovalContinuation(item,committed,true);}
+  catch(error){
+    committedContinuations.delete(grant);
+    closeMainReceiptSupervisorSessionFixture(session);
+    throw unavailableApprovalContinuation(error);
+  }finally{active.busy=false;}
+}
+
 async function replayCommitted(grant,input,action){
   const active=committedReviews.get(grant);
-  if(!active||active.replaying||active.preparing||active.issuingInspectionGrant||active.entry.inspected.seed.action!==action)fail();
+  if(!active||active.busy||active.entry.inspected.seed.action!==action)fail();
   const {entry,committed,request}=active;
   const {payload,...header}=operationRequest(input,action);
   const {payload:expectedPayload,...expectedHeader}=request;
   sameRecord(header,expectedHeader);
   sameRecord(payload,expectedPayload);
-  active.replaying=true;
+  active.busy=true;
   try{return await exchangeCommittedReview(entry,committed,true);}
   catch(error){
     committedReviews.delete(grant);
     closeMainReceiptSupervisorSessionFixture(entry.session);
     throw committedReviewUnavailable(error);
-  }finally{active.replaying=false;}
+  }finally{active.busy=false;}
 }
 
 export function closeMainReceiptSupervisorSessionFixture(session){

@@ -77,9 +77,11 @@ for await(const line of createInterface({input:process.stdin})){
       const head={position:'1',version:'44',commitment:'a'.repeat(64),snapshot:'b'.repeat(64)};
       const common={scope:grant.scope,challenge:'f'.repeat(32),sessionId:grant.sessionId};
       let next;
-      if(wrongClaim==='v4Inspection') {
-        next={...common,protocol:'POSTA_MAIN_RECEIPT_FIXTURE_APPROVAL_INSPECTION_GRANT_FD6_V4',
-          op:'beginPreparedApprovalInspection',parentGrantId:grant.grantId,predecessor:head,
+      if(wrongClaim==='v4Inspection'||wrongClaim==='v4Write') {
+        const write=wrongClaim==='v4Write';
+        next={...common,protocol:write?'POSTA_MAIN_RECEIPT_FIXTURE_APPROVAL_WRITE_GRANT_FD6_V4':
+          'POSTA_MAIN_RECEIPT_FIXTURE_APPROVAL_INSPECTION_GRANT_FD6_V4',
+          op:write?'beginPreparedApprovalWrite':'beginPreparedApprovalInspection',parentGrantId:grant.grantId,predecessor:head,
           parentProofDigest:'9'.repeat(64)};
       } else {
         next={...common,protocol:grant.protocol,op:'confirmCommittedReview',grantId:grant.grantId,
@@ -195,8 +197,9 @@ class LiteralFd6FixtureTest(unittest.TestCase):
             stage_fault = attack in ("lost-stage-ack", "lost-final-ack", "stage-ack-unlock")
             wrong_claim = {"confirm-wrong-grant": "grantId", "confirm-wrong-session": "sessionId",
                            "review-tries-v4-inspection": "v4Inspection",
-                           "approval-tries-v4-inspection": "v4Inspection"}.get(attack)
-            approval_mode = attack in ("approval-tries-review", "approval-tries-v4-inspection")
+                           "approval-tries-v4-inspection": "v4Inspection",
+                           "review-tries-v4-write": "v4Write", "approval-tries-v4-write": "v4Write"}.get(attack)
+            approval_mode = attack in ("approval-tries-review", "approval-tries-v4-inspection", "approval-tries-v4-write")
             crossed_approval = attack in ("approval-tries-review", "review-tries-approval")
             seed = {**SEED, "action": "approve", "revision": "seeded-revision"} if approval_mode else SEED
             supervisor_write = bool(wrong_claim) or crossed_approval or attack in ("write-use-inspect", "write-cas-read-only")
@@ -377,7 +380,7 @@ class LiteralFd6FixtureTest(unittest.TestCase):
                         review["seed"] = SEED
                     if wrong_claim or attack in ("inspect-use-write", "write-cas-read-only", "approval-tries-review"):
                         review.update(protocol=REVIEW_WRITE, op="beginReviewWrite")
-                    if attack in ("review-tries-approval", "approval-tries-v4-inspection"):
+                    if attack in ("review-tries-approval", "approval-tries-v4-inspection", "approval-tries-v4-write"):
                         review.update(protocol=APPROVAL_WRITE, op="beginApprovalWrite")
                     main_send.write(wire({"slot": 6, "frame": wire(review), "wrongClaim": wrong_claim}).encode("ascii"))
                     main_send.close()
@@ -524,8 +527,9 @@ class LiteralFd6FixtureTest(unittest.TestCase):
             with self.subTest(attack=attack):
                 self.assertIsNone(self.run_exchange(attack))
 
-    def test_legacy_grants_cannot_request_v4_approval_inspection_on_literal_fd6(self):
-        for attack in ("review-tries-v4-inspection", "approval-tries-v4-inspection"):
+    def test_legacy_grants_cannot_request_v4_approval_on_literal_fd6(self):
+        for attack in ("review-tries-v4-inspection", "approval-tries-v4-inspection",
+                       "review-tries-v4-write", "approval-tries-v4-write"):
             with self.subTest(attack=attack):
                 self.assertIsNone(self.run_exchange(attack))
 

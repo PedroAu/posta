@@ -131,6 +131,16 @@ class ReviewApprovalFrames:
         frame.update(op="observePreparedApproval", parentGrantId="5" * 64, parentProofDigest="7" * 64)
         return {**frame, **changes}
 
+    def arm(self, **changes):
+        return self.observe_prepared(**{"op": "armApproval", "grantId": "8" * 64, **changes})
+
+    def approval_commit(self, **changes):
+        proof = {"op": "confirmApproval", "proofDigest": "9" * 64,
+                 "successor": {"position": "2", "version": "46", "commitment": "c" * 64, "snapshot": "d" * 64},
+                 "receipt": {"status": 200, "approvalId": "aaaaaaaa-bbbb-4ccc-8ddd-ffffffffffff",
+                             "revision": self.approval["revision"], "rejectCode": None}}
+        return self.arm(**{**proof, **changes})
+
 
 def stop(process):
     if process.poll() is None:
@@ -395,6 +405,12 @@ class ReceiptBindingAuthorityFixtureTest(unittest.TestCase):
             self.assertEqual(exchange(service, observer, observe, observer=True),
                              {**observe, "state": "PREPARED", "successor": None, "scopeAvailable": False,
                               "transport": "RESPONSE_RECEIVED", "simulatorOnly": True, "sqliteCommitVerified": False})
+            self.assertEqual(exchange(service, observer, frames.arm(), observer=True)["state"], "PREPARED")
+            approval = exchange(service, observer, frames.approval_commit(), observer=True)
+            self.assertEqual(approval["state"], "CONFIRMED")
+            self.assertEqual(approval["successor"]["position"], "2")
+            parent = frames.reserve(op="observeReview")
+            self.assertEqual(exchange(service, observer, parent, observer=True)["successor"], frames.successor)
             self.assertEqual(elect(request("observeBinding"))["winner"], WINNER)
             self.assertIsNone(exchange(service, observer, frames.prepare(), observer=True))
 
@@ -455,6 +471,32 @@ class ReceiptBindingAuthorityFixtureTest(unittest.TestCase):
         self.assertEqual(authority.reply(frames.observe_prepared(), False)["state"], "PREPARED")
         with self.assertRaises(RuntimeError):
             authority.reply(frames.prepare(op="confirmApproval"), False)
+        with self.assertRaises(RuntimeError):
+            authority.reply(frames.approval_commit(), False)
+        with self.assertRaises(RuntimeError):
+            authority.reply(frames.arm(seed=different_revision), False)
+        with self.assertRaises(RuntimeError):
+            authority.reply(frames.arm(predecessor={**frames.successor, "snapshot": "0" * 64}), False)
+        with self.assertRaises(RuntimeError):
+            authority.reply(frames.arm(scope={**SCOPE, "installationId": "other-installation"}), False)
+        with self.assertRaises(RuntimeError):
+            authority.reply(frames.arm(), True)
+        self.assertEqual(authority.reply(frames.arm(), False)["state"], "PREPARED")
+        with self.assertRaises(RuntimeError):
+            authority.reply(frames.arm(), False)
+        with self.assertRaises(RuntimeError):
+            authority.reply(frames.approval_commit(grantId="5" * 64), False)
+        rejection = {"status": 409, "revision": None, "approvalId": None, "rejectCode": "campaign_ineligible"}
+        with self.assertRaises(RuntimeError):
+            authority.reply(frames.approval_commit(receipt={**rejection, "revision": frames.approval["revision"]}), False)
+        with self.assertRaises(RuntimeError):
+            authority.reply(frames.approval_commit(receipt={**rejection, "rejectCode": "transport_error"}), False)
+        confirmed_approval = authority.reply(frames.approval_commit(receipt=rejection), False)
+        self.assertEqual(confirmed_approval["receipt"], rejection)
+        self.assertEqual(confirmed_approval["state"], "CONFIRMED")
+        self.assertEqual(authority.reply(frames.approval_commit(op="observeApproval", receipt=rejection), False)["successor"],
+                         confirmed_approval["successor"])
+        self.assertEqual(authority.reply(frames.reserve(op="observeReview"), False)["successor"], frames.successor)
         observed = authority.reply(request("observeBinding"), False)
         self.assertEqual(observed["winner"], WINNER)
 
