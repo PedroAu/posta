@@ -51,7 +51,7 @@ def declaration_pin(raw):
     return encode({"protocol": GATE._PAIR.DECLARATION_PIN, "version": 1, "declarationSha256": digest(raw)})
 
 
-def provision(projection_bytes, projection_pin, projection_sha):
+def package_bound_records(projection_bytes, projection_pin, projection_sha):
     prepared = json.loads(Path("/run/posta-systemd-composition-prepared.json").read_bytes())
     records = {"projection": projection_bytes, "projection_pin": projection_pin,
                "role_policy": Path(GATE._PAIR.POLICY_PATH).read_bytes(),
@@ -76,6 +76,11 @@ def provision(projection_bytes, projection_pin, projection_sha):
         **roles,
     })
     records["declaration_pin"] = declaration_pin(records["declaration"])
+    return records
+
+
+def provision(projection_bytes, projection_pin, projection_sha):
+    records = package_bound_records(projection_bytes, projection_pin, projection_sha)
     CONTROL.mkdir(mode=0o700)
     for name, raw in records.items():
         write_record(name, raw)

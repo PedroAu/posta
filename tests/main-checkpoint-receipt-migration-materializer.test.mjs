@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { chmodSync, constants, copyFileSync, cpSync, existsSync, fstatSync, lstatSync, mkdirSync, openSync, closeSync, readFileSync, renameSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { chmodSync, constants, copyFileSync, cpSync, existsSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, closeSync, readFileSync, readSync, renameSync, rmSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Socket } from 'node:net';
 import { performance } from 'node:perf_hooks';
@@ -675,6 +675,15 @@ async function sealedSnapshot(from,to,integrateWal=false){
   return inspectReceiptMigrationSealedFile(to);
 }
 
+function publishFixtureAndWait(fd,value){
+  assert(Number.isSafeInteger(fd)&&fd>2);
+  writeFileSync(fd,JSON.stringify(value)+'\n');
+  closeSync(fd);
+  const release=Buffer.alloc(1);
+  assert.equal(readSync(0,release,0,1,null),1);
+  assert.equal(release.toString(),'\n');
+}
+
 async function verifyReceiptMigrationFixture(t,approvalScenario,sameGenerationScenario){
   const saved=Object.fromEntries(['NODE_ENV','POSTA_TEST_SLICE','AWS_LAMBDA_FUNCTION_NAME'].map(name=>[name,process.env[name]]));
   t.after(()=>{for(const [key,value]of Object.entries(saved)){if(value===undefined)delete process.env[key];else process.env[key]=value;}});
@@ -729,7 +738,53 @@ async function verifyReceiptMigrationFixture(t,approvalScenario,sameGenerationSc
     db.prepare('INSERT INTO meta(key,value) VALUES(?,?)').run(`posta_fixture_e2_approval_seed:${operationId}`,JSON.stringify(pin));
     seededApproval={request,pin,seed:{operationId,...identity,revision},otherRevision:initialRevision};
   };
-  const f=await createMainV3Fixture({staging:true,compact:true,runtimeStatus:true,reviewedBatchSchema:true,queueControls:true,revisionIdentity:true,
+  const serviceSourceFd=process.env.POSTA_TEST_SERVICE_0018_SOURCE_FD;
+  let f,oldPin,sourcePin,source,confirmedDonorHead,keepServiceOriginals=false;
+  if(serviceSourceFd!==undefined){
+    assert.equal(sameGenerationScenario,'closed-projection');
+    assert.deepEqual([process.getuid(),process.geteuid(),process.getgid(),process.getegid()],[23101,23101,23101,23101]);
+    process.env.NODE_ENV='test';
+    process.env.POSTA_TEST_SLICE='1';
+    delete process.env.AWS_LAMBDA_FUNCTION_NAME;
+    const sourceFd=Number(serviceSourceFd),configFd=Number(process.env.POSTA_TEST_SERVICE_0018_CONFIG_FD);
+    assert(Number.isSafeInteger(sourceFd)&&sourceFd>2&&Number.isSafeInteger(configFd)&&configFd>2&&sourceFd!==configFd);
+    const input=JSON.parse(readFileSync(configFd,'ascii'));
+    const donorStamp=()=>{
+      const info=fstatSync(sourceFd,{bigint:true});
+      assert(info.isFile());
+      const fields=['dev','ino','uid','gid','mode','size','nlink','mtimeNs','ctimeNs'];
+      return Object.fromEntries(fields.map(name=>[name,String(info[name])]));
+    };
+    const expectedStamp=Object.fromEntries(Object.keys(donorStamp()).map(name=>[name,input.donor[name]]));
+    assert.deepEqual(donorStamp(),expectedStamp);
+    const fdInfo=readFileSync(`/proc/self/fdinfo/${sourceFd}`,'ascii');
+    const flags=/^flags:\s*([0-7]+)$/m.exec(fdInfo);
+    assert(flags);
+    assert.equal(parseInt(flags[1],8)&3,0);
+    const size=Number(input.donor.size);
+    assert(Number.isSafeInteger(size)&&size>=512&&size<=64*1024*1024);
+    const bytes=Buffer.alloc(size);
+    for(let offset=0;offset<bytes.length;){
+      const count=readSync(sourceFd,bytes,offset,bytes.length-offset,offset);
+      assert(count>0);
+      offset+=count;
+    }
+    assert.deepEqual(donorStamp(),expectedStamp);
+    closeSync(configFd);
+    closeSync(sourceFd);
+    assert.equal(hash(bytes),input.donor.sha256,'independent sealed 0018 donor hash mismatch');
+    const root=mkdtempSync('/run/posta-closed-e2-service-originals/posta-main-v3-');
+    t.after(()=>{if(!keepServiceOriginals)rmSync(root,{recursive:true,force:true});});
+    const sourcePath=join(root,'selected-source.sqlite');
+    writeFileSync(sourcePath,bytes,{flag:'wx',mode:0o444});
+    sourcePin=inspectReceiptMigrationSealedFile(sourcePath);
+    assert.equal(sourcePin.sha256,input.donor.sha256);
+    assert.notDeepEqual([sourcePin.dev,sourcePin.ino],[input.donor.dev,input.donor.ino]);
+    source={...input.source,integrityKey:Buffer.from(input.source.integrityKey,'hex')};
+    confirmedDonorHead=input.oldHead;
+    f={root,calls:[]};
+  }else{
+  f=await createMainV3Fixture({staging:true,compact:true,runtimeStatus:true,reviewedBatchSchema:true,queueControls:true,revisionIdentity:true,
     beforeSeal(db){
       seedMigrationLedger(db,history);
       db.prepare('INSERT INTO meta(key,value) VALUES(?,?)').run('posta_fixture_c3a_review_seed',JSON.stringify(seededReview));
@@ -757,7 +812,7 @@ async function verifyReceiptMigrationFixture(t,approvalScenario,sameGenerationSc
       if(approvalScenario)seedApprovals(db);
     }});
   t.after(()=>f.close());
-  const oldPin=await sealedSnapshot(f.mainPath,join(f.root,'old-unconfirmed-for-handover.sqlite'));
+  oldPin=await sealedSnapshot(f.mainPath,join(f.root,'old-unconfirmed-for-handover.sqlite'));
   const runtime=await f.load(),session=createMainV3Supervisor(runtime);
   try{
     const committed=await executeOperationalMainOperation(runtime,session,'consent-grant',{contact:'c',purpose:'marketing',actor:'actor',evidence:'synthetic fixture'});
@@ -768,12 +823,14 @@ async function verifyReceiptMigrationFixture(t,approvalScenario,sameGenerationSc
     closeOperationalSupervisorSession(session);
     runtime.close();
   }
-  const sourcePin=await sealedSnapshot(f.mainPath,join(f.root,'selected-source.sqlite'),true);
+  sourcePin=await sealedSnapshot(f.mainPath,join(f.root,'selected-source.sqlite'),true);
   const anchor=parseMainCheckpointAnchor(readFileSync(join(f.credentialDirectory,'posta-intake-main-anchor')));
-  const sourceKey=readFileSync(join(f.credentialDirectory,'posta-intake-main-integrity-key')),targetKey=Buffer.alloc(32,51);
-  t.after(()=>{sourceKey.fill(0);targetKey.fill(0);});
   const fields=['installationId','tenantId','storeId','generationId','epochId','policyVersion','maxRows','maxBytes','maxJournalEntries','genesis'];
-  const source={...Object.fromEntries(fields.map(name=>[name,anchor[name]])),integrityKey:sourceKey};
+  source={...Object.fromEntries(fields.map(name=>[name,anchor[name]])),
+    integrityKey:readFileSync(join(f.credentialDirectory,'posta-intake-main-integrity-key'))};
+  }
+  const targetKey=Buffer.alloc(32,51);
+  t.after(()=>{source.integrityKey.fill(0);targetKey.fill(0);});
   const target={installationId:source.installationId,tenantId:source.tenantId,storeId:source.storeId,generationId:'receipt-generation',
     epochId:'receipt-epoch',policyVersion:source.policyVersion,maxRows:source.maxRows,maxBytes:source.maxBytes,integrityKey:targetKey};
   const plan=describeMainReceiptMigrationPlan({sourceSchemaVersion:'0018',targetSchemaVersion:'0019'});
@@ -781,13 +838,24 @@ async function verifyReceiptMigrationFixture(t,approvalScenario,sameGenerationSc
   let oldHead,evidence;
   try{
     oldHead={...oldDb.prepare(headQuery).get()};
+    if(confirmedDonorHead)assert.deepEqual(oldHead,confirmedDonorHead,'independently confirmed 0018 head mismatch');
     evidence=await proveMainReceiptMigrationCandidate({source:{...source,db:oldDb,assertFence:()=>true},target,expectedHead:oldHead,plan});
   }finally{oldDb.close();}
-  const authorityHead=await f.client.observeHead({
-    expectedVersion:oldHead.version,previousPosition:oldHead.position,previousCommitment:oldHead.commitment,
-  });
-  assert.equal(authorityHead.transport,'RESPONSE_RECEIVED');
-  assert.equal(authorityHead.remoteState,'CONFIRMED');
+  if(serviceSourceFd===undefined){
+    const authorityHead=await f.client.observeHead({
+      expectedVersion:oldHead.version,previousPosition:oldHead.position,previousCommitment:oldHead.commitment,
+    });
+    assert.equal(authorityHead.transport,'RESPONSE_RECEIVED');
+    assert.equal(authorityHead.remoteState,'CONFIRMED');
+    if(process.env.POSTA_TEST_ROOT_0018_FD!==undefined){
+      assert.equal(sameGenerationScenario,'closed-projection');
+      assert.equal(process.geteuid(),0);
+      publishFixtureAndWait(Number(process.env.POSTA_TEST_ROOT_0018_FD),{donor:sourcePin,oldHead,
+        source:{...source,integrityKey:source.integrityKey.toString('hex')}});
+      assert.deepEqual(inspectReceiptMigrationSealedFile(sourcePin.path),sourcePin);
+      return;
+    }
+  }
   async function signFixtureHandover(snapshot,handoverTarget=target){
     process.env.NODE_ENV='production';
     process.env.AWS_LAMBDA_FUNCTION_NAME='receipt-candidate-authority-fixture';
@@ -885,6 +953,18 @@ async function verifyReceiptMigrationFixture(t,approvalScenario,sameGenerationSc
       assert.equal(proof.projectionSha256,digest(expected));
       assert.deepEqual(JSON.parse(encode(proof.observation)),expected);
       assert.equal(proof.observation.materialDigests.length,7);
+      if(process.env.POSTA_TEST_SERVICE_CLOSED_E2_FD!==undefined){
+        const fd=Number(process.env.POSTA_TEST_SERVICE_CLOSED_E2_FD);
+        assert(Number.isSafeInteger(fd)&&fd>2);
+        assert.deepEqual([process.getuid(),process.geteuid(),process.getgid(),process.getegid()],[23101,23101,23101,23101]);
+        publishFixtureAndWait(fd,{projection:encode(proof.observation),projectionSha256:proof.projectionSha256,
+          projectionPin:encode({protocol:'POSTA_MAIN_RECEIPT_CLOSED_PROJECTION_PIN_V1',version:1,
+            projectionSha256:proof.projectionSha256})});
+        assert.deepEqual([sourcePin,built.targetFile].map(readImage),before);
+        assert.deepEqual(f.calls,calls);
+        keepServiceOriginals=true;
+        return;
+      }
       if(process.env.POSTA_TEST_PROVE_NATIVE_CLOSED_E2==='1'){
         const native=spawnSync('/usr/bin/python3',['-I','-B','/workspace/tests/linux/probe-operational-closed-e2-preopen.py'],{
           input:JSON.stringify({projection:encode(proof.observation),projectionSha256:proof.projectionSha256,
@@ -2432,7 +2512,7 @@ async function verifyReceiptMigrationFixture(t,approvalScenario,sameGenerationSc
       ['foreign-epoch',{target:{...target,epochId:'foreign'}}],
       ['wrong-key',{target:{...target,integrityKey:Buffer.alloc(32,52)}}],
       ['wrong-source-key',{source:{...source,integrityKey:Buffer.alloc(32,53)}}],
-      ['reused-key',{target:{...target,integrityKey:sourceKey}}],
+      ['reused-key',{target:{...target,integrityKey:source.integrityKey}}],
       ['mismatched-proof',{evidence:{...evidence,sourceMac:'7'.repeat(64)}}],
       ['legacy-plan',{plan:{...plan,protocol:'POSTA_MAIN_MIGRATION_PLAN_V2',version:2}}],
     ]){

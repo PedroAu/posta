@@ -1,0 +1,27 @@
+[Unit]
+Description=Posta disposable CLOSED E2 read-only pre-open
+ConditionPathExists=/.dockerenv
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+User=posta-intake-coordinator
+Group=posta-intake-coordinator
+ExecStart=/usr/bin/python3 -I -B /run/posta-closed-e2-service-tools/posta-intake-closed-e2-preopen-service.py
+LoadCredential=posta-closed-e2-service-pin:/run/posta-closed-e2-service-authority/posta-closed-e2-service-pin
+StandardInput=null
+StandardOutput=truncate:/run/posta-closed-e2-service-authority/result.json
+StandardError=inherit
+ProtectSystem=strict
+ProtectHome=yes
+ReadOnlyPaths=/run/posta-closed-e2-service-originals /run/posta-closed-e2-service-controls /run/posta-closed-e2-service-tools
+InaccessiblePaths=/run/posta-closed-e2-service-authority /var/lib/posta-intake-coordinator
+PrivateNetwork=yes
+PrivateDevices=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+UMask=0077
+Restart=no
+TimeoutStartSec=15s

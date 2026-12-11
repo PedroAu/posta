@@ -1186,7 +1186,7 @@ print(json.dumps({'login':200,'loginRetrySameSession':True,'wrongPassword':401,'
     return json.loads(value.stdout)
 
 
-def _outer(domain=False, recovery=False, refuse_mutation=False, application=False, refuse_application=False, diagnostics=False, diagnostics_positive=False, diagnostics_loss=False, checkpoint_v3=False, checkpoint_refuse=False, checkpoint_v4=False, auth_only=False, ingress=False, certificate=False, certificate_tls=False, closed_application=False, projection_pin=None, native_closed_e2=False):
+def _outer(domain=False, recovery=False, refuse_mutation=False, application=False, refuse_application=False, diagnostics=False, diagnostics_positive=False, diagnostics_loss=False, checkpoint_v3=False, checkpoint_refuse=False, checkpoint_v4=False, auth_only=False, ingress=False, certificate=False, certificate_tls=False, closed_application=False, projection_pin=None, native_closed_e2=False, service_closed_e2=False):
     if sys.platform != "darwin" or os.geteuid() == 0:
         raise RuntimeError("operational V2 systemd composition unavailable")
     selected = _selected()
@@ -1288,6 +1288,12 @@ def _outer(domain=False, recovery=False, refuse_mutation=False, application=Fals
             if not started.stdout.strip() or started.stderr:
                 raise RuntimeError("operational V2 systemd composition unavailable")
             system_state = _wait_systemd(name)
+            if service_closed_e2:
+                proof = _docker(["exec", name, "/usr/bin/python3", "-I", "-B",
+                                 "/workspace/tests/linux/probe-operational-closed-e2-service-preopen.py"],
+                                check=True, stdout=subprocess.PIPE, text=True, timeout=75)
+                print(proof.stdout.strip())
+                return
             _docker(
                 ["exec", name, "systemctl", "start", POSTA_UNITS[0]],
                 check=False,
@@ -1624,6 +1630,8 @@ def main():
         _outer(application=True, closed_application=True, projection_pin=Path(sys.argv[2]))
     elif sys.argv[1:] == ["--closed-e2-native-preopen"]:
         _outer(application=True, closed_application=True, native_closed_e2=True)
+    elif sys.argv[1:] == ["--closed-e2-service-preopen"]:
+        _outer(application=True, closed_application=True, service_closed_e2=True)
     else:
         raise RuntimeError("operational V2 systemd composition unavailable")
 

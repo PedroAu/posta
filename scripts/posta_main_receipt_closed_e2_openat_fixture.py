@@ -11,10 +11,26 @@ import re
 import resource
 import stat
 import sys
+from typing import NamedTuple
 
 
 CONTROL = "/run/posta-closed-e2-control"
 ORIGINALS = "/run/posta-closed-e2-originals"
+SERVICE_CONTROL = "/run/posta-closed-e2-service-controls"
+SERVICE_ORIGINALS = "/run/posta-closed-e2-service-originals"
+SERVICE_UID = SERVICE_GID = 23101
+
+
+class _Layout(NamedTuple):
+    control: str
+    originals: str
+    owner: int
+    group: int
+    control_mode: int
+
+
+_ROOT_LAYOUT = _Layout(CONTROL, ORIGINALS, 0, 0, 0o40700)
+_SERVICE_LAYOUT = _Layout(SERVICE_CONTROL, SERVICE_ORIGINALS, SERVICE_UID, SERVICE_GID, 0o40550)
 _FLAGS = os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK
 _DIR_FLAGS = os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_DIRECTORY
 _NAMES = {"source": ("selected-source.sqlite", 9), "target": ("candidate-main.sqlite", 4)}
@@ -32,10 +48,13 @@ _ID = ("installationId", "tenantId", "storeId", "generationId", "epochId", "poli
 _PROJECTION = ("protocol", "version", "mode", "sourceSchemaVersion", "targetSchemaVersion", "planSha256",
                "source", "target", "handoverSha256", "externalPin", "materialDigests", "e2MaterialsSha256",
                "authorityCurrent", "selectionActive", "scopeAvailable", "activationPermitted")
-_PAIR_SPEC = importlib.util.spec_from_file_location(
-    "posta_native_closed_pair_contract", Path(__file__).with_name("posta_main_receipt_closed_pair_fixture.py"))
-_PAIR = importlib.util.module_from_spec(_PAIR_SPEC)
-_PAIR_SPEC.loader.exec_module(_PAIR)
+if "_VERIFIED_PAIR_CONTRACT" in globals():
+    _PAIR = _VERIFIED_PAIR_CONTRACT
+else:
+    _PAIR_SPEC = importlib.util.spec_from_file_location(
+        "posta_native_closed_pair_contract", Path(__file__).with_name("posta_main_receipt_closed_pair_fixture.py"))
+    _PAIR = importlib.util.module_from_spec(_PAIR_SPEC)
+    _PAIR_SPEC.loader.exec_module(_PAIR)
 
 
 def _require(condition, reason):
@@ -63,11 +82,11 @@ def _read_control(directory, name, limit):
         return raw, _stamp(info)
 
 
-def _directory(stack, name, *, parent=None):
+def _directory(stack, name, *, parent=None, identity=(0, 0, 0o40700)):
     fd = os.open(name, _DIR_FLAGS, dir_fd=parent)
     stack.callback(os.close, fd)
     info = os.fstat(fd)
-    _require((info.st_uid, info.st_gid, info.st_mode) == (0, 0, 0o40700), "unprotected directory")
+    _require((info.st_uid, info.st_gid, info.st_mode) == identity, "unprotected directory")
     return fd
 
 
@@ -77,7 +96,7 @@ def _uint(value, maximum):
     return int(value)
 
 
-def _projection(raw, digest):
+def _projection(raw, digest, layout):
     _require(hashlib.sha256(raw).hexdigest() == digest, "projection pin mismatch")
     value = _PAIR._parse(raw, 16384, sort_keys=False)
     _require(tuple(value) == _PROJECTION and value["protocol"] == "POSTA_MAIN_RECEIPT_CLOSED_PROJECTION_V1" and
@@ -119,7 +138,7 @@ def _projection(raw, digest):
             _PAIR._hash(item)
         _require(record["identity"]["storeId"] == "main" and
                  tuple(record["file"][key] for key in ("uid", "gid", "mode", "nlink")) ==
-                 ("0", "0", str(0o100444), "1") and
+                 (str(layout.owner), str(layout.group), str(0o100444), "1") and
                  512 <= int(record["file"]["size"]) <= 64 * 1024 * 1024,
                  "invalid sealed original")
     previous, current = value["source"], value["target"]
@@ -128,15 +147,14 @@ def _projection(raw, digest):
              (previous["file"]["dev"], previous["file"]["ino"]) != (current["file"]["dev"], current["file"]["ino"]) and
              current["head"]["position"] == "0", "invalid E2 lineage")
     path = previous["file"]["path"]
-    match = re.fullmatch(re.escape(ORIGINALS) + r"/(posta-main-v3-[A-Za-z0-9]{6})/selected-source\.sqlite", path) if type(path) is str else None
+    match = re.fullmatch(re.escape(layout.originals) + r"/(posta-main-v3-[A-Za-z0-9]{6})/selected-source\.sqlite", path) if type(path) is str else None
     _require(match is not None and current["file"]["path"] ==
-             f"{ORIGINALS}/{match[1]}/candidate/candidate-main.sqlite", "unexpected original paths")
+             f"{layout.originals}/{match[1]}/candidate/candidate-main.sqlite", "unexpected original paths")
     return value, match[1]
 
 
-def _authenticated(stack):
-    _fixture()
-    control = _directory(stack, CONTROL)
+def _authenticated(stack, layout, expected_inputs):
+    control = _directory(stack, layout.control, identity=(0, layout.group, layout.control_mode))
     directory_stamp = _stamp(os.fstat(control))
     inputs = {}
     snapshot = {"directory": directory_stamp}
@@ -144,11 +162,14 @@ def _authenticated(stack):
         raw, stamp = _read_control(control, name, limit)
         inputs[name] = raw
         snapshot[name] = (stamp, hashlib.sha256(raw).hexdigest())
-    _require(_stamp(os.fstat(control)) == _stamp(os.stat(CONTROL, follow_symlinks=False)) == directory_stamp,
+    _require(_stamp(os.fstat(control)) == _stamp(os.stat(layout.control, follow_symlinks=False)) == directory_stamp,
              "protected control directory drifted")
+    if expected_inputs is not None:
+        _require(expected_inputs == {name: snapshot[name][1] for name in inputs},
+                 "service controls differ from independent credential")
     raw, projection_raw = inputs.pop("declaration"), inputs.pop("projection")
     pair = _PAIR.verify_closed_e2_pair_fixture(raw, **inputs)
-    projection, workspace = _projection(projection_raw, pair["projectionSha256"])
+    projection, workspace = _projection(projection_raw, pair["projectionSha256"], layout)
     token = hashlib.sha256(json.dumps(snapshot, sort_keys=True, separators=(",", ":")).encode("ascii")).hexdigest()
     return projection, workspace, token
 
@@ -184,18 +205,18 @@ def _verify_original(directory, name, fd, record):
 
 
 @contextmanager
-def closed_e2_originals_fixture(*, expected_control=None):
-    """Verify the protected input before opening originals, or reprove inherited FDs."""
+def _closed_e2_originals(layout, *, expected_control=None, expected_inputs=None):
     with ExitStack() as stack:
-        projection, workspace, control = _authenticated(stack)
+        projection, workspace, control = _authenticated(stack, layout, expected_inputs)
         inherited = expected_control is not None
         if inherited:
             _require(control == expected_control, "protected controls differ after exec")
-        base = _directory(stack, ORIGINALS)
-        source_dir = _directory(stack, workspace, parent=base)
-        target_dir = _directory(stack, "candidate", parent=source_dir)
+        identity = (layout.owner, layout.group, 0o40700)
+        base = _directory(stack, layout.originals, identity=identity)
+        source_dir = _directory(stack, workspace, parent=base, identity=identity)
+        target_dir = _directory(stack, "candidate", parent=source_dir, identity=identity)
         directories = {"source": source_dir, "target": target_dir}
-        edges = ((base, ORIGINALS, None), (source_dir, workspace, base), (target_dir, "candidate", source_dir))
+        edges = ((base, layout.originals, None), (source_dir, workspace, base), (target_dir, "candidate", source_dir))
         directory_stamps = [_stamp(os.fstat(fd)) for fd, _, _ in edges]
         opened = {}
         for role, (name, number) in _NAMES.items():
@@ -207,7 +228,7 @@ def closed_e2_originals_fixture(*, expected_control=None):
                 _require(fcntl.fcntl(fd, fcntl.F_GETFD) & fcntl.FD_CLOEXEC, "original descriptor must be close-on-exec")
             _verify_original(directory, name, fd, projection[role]["file"])
             opened[role] = fd
-        after, _, after_control = _authenticated(stack)
+        after, _, after_control = _authenticated(stack, layout, expected_inputs)
         _require(projection == after and control == after_control, "protected control inputs changed during open")
         for role, (name, _) in _NAMES.items():
             _verify_original(directories[role], name, opened[role], projection[role]["file"])
@@ -215,6 +236,20 @@ def closed_e2_originals_fixture(*, expected_control=None):
             _require(_stamp(os.fstat(fd)) == _stamp(os.stat(name, dir_fd=parent, follow_symlinks=False)) == before,
                      "original directory drifted")
         yield opened, control
+
+
+def closed_e2_originals_fixture(*, expected_control=None):
+    """Verify protected root fixture input before opening either original."""
+    _fixture()
+    return _closed_e2_originals(_ROOT_LAYOUT, expected_control=expected_control)
+
+
+def closed_e2_service_originals_fixture(expected_inputs, *, expected_control=None):
+    """Candidate service-owned layout, enabled only by the verified bootstrap."""
+    _require("_VERIFIED_PAIR_CONTRACT" in globals() and sys.platform == "linux" and
+             os.getuid() == os.geteuid() == SERVICE_UID and os.getgid() == os.getegid() == SERVICE_GID and
+             Path("/.dockerenv").is_file() and type(expected_inputs) is dict, "isolated service fixture required")
+    return _closed_e2_originals(_SERVICE_LAYOUT, expected_inputs=expected_inputs, expected_control=expected_control)
 
 
 def exec_closed_e2_holder_fixture(source, target, control):
