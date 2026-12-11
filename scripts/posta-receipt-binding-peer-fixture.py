@@ -22,6 +22,7 @@ SENTINEL = 3
 FD6 = 6
 ACTIVATION_DIRECTORY = 7
 OPERATION_BOOTSTRAP = 8
+ACTIVATION_COMPLETE = 9
 SUPERVISOR = Path(__file__).with_name("posta-receipt-supervisor-fd6-fixture.py")
 
 
@@ -65,11 +66,16 @@ def stop(process):
         process.wait(timeout=3)
 
 
-def launch(scope, supervisor_pin, operation_enabled):
+def launch(scope, supervisor_pin, operation_enabled, compound=False):
     PROTOCOL.fixture_required()
     PROTOCOL.scope_key(scope)
     parent = os.getppid()
     if parent <= 1 or not stat.S_ISSOCK(os.fstat(SENTINEL).st_mode):
+        raise PROTOCOL.unavailable()
+    if compound and (supervisor_pin is None or not operation_enabled
+                     or not stat.S_ISSOCK(os.fstat(FD6).st_mode)
+                     or not stat.S_ISDIR(os.fstat(ACTIVATION_DIRECTORY).st_mode)
+                     or not stat.S_ISSOCK(os.fstat(ACTIVATION_COMPLETE).st_mode)):
         raise PROTOCOL.unavailable()
     operation_profile = PROTOCOL.read_operation_bootstrap(OPERATION_BOOTSTRAP, scope, parent) if operation_enabled else None
     with ExitStack() as owned:
@@ -104,12 +110,19 @@ def launch(scope, supervisor_pin, operation_enabled):
                 if fd6.family != socket.AF_UNIX or fd6.type != socket.SOCK_STREAM:
                     raise PROTOCOL.unavailable()
                 fd6.setsockopt(socket.SOL_SOCKET, socket.SO_PASSCRED, 1)
+                supervisor_fds = (observe_peer.fileno(), FD6, ACTIVATION_DIRECTORY, supervisor_sender.fileno())
+                signal_args = [str(ACTIVATION_COMPLETE)] if compound else []
+                if compound:
+                    supervisor_fds += (ACTIVATION_COMPLETE,)
                 observer = owned.enter_context(subprocess.Popen(
-                    [sys.executable, "-I", "-B", str(SUPERVISOR), str(observe_peer.fileno()), str(supervisor_sender.fileno())],
-                    pass_fds=(observe_peer.fileno(), FD6, ACTIVATION_DIRECTORY, supervisor_sender.fileno()),
+                    [sys.executable, "-I", "-B", str(SUPERVISOR), str(observe_peer.fileno()), str(supervisor_sender.fileno()),
+                     *signal_args],
+                    pass_fds=supervisor_fds,
                     stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
                 ))
             os.close(ACTIVATION_DIRECTORY)
+            if compound:
+                os.close(ACTIVATION_COMPLETE)
             supervisor_sender.close()
         owned.callback(stop, observer)
         observe_peer.close()
@@ -123,6 +136,8 @@ def launch(scope, supervisor_pin, operation_enabled):
             service_fds += (OPERATION_BOOTSTRAP,)
             operation_args = ["--operation-bootstrap-fd", str(OPERATION_BOOTSTRAP),
                               "--operation-bootstrap-sha256", PROTOCOL.operation_bootstrap_digest(operation_profile)]
+            if compound:
+                operation_args.append("--operation-closed")
         service = owned.enter_context(subprocess.Popen(
             [sys.executable, "-I", "-B", str(SOURCE), "--elect-fd", str(elect_service.fileno()),
              "--observe-fd", str(observe_service.fileno()), "--ready-fd", str(sender.fileno()),
@@ -146,11 +161,16 @@ def launch(scope, supervisor_pin, operation_enabled):
             raise PROTOCOL.unavailable()
         instance = operation_profile["instance"] if operation_profile is not None else secrets.token_hex(32)
         if supervisor_pin is not None:
-            observer.stdin.write(PROTOCOL.canonical({
+            startup = {
                 "scope": scope, "instance": instance, "nodePid": parent, "authorityPid": service.pid,
                 "nodeStart": process_start(parent), "authorityStart": process_start(service.pid),
                 "bridgeStart": process_start(os.getpid()), "pin": supervisor_pin,
-            }))
+            }
+            if compound:
+                startup["compoundBinding"] = operation_profile["binding"]
+                if operation_profile["profileSha256"] != supervisor_pin.get("profileSha256"):
+                    raise PROTOCOL.unavailable()
+            observer.stdin.write(PROTOCOL.canonical(startup))
             observer.stdin.close()
             if not select.select([supervisor_ready], [], [], 3)[0] or supervisor_ready.read(1) != b"1":
                 raise PROTOCOL.unavailable()
@@ -159,7 +179,9 @@ def launch(scope, supervisor_pin, operation_enabled):
             "authorityPid": service.pid, "supervisorPid": observer.pid, "scope": scope,
             "supervisorEnabled": supervisor_pin is not None,
         }
-        if operation_profile is not None:
+        if compound:
+            peer_ready["compound"] = {key: operation_profile[key] for key in ("binding", "profileSha256", "predecessor")}
+        elif operation_profile is not None:
             peer_ready["operationEnabled"] = True
         sys.stdout.buffer.write(PROTOCOL.canonical(peer_ready))
         sys.stdout.buffer.flush()
@@ -186,12 +208,14 @@ def launch(scope, supervisor_pin, operation_enabled):
 
 def main():
     try:
-        if len(sys.argv) not in (2, 3):
+        args = sys.argv[1:]
+        compound = len(args) == 3 and args[2] == "--compound-bootstrap"
+        if len(args) not in (1, 2) and not compound:
             raise PROTOCOL.unavailable()
-        scope = PROTOCOL.parse_frame(sys.argv[1].encode("ascii"))
-        operation_enabled = len(sys.argv) == 3 and sys.argv[2] == "--operation-bootstrap"
-        pin = PROTOCOL.parse_frame(sys.argv[2].encode("ascii")) if len(sys.argv) == 3 and not operation_enabled else None
-        launch(scope, pin, operation_enabled)
+        scope = PROTOCOL.parse_frame(args[0].encode("ascii"))
+        operation_enabled = compound or (len(args) == 2 and args[1] == "--operation-bootstrap")
+        pin = PROTOCOL.parse_frame(args[1].encode("ascii")) if compound or (len(args) == 2 and not operation_enabled) else None
+        launch(scope, pin, operation_enabled, compound)
     except (IndexError, OSError, ValueError, RuntimeError, RecursionError):
         return 1
     return 0

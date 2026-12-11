@@ -78,7 +78,16 @@ export async function startMainReceiptOperationAuthorityFixture(scope,bootstrapF
   return startFixturePeer(scope,undefined,bootstrapFd);
 }
 
-async function startFixturePeer(scope,supervisorInput,operationBootstrapFd){
+export async function startMainReceiptCompoundBindingPeerFixture(permit,bootstrapFd){
+  if(!campaignRevisionFixtureEnabled()||!Number.isSafeInteger(bootstrapFd)||bootstrapFd<3)throw fail();
+  const {claimCompoundReceiptPeerLaunchFixture}=await import('./main-checkpoint-receipt-fixture-activation.mjs');
+  const launch=claimCompoundReceiptPeerLaunchFixture(permit);
+  const {peer,complete}=await startFixturePeer(launch.scope,launch.supervisorPin,bootstrapFd,launch.expected);
+  try{launch.installed(peer,complete);return peer;}
+  catch(error){closeMainReceiptBindingPeerFixture(peer);throw error;}
+}
+
+async function startFixturePeer(scope,supervisorInput,operationBootstrapFd,compound){
   if(!campaignRevisionFixtureEnabled())throw fail();
   const profile=capturePlainData(scope,scopeFields);
   if(profile.storeId!=='main'||scopeFields.some(key=>typeof profile[key]!=='string'||
@@ -93,6 +102,11 @@ async function startFixturePeer(scope,supervisorInput,operationBootstrapFd){
     stdio[6]='pipe';
     stdio[7]=activationDirectoryFd;
     args.push(canonical(pin));
+    if(compound){
+      stdio[8]=operationBootstrapFd;
+      stdio[9]='pipe';
+      args.push('--compound-bootstrap');
+    }
   }else if(operationBootstrapFd!==undefined){
     stdio[7]='ignore';
     stdio[8]=operationBootstrapFd;
@@ -108,6 +122,7 @@ async function startFixturePeer(scope,supervisorInput,operationBootstrapFd){
     child.stdin.end();
     child.stdio[3].destroy();
     child.stdio[6]?.destroy();
+    child.stdio[9]?.destroy();
   };
   child.on('error',close);
   child.on('exit',close);
@@ -118,6 +133,7 @@ async function startFixturePeer(scope,supervisorInput,operationBootstrapFd){
   child.stdio[6]?.on('error',close);
   child.stdio[6]?.on('end',close);
   child.stdio[6]?.on('close',close);
+  child.stdio[9]?.on('error',close);
   child.stdout.on('data',chunk=>{
     if(closed)return;
     received=Buffer.concat([received,chunk]);
@@ -143,10 +159,11 @@ async function startFixturePeer(scope,supervisorInput,operationBootstrapFd){
   });
   try{
     const ready=await next();
-    const operationEnabled=operationBootstrapFd!==undefined;
+    const operationEnabled=operationBootstrapFd!==undefined&&!compound;
     if(ready.protocol!=='POSTA_RECEIPT_BINDING_PEER_FIXTURE_V1'||
-       Object.keys(ready).length!==(operationEnabled?7:6)||
+       Object.keys(ready).length!==(operationEnabled||compound?7:6)||
        ready.operationEnabled!==(operationEnabled?true:undefined)||ready.supervisorEnabled!==Boolean(supervisorPin)||
+       (compound&&(ready.instance!==compound.instance||canonical(ready.compound)!==canonical(compound.profile)))||
        typeof ready.instance!=='string'||!/^[0-9a-f]{64}$/.test(ready.instance)||
        canonical(ready.scope)!==frame)throw fail();
     const bridge=processPin(child.pid),authority=processPin(ready.authorityPid),supervisor=processPin(ready.supervisorPid);
@@ -155,7 +172,7 @@ async function startFixturePeer(scope,supervisorInput,operationBootstrapFd){
     const sentinel=child.stdio[3]._handle?.fd,supervisorFd=child.stdio[6]?._handle?.fd;
     const peer=Object.freeze({});
     const identity=Object.freeze({instance:ready.instance,authorityPid:authority.pid,scope:profile,
-      ...(operationEnabled?{operationEnabled:true}:{})});
+      ...(operationEnabled?{operationEnabled:true}:{}),...(compound?{compoundActivation:true}:{})});
     peers.set(peer,{pins:[bridge,authority,supervisor],identity,sentinel,sentinelInode:fdPin(sentinel),
       supervisorFd,supervisorInode:supervisorPin?fdPin(supervisorFd):null,supervisorClaimed:false,supervisorSocket:child.stdio[6],
       probe:Buffer.alloc(1),close,get closed(){return closed;},
@@ -173,7 +190,45 @@ async function startFixturePeer(scope,supervisorInput,operationBootstrapFd){
       },
     });
     inspectMainReceiptBindingPeerFixture(peer);
-    return peer;
+    if(!compound)return peer;
+    const signal=child.stdio[9],fd=signal._handle?.fd,signalInode=fdPin(fd);
+    let used=false;
+    async function complete(){
+      if(used)throw fail();
+      used=true;
+      try{
+        inspectMainReceiptBindingPeerFixture(peer);
+        if(fdPin(fd)!==signalInode)throw fail();
+        const frame={protocol:'POSTA_MAIN_RECEIPT_FIXTURE_ACTIVATION_COMPLETE_V1',
+          instance:compound.instance,bindingSha256:compound.profile.binding.bindingSha256};
+        await new Promise((resolve,reject)=>{
+          let response=Buffer.alloc(0),ended=false;
+          const stop=error=>{
+            clearTimeout(timer);
+            signal.off('data',collect);
+            signal.off('end',finish);
+            signal.off('close',closedSignal);
+            if(error)reject(error);else resolve();
+          };
+          const collect=chunk=>{
+            response=Buffer.concat([response,chunk]);
+            if(response.length>limit)stop(fail());
+          };
+          const finish=()=>{
+            ended=true;
+            stop(response.equals(Buffer.from(canonical({...frame,accepted:true})))?null:fail());
+          };
+          const closedSignal=()=>{if(!ended)stop(fail());};
+          const timer=setTimeout(()=>stop(fail()),5000);
+          signal.on('data',collect);
+          signal.once('end',finish);
+          signal.once('close',closedSignal);
+          signal.end(canonical(frame),error=>{if(error)stop(error);});
+        });
+        inspectMainReceiptBindingPeerFixture(peer);
+      }catch(error){close();throw error;}
+    }
+    return {peer,complete};
   }catch(error){close();throw error;}
 }
 

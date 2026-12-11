@@ -14,6 +14,8 @@ import {
 } from '../scripts/main-checkpoint-receipt-candidate-fixture-loader.mjs';
 import {
   activateMainReceiptCandidateFixture, closeMainReceiptActivationFixture, createReceiptActivationAuthorityFixture,
+  activateCompoundReceiptFixture, closeCompoundReceiptActivationFixture, inspectCompoundReceiptActivationFixture,
+  launchCompoundReceiptActivationFixture, prepareCompoundReceiptActivationFixture,
   closeSeededMainReceiptReviewFixture, executeSeededMainReceiptReviewFixture, issueSeededMainReceiptReviewFixture,
   electMainReceiptActivationBindingFixture, inspectMainReceiptActivationFixture,
   inspectMainReceiptBindingElectionFixture, reopenMainReceiptActivationFixture,
@@ -37,7 +39,8 @@ import {
   handshakeMainReceiptSupervisorFixture, inspectMainReceiptSupervisorProofFixture,
 } from '../server/intake/operational-main-receipt-supervisor-fixture.mjs';
 import {
-  closeMainReceiptBindingPeerFixture, inspectMainReceiptBindingPeerFixture, startMainReceiptBindingPeerFixture,
+  closeMainReceiptBindingPeerFixture, exchangeMainReceiptBindingPeerFixture,
+  inspectMainReceiptBindingPeerFixture, startMainReceiptBindingPeerFixture, startMainReceiptOperationAuthorityFixture,
 } from '../scripts/main-receipt-binding-peer-fixture.mjs';
 import { assertOperationalSupervisorSession, closeOperationalSupervisorSession } from '../server/intake/operational-supervisor-scope.mjs';
 import { loadMigrations } from '../server/migrations/runner.mjs';
@@ -268,6 +271,142 @@ test('offline 0018 V2 materialization seals a distinct inode without granting ho
     return {selected,built,directory,leasePath,backupPin,openF0,leaseFd};
   }
   const assertClosed=fd=>assert.throws(()=>fstatSync(fd),{code:'EBADF'});
+
+  await t.test('activates the projected E2 binding and keeps the compound operation lane closed',async fixtureTest=>{
+    const compoundTarget={...target,generationId:'receipt-compound-c3c1',epochId:'receipt-compound-c3c1',integrityKey:Buffer.alloc(32,56)};
+    fixtureTest.after(()=>compoundTarget.integrityKey.fill(0));
+    const compoundSource=new DatabaseSync(`file:${sourcePin.path}?mode=ro&immutable=1`,{readOnly:true});
+    let compoundEvidence;
+    try{
+      compoundEvidence=await proveMainReceiptMigrationCandidate({
+        source:{...source,db:compoundSource,assertFence:()=>true},target:compoundTarget,expectedHead:oldHead,plan,
+      });
+    }finally{compoundSource.close();}
+    const {verifiedHandover}=await signFixtureHandover(compoundEvidence.target.projectedRoot,compoundTarget);
+    const bundle=await setup('c3c1-compound',{
+      ...input,target:compoundTarget,evidence:compoundEvidence,verifiedHandover,
+    });
+    const f0=await bundle.openF0(),leaseFd=bundle.leaseFd();
+    const path=bundle.built.targetFile.path;
+    const intentPath=join(bundle.directory,intentName),terminalPath=join(bundle.directory,terminalName);
+    const authorityCalls=[...f.calls];
+    let preview,peer,activated,possession,coordinator,supervisorSession;
+    try{
+      preview=prepareCompoundReceiptActivationFixture({candidate:bundle.selected,context:f0,leaseFd,backupPin:bundle.backupPin});
+      assert.throws(()=>inspectMainReceiptCandidateContextFixture(f0));
+      assert.throws(()=>inspectCompoundReceiptActivationFixture({...preview}));
+      assert.equal(permissions(path),0o444);
+      assert.equal(existsSync(intentPath)||existsSync(terminalPath),false);
+      const {instance,scope,binding,profileSha256,predecessor,intentSha256}=inspectCompoundReceiptActivationFixture(preview);
+      const stat=readFileSync('/proc/self/stat','ascii');
+      const launcher={pid:process.pid,startTime:stat.slice(stat.lastIndexOf(')')+2).split(' ')[19],
+        bootId:readFileSync('/proc/sys/kernel/random/boot_id','ascii').trim()};
+      const operation={instance,scope,binding,profileSha256,predecessor,seed:{
+        action:'review',operationId:seededRequest.operationId,authorityId:seededAuthorityId,requestDigest,
+      }};
+      const boot={protocol:'POSTA_MAIN_RECEIPT_FIXTURE_OPERATION_BOOTSTRAP_V1',launcher,...operation};
+      const canonical=value=>JSON.stringify(value,(_key,item)=>item&&typeof item==='object'?
+        Object.fromEntries(Object.entries(item).sort(([a],[b])=>a<b?-1:a>b?1:0)):item)+'\n';
+      const bootPath=join(f.root,'c3c1-bootstrap');
+      writeFileSync(bootPath,canonical(boot),{mode:0o400,flag:'wx'});
+      const bootstrapFd=openSync(bootPath,constants.O_RDONLY|constants.O_NOFOLLOW);
+      try{peer=await launchCompoundReceiptActivationFixture(preview,bootstrapFd);}
+      finally{closeSync(bootstrapFd);}
+      const identity=inspectMainReceiptBindingPeerFixture(peer);
+      assert.equal(identity.instance,instance);
+      assert.equal(identity.compoundActivation,true);
+      assert.equal(identity.operationEnabled,undefined);
+      const election={protocol:'POSTA_MAIN_RECEIPT_FIXTURE_BINDING_ELECTION_V1',op:'electBinding',
+        challenge:randomUUID().replaceAll('-',''),scope,binding};
+      const electedBeforeDisk=await exchangeMainReceiptBindingPeerFixture(peer,election);
+      assert.equal(electedBeforeDisk.state,'ELECTED');
+      assert.deepEqual(electedBeforeDisk.winner,binding);
+      assert.equal(existsSync(intentPath)||existsSync(terminalPath),false);
+      const authority=createReceiptActivationAuthorityFixture(verifiedHandover,async request=>({
+        ...request,transport:'RESPONSE_RECEIVED',remoteState:'CONFIRMED',head:predecessor,
+      }),peer);
+      activated=await activateCompoundReceiptFixture(preview,authority);
+      await assert.rejects(activateCompoundReceiptFixture(preview,authority));
+      assert.equal(permissions(path),0o600);
+      assert.equal(hash(readFileSync(intentPath)),intentSha256);
+      assert.equal(hash(readFileSync(terminalPath)),binding.bindingSha256);
+      const reviewPinPath=join(f.root,'c3c1-valid-c3a-pin');
+      const tenantId=inspectMainReceiptActivationFixture(activated).profile.tenantId;
+      writeFileSync(reviewPinPath,JSON.stringify({
+        protocol:'POSTA_MAIN_RECEIPT_SEEDED_REVIEW_PIN_V1',
+        installationId:scope.installationId,tenantId,storeId:scope.storeId,
+        generationId:scope.generationId,epochId:scope.epochId,...seededReview,
+        bindingSha256:binding.bindingSha256,e2MaterialsSha256:binding.e2MaterialsSha256,bindingInstance:instance,
+      })+'\n',{flag:'wx',mode:0o400});
+      const reviewPinFd=openSync(reviewPinPath,constants.O_RDONLY|constants.O_NOFOLLOW);
+      let writePort;
+      try{
+        assert.throws(()=>{writePort=issueSeededMainReceiptReviewFixture(activated,reviewPinFd);},
+          {message:'Ativação 0019 da fixture indisponível.'});
+        assert.equal(hash(readFileSync(path)),bundle.built.targetFile.sha256);
+      }finally{
+        if(writePort)closeSeededMainReceiptReviewFixture(writePort);
+        else closeSync(reviewPinFd);
+      }
+      const proof=await electMainReceiptActivationBindingFixture(activated);
+      assert.deepEqual(inspectMainReceiptBindingElectionFixture(proof).binding,binding);
+      possession=await transferMainReceiptBindingElectionFixture(proof);
+      coordinator=await openMainReceiptCoordinatorFixture(possession);
+      supervisorSession=createMainReceiptSupervisorSessionFixture(peer);
+      const snapshot=await handshakeMainReceiptSupervisorFixture(supervisorSession,coordinator);
+      assert.deepEqual(await inspectMainReceiptSupervisorProofFixture(snapshot),{
+        schemaVersion:'0019',possibleKind:'campaign-revision',queryOnly:true,snapshotOnly:true,scopeAvailable:false,
+        leaseObserved:true,scope,binding,head:predecessor,
+      });
+      assert.throws(()=>assertOperationalMainCoordinatorContext(coordinator));
+      assert.throws(()=>assertOperationalSupervisorSession(supervisorSession,coordinator));
+      await assert.rejects(exchangeMainReceiptBindingPeerFixture(peer,{
+        protocol:'POSTA_MAIN_RECEIPT_FIXTURE_OPERATION_AUTHORITY_V1',op:'reserveOperation',
+        challenge:randomUUID().replaceAll('-',''),...operation,
+      }),{message:'Processo autoritativo da fixture 0019 indisponível.'});
+      await assert.rejects(inspectMainReceiptSupervisorProofFixture(snapshot));
+      await assert.rejects(inspectMainReceiptCoordinatorFixture(coordinator));
+      assertClosed(leaseFd);
+      assert.equal(hash(readFileSync(path)),bundle.built.targetFile.sha256);
+      assert.deepEqual(f.calls,authorityCalls);
+
+      // A standalone C3b launcher can pin this exact instance and binding.
+      // Even with a scope matching its signed handover, it cannot mint F1a authority.
+      const standaloneTarget={...compoundTarget,generationId:'receipt-standalone-c3c1',epochId:'receipt-standalone-c3c1'};
+      const standaloneHandover=(await signFixtureHandover(predecessor.snapshot,standaloneTarget)).verifiedHandover;
+      const standaloneScope={...scope,generationId:standaloneTarget.generationId,epochId:standaloneTarget.epochId};
+      const standalonePath=join(f.root,'c3c1-standalone-bootstrap');
+      writeFileSync(standalonePath,canonical({
+        ...boot,scope:standaloneScope,predecessor:standaloneHandover.payload.newGenesis,
+      }),{mode:0o400,flag:'wx'});
+      const standaloneFd=openSync(standalonePath,constants.O_RDONLY|constants.O_NOFOLLOW);
+      let standalonePeer;
+      try{
+        standalonePeer=await startMainReceiptOperationAuthorityFixture(standaloneScope,standaloneFd);
+        const standalone=inspectMainReceiptBindingPeerFixture(standalonePeer);
+        assert.equal(standalone.operationEnabled,true);
+        assert.equal(standalone.instance,instance);
+        assert.deepEqual({...standalone.scope},standaloneScope);
+        const standaloneVote=await exchangeMainReceiptBindingPeerFixture(standalonePeer,{
+          ...election,scope:standaloneScope,challenge:randomUUID().replaceAll('-',''),
+        });
+        assert.deepEqual(standaloneVote.winner,binding);
+        assert.throws(()=>createReceiptActivationAuthorityFixture(standaloneHandover,async()=>{},standalonePeer),
+          {message:'Ativação 0019 da fixture indisponível.'});
+      }finally{
+        closeMainReceiptBindingPeerFixture(standalonePeer);
+        closeSync(standaloneFd);
+      }
+    }finally{
+      closeMainReceiptSupervisorSessionFixture(supervisorSession);
+      closeMainReceiptCoordinatorFixture(coordinator);
+      closeMainReceiptPossessionFixture(possession);
+      closeMainReceiptActivationFixture(activated);
+      closeCompoundReceiptActivationFixture(preview);
+      closeMainReceiptCandidateContextFixture(f0);
+      closeMainReceiptBindingPeerFixture(peer);
+    }
+  });
 
   await t.test('authenticates the dedicated supervisor snapshot on a real MAIN possession',async fixtureTest=>{
     const supervisorTarget={...target,generationId:'receipt-supervisor-generation',

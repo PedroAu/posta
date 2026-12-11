@@ -23,6 +23,7 @@ SPEC.loader.exec_module(BRIDGE)
 AUTHORITY = BRIDGE.PROTOCOL
 PROTOCOL = "POSTA_MAIN_RECEIPT_FIXTURE_SUPERVISOR_FD6_V2"
 DIRECTORY = BRIDGE.ACTIVATION_DIRECTORY
+ACTIVATION_SIGNAL_PROTOCOL = "POSTA_MAIN_RECEIPT_FIXTURE_ACTIVATION_COMPLETE_V1"
 TERMINAL = "POSTA_MAIN_RECEIPT_FIXTURE_ACTIVATION_TERMINAL_V2"
 INTENT = "POSTA_MAIN_RECEIPT_FIXTURE_ACTIVATION_INTENT_V2"
 PIN_FIELDS = ("dev", "ino", "mode", "uid", "gid", "nlink")
@@ -31,10 +32,12 @@ PROFILE = {"schemaVersion": "0019", "possibleKind": "campaign-revision",
            "queryOnly": True, "snapshotOnly": True, "scopeAvailable": False, "leaseObserved": True}
 
 
-def startup_profile():
+def startup_profile(compound):
     profile = AUTHORITY.parse_frame(sys.stdin.buffer.readline(AUTHORITY.LIMIT + 1))
-    if (set(profile) != {"scope", "instance", "nodePid", "authorityPid",
-                         "nodeStart", "authorityStart", "bridgeStart", "pin"}
+    fields = {"scope", "instance", "nodePid", "authorityPid", "nodeStart", "authorityStart", "bridgeStart", "pin"}
+    if compound:
+        fields.add("compoundBinding")
+    if (set(profile) != fields
             or not all(AUTHORITY.matches(AUTHORITY.UINT64, profile[field])
                        for field in ("nodeStart", "authorityStart", "bridgeStart"))
             or not AUTHORITY.matches(AUTHORITY.HEX64, profile["instance"])
@@ -47,6 +50,8 @@ def startup_profile():
             or type(pin["leaseSlot"]) is not int or not 3 <= pin["leaseSlot"] < 2**20
             or not AUTHORITY.matches(AUTHORITY.HEX64, pin["profileSha256"])):
         raise AUTHORITY.unavailable()
+    if compound:
+        AUTHORITY.valid_binding(profile["compoundBinding"])
     return profile
 
 
@@ -151,12 +156,15 @@ def activation_chain(profile):
     return winner, (directory, intent_stamp, terminal_stamp, lease_stamp)
 
 
-def serve(observe_fd, ready_fd):
+def serve(observe_fd, ready_fd, signal_fd=None):
     AUTHORITY.fixture_required()
     if (min(observe_fd, ready_fd) <= 2 or len({observe_fd, ready_fd, 6, DIRECTORY}) != 4
             or not stat.S_ISFIFO(os.fstat(0).st_mode) or not stat.S_ISFIFO(os.fstat(ready_fd).st_mode)):
         raise AUTHORITY.unavailable()
-    profile = startup_profile()
+    compound = signal_fd is not None
+    if compound and (signal_fd != BRIDGE.ACTIVATION_COMPLETE or signal_fd in (observe_fd, ready_fd)):
+        raise AUTHORITY.unavailable()
+    profile = startup_profile(compound)
     bridge_pid = os.getppid()
     with ExitStack() as owned:
         fd6 = owned.enter_context(socket.socket(fileno=6))
@@ -189,9 +197,33 @@ def serve(observe_fd, ready_fd):
         node_cred = (profile["nodePid"], os.getuid(), os.getgid())
         authority_cred = (profile["authorityPid"], os.getuid(), os.getgid())
         completed = False
+        signal = None
+        if compound:
+            signal = owned.enter_context(socket.socket(fileno=signal_fd))
+            if signal.family != socket.AF_UNIX or signal.type != socket.SOCK_STREAM:
+                raise AUTHORITY.unavailable()
+            signal.setsockopt(socket.SOL_SOCKET, socket.SO_PASSCRED, 1)
+            signal.settimeout(2)
         with os.fdopen(ready_fd, "wb", buffering=0) as ready:
             check_peers()
             ready.write(b"1")
+        completed_chain = None
+        if signal is not None:
+            with signal:
+                readable, _, _ = select.select([signal, *peers], [], [])
+                if readable != [signal]:
+                    raise AUTHORITY.unavailable()
+                completion = {"protocol": ACTIVATION_SIGNAL_PROTOCOL, "instance": profile["instance"],
+                              "bindingSha256": profile["compoundBinding"]["bindingSha256"]}
+                if (BRIDGE.peer_frame(signal, node_cred) != AUTHORITY.canonical(completion)
+                        or BRIDGE.peer_frame(signal, node_cred) is not None):
+                    raise AUTHORITY.unavailable()
+                check_peers()
+                completed_chain = activation_chain(profile)
+                if completed_chain[0] != profile["compoundBinding"] or select.select([fd6], [], [], 0)[0]:
+                    raise AUTHORITY.unavailable()
+                check_peers()
+                signal.sendall(AUTHORITY.canonical({**completion, "accepted": True}))
         while True:
             readable, _, _ = select.select(peers, [], [])
             if readable != [fd6]:
@@ -210,6 +242,8 @@ def serve(observe_fd, ready_fd):
                 raise AUTHORITY.unavailable()
             check_peers()
             expected_winner, before = activation_chain(profile)
+            if completed_chain is not None and completed_chain != (expected_winner, before):
+                raise AUTHORITY.unavailable()
             observe = {"protocol": AUTHORITY.PROTOCOL, "op": "observeBinding",
                        "scope": profile["scope"], "challenge": secrets.token_hex(16)}
             outgoing = AUTHORITY.canonical(observe)
@@ -237,6 +271,8 @@ def serve(observe_fd, ready_fd):
 
 if __name__ == "__main__":
     try:
-        serve(int(sys.argv[1]), int(sys.argv[2]))
+        if len(sys.argv) not in (3, 4):
+            raise AUTHORITY.unavailable()
+        serve(int(sys.argv[1]), int(sys.argv[2]), int(sys.argv[3]) if len(sys.argv) == 4 else None)
     except (IndexError, OSError, ValueError, RuntimeError, RecursionError):
         sys.exit(1)

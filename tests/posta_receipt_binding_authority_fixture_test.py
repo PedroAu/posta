@@ -184,6 +184,15 @@ class ReceiptBindingAuthorityFixtureTest(unittest.TestCase):
 
         self.assertEqual(authority.reply(request("observeBinding"), False)["winner"], WINNER)
         self.assertEqual(authority.reply(operation("observeOperation"), True)["state"], "PREPARED")
+        # The same profile can be bootstrapped from a preview before disk
+        # activation. Electing it still leaves every operation verb closed.
+        closed = module.BindingAuthority(SCOPE, profile, operation_closed=True)
+        self.assertEqual(closed.reply(request("electBinding", binding=WINNER), True)["winner"], WINNER)
+        for frame in (operation("reserveOperation"), operation("observeOperation"),
+                      operation("confirmOperation", successor=successor)):
+            with self.assertRaisesRegex(RuntimeError, "receipt binding authority fixture unavailable"):
+                closed.reply(frame, True)
+        self.assertEqual(closed.reply(request("observeBinding"), False)["winner"], WINNER)
 
     def test_neither_endpoint_can_begin_a_scope(self):
         for is_observer in (False, True):

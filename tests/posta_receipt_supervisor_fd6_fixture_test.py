@@ -44,6 +44,20 @@ console.log(JSON.stringify({first,replay}));
 """
 
 
+COMPOUND_NODE = r"""
+import {readFileSync} from 'node:fs';
+import {Socket} from 'node:net';
+const {slot,frame}=JSON.parse(readFileSync(0));
+const channel=new Socket({fd:slot,readable:true,writable:true,allowHalfOpen:true});
+const received=[];
+channel.on('data',chunk=>received.push(chunk));
+channel.on('end',()=>console.log(JSON.stringify(Buffer.concat(received).toString())));
+channel.on('error',error=>{ if(error.code==='ECONNRESET')console.log('""'); else throw error; });
+if(frame&&slot===9)channel.end(frame);
+else if(frame)channel.write(frame);
+"""
+
+
 CONTROLLED_AUTHORITY = r"""
 import socket, sys
 with socket.socket(fileno=8) as observer:
@@ -136,21 +150,35 @@ class LiteralFd6FixtureTest(unittest.TestCase):
             os.fchmod(lease.fileno(), 0o600)
             fcntl.flock(lease.fileno(), fcntl.LOCK_EX)
             binding = write_chain(directory, lease)
+            compound = attack in ("early-hello", "missing-fd9", "pre-signal-death", "signal-tamper", "signal-unlock")
             main_end, fd6 = socket_pair(owned, socket.SOCK_STREAM)
+            node_slots, supervisor_slots = {}, {}
+            if compound:
+                completion_end, signal = socket_pair(owned, socket.SOCK_STREAM)
+                node_slots[9] = completion_end.fileno()
+                if attack != "missing-fd9":
+                    supervisor_slots[9] = signal.fileno()
             observe_service, observer = socket_pair(owned, socket.SOCK_SEQPACKET)
             elect_service, elector = socket_pair(owned, socket.SOCK_SEQPACKET)
             main_in, main_send = pipe(owned)
             main_received, main_out = pipe(owned)
             startup, startup_send = pipe(owned)
             ready, ready_send = pipe(owned)
-            node_pid = spawn(owned, ["node", "--input-type=module", "-e", NODE],
+            node_pid = spawn(owned, ["node", "--input-type=module", "-e", COMPOUND_NODE if compound else NODE],
                              {0: main_in.fileno(), 1: main_out.fileno(), 6: main_end.fileno(),
-                              LEASE_SLOT: lease.fileno()})
-            if attack != "await-unlock":
+                              LEASE_SLOT: lease.fileno(), **node_slots})
+            if attack not in ("await-unlock", "signal-unlock"):
                 lease.close()
-            supervisor_pid = spawn(owned, [sys.executable, "-I", "-B", str(SUPERVISOR), "8", "9"],
+            ready_slot = 11 if compound else 9
+            command = [sys.executable, "-I", "-B", str(SUPERVISOR), "8", str(ready_slot)]
+            if compound:
+                command.append("9")
+            supervisor_pid = spawn(owned, command,
                                    {0: startup.fileno(), 6: fd6.fileno(), 7: directory_fd,
-                                    8: observer.fileno(), 9: ready_send.fileno()})
+                                    8: observer.fileno(), ready_slot: ready_send.fileno(), **supervisor_slots})
+            if compound:
+                completion_end.close()
+                signal.close()
             for copied in (fd6, observer, main_in, main_out, startup, ready_send):
                 copied.close()
 
@@ -186,17 +214,40 @@ class LiteralFd6FixtureTest(unittest.TestCase):
                 nodeStart=proc_start(node_pid),
                 authorityStart="0" if attack == "stale-authority" else proc_start(authority_pid),
                 bridgeStart=proc_start(os.getpid()),
-                scope=SCOPE, instance=INSTANCE, pin={
+                scope=SCOPE, instance=INSTANCE, **({"compoundBinding": binding} if compound else {}), pin={
                     "activationDirectory": pin_stat(os.fstat(directory_fd)),
                     "profileSha256": PROFILE_SHA, "leaseSlot": LEASE_SLOT,
                 })).encode("ascii"))
             startup_send.close()
-            if attack == "stale-authority":
+            if attack in ("stale-authority", "missing-fd9"):
                 self.assertEqual(receive(ready), b"")
                 return None
             self.assertEqual(receive(ready), b"1")
             hello = wire(dict(protocol=PROTOCOL, op="hello", scope=SCOPE,
                 challenge="b" * 32, sessionId="c" * 32)).encode("ascii")
+            if compound:
+                main_end.close()
+                completion = wire({
+                    "protocol": "POSTA_MAIN_RECEIPT_FIXTURE_ACTIVATION_COMPLETE_V1",
+                    "instance": INSTANCE, "bindingSha256": binding["bindingSha256"],
+                })
+                if attack == "pre-signal-death":
+                    os.kill(authority_pid, 9)
+                if attack == "signal-tamper":
+                    terminal = directory / "activate-terminal.json"
+                    terminal.chmod(0o600)
+                    terminal.write_bytes(terminal.read_bytes() + b" ")
+                    terminal.chmod(0o400)
+                if attack == "signal-unlock":
+                    fcntl.flock(lease.fileno(), fcntl.LOCK_UN)
+                slot = 6 if attack in ("early-hello", "pre-signal-death") else 9
+                frame = hello.decode("ascii") if attack == "early-hello" else completion if slot == 9 else None
+                main_send.write(wire({"slot": slot, "frame": frame}).encode("ascii"))
+                main_send.close()
+                self.assertEqual(json.loads(receive(main_received)), "")
+                _, status = os.waitpid(supervisor_pid, 0)
+                self.assertEqual(os.waitstatus_to_exitcode(status), 1)
+                return None
             if attack == "node-sender":
                 # The creator retains a duplicate of the Node end. Its packet
                 # has valid bytes and the same UID, but the wrong sender PID.
@@ -261,6 +312,20 @@ class LiteralFd6FixtureTest(unittest.TestCase):
 
     def test_forged_authority_sender_cannot_supply_a_winner(self):
         self.assertIsNone(self.run_exchange("authority-sender")[0]["first"])
+
+    def test_compound_requires_signal_slot_before_ready(self):
+        self.assertIsNone(self.run_exchange("missing-fd9"))
+
+    def test_compound_refuses_exact_hello_with_healthy_cas_before_signal(self):
+        self.assertIsNone(self.run_exchange("early-hello"))
+
+    def test_compound_rejects_tampered_terminal_and_unlock_at_signal(self):
+        for attack in ("signal-tamper", "signal-unlock"):
+            with self.subTest(attack=attack):
+                self.assertIsNone(self.run_exchange(attack))
+
+    def test_compound_cas_death_closes_fd6_while_waiting_for_signal(self):
+        self.assertIsNone(self.run_exchange("pre-signal-death"))
 
 
 if __name__ == "__main__":

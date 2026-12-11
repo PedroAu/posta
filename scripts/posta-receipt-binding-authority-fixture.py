@@ -235,11 +235,12 @@ class OperationAuthority:
 class BindingAuthority:
     """One CAS store shared by both roles. The observer can never propose a value."""
 
-    def __init__(self, scope, operation_bootstrap=None):
+    def __init__(self, scope, operation_bootstrap=None, operation_closed=False):
         self.scope = scope_key(scope)
         self.winner = None
         self.seen = set()
-        self.operation = OperationAuthority(operation_bootstrap) if operation_bootstrap is not None else None
+        self.expected_binding = operation_bootstrap["binding"] if operation_bootstrap is not None else None
+        self.operation = OperationAuthority(operation_bootstrap) if operation_bootstrap is not None and not operation_closed else None
 
     def spend_challenge(self, challenge):
         if not matches(HEX32, challenge) or challenge in self.seen or len(self.seen) >= MAX_CHALLENGES:
@@ -269,7 +270,7 @@ class BindingAuthority:
             proposed = request["binding"]
             valid_binding(proposed)
             if self.winner is None:
-                if self.operation is not None and proposed != self.operation.expected["binding"]:
+                if self.expected_binding is not None and proposed != self.expected_binding:
                     raise unavailable()
                 self.winner = proposed
             elif proposed != self.winner:
@@ -284,7 +285,7 @@ class BindingAuthority:
 
 
 def serve(elect_fd, observe_fd, ready_fd, elect_pid, observe_pid, scope,
-          operation_bootstrap_fd=None, expected_bootstrap_digest=None):
+          operation_bootstrap_fd=None, expected_bootstrap_digest=None, operation_closed=False):
     fixture_required()
     if (min(elect_fd, observe_fd, ready_fd) < 3 or len({elect_fd, observe_fd, ready_fd}) != 3
             or min(elect_pid, observe_pid) <= 1 or elect_pid == observe_pid
@@ -292,7 +293,8 @@ def serve(elect_fd, observe_fd, ready_fd, elect_pid, observe_pid, scope,
             or not stat.S_ISFIFO(os.fstat(ready_fd).st_mode)):
         raise unavailable()
     operation_bootstrap = None
-    if (operation_bootstrap_fd is None) != (expected_bootstrap_digest is None):
+    if ((operation_bootstrap_fd is None) != (expected_bootstrap_digest is None)
+            or (operation_closed and operation_bootstrap_fd is None)):
         raise unavailable()
     if operation_bootstrap_fd is not None:
         if (operation_bootstrap_fd in (elect_fd, observe_fd, ready_fd) or elect_pid != os.getppid()
@@ -305,7 +307,7 @@ def serve(elect_fd, observe_fd, ready_fd, elect_pid, observe_pid, scope,
                 raise unavailable()
         finally:
             os.close(operation_bootstrap_fd)
-    authority = BindingAuthority(scope, operation_bootstrap)
+    authority = BindingAuthority(scope, operation_bootstrap, operation_closed)
     with ExitStack() as owned:
         selector = owned.enter_context(selectors.DefaultSelector())
         peer_fds = []
@@ -349,13 +351,14 @@ def main():
     parser.add_argument("--observe-pid", type=int, required=True)
     parser.add_argument("--operation-bootstrap-fd", type=int)
     parser.add_argument("--operation-bootstrap-sha256")
+    parser.add_argument("--operation-closed", action="store_true")
     for field in SCOPE_FIELDS:
         parser.add_argument(f"--{field}", required=True)
     args = parser.parse_args()
     try:
         serve(args.elect_fd, args.observe_fd, args.ready_fd, args.elect_pid, args.observe_pid,
               {field: getattr(args, field) for field in SCOPE_FIELDS},
-              args.operation_bootstrap_fd, args.operation_bootstrap_sha256)
+              args.operation_bootstrap_fd, args.operation_bootstrap_sha256, args.operation_closed)
     except (OSError, ValueError, RuntimeError, RecursionError):
         return 1
     return 1

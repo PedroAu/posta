@@ -29,13 +29,17 @@ import {authenticateMainReceiptFixtureHead, receiveMainReceiptPossessionFixture}
 import {assertOperationalAuthorityHandoverClosed} from '../server/intake/operational-authority-handover-closed-contract.mjs';
 import {parseStrictJson} from '../server/intake/strict-json.mjs';
 import {consumeMainReceiptCandidateContextFixture} from './main-checkpoint-receipt-candidate-fixture-loader.mjs';
-import {exchangeMainReceiptBindingPeerFixture,inspectMainReceiptBindingPeerFixture} from './main-receipt-binding-peer-fixture.mjs';
+import {
+  closeMainReceiptBindingPeerFixture, exchangeMainReceiptBindingPeerFixture, inspectMainReceiptBindingPeerFixture,
+  startMainReceiptCompoundBindingPeerFixture,
+} from './main-receipt-binding-peer-fixture.mjs';
 import {
   assertReceiptMigrationCandidateMaterialDigests, assertReceiptMigrationSealedDescriptor, assertSeededReviewCandidateMaterialDigests, inspectReceiptMigrationSealedFile, verifyMainReceiptMigrationHistoricalMaterials,
 } from './main-checkpoint-receipt-migration-materializer.mjs';
 
 const authorities=new WeakMap(), contexts=new WeakMap(), leases=new Map();
 const bindingProofs=new WeakMap(), pendingTransfers=new WeakSet(), possessions=new WeakMap();
+const compoundPreviews=new WeakMap(), compoundLaunchPermits=new WeakMap();
 const fail=()=>{throw new Error('Ativação 0019 da fixture indisponível.');};
 const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
 const canonical=value=>Buffer.from(JSON.stringify(value)+'\n');
@@ -137,7 +141,8 @@ async function waitForAuthority(exchange){
 }
 
 function assertBindingPeerScope(peer,handover){
-  const {instance,scope}=inspectMainReceiptBindingPeerFixture(peer);
+  const {instance,scope,operationEnabled}=inspectMainReceiptBindingPeerFixture(peer);
+  if(operationEnabled)fail();
   const payload=handover.payload;
   if(!equal(scope,{...payload,generationId:payload.newGenerationId,epochId:payload.newEpochId},bindingScopeFields))fail();
   return instance;
@@ -404,29 +409,156 @@ function cleanup(lease,mainFd,db){
   }
 }
 
-export async function activateMainReceiptCandidateFixture({candidate,context,leaseFd,backupPin,authority}){
+function inspectActivationInputs(candidate,original,lease,backupPin){
+  const {status,mainPin,externalPin}=original;
+  const sourcePin=Object.freeze({...candidate.sourcePin});
+  const verified=verifyMainReceiptMigrationHistoricalMaterials({...candidate,sourcePin,assertFence:lease.check},mainPin);
+  const profile=expectedProfile(candidate,verified);
+  if(!equal(status.profile,profile,Object.keys(profile))||!equal(status.head,verified.genesis,headFields)||
+     !equal(externalPin,externalPinFrom(verified),['completeSha256','anchorSha256']))fail();
+  const pinnedBackup=validateBackup(backupPin,mainPin,candidate,lease);
+  return {verified,profile,pinnedBackup,history:Object.freeze({verified,sourcePin})};
+}
+
+function projectActivation(candidate,original,lease,input,instance){
+  const {mainPin}=original,{profile,verified,pinnedBackup}=input;
+  const handover=assertOperationalAuthorityHandoverClosed(candidate.verifiedHandover);
+  const profileSha256=sha(canonical(profile));
+  const fields={profileSha256,e2MaterialsSha256:profile.e2MaterialsSha256,handoverSha256:handover.digest,bindingInstance:instance};
+  const intent=signed({protocol:intentProtocol,lease:lease.pin,genesisPin:mainPin,backupPin:pinnedBackup,
+    profileSha256,e2MaterialsSha256:fields.e2MaterialsSha256,externalPin:externalPinFrom(verified),
+    genesis:verified.genesis,handoverSha256:fields.handoverSha256,bindingInstance:instance},candidate.target);
+  const intentBytes=canonical(intent),intentSha256=sha(intentBytes);
+  const terminalFor=main=>signed({protocol:terminalProtocol,intentSha256,main:pick(main,pinFields),...fields},candidate.target);
+  const predictedMain={...mainPin,mode:String((BigInt(mainPin.mode)&~0o7777n)|0o600n)};
+  const terminalBytes=canonical(terminalFor(predictedMain));
+  const binding=Object.freeze({bindingSha256:sha(terminalBytes),e2MaterialsSha256:profile.e2MaterialsSha256,
+    handoverSha256:handover.digest,mainDev:mainPin.dev,mainIno:mainPin.ino});
+  return {intent,intentBytes,intentSha256,terminalFor,terminalBytes,binding,profileSha256};
+}
+
+export function prepareCompoundReceiptActivationFixture({candidate,context,leaseFd,backupPin}){
   requireFixture();
   const lease=acquireLease(candidate,leaseFd);
-  let originalFd,activeFd,db,journalConfig,transferred=false;
+  let original;
   try{
-    const {status,mainFd,mainPin,externalPin}=consumeMainReceiptCandidateContextFixture(context);
+    original=consumeMainReceiptCandidateContextFixture(context);
+    if(existsActivationArtifact(lease,intentName)||existsTerminal(lease))fail();
+    const inspected=inspectActivationInputs(candidate,original,lease,backupPin);
+    const instance=randomBytes(32).toString('hex');
+    const plan=projectActivation(candidate,original,lease,inspected,instance);
+    const scope=Object.freeze(pick(inspected.profile,bindingScopeFields));
+    const predecessor=Object.freeze(pick(inspected.verified.genesis,headFields));
+    const profile=Object.freeze({binding:plan.binding,profileSha256:plan.profileSha256,predecessor});
+    const summary=Object.freeze({instance,scope,...profile,intentSha256:plan.intentSha256});
+    const preview=Object.freeze({});
+    compoundPreviews.set(preview,{candidate,original,lease,backupPin:inspected.pinnedBackup,summary,plan,
+      expected:Object.freeze({instance,profile}),launching:false});
+    return preview;
+  }catch(error){
+    closeFds(original?.mainFd);
+    closeLease(lease);
+    throw error;
+  }
+}
+
+export function inspectCompoundReceiptActivationFixture(preview){
+  requireFixture();
+  const entry=compoundPreviews.get(preview);
+  if(!entry)fail();
+  try{
+    entry.lease.check();
+    assertReceiptMigrationSealedDescriptor(entry.original.mainFd,entry.original.mainPin);
+    return entry.summary;
+  }catch(error){closeCompoundReceiptActivationFixture(preview);throw error;}
+}
+
+export function closeCompoundReceiptActivationFixture(preview){
+  const entry=compoundPreviews.get(preview);
+  if(!entry)return;
+  compoundPreviews.delete(preview);
+  closeMainReceiptBindingPeerFixture(entry.peer);
+  closeFds(entry.original.mainFd);
+  closeLease(entry.lease);
+}
+
+export async function launchCompoundReceiptActivationFixture(preview,bootstrapFd){
+  inspectCompoundReceiptActivationFixture(preview);
+  const entry=compoundPreviews.get(preview);
+  if(entry.launching)fail();
+  entry.launching=true;
+  const permit=Object.freeze({});
+  compoundLaunchPermits.set(permit,{preview,entry});
+  try{return await startMainReceiptCompoundBindingPeerFixture(permit,bootstrapFd);}
+  catch(error){closeCompoundReceiptActivationFixture(preview);throw error;}
+  finally{compoundLaunchPermits.delete(permit);}
+}
+
+// The launch permit never leaves the two fixture modules. Provisioners
+// receive the peer, never the completion writer.
+export function claimCompoundReceiptPeerLaunchFixture(permit){
+  requireFixture();
+  const launch=compoundLaunchPermits.get(permit);
+  if(!launch||!compoundLaunchPermits.delete(permit)||compoundPreviews.get(launch.preview)!==launch.entry)fail();
+  const {preview,entry}=launch;
+  const {lease,summary,expected}=entry;
+  lease.check();
+  return Object.freeze({
+    scope:summary.scope,expected,
+    supervisorPin:Object.freeze({activationDirectoryFd:lease.dirFd,leaseFd:lease.fd,profileSha256:summary.profileSha256}),
+    installed(peer,complete){
+      if(compoundPreviews.get(preview)!==entry||entry.peer)fail();
+      entry.lease.check();
+      entry.peer=peer;
+      entry.complete=complete;
+    },
+  });
+}
+
+export async function activateCompoundReceiptFixture(preview,authority){
+  requireFixture();
+  const entry=compoundPreviews.get(preview);
+  if(!entry||!entry.peer)fail();
+  compoundPreviews.delete(preview);
+  let context;
+  try{
+    context=await activateReceiptFixture({candidate:entry.candidate,backupPin:entry.backupPin,authority},entry);
+    inspectMainReceiptActivationFixture(context);
+    await entry.complete();
+    inspectMainReceiptActivationFixture(context);
+    return context;
+  }catch(error){
+    closeMainReceiptActivationFixture(context);
+    closeMainReceiptBindingPeerFixture(entry.peer);
+    throw error;
+  }
+}
+
+export async function activateMainReceiptCandidateFixture(input){
+  return activateReceiptFixture(input);
+}
+
+async function activateReceiptFixture({candidate,context,leaseFd,backupPin,authority},preview){
+  requireFixture();
+  const lease=preview?.lease??acquireLease(candidate,leaseFd);
+  let originalFd=preview?.original.mainFd,activeFd,db,journalConfig,transferred=false;
+  try{
+    const original=preview?.original??consumeMainReceiptCandidateContextFixture(context);
+    const {mainFd,mainPin}=original;
     originalFd=mainFd;
-    const mainPath=mainPin.path,sourcePin=Object.freeze({...candidate.sourcePin});
-    const verified=verifyMainReceiptMigrationHistoricalMaterials({...candidate,sourcePin,assertFence:lease.check},mainPin);
-    const history=Object.freeze({verified,sourcePin});
+    const mainPath=mainPin.path;
+    assertReceiptMigrationSealedDescriptor(originalFd,mainPin);
+    const inspected=inspectActivationInputs(candidate,original,lease,backupPin);
+    const {verified,history,profile,pinnedBackup}=inspected;
     journalConfig=pinJournalConfig(candidate);
-    const profile=expectedProfile(candidate,verified);
-    if(!equal(status.profile,profile,Object.keys(profile))||!equal(status.head,verified.genesis,headFields)||
-        !equal(externalPin,externalPinFrom(verified),['completeSha256','anchorSha256']))fail();
-    const pinnedBackup=validateBackup(backupPin,mainPin,candidate,lease);
-    const handover=assertOperationalAuthorityHandoverClosed(candidate.verifiedHandover);
     const bindingAuthority=activationAuthority(authority,candidate);
-    const profileSha256=sha(canonical(profile));
-    const intent={protocol:intentProtocol,lease:lease.pin,genesisPin:mainPin,backupPin:pinnedBackup,profileSha256,
-      e2MaterialsSha256:profile.e2MaterialsSha256,externalPin:externalPinFrom(verified),genesis:verified.genesis,handoverSha256:handover.digest,
-      bindingInstance:bindingAuthority.bindingInstance};
+    if(Boolean(preview)!==Boolean(inspectMainReceiptBindingPeerFixture(bindingAuthority.bindingPeer).compoundActivation)||
+       (preview&&bindingAuthority.bindingPeer!==preview.peer))fail();
+    const plan=projectActivation(candidate,original,lease,inspected,bindingAuthority.bindingInstance);
+    if(preview&&(!plan.intentBytes.equals(preview.plan.intentBytes)||!plan.terminalBytes.equals(preview.plan.terminalBytes)))fail();
     if(existsTerminal(lease))fail();
-    const intentSha256=writeArtifact(lease,intentName,signed(intent,candidate.target));
+    const intentSha256=writeArtifact(lease,intentName,plan.intent);
+    if(intentSha256!==plan.intentSha256||!artifactBytes(lease,intentName).equals(plan.intentBytes))fail();
 
     await confirmAuthority(bindingAuthority,verified.genesis,()=>checkHistoricalMaterials(history,lease));
     validateBackup(pinnedBackup,mainPin,candidate,lease);
@@ -445,12 +577,13 @@ export async function activateMainReceiptCandidateFixture({candidate,context,lea
     if(!equal(head,verified.genesis,headFields)||digestFd(activeFd)!==mainPin.sha256)fail();
 
     validateBackup(pinnedBackup,mainPin,candidate,lease);
-    const terminal={protocol:terminalProtocol,intentSha256,main:pick(active,pinFields),profileSha256,
-      e2MaterialsSha256:profile.e2MaterialsSha256,handoverSha256:handover.digest,bindingInstance:bindingAuthority.bindingInstance};
+    const terminal=plan.terminalFor(active);
+    if(!canonical(terminal).equals(plan.terminalBytes))fail();
     checkHistoricalMaterials(history,lease);
     assertPendingIntent(lease,intentSha256);
     assertBindingAuthorityLive(bindingAuthority);
-    const bindingSha256=writeArtifact(lease,terminalName,signed(terminal,candidate.target));
+    const bindingSha256=writeArtifact(lease,terminalName,terminal);
+    if(bindingSha256!==plan.binding.bindingSha256||!artifactBytes(lease,terminalName).equals(plan.terminalBytes))fail();
     checkHistoricalMaterials(history,lease);
     assertActivationArtifacts(lease,intentSha256,bindingSha256);
     assertBindingAuthorityLive(bindingAuthority);
@@ -472,10 +605,12 @@ function assertActivationArtifacts(lease,intentSha256,bindingSha256){
      sha(artifactBytes(lease,terminalName))!==bindingSha256)fail();
 }
 
-function existsTerminal(lease){
-  try{lstatSync(join(lease.directory,terminalName));return true;}
+function existsActivationArtifact(lease,name){
+  try{lstatSync(join(lease.directory,name));return true;}
   catch(error){if(error.code==='ENOENT')return false;throw error;}
 }
+
+const existsTerminal=lease=>existsActivationArtifact(lease,terminalName);
 
 export async function reopenMainReceiptActivationFixture({candidate,leaseFd,authority}){
   requireFixture();
@@ -612,6 +747,8 @@ export function issueSeededMainReceiptReviewFixture(context,pinFd,checkpoint=()=
   const state=contexts.get(context);
   if(!state||!Number.isSafeInteger(pinFd)||pinFd<3||
      [state.mainFd,state.lease.fd,state.lease.dirFd].includes(pinFd)||typeof checkpoint!=='function')fail();
+  const bindingAuthority=authorities.get(state.authority);
+  if(inspectMainReceiptBindingPeerFixture(bindingAuthority?.bindingPeer).compoundActivation)fail();
   let issued=false;
   try{
     inspectMainReceiptActivationFixture(context);
