@@ -2,12 +2,27 @@ import {createHash, randomBytes, timingSafeEqual} from 'node:crypto';
 import {DatabaseSync} from 'node:sqlite';
 import {
   closeSync, constants, fchmodSync, fstatSync, fsyncSync, lstatSync, openSync,
-  readFileSync, readSync, realpathSync, writeFileSync,
+  readFileSync, readdirSync, readlinkSync, readSync, realpathSync, writeFileSync,
 } from 'node:fs';
 import {dirname, isAbsolute, join} from 'node:path';
 import {capturePlainData} from '../server/plain-data.mjs';
+import {
+  describeCampaignRevisionReceiptRequest, executeCampaignRevisionReceiptInTransaction, inspectCampaignRevisionReceiptInTransaction,
+} from '../server/campaign-revision-receipts.mjs';
+import {
+  authorizeOperationalCampaignRevisionFixture, campaignRevisionFixtureStatements, captureOperationalCampaignRevisionFixtureRequest,
+} from '../server/intake/operational-campaign-revision-domain.mjs';
+import {operationalScheduleStore} from '../server/intake/operational-schedule-domain.mjs';
+import {
+  authenticateMainCheckpointV2JournalHead, closeFreshnessJournalVerifier, createMainCheckpointV2JournalHeadVerifier, deriveFreshnessJournalEntryCommitment,
+} from '../server/intake/freshness-journal-verifier.mjs';
+import {
+  abortMainCheckpointV2Mutation, beginMainCheckpointV2Mutation, closeMainCheckpointV2Gateway, describeMainCheckpointV2Gateway,
+  finishMainCheckpointV2Mutation, openMainCheckpointV2Gateway,
+} from '../server/intake/main-checkpoint-v2-gateway.mjs';
+import {checkpointBusinessCatalogueHashV2} from '../server/intake/stage-revision-identity-schema-v2.mjs';
 import {macV2} from '../server/intake/authenticated-row-multiset-v2.mjs';
-import {campaignRevisionFixtureEnabled, FIXTURE_REVISION_RECEIPT_SCHEMA_PIN} from '../server/intake/operational-campaign-revision-fixture.mjs';
+import {campaignRevisionFixtureEnabled, campaignRevisionFixtureKind, FIXTURE_REVISION_RECEIPT_SCHEMA_PIN} from '../server/intake/operational-campaign-revision-fixture.mjs';
 import {requireSynchronousGuard} from '../server/intake/guard-result.mjs';
 import {deriveMainCheckpointV2Key} from '../server/intake/main-checkpoint-v2.mjs';
 import {authenticateMainReceiptFixtureHead, receiveMainReceiptPossessionFixture} from '../server/intake/operational-main-receipt-possession-fixture.mjs';
@@ -16,7 +31,7 @@ import {parseStrictJson} from '../server/intake/strict-json.mjs';
 import {consumeMainReceiptCandidateContextFixture} from './main-checkpoint-receipt-candidate-fixture-loader.mjs';
 import {exchangeMainReceiptBindingPeerFixture,inspectMainReceiptBindingPeerFixture} from './main-receipt-binding-peer-fixture.mjs';
 import {
-  assertReceiptMigrationCandidateMaterialDigests, assertReceiptMigrationSealedDescriptor, inspectReceiptMigrationSealedFile, verifyMainReceiptMigrationHistoricalMaterials,
+  assertReceiptMigrationCandidateMaterialDigests, assertReceiptMigrationSealedDescriptor, assertSeededReviewCandidateMaterialDigests, inspectReceiptMigrationSealedFile, verifyMainReceiptMigrationHistoricalMaterials,
 } from './main-checkpoint-receipt-migration-materializer.mjs';
 
 const authorities=new WeakMap(), contexts=new WeakMap(), leases=new Map();
@@ -257,10 +272,11 @@ export function handoffMainReceiptPossessionFixture(possession,destination){
   possessions.delete(possession);
 }
 
-function checkHistoricalMaterials(history,lease){
+function checkHistoricalMaterials(history,lease,reviewJournal){
   lease.check();
   if(!equal(inspectReceiptMigrationSealedFile(history.sourcePin.path),history.sourcePin,[...stableFields,'sha256','path']))fail();
-  assertReceiptMigrationCandidateMaterialDigests(history.verified.directory,history.verified);
+  if(reviewJournal)assertSeededReviewCandidateMaterialDigests(history.verified.directory,history.verified,reviewJournal.db,reviewJournal.fd);
+  else assertReceiptMigrationCandidateMaterialDigests(history.verified.directory,history.verified);
 }
 
 function activationAuthority(capability,candidate){
@@ -516,12 +532,23 @@ export function inspectMainReceiptActivationFixture(context){
   }catch(error){closeMainReceiptActivationFixture(context);throw error;}
 }
 
-function assertActivationRuntimeFence(state){
-  assertBindingAuthorityLive(authorities.get(state.authority));
-  checkHistoricalMaterials(state.history,state.lease);
+function assertPinnedActivationInode(state){
   const stamp=pinStat(state.mainFd,state.mainPath,0o600n);
-  if(!equal(state.version,stamp,pinFields)||state.db.prepare('PRAGMA query_only').get().query_only!==1)fail();
+  if(!equal(state.version,stamp,pinFields))fail();
+  return stamp;
+}
+
+function assertActivationPhysicalPin(state,reviewJournal){
+  assertBindingAuthorityLive(authorities.get(state.authority));
+  checkHistoricalMaterials(state.history,state.lease,reviewJournal);
+  const stamp=assertPinnedActivationInode(state);
   assertActivationArtifacts(state.lease,state.intentSha256,state.status.profile.bindingSha256);
+  return stamp;
+}
+
+function assertActivationRuntimeFence(state){
+  const stamp=assertActivationPhysicalPin(state);
+  if(state.db.prepare('PRAGMA query_only').get().query_only!==1)fail();
   rejectSidecars(state.mainPath);
   return stamp;
 }
@@ -540,4 +567,230 @@ export function closeMainReceiptActivationFixture(context){
   if(!state)return;
   contexts.delete(context);
   closeActivationState(state);
+}
+
+// C3a is a disposable, local review experiment. No C2 or operational grant
+// enters this port. The authenticated source explicitly carries the test seed.
+const reviewPorts=new WeakMap(), runningReviews=new WeakMap();
+const reviewPinProtocol='POSTA_MAIN_RECEIPT_SEEDED_REVIEW_PIN_V1';
+const reviewScope=['installationId','tenantId','storeId','generationId','epochId'];
+const reviewSeedFields=['ownerEmail','actor','campaign','operationId','requestDigest'];
+const reviewPinFields=['protocol',...reviewScope,...reviewSeedFields,'bindingSha256','e2MaterialsSha256','bindingInstance'];
+const reviewStatements=new Map(campaignRevisionFixtureStatements);
+const reviewSavepoints=new Set([
+  'SAVEPOINT campaign_revision_effect','ROLLBACK TO campaign_revision_effect',
+  'RELEASE campaign_revision_effect','ROLLBACK TO campaign_revision_effect; RELEASE campaign_revision_effect',
+]);
+
+function readSeededReviewPin(fd){
+  const path=readlinkSync(`/proc/self/fd/${fd}`);
+  const version=pinStat(fd,path,0o400n);
+  if(fdAccess(fd).mode!==constants.O_RDONLY||BigInt(version.size)>4096n)fail();
+  const raw=readFileSync(fd);
+  if(String(raw.length)!==version.size||!equal(version,pinStat(fd,path,0o400n),stableFields))fail();
+  const value=capturePlainData(parseStrictJson(raw,{maxBytes:4096,maxDepth:4}),reviewPinFields);
+  if(Object.keys(value).length!==reviewPinFields.length||value.protocol!==reviewPinProtocol||
+     !raw.equals(canonical(value)))fail();
+  return {path,version,value,digest:sha(raw)};
+}
+
+function assertSeededReviewPin(state,pin){
+  const {value}=pin,{profile}=state.status;
+  if(!equal(profile,value,[...reviewScope,'bindingSha256','e2MaterialsSha256'])||
+     authorities.get(state.authority)?.bindingInstance!==value.bindingInstance)fail();
+}
+
+function assertSeededReviewSource(db,pin){
+  const row=db.prepare("SELECT value FROM meta WHERE key='posta_fixture_c3a_review_seed'").get();
+  if(typeof row?.value!=='string')fail();
+  const seed=capturePlainData(parseStrictJson(Buffer.from(row.value),{maxBytes:4096,maxDepth:4}),reviewSeedFields);
+  if(!equal(seed,pin.value,reviewSeedFields))fail();
+}
+
+export function issueSeededMainReceiptReviewFixture(context,pinFd,checkpoint=()=>true){
+  requireFixture();
+  const state=contexts.get(context);
+  if(!state||!Number.isSafeInteger(pinFd)||pinFd<3||
+     [state.mainFd,state.lease.fd,state.lease.dirFd].includes(pinFd)||typeof checkpoint!=='function')fail();
+  let issued=false;
+  try{
+    inspectMainReceiptActivationFixture(context);
+    const pin=readSeededReviewPin(pinFd);
+    assertSeededReviewPin(state,pin);
+    state.db.exec('BEGIN');
+    try{assertSeededReviewSource(state.db,pin);}
+    finally{state.db.exec('ROLLBACK');}
+    inspectMainReceiptActivationFixture(context);
+    const port=Object.freeze({});
+    contexts.delete(context);
+    reviewPorts.set(port,{state,pin,pinFd,checkpoint});
+    issued=true;
+    return port;
+  }finally{
+    if(!issued){closeFds(pinFd);closeMainReceiptActivationFixture(context);}
+  }
+}
+
+function closeSeededReviewState(review){
+  closeFds(review.pinFd);
+  closeActivationState(review.state);
+}
+
+export function closeSeededMainReceiptReviewFixture(port){
+  const review=reviewPorts.get(port);
+  if(!review)return;
+  reviewPorts.delete(port);
+  closeSeededReviewState(review);
+}
+
+function findSeededReviewJournal(state){
+  const path=state.mainPath+'-journal',descriptors=[];
+  for(const name of readdirSync('/proc/self/fd')){
+    if(!/^\d+$/.test(name))continue;
+    try{if(readlinkSync(`/proc/self/fd/${name}`)===path)descriptors.push(Number(name));}
+    catch(error){if(error.code!=='ENOENT')throw error;}
+  }
+  if(descriptors.length!==1)fail();
+  const [fd]=descriptors;
+  if(fdAccess(fd).mode!==constants.O_RDWR)fail();
+  return {db:state.db,fd,path,pin:pinStat(fd,path,0o600n)};
+}
+
+function assertSeededReviewJournal(journal){
+  if(journal.db.isTransaction!==true||fdAccess(journal.fd).mode!==constants.O_RDWR||
+     !equal(journal.pin,pinStat(journal.fd,journal.path,0o600n),pinFields))fail();
+}
+
+function seededReviewFence(review,full=true){
+  const {state,pin,pinFd,journal}=review;
+  if(journal)assertSeededReviewJournal(journal);
+  if(full)assertActivationPhysicalPin(state,journal);
+  else{
+    assertBindingAuthorityLive(authorities.get(state.authority));
+    state.lease.check();
+    assertPinnedActivationInode(state);
+  }
+  if(!equal(pin.version,pinStat(pinFd,pin.path,0o400n),stableFields)||
+     (full&&digestFd(pinFd)!==pin.digest))fail();
+  for(const suffix of ['-wal','-shm','-journal']){
+    let sidecar;
+    try{sidecar=lstatSync(state.mainPath+suffix,{bigint:true});}
+    catch(error){if(error.code==='ENOENT')continue;throw error;}
+    if(suffix!=='-journal'||state.db.isTransaction!==true||!sidecar.isFile()||sidecar.nlink!==1n||
+       sidecar.uid!==BigInt(process.getuid())||sidecar.gid!==BigInt(process.getgid())||
+       (sidecar.mode&0o7777n)!==0o600n)fail();
+  }
+  if(journal)assertSeededReviewJournal(journal);
+  if(review.reentered)fail();
+  return true;
+}
+
+function seededReviewStore(db,fence){
+  const check=()=>{if(db.isTransaction!==true)fail();fence();};
+  const view=Object.freeze({
+    get isTransaction(){check();return true;},
+    exec(sql){
+      check();
+      if(!reviewSavepoints.has(sql))fail();
+      db.exec(sql);
+    },
+    prepare(sql){
+      check();
+      const method=reviewStatements.get(sql);
+      if(!method)fail();
+      const statement=db.prepare(sql);
+      return Object.freeze({[method](...args){check();return statement[method](...args);}});
+    },
+  });
+  return operationalScheduleStore(view);
+}
+
+function authorizeSeededReview(db,pin,request,now){
+  const input=authorizeOperationalCampaignRevisionFixture(db,pin.value,request,now);
+  const identity=describeCampaignRevisionReceiptRequest(input);
+  if(input.actor!==pin.value.actor||identity.action!=='review'||identity.requestDigest!==pin.value.requestDigest)fail();
+  return {input,identity};
+}
+
+export function executeSeededMainReceiptReviewFixture(port,input){
+  requireFixture();
+  const active=runningReviews.get(port);
+  if(active){active.reentered=true;fail();}
+  const review=reviewPorts.get(port);
+  if(!review)fail();
+  reviewPorts.delete(port);
+  runningReviews.set(port,review);
+  const {state,pin}=review,{db,journalConfig}=state;
+  let verifier,gateway,writable=false;
+  try{
+    const request=captureOperationalCampaignRevisionFixtureRequest(input);
+    seededReviewFence(review);
+    if(!equal(request,pin.value,['campaign','operationId'])||db.isTransaction!==false||
+       db.prepare('PRAGMA query_only').get().query_only!==1)fail();
+    db.exec('BEGIN');
+    try{authorizeSeededReview(db,pin,request,Date.now());}
+    finally{db.exec('ROLLBACK');}
+    seededReviewFence(review);
+    const fence=()=>{if(db.isTransaction!==true)fail();return seededReviewFence(review,false);};
+    const config={...pick(journalConfig,identityFields),db,genesis:state.history.verified.genesis,
+      maxJournalEntries:journalConfig.maxJournalEntries,assertFence:fence,resourceKind:'main',orderedSpool:false};
+    verifier=createMainCheckpointV2JournalHeadVerifier(config);
+    db.exec('PRAGMA query_only=OFF; BEGIN IMMEDIATE');
+    writable=true;
+    const head=authenticateMainCheckpointV2JournalHead(verifier);
+    if(!equal(head,state.status.head,headFields)||head.count>=journalConfig.maxJournalEntries)fail();
+    gateway=openMainCheckpointV2Gateway({...config,expectedRoot:head.snapshot});
+    const catalogue=describeMainCheckpointV2Gateway(gateway);
+    if(checkpointBusinessCatalogueHashV2(db)!==FIXTURE_REVISION_RECEIPT_SCHEMA_PIN||
+       !equal(catalogue,journalConfig,['schemaHash','indexCatalogHash']))fail();
+    assertSeededReviewSource(db,pin);
+    requireSynchronousGuard(review.checkpoint('before-effects'),'Revisão local indisponível.',false);
+    seededReviewFence(review);
+    fence();
+    rejectSidecars(state.mainPath);
+    beginMainCheckpointV2Mutation(gateway,head.snapshot);
+    const store=seededReviewStore(db,fence);
+    const now=Date.now();
+    const {input:authorized,identity}=authorizeSeededReview(store.db,pin,request,now);
+    if(inspectCampaignRevisionReceiptInTransaction(store,authorized).result)fail();
+    const result=executeCampaignRevisionReceiptInTransaction(store,authorized,now);
+    if(result.status!==201)fail();
+    review.journal=findSeededReviewJournal(state);
+    const snapshot=finishMainCheckpointV2Mutation(gateway).commitment;
+    const position=(BigInt(head.position)+1n).toString(),version=(BigInt(head.version)+2n).toString();
+    const operationId=identity.authorityId,operationType=campaignRevisionFixtureKind;
+    const commitment=deriveFreshnessJournalEntryCommitment(verifier,{
+      previousCommitment:head.commitment,operationId,operationType,position,version,snapshot,
+    });
+    db.prepare('INSERT INTO main.posta_freshness_log VALUES(?,?,?,?,?,?,?)')
+      .run(position,version,operationId,operationType,head.commitment,snapshot,commitment);
+    const update=db.prepare('UPDATE main.posta_freshness_head SET position=?,version=?,commitment=?,snapshot=? WHERE singleton=1 AND position=? AND version=? AND commitment=? AND snapshot=?')
+      .run(position,version,commitment,snapshot,head.position,head.version,head.commitment,head.snapshot);
+    if(update.changes!==1)fail();
+    requireSynchronousGuard(review.checkpoint('before-commit'),'Revisão local indisponível.',false);
+    seededReviewFence(review);
+    fence();
+    db.exec('COMMIT');
+    writable=false;
+    rejectSidecars(state.mainPath);
+    return Object.freeze({locallyCommitted:true,authorityConfirmed:false,scopeAvailable:false,
+      admission:false,ack:false,send:false,head:Object.freeze({position,version,commitment,snapshot}),result});
+  }finally{
+    runningReviews.delete(port);
+    try{
+      if(writable){
+        try{if(gateway)abortMainCheckpointV2Mutation(gateway);}
+        finally{
+          if(db.isTransaction)db.exec('ROLLBACK');
+          rejectSidecars(state.mainPath);
+        }
+      }
+    }finally{
+      try{if(gateway)closeMainCheckpointV2Gateway(gateway);}
+      finally{
+        if(verifier)closeFreshnessJournalVerifier(verifier);
+        closeSeededReviewState(review);
+      }
+    }
+  }
 }

@@ -258,12 +258,11 @@ function result(directory, targetFile, proposal, expected) {
   return Object.freeze({directory,targetFile,genesis:proposal.genesis,materialDigests,e2MaterialsSha256:sha(canonical(materialDigests)),...fixtureFlags});
 }
 
-export function assertReceiptMigrationCandidateMaterialDigests(directory, verified) {
-  requireFixture();
+function assertCandidateMaterialDigests(directory,verified,extraNames){
   const digests=verified.materialDigests;
   const orderedNames=[manifestName,evidenceName,handoverName,linkName,sealName,anchorName,completionName];
   const filenames=readdirSync(directory).sort();
-  const names=[candidateFile,...orderedNames].sort();
+  const names=[candidateFile,...orderedNames,...extraNames].sort();
   if (!Array.isArray(digests) || digests.length!==orderedNames.length ||
       orderedNames.some((name,index)=>name!==digests[index]?.name) ||
       sha(canonical(digests))!==verified.e2MaterialsSha256 || filenames.length!==names.length ||
@@ -276,6 +275,25 @@ export function assertReceiptMigrationCandidateMaterialDigests(directory, verifi
           digestFd(fd)!==record.sha256 || !equal(version,fileVersion(fd,path),versionFields)) failure();
     } finally { closeSync(fd); }
   }
+}
+
+export function assertReceiptMigrationCandidateMaterialDigests(directory,verified){
+  requireFixture();
+  assertCandidateMaterialDigests(directory,verified,[]);
+}
+
+// C3a keeps the sealed inventory except for SQLite's pinned rollback journal,
+// only on its original local writable DELETE-mode transaction.
+export function assertSeededReviewCandidateMaterialDigests(directory,verified,db,journalFd){
+  requireFixture();
+  if(db.isTransaction!==true||db.prepare('PRAGMA query_only').get().query_only!==0||
+     db.prepare('PRAGMA journal_mode').get().journal_mode!=='delete'||
+     db.prepare('PRAGMA database_list').get()?.file!==join(directory,candidateFile))failure();
+  const journalName=candidateFile+'-journal',path=join(directory,journalName);
+  const journal=fileVersion(journalFd,path);
+  if((BigInt(journal.mode)&0o7777n)!==0o600n)failure();
+  assertCandidateMaterialDigests(directory,verified,[journalName]);
+  if(!equal(journal,fileVersion(journalFd,path),versionFields))failure();
 }
 
 export async function materializeMainReceiptMigrationCandidate(input) {

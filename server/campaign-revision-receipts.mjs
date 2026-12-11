@@ -54,6 +54,11 @@ function captureRequest(input) {
   }
 }
 
+export function describeCampaignRevisionReceiptRequest(input) {
+  const {authorityId, requestDigest, action} = captureRequest(input);
+  return Object.freeze({authorityId, requestDigest, action});
+}
+
 function readReceipt(db, request) {
   return db.prepare(campaignRevisionReceiptSql.read).get(...request.scope);
 }
