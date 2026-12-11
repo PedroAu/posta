@@ -24,6 +24,7 @@ SPEC.loader.exec_module(BRIDGE)
 AUTHORITY = BRIDGE.PROTOCOL
 PROTOCOL = "POSTA_MAIN_RECEIPT_FIXTURE_SUPERVISOR_FD6_V2"
 REVIEW_PROTOCOL = "POSTA_MAIN_RECEIPT_FIXTURE_REVIEW_GRANT_FD6_V1"
+REVIEW_WRITE_PROTOCOL = "POSTA_MAIN_RECEIPT_FIXTURE_REVIEW_WRITE_GRANT_FD6_V1"
 REVIEW_TTL_MS = 5000
 DIRECTORY = BRIDGE.ACTIVATION_DIRECTORY
 ACTIVATION_SIGNAL_PROTOCOL = "POSTA_MAIN_RECEIPT_FIXTURE_ACTIVATION_COMPLETE_V1"
@@ -193,13 +194,14 @@ def attest_activation(observer, authority_cred, evidence, reprove):
     exchange("finalizeActivation", witness=witness)
 
 
-def grant_review(request, profile, observer, authority_cred, reprove):
+def grant_review(request, profile, observer, authority_cred, reprove, review_write):
     deadline = time.monotonic_ns() + REVIEW_TTL_MS * 1_000_000
     operation = {"instance": profile["instance"], "scope": profile["scope"],
                  "binding": profile["compoundBinding"], "profileSha256": profile["pin"]["profileSha256"],
                  "predecessor": profile["compoundPredecessor"], "seed": profile["compoundSeed"]}
-    observe = {"protocol": AUTHORITY.OPERATION_PROTOCOL, "op": "observeOperation",
-               "challenge": secrets.token_hex(16), **operation}
+    authority_protocol = AUTHORITY.REVIEW_WRITE_PROTOCOL if review_write else AUTHORITY.OPERATION_PROTOCOL
+    authority_op = "observeWriteReview" if review_write else "observeOperation"
+    observe = {"protocol": authority_protocol, "op": authority_op, "challenge": secrets.token_hex(16), **operation}
     outgoing = AUTHORITY.canonical(observe)
     if observer.send(outgoing) != len(outgoing):
         raise AUTHORITY.unavailable()
@@ -209,19 +211,22 @@ def grant_review(request, profile, observer, authority_cred, reprove):
     if AUTHORITY.canonical(observed) != AUTHORITY.canonical(expected):
         raise AUTHORITY.unavailable()
     reprove()
+    privilege = {"inspectionOnly": True} if not review_write else {"inspectionOnly": False, "fixtureWriteOnly": True}
     response = AUTHORITY.canonical({**request, **operation, "grantId": secrets.token_hex(32),
-        "kind": "campaign-revision", "ttlMs": REVIEW_TTL_MS, "inspectionOnly": True, "scopeAvailable": False})
+        "kind": "campaign-revision", "ttlMs": REVIEW_TTL_MS, "scopeAvailable": False, **privilege})
     if time.monotonic_ns() >= deadline:
         raise AUTHORITY.unavailable()
     return response
 
 
-def serve(observe_fd, ready_fd, signal_fd=None):
+def serve(observe_fd, ready_fd, signal_fd=None, review_write=False):
     AUTHORITY.fixture_required()
     if (min(observe_fd, ready_fd) <= 2 or len({observe_fd, ready_fd, 6, DIRECTORY}) != 4
             or not stat.S_ISFIFO(os.fstat(0).st_mode) or not stat.S_ISFIFO(os.fstat(ready_fd).st_mode)):
         raise AUTHORITY.unavailable()
     compound = signal_fd is not None
+    if review_write and not compound:
+        raise AUTHORITY.unavailable()
     if compound and (signal_fd != BRIDGE.ACTIVATION_COMPLETE or signal_fd in (observe_fd, ready_fd)):
         raise AUTHORITY.unavailable()
     profile = startup_profile(compound)
@@ -299,7 +304,7 @@ def serve(observe_fd, ready_fd, signal_fd=None):
                 raise AUTHORITY.unavailable()
             request = AUTHORITY.parse_frame(frame)
             mode = (request.get("protocol"), request.get("op"))
-            review = mode == (REVIEW_PROTOCOL, "beginReview")
+            review = mode == ((REVIEW_WRITE_PROTOCOL, "beginReviewWrite") if review_write else (REVIEW_PROTOCOL, "beginReview"))
             if (set(request) != {"protocol", "op", "challenge", "sessionId", "scope"}
                     or (mode != (PROTOCOL, "hello") and not (review and completed_chain is not None
                         and request["sessionId"] == profile["compoundSessionId"]))
@@ -320,7 +325,7 @@ def serve(observe_fd, ready_fd, signal_fd=None):
                         raise AUTHORITY.unavailable()
                     check_peers()
 
-                response = grant_review(request, profile, observer, authority_cred, reprove_grant)
+                response = grant_review(request, profile, observer, authority_cred, reprove_grant, review_write)
                 if len(response) > AUTHORITY.LIMIT:
                     raise AUTHORITY.unavailable()
                 fd6.sendall(response)
@@ -351,8 +356,10 @@ def serve(observe_fd, ready_fd, signal_fd=None):
 
 if __name__ == "__main__":
     try:
-        if len(sys.argv) not in (3, 4):
+        args = sys.argv[1:]
+        review_write = len(args) == 4 and args[3] == "--review-write"
+        if len(args) not in (2, 3) and not review_write:
             raise AUTHORITY.unavailable()
-        serve(int(sys.argv[1]), int(sys.argv[2]), int(sys.argv[3]) if len(sys.argv) == 4 else None)
+        serve(int(args[0]), int(args[1]), int(args[2]) if len(args) >= 3 else None, review_write)
     except (IndexError, OSError, ValueError, RuntimeError, RecursionError):
         sys.exit(1)

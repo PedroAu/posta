@@ -8,10 +8,12 @@ import {inspectMainReceiptCoordinatorForSupervisorFixture} from './operational-m
 
 export const receiptSupervisorFixtureProtocol='POSTA_MAIN_RECEIPT_FIXTURE_SUPERVISOR_FD6_V2';
 export const receiptSupervisorReviewFixtureProtocol='POSTA_MAIN_RECEIPT_FIXTURE_REVIEW_GRANT_FD6_V1';
+export const receiptSupervisorReviewWriteFixtureProtocol='POSTA_MAIN_RECEIPT_FIXTURE_REVIEW_WRITE_GRANT_FD6_V1';
 const reviewTtlMs=5000;
 const expectedProfile=Object.freeze({schemaVersion:'0019',possibleKind:'campaign-revision',
   queryOnly:true,snapshotOnly:true,scopeAvailable:false,leaseObserved:true});
-const sessions=new WeakMap(), pendingChannels=new WeakMap(), proofs=new WeakMap(), reviewGrants=new WeakMap();
+const sessions=new WeakMap(), pendingChannels=new WeakMap(), proofs=new WeakMap();
+const reviewGrants=new WeakMap(), reviewWriteGrants=new WeakMap();
 const fail=()=>{throw new Error('Handshake FD6 da fixture 0019 indisponível.');};
 
 function sameRecord(record,expected){
@@ -84,23 +86,24 @@ export async function inspectMainReceiptSupervisorProofFixture(proof){
   }catch(error){closeMainReceiptSupervisorSessionFixture(active.session);throw error;}
 }
 
-function reviewGrantStatus(response,request,state,observed){
+function reviewGrantStatus(response,request,state,observed,write){
   const {reviewBootstrap}=state.channel;
   const fields=[...Object.keys(request),'instance','binding','profileSha256','predecessor','seed',
-    'grantId','kind','ttlMs','inspectionOnly','scopeAvailable'];
+    'grantId','kind','ttlMs','inspectionOnly','scopeAvailable',...(write?['fixtureWriteOnly']:[])];
   const value=capturePlainData(response,fields);
   const {scope,binding,predecessor,seed,grantId,...header}=value;
   const {scope:expectedScope,...expectedHeader}=request;
   if(typeof grantId!=='string'||!/^[a-f0-9]{64}$/.test(grantId))fail();
+  const privilege=write?{inspectionOnly:false,fixtureWriteOnly:true}:{inspectionOnly:true};
   sameRecord(header,{...expectedHeader,instance:state.identity.instance,profileSha256:reviewBootstrap.profileSha256,
-    kind:'campaign-revision',ttlMs:reviewTtlMs,inspectionOnly:true,scopeAvailable:false});
+    kind:'campaign-revision',ttlMs:reviewTtlMs,scopeAvailable:false,...privilege});
   sameRecord(scope,expectedScope);
   sameRecord(binding,reviewBootstrap.binding);
   sameRecord(binding,observed.binding);
   sameRecord(predecessor,reviewBootstrap.predecessor);
   sameRecord(predecessor,observed.head);
   sameRecord(seed,reviewBootstrap.seed);
-  return Object.freeze({grantId,kind:'campaign-revision',inspectionOnly:true,scopeAvailable:false,queryOnly:true,
+  return Object.freeze({grantId,kind:'campaign-revision',scopeAvailable:false,queryOnly:true,...privilege,
     scope:observed.scope,binding:observed.binding,head:observed.head,seed:reviewBootstrap.seed});
 }
 
@@ -109,31 +112,52 @@ function checkGrantFence(session,state,deadline){
 }
 
 export async function requestMainReceiptSupervisorReviewGrantFixture(session,context,...extra){
+  if(extra.length)fail();
+  return requestReviewGrant(session,context,false);
+}
+
+export async function requestMainReceiptSupervisorReviewWriteGrantFixture(session,context,...extra){
+  if(extra.length)fail();
+  return requestReviewGrant(session,context,true);
+}
+
+async function requestReviewGrant(session,context,write){
   const state=sessionState(session);
-  if(extra.length||state.spent||!state.identity.compoundActivation||!state.channel.reviewBootstrap)fail();
+  if(state.spent||!state.identity.compoundActivation||!state.channel.reviewBootstrap||
+     write!==(state.identity.compoundReviewWrite===true))fail();
   state.spent=true;
   try{
     const initial=await inspectMainReceiptCoordinatorForSupervisorFixture(context,state.peer);
     if(sessionState(session)!==state)fail();
     sameRecord(initial.head,state.channel.reviewBootstrap.predecessor);
     sameRecord(initial.binding,state.channel.reviewBootstrap.binding);
-    const request=Object.freeze({protocol:receiptSupervisorReviewFixtureProtocol,op:'beginReview',
-      challenge:randomBytes(16).toString('hex'),sessionId:state.sessionId,scope:initial.scope});
+    const request=Object.freeze({protocol:write?receiptSupervisorReviewWriteFixtureProtocol:receiptSupervisorReviewFixtureProtocol,
+      op:write?'beginReviewWrite':'beginReview',challenge:randomBytes(16).toString('hex'),
+      sessionId:state.sessionId,scope:initial.scope});
     const deadline=performance.now()+reviewTtlMs;
     const response=await state.channel.exchange(request);
     checkGrantFence(session,state,deadline);
-    const inspected=reviewGrantStatus(response,request,state,initial);
+    const inspected=reviewGrantStatus(response,request,state,initial,write);
     const observed=await inspectMainReceiptCoordinatorForSupervisorFixture(context,state.peer);
     checkGrantFence(session,state,deadline);
     if(observed!==initial)fail();
     const grant=Object.freeze({});
-    reviewGrants.set(grant,{session,state,context,observed,inspected,deadline});
+    const grants=write?reviewWriteGrants:reviewGrants;
+    grants.set(grant,{session,state,context,observed,inspected,deadline});
     return grant;
   }catch(error){closeMainReceiptSupervisorSessionFixture(session);throw error;}
 }
 
 export async function inspectMainReceiptSupervisorReviewGrantFixture(grant){
-  const entry=reviewGrants.get(grant);
+  return inspectReviewGrant(grant,reviewGrants);
+}
+
+export async function inspectMainReceiptSupervisorReviewWriteGrantFixture(grant){
+  return inspectReviewGrant(grant,reviewWriteGrants);
+}
+
+async function inspectReviewGrant(grant,grants){
+  const entry=grants.get(grant);
   if(!entry)fail();
   const {session,state,context,observed,inspected,deadline}=entry;
   try{
@@ -143,7 +167,7 @@ export async function inspectMainReceiptSupervisorReviewGrantFixture(grant){
     if(fresh!==observed)fail();
     return inspected;
   }catch(error){
-    reviewGrants.delete(grant);
+    grants.delete(grant);
     closeMainReceiptSupervisorSessionFixture(session);
     throw error;
   }

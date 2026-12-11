@@ -483,12 +483,20 @@ export function closeCompoundReceiptActivationFixture(preview){
 }
 
 export async function launchCompoundReceiptActivationFixture(preview,bootstrapFd){
+  return launchCompoundReceiptFixture(preview,bootstrapFd,false);
+}
+
+export async function launchCompoundReceiptWriteActivationFixture(preview,bootstrapFd){
+  return launchCompoundReceiptFixture(preview,bootstrapFd,true);
+}
+
+async function launchCompoundReceiptFixture(preview,bootstrapFd,reviewWrite){
   inspectCompoundReceiptActivationFixture(preview);
   const entry=compoundPreviews.get(preview);
   if(entry.launching)fail();
   entry.launching=true;
   const permit=Object.freeze({});
-  compoundLaunchPermits.set(permit,{preview,entry});
+  compoundLaunchPermits.set(permit,{preview,entry,reviewWrite});
   try{return await startMainReceiptCompoundBindingPeerFixture(permit,bootstrapFd);}
   catch(error){closeCompoundReceiptActivationFixture(preview);throw error;}
   finally{compoundLaunchPermits.delete(permit);}
@@ -500,11 +508,11 @@ export function claimCompoundReceiptPeerLaunchFixture(permit){
   requireFixture();
   const launch=compoundLaunchPermits.get(permit);
   if(!launch||!compoundLaunchPermits.delete(permit)||compoundPreviews.get(launch.preview)!==launch.entry)fail();
-  const {preview,entry}=launch;
+  const {preview,entry,reviewWrite}=launch;
   const {lease,summary,expected}=entry;
   lease.check();
   return Object.freeze({
-    scope:summary.scope,expected,
+    scope:summary.scope,expected:Object.freeze({...expected,reviewWrite}),
     supervisorPin:Object.freeze({activationDirectoryFd:lease.dirFd,leaseFd:lease.fd,profileSha256:summary.profileSha256}),
     installed(peer,complete){
       if(compoundPreviews.get(preview)!==entry||entry.peer)fail();

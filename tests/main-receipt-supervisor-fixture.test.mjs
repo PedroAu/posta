@@ -15,6 +15,7 @@ import {
 } from '../scripts/main-receipt-binding-peer-fixture.mjs';
 import {
   assertReceiptSupervisorSnapshotFixture, receiptSupervisorFixtureProtocol, receiptSupervisorReviewFixtureProtocol,
+  receiptSupervisorReviewWriteFixtureProtocol,
 } from '../server/intake/operational-main-receipt-supervisor-fixture.mjs';
 
 const authorityProtocol='POSTA_MAIN_RECEIPT_FIXTURE_BINDING_ELECTION_V1';
@@ -123,6 +124,13 @@ test('dedicated supervisor Unix wire only observes the authority winner', {skip:
       await assert.rejects(channel.exchange(request),{message:'Processo autoritativo da fixture 0019 indisponível.'});
       assert.equal(reads,0);
     }
+  });
+
+  await t.test('raw C2 facet refuses the separate write-mode review protocol',async t=>{
+    const {peer,hello,channel,binding}=await start('raw-review-write',t);
+    await elect(peer,hello.scope,binding);
+    const request={...hello,protocol:receiptSupervisorReviewWriteFixtureProtocol,op:'beginReviewWrite'};
+    await assert.rejects(channel.exchange(request),{message:'Processo autoritativo da fixture 0019 indisponível.'});
   });
 
   const invalid=[

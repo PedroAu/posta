@@ -23,6 +23,8 @@ OPERATION_PROTOCOL = "POSTA_MAIN_RECEIPT_FIXTURE_OPERATION_AUTHORITY_V1"
 ATTESTATION_PROTOCOL = "POSTA_MAIN_RECEIPT_FIXTURE_ACTIVATION_ATTESTATION_V1"
 ATTESTATION_FIELDS = ("instance", "scope", "binding", "profileSha256", "predecessor")
 OPERATION_BOOTSTRAP = "POSTA_MAIN_RECEIPT_FIXTURE_OPERATION_BOOTSTRAP_V1"
+REVIEW_WRITE_BOOTSTRAP = "POSTA_MAIN_RECEIPT_FIXTURE_REVIEW_WRITE_BOOTSTRAP_V2"
+REVIEW_WRITE_PROTOCOL = "POSTA_MAIN_RECEIPT_FIXTURE_REVIEW_WRITE_AUTHORITY_V1"
 OPERATION_FIELDS = ("instance", "scope", "binding", "profileSha256", "predecessor", "seed")
 HEAD_FIELDS = ("position", "version", "commitment", "snapshot")
 UUID4 = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
@@ -161,7 +163,7 @@ def bootstrap_file_stamp(fd, path):
     return stamp
 
 
-def read_operation_bootstrap(fd, scope, launcher_pid):
+def read_operation_bootstrap(fd, scope, launcher_pid, review_write=False):
     fixture_required()
     path = os.readlink(f"/proc/self/fd/{fd}")
     if (fd < 3 or not os.path.isabs(path) or os.path.realpath(path) != path
@@ -177,7 +179,8 @@ def read_operation_bootstrap(fd, scope, launcher_pid):
         "pid": launcher_pid, "startTime": process_identity(launcher_pid)[1], "bootId": boot_id,
     }
     if (set(profile) != {"protocol", "launcher", *OPERATION_FIELDS}
-            or profile["protocol"] != OPERATION_BOOTSTRAP or scope_key(profile["scope"]) != scope_key(scope)
+            or profile["protocol"] != (REVIEW_WRITE_BOOTSTRAP if review_write else OPERATION_BOOTSTRAP)
+            or scope_key(profile["scope"]) != scope_key(scope)
             or profile["launcher"] != expected_launcher or not matches(HEX64, profile["instance"])
             or not matches(HEX64, profile["profileSha256"])):
         raise unavailable()
@@ -274,13 +277,14 @@ class ActivationAttestation:
 class BindingAuthority:
     """One CAS store shared by both roles. The observer can never propose a value."""
 
-    def __init__(self, scope, operation_bootstrap=None, operation_attestation=False):
+    def __init__(self, scope, operation_bootstrap=None, operation_attestation=False, review_write=False):
         self.scope = scope_key(scope)
         self.winner = None
         self.seen = set()
         self.expected_binding = operation_bootstrap["binding"] if operation_bootstrap is not None else None
         self.operation = OperationAuthority(operation_bootstrap) if operation_bootstrap is not None else None
         self.attestation = ActivationAttestation(operation_bootstrap) if operation_attestation else None
+        self.review_write = review_write
 
     def spend_challenge(self, challenge):
         if not matches(HEX32, challenge) or challenge in self.seen or len(self.seen) >= MAX_CHALLENGES:
@@ -296,6 +300,14 @@ class BindingAuthority:
                 raise unavailable()
             self.spend_challenge(challenge)
             return self.attestation.reply(request)
+        if protocol == REVIEW_WRITE_PROTOCOL:
+            if (may_elect or not self.review_write or self.attestation is None
+                    or not self.attestation.finalized or operation != "observeWriteReview"):
+                raise unavailable()
+            self.spend_challenge(challenge)
+            observed = self.operation.reply({**request, "protocol": OPERATION_PROTOCOL, "op": "observeOperation"},
+                                            self.winner)
+            return {**observed, "protocol": protocol, "op": operation}
         if protocol == OPERATION_PROTOCOL:
             if self.operation is None:
                 raise unavailable()
@@ -338,7 +350,8 @@ class BindingAuthority:
 
 
 def serve(elect_fd, observe_fd, ready_fd, elect_pid, observe_pid, scope,
-          operation_bootstrap_fd=None, expected_bootstrap_digest=None, operation_attestation=False):
+          operation_bootstrap_fd=None, expected_bootstrap_digest=None, operation_attestation=False,
+          review_write=False):
     fixture_required()
     if (min(elect_fd, observe_fd, ready_fd) < 3 or len({elect_fd, observe_fd, ready_fd}) != 3
             or min(elect_pid, observe_pid) <= 1 or elect_pid == observe_pid
@@ -347,7 +360,8 @@ def serve(elect_fd, observe_fd, ready_fd, elect_pid, observe_pid, scope,
         raise unavailable()
     operation_bootstrap = None
     if ((operation_bootstrap_fd is None) != (expected_bootstrap_digest is None)
-            or (operation_attestation and operation_bootstrap_fd is None)):
+            or (operation_attestation and operation_bootstrap_fd is None)
+            or (review_write and not operation_attestation)):
         raise unavailable()
     if operation_bootstrap_fd is not None:
         if (operation_bootstrap_fd in (elect_fd, observe_fd, ready_fd) or elect_pid != os.getppid()
@@ -355,12 +369,12 @@ def serve(elect_fd, observe_fd, ready_fd, elect_pid, observe_pid, scope,
             raise unavailable()
         try:
             launcher_pid, _ = process_identity(elect_pid)
-            operation_bootstrap = read_operation_bootstrap(operation_bootstrap_fd, scope, launcher_pid)
+            operation_bootstrap = read_operation_bootstrap(operation_bootstrap_fd, scope, launcher_pid, review_write)
             if operation_bootstrap_digest(operation_bootstrap) != expected_bootstrap_digest:
                 raise unavailable()
         finally:
             os.close(operation_bootstrap_fd)
-    authority = BindingAuthority(scope, operation_bootstrap, operation_attestation)
+    authority = BindingAuthority(scope, operation_bootstrap, operation_attestation, review_write)
     with ExitStack() as owned:
         selector = owned.enter_context(selectors.DefaultSelector())
         peer_fds = []
@@ -405,13 +419,14 @@ def main():
     parser.add_argument("--operation-bootstrap-fd", type=int)
     parser.add_argument("--operation-bootstrap-sha256")
     parser.add_argument("--operation-attestation", action="store_true")
+    parser.add_argument("--review-write", action="store_true")
     for field in SCOPE_FIELDS:
         parser.add_argument(f"--{field}", required=True)
     args = parser.parse_args()
     try:
         serve(args.elect_fd, args.observe_fd, args.ready_fd, args.elect_pid, args.observe_pid,
               {field: getattr(args, field) for field in SCOPE_FIELDS},
-              args.operation_bootstrap_fd, args.operation_bootstrap_sha256, args.operation_attestation)
+              args.operation_bootstrap_fd, args.operation_bootstrap_sha256, args.operation_attestation, args.review_write)
     except (OSError, ValueError, RuntimeError, RecursionError):
         return 1
     return 1

@@ -19,6 +19,7 @@ SUPERVISOR = ROOT / "scripts" / "posta-receipt-supervisor-fd6-fixture.py"
 PROTOCOL = "POSTA_MAIN_RECEIPT_FIXTURE_SUPERVISOR_FD6_V2"
 ATTESTATION = "POSTA_MAIN_RECEIPT_FIXTURE_ACTIVATION_ATTESTATION_V1"
 REVIEW = "POSTA_MAIN_RECEIPT_FIXTURE_REVIEW_GRANT_FD6_V1"
+REVIEW_WRITE = "POSTA_MAIN_RECEIPT_FIXTURE_REVIEW_WRITE_GRANT_FD6_V1"
 OPERATION = "POSTA_MAIN_RECEIPT_FIXTURE_OPERATION_AUTHORITY_V1"
 REVIEW_SESSION = "c" * 32
 SEED = {"operationId": "11111111-2222-4333-8444-555555555555",
@@ -165,8 +166,11 @@ class LiteralFd6FixtureTest(unittest.TestCase):
             fcntl.flock(lease.fileno(), fcntl.LOCK_EX)
             binding = write_chain(directory, lease)
             stage_fault = attack in ("lost-stage-ack", "lost-final-ack", "stage-ack-unlock")
+            supervisor_write = attack in ("write-use-inspect", "write-cas-read-only")
+            authority_write = attack == "write-use-inspect"
             review_after_signal = attack in ("review-absent", "review-wrong-session", "review-caller-field",
-                                               "review-lease-unlock", "review-peer-loss")
+                                               "review-lease-unlock", "review-peer-loss", "write-use-inspect",
+                                               "inspect-use-write", "write-cas-read-only")
             compound = stage_fault or review_after_signal or attack in (
                 "early-hello", "missing-fd9", "pre-signal-death", "signal-tamper", "signal-unlock", "forged-stage-pid",
                 "review-early",
@@ -193,6 +197,8 @@ class LiteralFd6FixtureTest(unittest.TestCase):
             command = [sys.executable, "-I", "-B", str(SUPERVISOR), "8", str(ready_slot)]
             if compound:
                 command.append("9")
+            if supervisor_write:
+                command.append("--review-write")
             supervisor_pid = spawn(owned, command,
                                    {0: startup.fileno(), 6: fd6.fileno(), 7: directory_fd,
                                     8: observer.fileno(), ready_slot: ready_send.fileno(), **supervisor_slots})
@@ -224,8 +230,9 @@ class LiteralFd6FixtureTest(unittest.TestCase):
                 if compound:
                     bootstrap = root / "operation-bootstrap"
                     launcher = os.getppid()
-                    pinned = {"protocol": "POSTA_MAIN_RECEIPT_FIXTURE_OPERATION_BOOTSTRAP_V1",
-                        "scope": SCOPE, "instance": INSTANCE, "binding": binding, "profileSha256": PROFILE_SHA,
+                    bootstrap_protocol = ("POSTA_MAIN_RECEIPT_FIXTURE_REVIEW_WRITE_BOOTSTRAP_V2" if authority_write
+                                          else "POSTA_MAIN_RECEIPT_FIXTURE_OPERATION_BOOTSTRAP_V1")
+                    pinned = {"protocol": bootstrap_protocol, "scope": SCOPE, "instance": INSTANCE, "binding": binding, "profileSha256": PROFILE_SHA,
                         "predecessor": PREDECESSOR, "seed": SEED,
                         "launcher": {"pid": launcher, "startTime": proc_start(launcher),
                             "bootId": Path("/proc/sys/kernel/random/boot_id").read_text(encoding="ascii").strip()}}
@@ -236,6 +243,8 @@ class LiteralFd6FixtureTest(unittest.TestCase):
                     service_fds[10] = descriptor.fileno()
                     operation_args = ["--operation-bootstrap-fd", "10", "--operation-bootstrap-sha256",
                                       hashlib.sha256(raw).hexdigest(), "--operation-attestation"]
+                    if authority_write:
+                        operation_args.append("--review-write")
                 authority_pid = spawn(owned, [
                     sys.executable, "-I", "-B", str(SOURCE), "--elect-fd", "7", "--observe-fd", "8",
                     "--ready-fd", "9", "--elect-pid", str(os.getpid()), "--observe-pid", str(supervisor_pid),
@@ -330,6 +339,8 @@ class LiteralFd6FixtureTest(unittest.TestCase):
                         review["sessionId"] = "0" * 32
                     if attack == "review-caller-field":
                         review["seed"] = SEED
+                    if attack in ("inspect-use-write", "write-cas-read-only"):
+                        review.update(protocol=REVIEW_WRITE, op="beginReviewWrite")
                     main_send.write(wire({"slot": 6, "frame": wire(review)}).encode("ascii"))
                     main_send.close()
                     if controlled:
@@ -452,6 +463,11 @@ class LiteralFd6FixtureTest(unittest.TestCase):
 
     def test_review_grant_reproves_live_authority_and_lease_after_observation(self):
         for attack in ("review-lease-unlock", "review-peer-loss"):
+            with self.subTest(attack=attack):
+                self.assertIsNone(self.run_exchange(attack))
+
+    def test_review_grant_rejects_crossed_modes_with_prepared_operation(self):
+        for attack in ("inspect-use-write", "write-use-inspect", "write-cas-read-only"):
             with self.subTest(attack=attack):
                 self.assertIsNone(self.run_exchange(attack))
 

@@ -16,7 +16,7 @@ import {
 import {
   activateMainReceiptCandidateFixture, closeMainReceiptActivationFixture, createReceiptActivationAuthorityFixture,
   activateCompoundReceiptFixture, closeCompoundReceiptActivationFixture, inspectCompoundReceiptActivationFixture,
-  launchCompoundReceiptActivationFixture, prepareCompoundReceiptActivationFixture,
+  launchCompoundReceiptActivationFixture, launchCompoundReceiptWriteActivationFixture, prepareCompoundReceiptActivationFixture,
   closeSeededMainReceiptReviewFixture, executeSeededMainReceiptReviewFixture, issueSeededMainReceiptReviewFixture,
   electMainReceiptActivationBindingFixture, inspectMainReceiptActivationFixture,
   inspectMainReceiptBindingElectionFixture, reopenMainReceiptActivationFixture,
@@ -39,6 +39,7 @@ import {
   closeMainReceiptSupervisorSessionFixture, createMainReceiptSupervisorSessionFixture,
   handshakeMainReceiptSupervisorFixture, inspectMainReceiptSupervisorProofFixture,
   inspectMainReceiptSupervisorReviewGrantFixture, requestMainReceiptSupervisorReviewGrantFixture,
+  inspectMainReceiptSupervisorReviewWriteGrantFixture, requestMainReceiptSupervisorReviewWriteGrantFixture,
 } from '../server/intake/operational-main-receipt-supervisor-fixture.mjs';
 import {
   closeMainReceiptBindingPeerFixture, exchangeMainReceiptBindingPeerFixture,
@@ -275,9 +276,9 @@ test('offline 0018 V2 materialization seals a distinct inode without granting ho
   }
   const assertClosed=fd=>assert.throws(()=>fstatSync(fd),{code:'EBADF'});
 
-  async function verifyCompoundReviewSession(fixtureTest,helloFirst){
-    const label=helloFirst?'c3c2b-hello':'c3c2b-review';
-    const compoundTarget={...target,generationId:label,epochId:label,integrityKey:Buffer.alloc(32,helloFirst?57:56)};
+  async function verifyCompoundReviewSession(fixtureTest,helloFirst,write=false){
+    const label=write?'c3c2c1-write':helloFirst?'c3c2b-hello':'c3c2b-review';
+    const compoundTarget={...target,generationId:label,epochId:label,integrityKey:Buffer.alloc(32,write?58:helloFirst?57:56)};
     fixtureTest.after(()=>compoundTarget.integrityKey.fill(0));
     const compoundSource=new DatabaseSync(`file:${sourcePin.path}?mode=ro&immutable=1`,{readOnly:true});
     let compoundEvidence;
@@ -308,17 +309,21 @@ test('offline 0018 V2 materialization seals a distinct inode without granting ho
       const operation={instance,scope,binding,profileSha256,predecessor,seed:{
         action:'review',operationId:seededRequest.operationId,authorityId:seededAuthorityId,requestDigest,
       }};
-      const boot={protocol:'POSTA_MAIN_RECEIPT_FIXTURE_OPERATION_BOOTSTRAP_V1',launcher,...operation};
+      const bootstrapProtocol=write?'POSTA_MAIN_RECEIPT_FIXTURE_REVIEW_WRITE_BOOTSTRAP_V2':
+        'POSTA_MAIN_RECEIPT_FIXTURE_OPERATION_BOOTSTRAP_V1';
+      const boot={protocol:bootstrapProtocol,launcher,...operation};
       const canonical=value=>JSON.stringify(value,(_key,item)=>item&&typeof item==='object'?
         Object.fromEntries(Object.entries(item).sort(([a],[b])=>a<b?-1:a>b?1:0)):item)+'\n';
       const bootPath=join(f.root,`${label}-bootstrap`);
       writeFileSync(bootPath,canonical(boot),{mode:0o400,flag:'wx'});
       const bootstrapFd=openSync(bootPath,constants.O_RDONLY|constants.O_NOFOLLOW);
-      try{peer=await launchCompoundReceiptActivationFixture(preview,bootstrapFd);}
+      const launch=write?launchCompoundReceiptWriteActivationFixture:launchCompoundReceiptActivationFixture;
+      try{peer=await launch(preview,bootstrapFd);}
       finally{closeSync(bootstrapFd);}
       const identity=inspectMainReceiptBindingPeerFixture(peer);
       assert.equal(identity.instance,instance);
       assert.equal(identity.compoundActivation,true);
+      assert.equal(identity.compoundReviewWrite,write?true:undefined);
       assert.equal(identity.operationEnabled,undefined);
       const election={protocol:'POSTA_MAIN_RECEIPT_FIXTURE_BINDING_ELECTION_V1',op:'electBinding',
         challenge:randomUUID().replaceAll('-',''),scope,binding};
@@ -370,6 +375,31 @@ test('offline 0018 V2 materialization seals a distinct inode without granting ho
         transport:'RESPONSE_RECEIVED',state:'PREPARED',successor:null,simulatorOnly:true,sqliteCommitVerified:false,
       });
       assert.equal((await callOperation('observeOperation')).state,'PREPARED');
+      if(write){
+        await assert.rejects(requestMainReceiptSupervisorReviewGrantFixture(supervisorSession,coordinator));
+        const writeGrant=await requestMainReceiptSupervisorReviewWriteGrantFixture(supervisorSession,coordinator);
+        assert.deepEqual(writeGrant,{});
+        await assert.rejects(inspectMainReceiptSupervisorReviewGrantFixture(writeGrant));
+        await assert.rejects(inspectMainReceiptSupervisorReviewWriteGrantFixture({...writeGrant}));
+        await assert.rejects(requestMainReceiptSupervisorReviewWriteGrantFixture(supervisorSession,coordinator));
+        const {grantId,...status}=await inspectMainReceiptSupervisorReviewWriteGrantFixture(writeGrant);
+        assert.match(grantId,/^[a-f0-9]{64}$/);
+        assert.deepEqual({...status,seed:{...status.seed}},{
+          kind:'campaign-revision',queryOnly:true,inspectionOnly:false,fixtureWriteOnly:true,scopeAvailable:false,
+          scope,binding,head:predecessor,seed:operation.seed,
+        });
+        assert.throws(()=>assertOperationalSupervisorSession(writeGrant,coordinator));
+        await assert.rejects(callOperation('confirmOperation',{successor:{
+          position:'1',version:String(BigInt(predecessor.version)+2n),commitment:'a'.repeat(64),snapshot:'b'.repeat(64),
+        }}),{message:'Processo autoritativo da fixture 0019 indisponível.'});
+        await assert.rejects(inspectMainReceiptSupervisorReviewWriteGrantFixture(writeGrant));
+        await assert.rejects(inspectMainReceiptCoordinatorFixture(coordinator));
+        assertClosed(leaseFd);
+        assert.equal(hash(readFileSync(path)),bundle.built.targetFile.sha256);
+        assert.deepEqual(f.calls,authorityCalls);
+        return;
+      }
+      await assert.rejects(requestMainReceiptSupervisorReviewWriteGrantFixture(supervisorSession,coordinator));
       if(helloFirst){
         const snapshot=await handshakeMainReceiptSupervisorFixture(supervisorSession,coordinator);
         const readOnly={schemaVersion:'0019',possibleKind:'campaign-revision',queryOnly:true,snapshotOnly:true,
@@ -387,6 +417,7 @@ test('offline 0018 V2 materialization seals a distinct inode without granting ho
       await assert.rejects(requestMainReceiptSupervisorReviewGrantFixture(supervisorSession,coordinator,{ttlMs:60000}));
       const grant=await requestMainReceiptSupervisorReviewGrantFixture(supervisorSession,coordinator);
       assert.deepEqual(grant,{});
+      await assert.rejects(inspectMainReceiptSupervisorReviewWriteGrantFixture(grant));
       await assert.rejects(inspectMainReceiptSupervisorReviewGrantFixture({...grant}));
       await assert.rejects(requestMainReceiptSupervisorReviewGrantFixture(supervisorSession,coordinator));
       await assert.rejects(handshakeMainReceiptSupervisorFixture(supervisorSession,coordinator));
@@ -453,6 +484,8 @@ test('offline 0018 V2 materialization seals a distinct inode without granting ho
     fixtureTest=>verifyCompoundReviewSession(fixtureTest,false));
   await t.test('prepared compound hello spends the same FD6 session slot as review',
     fixtureTest=>verifyCompoundReviewSession(fixtureTest,true));
+  await t.test('separates the write-mode grant from read-only review and leaves the E2 image unchanged',
+    fixtureTest=>verifyCompoundReviewSession(fixtureTest,false,true));
 
   await t.test('authenticates the dedicated supervisor snapshot on a real MAIN possession',async fixtureTest=>{
     const supervisorTarget={...target,generationId:'receipt-supervisor-generation',

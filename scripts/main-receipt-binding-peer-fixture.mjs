@@ -5,7 +5,7 @@ import {campaignRevisionFixtureEnabled} from '../server/intake/operational-campa
 import {parseStrictJson} from '../server/intake/strict-json.mjs';
 import {capturePlainData} from '../server/plain-data.mjs';
 import {
-  claimMainReceiptSupervisorSessionFixtureChannel, receiptSupervisorReviewFixtureProtocol,
+  claimMainReceiptSupervisorSessionFixtureChannel, receiptSupervisorReviewFixtureProtocol, receiptSupervisorReviewWriteFixtureProtocol,
 } from '../server/intake/operational-main-receipt-supervisor-fixture.mjs';
 
 const peers=new WeakMap();
@@ -109,7 +109,7 @@ async function startFixturePeer(scope,supervisorInput,operationBootstrapFd,compo
     if(compound){
       stdio[8]=operationBootstrapFd;
       stdio[9]='pipe';
-      args.push('--compound-bootstrap');
+      args.push(compound.reviewWrite?'--compound-review-write-bootstrap':'--compound-bootstrap');
     }
   }else if(operationBootstrapFd!==undefined){
     stdio[7]='ignore';
@@ -164,8 +164,10 @@ async function startFixturePeer(scope,supervisorInput,operationBootstrapFd,compo
   try{
     const ready=await next();
     const operationEnabled=operationBootstrapFd!==undefined&&!compound;
+    const reviewWrite=compound?.reviewWrite===true;
     if(ready.protocol!=='POSTA_RECEIPT_BINDING_PEER_FIXTURE_V1'||
-       Object.keys(ready).length!==(compound?9:operationEnabled?7:6)||
+       Object.keys(ready).length!==(reviewWrite?10:compound?9:operationEnabled?7:6)||
+       ready.compoundReviewWrite!==(reviewWrite?true:undefined)||
        ready.operationEnabled!==(operationEnabled?true:undefined)||ready.supervisorEnabled!==Boolean(supervisorPin)||
        (compound&&(ready.instance!==compound.instance||canonical(ready.compound)!==canonical(compound.profile)))||
        typeof ready.instance!=='string'||!/^[0-9a-f]{64}$/.test(ready.instance)||
@@ -186,7 +188,8 @@ async function startFixturePeer(scope,supervisorInput,operationBootstrapFd,compo
     const sentinel=child.stdio[3]._handle?.fd,supervisorFd=child.stdio[6]?._handle?.fd;
     const peer=Object.freeze({});
     const identity=Object.freeze({instance:ready.instance,authorityPid:authority.pid,scope:profile,
-      ...(operationEnabled?{operationEnabled:true}:{}),...(compound?{compoundActivation:true}:{})});
+      ...(operationEnabled?{operationEnabled:true}:{}),...(compound?{compoundActivation:true}:{}),
+      ...(reviewWrite?{compoundReviewWrite:true}:{})});
     peers.set(peer,{pins:[bridge,authority,supervisor],identity,sentinel,sentinelInode:fdPin(sentinel),
       reviewBootstrap,reviewSessionId,supervisorFd,supervisorInode:supervisorPin?fdPin(supervisorFd):null,supervisorClaimed:false,supervisorSocket:child.stdio[6],
       probe:Buffer.alloc(1),close,get closed(){return closed;},
@@ -285,7 +288,9 @@ function takeSupervisorChannel(peer,branded){
         const socket=state.supervisorSocket,outgoing=Buffer.from(canonical(capturePlainData(request)));
         const frame=parseStrictJson(outgoing,{maxBytes:limit,maxDepth:4});
         const review=frame?.op==='beginReview'||frame?.protocol===receiptSupervisorReviewFixtureProtocol;
-        if(review&&(!branded||!state.reviewSessionId||frame.sessionId!==state.reviewSessionId))throw fail();
+        const write=frame?.op==='beginReviewWrite'||frame?.protocol===receiptSupervisorReviewWriteFixtureProtocol;
+        if((review||write)&&(!branded||!state.reviewSessionId||frame.sessionId!==state.reviewSessionId||
+           write!==(state.identity.compoundReviewWrite===true)))throw fail();
         return await new Promise((resolve,reject)=>{
           let received=Buffer.alloc(0);
           const finish=(error,response)=>{
