@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 import select
+import secrets
 import socket
 import sys
 import tempfile
@@ -16,10 +17,12 @@ from posta_receipt_binding_authority_fixture_test import ROOT, SOURCE, WINNER, r
 
 SUPERVISOR = ROOT / "scripts" / "posta-receipt-supervisor-fd6-fixture.py"
 PROTOCOL = "POSTA_MAIN_RECEIPT_FIXTURE_SUPERVISOR_FD6_V2"
+ATTESTATION = "POSTA_MAIN_RECEIPT_FIXTURE_ACTIVATION_ATTESTATION_V1"
 SCOPE = {"installationId": "literal-fd6", "storeId": "main",
          "generationId": "generation", "epochId": "epoch"}
 INSTANCE = "d" * 64
 PROFILE_SHA = "e" * 64
+PREDECESSOR = {"position": "0", "version": "42", "commitment": "6" * 64, "snapshot": "7" * 64}
 LEASE_SLOT = 10
 NODE = r"""
 import {readFileSync,readSync,writeSync} from 'node:fs';
@@ -61,12 +64,13 @@ else if(frame)channel.write(frame);
 CONTROLLED_AUTHORITY = r"""
 import socket, sys
 with socket.socket(fileno=8) as observer:
-    query = observer.recv(4097)
-    sys.stdout.buffer.write(query)
-    sys.stdout.buffer.flush()
-    reply = sys.stdin.buffer.readline(4097)
-    observer.sendall(reply)
-    sys.stdin.buffer.read()
+    while query := observer.recv(4097):
+        sys.stdout.buffer.write(query)
+        sys.stdout.buffer.flush()
+        reply = sys.stdin.buffer.readline(4097)
+        if not reply:
+            break
+        observer.sendall(reply)
 """
 
 
@@ -121,7 +125,7 @@ def write_chain(directory, lease):
               "e2MaterialsSha256": WINNER["e2MaterialsSha256"], "handoverSha256": WINNER["handoverSha256"]}
     intent = wire({"protocol": "POSTA_MAIN_RECEIPT_FIXTURE_ACTIVATION_INTENT_V2", "lease": pin,
                    "genesisPin": {**main, "mode": str(0o100444)}, "backupPin": {},
-                   "externalPin": {}, "genesis": {}, **shared}).encode("ascii")
+                   "externalPin": {}, "genesis": PREDECESSOR, **shared}).encode("ascii")
     terminal = wire({"protocol": "POSTA_MAIN_RECEIPT_FIXTURE_ACTIVATION_TERMINAL_V2",
                      "intentSha256": hashlib.sha256(intent).hexdigest(), "main": main, **shared}).encode("ascii")
     for name, data in (("activate-intent.json", intent), ("activate-terminal.json", terminal)):
@@ -150,7 +154,10 @@ class LiteralFd6FixtureTest(unittest.TestCase):
             os.fchmod(lease.fileno(), 0o600)
             fcntl.flock(lease.fileno(), fcntl.LOCK_EX)
             binding = write_chain(directory, lease)
-            compound = attack in ("early-hello", "missing-fd9", "pre-signal-death", "signal-tamper", "signal-unlock")
+            stage_fault = attack in ("lost-stage-ack", "lost-final-ack", "stage-ack-unlock")
+            compound = stage_fault or attack in (
+                "early-hello", "missing-fd9", "pre-signal-death", "signal-tamper", "signal-unlock", "forged-stage-pid",
+            )
             main_end, fd6 = socket_pair(owned, socket.SOCK_STREAM)
             node_slots, supervisor_slots = {}, {}
             if compound:
@@ -167,7 +174,7 @@ class LiteralFd6FixtureTest(unittest.TestCase):
             node_pid = spawn(owned, ["node", "--input-type=module", "-e", COMPOUND_NODE if compound else NODE],
                              {0: main_in.fileno(), 1: main_out.fileno(), 6: main_end.fileno(),
                               LEASE_SLOT: lease.fileno(), **node_slots})
-            if attack not in ("await-unlock", "signal-unlock"):
+            if attack not in ("await-unlock", "signal-unlock", "stage-ack-unlock"):
                 lease.close()
             ready_slot = 11 if compound else 9
             command = [sys.executable, "-I", "-B", str(SUPERVISOR), "8", str(ready_slot)]
@@ -179,10 +186,12 @@ class LiteralFd6FixtureTest(unittest.TestCase):
             if compound:
                 completion_end.close()
                 signal.close()
-            for copied in (fd6, observer, main_in, main_out, startup, ready_send):
+            for copied in (fd6, main_in, main_out, startup, ready_send):
                 copied.close()
+            if attack != "forged-stage-pid":
+                observer.close()
 
-            controlled = attack in ("await-unlock", "await-terminal-aba")
+            controlled = stage_fault or attack in ("await-unlock", "await-terminal-aba")
             if controlled:
                 control, reply_sender = pipe(owned)
                 query_reader, query_sender = pipe(owned)
@@ -197,11 +206,30 @@ class LiteralFd6FixtureTest(unittest.TestCase):
                 idle.close()
             else:
                 service_ready, service_sender = pipe(owned)
+                service_fds = {7: elect_service.fileno(), 8: observe_service.fileno(), 9: service_sender.fileno()}
+                operation_args = []
+                if compound:
+                    bootstrap = root / "operation-bootstrap"
+                    launcher = os.getppid()
+                    pinned = {"protocol": "POSTA_MAIN_RECEIPT_FIXTURE_OPERATION_BOOTSTRAP_V1",
+                        "scope": SCOPE, "instance": INSTANCE, "binding": binding, "profileSha256": PROFILE_SHA,
+                        "predecessor": PREDECESSOR, "seed": {
+                            "operationId": "11111111-2222-4333-8444-555555555555",
+                            "authorityId": "2" * 64, "action": "review", "requestDigest": "3" * 64},
+                        "launcher": {"pid": launcher, "startTime": proc_start(launcher),
+                            "bootId": Path("/proc/sys/kernel/random/boot_id").read_text(encoding="ascii").strip()}}
+                    raw = wire(pinned).encode("ascii")
+                    bootstrap.write_bytes(raw)
+                    bootstrap.chmod(0o400)
+                    descriptor = owned.enter_context(open(bootstrap, "rb"))
+                    service_fds[10] = descriptor.fileno()
+                    operation_args = ["--operation-bootstrap-fd", "10", "--operation-bootstrap-sha256",
+                                      hashlib.sha256(raw).hexdigest(), "--operation-attestation"]
                 authority_pid = spawn(owned, [
                     sys.executable, "-I", "-B", str(SOURCE), "--elect-fd", "7", "--observe-fd", "8",
                     "--ready-fd", "9", "--elect-pid", str(os.getpid()), "--observe-pid", str(supervisor_pid),
-                    *[item for key, value in SCOPE.items() for item in (f"--{key}", value)],
-                ], {7: elect_service.fileno(), 8: observe_service.fileno(), 9: service_sender.fileno()})
+                    *[item for key, value in SCOPE.items() for item in (f"--{key}", value)], *operation_args,
+                ], service_fds)
                 service_sender.close()
                 observe_service.close()
                 elect_service.close()
@@ -214,7 +242,7 @@ class LiteralFd6FixtureTest(unittest.TestCase):
                 nodeStart=proc_start(node_pid),
                 authorityStart="0" if attack == "stale-authority" else proc_start(authority_pid),
                 bridgeStart=proc_start(os.getpid()),
-                scope=SCOPE, instance=INSTANCE, **({"compoundBinding": binding} if compound else {}), pin={
+                scope=SCOPE, instance=INSTANCE, **({"compoundBinding": binding, "compoundPredecessor": PREDECESSOR} if compound else {}), pin={
                     "activationDirectory": pin_stat(os.fstat(directory_fd)),
                     "profileSha256": PROFILE_SHA, "leaseSlot": LEASE_SLOT,
                 })).encode("ascii"))
@@ -233,6 +261,15 @@ class LiteralFd6FixtureTest(unittest.TestCase):
                 })
                 if attack == "pre-signal-death":
                     os.kill(authority_pid, 9)
+                evidence = dict(scope=SCOPE, instance=INSTANCE, binding=binding, profileSha256=PROFILE_SHA,
+                    predecessor=PREDECESSOR, intentSha256=hashlib.sha256(
+                        (directory / "activate-intent.json").read_bytes()).hexdigest())
+                if attack == "forged-stage-pid":
+                    # This process retains the exact observer socket and owns
+                    # the same UID/GID. SCM_CREDENTIALS must reject its PID.
+                    observer.sendall(wire(request("stageActivation", protocol=ATTESTATION, **evidence)).encode("ascii"))
+                    _, authority_status = os.waitpid(authority_pid, 0)
+                    self.assertEqual(os.waitstatus_to_exitcode(authority_status), 1)
                 if attack == "signal-tamper":
                     terminal = directory / "activate-terminal.json"
                     terminal.chmod(0o600)
@@ -240,13 +277,30 @@ class LiteralFd6FixtureTest(unittest.TestCase):
                     terminal.chmod(0o400)
                 if attack == "signal-unlock":
                     fcntl.flock(lease.fileno(), fcntl.LOCK_UN)
-                slot = 6 if attack in ("early-hello", "pre-signal-death") else 9
+                slot = 6 if attack in ("early-hello", "pre-signal-death", "forged-stage-pid") else 9
                 frame = hello.decode("ascii") if attack == "early-hello" else completion if slot == 9 else None
                 main_send.write(wire({"slot": slot, "frame": frame}).encode("ascii"))
                 main_send.close()
+                if stage_fault:
+                    stage = json.loads(receive(query_reader))
+                    self.assertEqual(stage, request("stageActivation", protocol=ATTESTATION,
+                        challenge=stage["challenge"], **evidence))
+                    witness = secrets.token_hex(32)
+                    if attack == "stage-ack-unlock":
+                        fcntl.flock(lease.fileno(), fcntl.LOCK_UN)
+                    if attack != "lost-stage-ack":
+                        reply_sender.write(wire({**stage, "state": "STAGED", "witness": witness,
+                                                 "transport": "RESPONSE_RECEIVED"}).encode("ascii"))
+                    if attack == "lost-final-ack":
+                        final = json.loads(receive(query_reader))
+                        self.assertEqual(final, request("finalizeActivation", protocol=ATTESTATION,
+                            challenge=final["challenge"], witness=witness, **evidence))
+                        self.assertNotEqual(final["challenge"], stage["challenge"])
                 self.assertEqual(json.loads(receive(main_received)), "")
                 _, status = os.waitpid(supervisor_pid, 0)
                 self.assertEqual(os.waitstatus_to_exitcode(status), 1)
+                if attack == "stage-ack-unlock":
+                    self.assertEqual(receive(query_reader), b"")
                 return None
             if attack == "node-sender":
                 # The creator retains a duplicate of the Node end. Its packet
@@ -326,6 +380,17 @@ class LiteralFd6FixtureTest(unittest.TestCase):
 
     def test_compound_cas_death_closes_fd6_while_waiting_for_signal(self):
         self.assertIsNone(self.run_exchange("pre-signal-death"))
+
+    def test_compound_attestation_authenticates_observer_pid(self):
+        self.assertIsNone(self.run_exchange("forged-stage-pid"))
+
+    def test_compound_closes_on_lost_stage_or_finalize_ack(self):
+        for attack in ("lost-stage-ack", "lost-final-ack"):
+            with self.subTest(attack=attack):
+                self.assertIsNone(self.run_exchange(attack))
+
+    def test_compound_rechecks_lease_after_stage_ack_before_finalize(self):
+        self.assertIsNone(self.run_exchange("stage-ack-unlock"))
 
 
 if __name__ == "__main__":

@@ -184,15 +184,59 @@ class ReceiptBindingAuthorityFixtureTest(unittest.TestCase):
 
         self.assertEqual(authority.reply(request("observeBinding"), False)["winner"], WINNER)
         self.assertEqual(authority.reply(operation("observeOperation"), True)["state"], "PREPARED")
-        # The same profile can be bootstrapped from a preview before disk
-        # activation. Electing it still leaves every operation verb closed.
-        closed = module.BindingAuthority(SCOPE, profile, operation_closed=True)
-        self.assertEqual(closed.reply(request("electBinding", binding=WINNER), True)["winner"], WINNER)
-        for frame in (operation("reserveOperation"), operation("observeOperation"),
-                      operation("confirmOperation", successor=successor)):
+    def test_compound_requires_election_then_finalized_attestation(self):
+        spec = importlib.util.spec_from_file_location("receipt_binding_authority_fixture_compound", SOURCE)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        profile = {
+            "instance": "d" * 64, "scope": SCOPE, "binding": WINNER, "profileSha256": "e" * 64,
+            "predecessor": {"position": "0", "version": "42", "commitment": "f" * 64, "snapshot": "1" * 64},
+            "seed": {"operationId": "11111111-2222-4333-8444-555555555555", "authorityId": "2" * 64,
+                     "action": "review", "requestDigest": "3" * 64},
+        }
+        expected = {key: profile[key] for key in module.ATTESTATION_FIELDS}
+
+        def attestation(op, challenge=None, **overrides):
+            return request(op, **{"protocol": module.ATTESTATION_PROTOCOL, **expected,
+                "intentSha256": "4" * 64, **overrides,
+                **({"challenge": challenge} if challenge is not None else {})})
+
+        def operation(op, **fields):
+            return request(op, **{"protocol": module.OPERATION_PROTOCOL, **profile, **fields})
+
+        def reject(authority, frame, elector=False):
             with self.assertRaisesRegex(RuntimeError, "receipt binding authority fixture unavailable"):
-                closed.reply(frame, True)
-        self.assertEqual(closed.reply(request("observeBinding"), False)["winner"], WINNER)
+                authority.reply(frame, elector)
+
+        authority = module.BindingAuthority(SCOPE, profile, operation_attestation=True)
+        reject(authority, operation("reserveOperation"), True)
+        reject(authority, attestation("stageActivation"))
+        reject(authority, attestation("finalizeActivation", witness="9" * 64))
+        self.assertEqual(authority.reply(request("electBinding", binding=WINNER), True)["winner"], WINNER)
+        reject(authority, operation("reserveOperation"), True)
+        reject(authority, attestation("stageActivation"), True)
+        reject(authority, attestation("stageActivation", binding=CONTENDER))
+        reject(authority, attestation("stageActivation", predecessor={**profile["predecessor"], "position": "1"}))
+        staged = authority.reply(attestation("stageActivation"), False)
+        self.assertEqual(staged["state"], "STAGED")
+        self.assertRegex(staged["witness"], r"^[a-f0-9]{64}$")
+        self.assertEqual(authority.operation.state, "ABSENT")
+        reject(authority, operation("reserveOperation"), True)
+        reject(authority, attestation("finalizeActivation", witness="9" * 64))
+        reject(authority, attestation("finalizeActivation", witness=staged["witness"], intentSha256="7" * 64))
+        reject(authority, attestation("finalizeActivation", staged["challenge"], witness=staged["witness"]))
+        reject(authority, attestation("finalizeActivation", witness=staged["witness"]), True)
+        finalized = authority.reply(attestation("finalizeActivation", witness=staged["witness"]), False)
+        self.assertEqual(finalized["state"], "FINALIZED")
+        reject(authority, attestation("finalizeActivation", witness=staged["witness"]))
+        reject(authority, operation("reserveOperation"))
+        reject(authority, operation("reserveOperation", seed={**profile["seed"], "requestDigest": "8" * 64}), True)
+        self.assertEqual(authority.reply(operation("observeOperation"), False)["state"], "ABSENT")
+        self.assertEqual(authority.reply(operation("reserveOperation"), True)["state"], "PREPARED")
+        self.assertEqual(authority.reply(operation("observeOperation"), False)["state"], "PREPARED")
+        successor = {"position": "1", "version": "44", "commitment": "a" * 64, "snapshot": "b" * 64}
+        reject(authority, operation("confirmOperation", successor=successor), True)
+        reject(authority, operation("confirmOperation", successor=successor))
 
     def test_neither_endpoint_can_begin_a_scope(self):
         for is_observer in (False, True):

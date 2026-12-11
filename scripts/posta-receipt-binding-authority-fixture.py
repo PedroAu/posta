@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import re
+import secrets
 import select
 import selectors
 import socket
@@ -19,6 +20,8 @@ import sys
 
 PROTOCOL = "POSTA_MAIN_RECEIPT_FIXTURE_BINDING_ELECTION_V1"
 OPERATION_PROTOCOL = "POSTA_MAIN_RECEIPT_FIXTURE_OPERATION_AUTHORITY_V1"
+ATTESTATION_PROTOCOL = "POSTA_MAIN_RECEIPT_FIXTURE_ACTIVATION_ATTESTATION_V1"
+ATTESTATION_FIELDS = ("instance", "scope", "binding", "profileSha256", "predecessor")
 OPERATION_BOOTSTRAP = "POSTA_MAIN_RECEIPT_FIXTURE_OPERATION_BOOTSTRAP_V1"
 OPERATION_FIELDS = ("instance", "scope", "binding", "profileSha256", "predecessor", "seed")
 HEAD_FIELDS = ("position", "version", "commitment", "snapshot")
@@ -232,15 +235,49 @@ class OperationAuthority:
         }
 
 
+class ActivationAttestation:
+    """One observer-only transition from staged to finalized in the original CAS."""
+
+    def __init__(self, profile):
+        self.expected = {key: profile[key] for key in ATTESTATION_FIELDS}
+        self.staged = None
+        self.finalized = False
+
+    def reply(self, request):
+        op = request.get("op")
+        fields = {"protocol", "op", "challenge", "intentSha256", *ATTESTATION_FIELDS}
+        if op == "finalizeActivation":
+            fields.add("witness")
+        elif op != "stageActivation":
+            raise unavailable()
+        if (set(request) != fields or self.finalized
+                or any(request[key] != value for key, value in self.expected.items())
+                or not matches(HEX64, request["intentSha256"])):
+            raise unavailable()
+        if op == "stageActivation":
+            if self.staged is not None:
+                raise unavailable()
+            self.staged = (request["intentSha256"], secrets.token_hex(32))
+        else:
+            if self.staged != (request["intentSha256"], request["witness"]):
+                raise unavailable()
+            self.finalized = True
+        return {
+            **request, "witness": self.staged[1], "transport": "RESPONSE_RECEIVED",
+            "state": "FINALIZED" if self.finalized else "STAGED",
+        }
+
+
 class BindingAuthority:
     """One CAS store shared by both roles. The observer can never propose a value."""
 
-    def __init__(self, scope, operation_bootstrap=None, operation_closed=False):
+    def __init__(self, scope, operation_bootstrap=None, operation_attestation=False):
         self.scope = scope_key(scope)
         self.winner = None
         self.seen = set()
         self.expected_binding = operation_bootstrap["binding"] if operation_bootstrap is not None else None
-        self.operation = OperationAuthority(operation_bootstrap) if operation_bootstrap is not None and not operation_closed else None
+        self.operation = OperationAuthority(operation_bootstrap) if operation_bootstrap is not None else None
+        self.attestation = ActivationAttestation(operation_bootstrap) if operation_attestation else None
 
     def spend_challenge(self, challenge):
         if not matches(HEX32, challenge) or challenge in self.seen or len(self.seen) >= MAX_CHALLENGES:
@@ -250,8 +287,21 @@ class BindingAuthority:
     def reply(self, request, may_elect):
         operation = request.get("op")
         challenge = request.get("challenge")
-        if request.get("protocol") == OPERATION_PROTOCOL:
-            if not may_elect or self.operation is None:
+        protocol = request.get("protocol")
+        if protocol == ATTESTATION_PROTOCOL:
+            if may_elect or self.attestation is None or self.winner != self.expected_binding:
+                raise unavailable()
+            self.spend_challenge(challenge)
+            return self.attestation.reply(request)
+        if protocol == OPERATION_PROTOCOL:
+            if self.operation is None:
+                raise unavailable()
+            if self.attestation is None:
+                if not may_elect:
+                    raise unavailable()
+            elif not self.attestation.finalized or operation not in (
+                ("reserveOperation", "observeOperation") if may_elect else ("observeOperation",)
+            ):
                 raise unavailable()
             self.spend_challenge(challenge)
             return self.operation.reply(request, self.winner)
@@ -285,7 +335,7 @@ class BindingAuthority:
 
 
 def serve(elect_fd, observe_fd, ready_fd, elect_pid, observe_pid, scope,
-          operation_bootstrap_fd=None, expected_bootstrap_digest=None, operation_closed=False):
+          operation_bootstrap_fd=None, expected_bootstrap_digest=None, operation_attestation=False):
     fixture_required()
     if (min(elect_fd, observe_fd, ready_fd) < 3 or len({elect_fd, observe_fd, ready_fd}) != 3
             or min(elect_pid, observe_pid) <= 1 or elect_pid == observe_pid
@@ -294,7 +344,7 @@ def serve(elect_fd, observe_fd, ready_fd, elect_pid, observe_pid, scope,
         raise unavailable()
     operation_bootstrap = None
     if ((operation_bootstrap_fd is None) != (expected_bootstrap_digest is None)
-            or (operation_closed and operation_bootstrap_fd is None)):
+            or (operation_attestation and operation_bootstrap_fd is None)):
         raise unavailable()
     if operation_bootstrap_fd is not None:
         if (operation_bootstrap_fd in (elect_fd, observe_fd, ready_fd) or elect_pid != os.getppid()
@@ -307,7 +357,7 @@ def serve(elect_fd, observe_fd, ready_fd, elect_pid, observe_pid, scope,
                 raise unavailable()
         finally:
             os.close(operation_bootstrap_fd)
-    authority = BindingAuthority(scope, operation_bootstrap, operation_closed)
+    authority = BindingAuthority(scope, operation_bootstrap, operation_attestation)
     with ExitStack() as owned:
         selector = owned.enter_context(selectors.DefaultSelector())
         peer_fds = []
@@ -351,14 +401,14 @@ def main():
     parser.add_argument("--observe-pid", type=int, required=True)
     parser.add_argument("--operation-bootstrap-fd", type=int)
     parser.add_argument("--operation-bootstrap-sha256")
-    parser.add_argument("--operation-closed", action="store_true")
+    parser.add_argument("--operation-attestation", action="store_true")
     for field in SCOPE_FIELDS:
         parser.add_argument(f"--{field}", required=True)
     args = parser.parse_args()
     try:
         serve(args.elect_fd, args.observe_fd, args.ready_fd, args.elect_pid, args.observe_pid,
               {field: getattr(args, field) for field in SCOPE_FIELDS},
-              args.operation_bootstrap_fd, args.operation_bootstrap_sha256, args.operation_closed)
+              args.operation_bootstrap_fd, args.operation_bootstrap_sha256, args.operation_attestation)
     except (OSError, ValueError, RuntimeError, RecursionError):
         return 1
     return 1

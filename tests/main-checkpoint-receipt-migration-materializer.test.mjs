@@ -272,7 +272,7 @@ test('offline 0018 V2 materialization seals a distinct inode without granting ho
   }
   const assertClosed=fd=>assert.throws(()=>fstatSync(fd),{code:'EBADF'});
 
-  await t.test('activates the projected E2 binding and keeps the compound operation lane closed',async fixtureTest=>{
+  await t.test('attests the projected E2 binding before permitting a simulated reserve',async fixtureTest=>{
     const compoundTarget={...target,generationId:'receipt-compound-c3c1',epochId:'receipt-compound-c3c1',integrityKey:Buffer.alloc(32,56)};
     fixtureTest.after(()=>compoundTarget.integrityKey.fill(0));
     const compoundSource=new DatabaseSync(`file:${sourcePin.path}?mode=ro&immutable=1`,{readOnly:true});
@@ -360,10 +360,20 @@ test('offline 0018 V2 materialization seals a distinct inode without granting ho
       });
       assert.throws(()=>assertOperationalMainCoordinatorContext(coordinator));
       assert.throws(()=>assertOperationalSupervisorSession(supervisorSession,coordinator));
-      await assert.rejects(exchangeMainReceiptBindingPeerFixture(peer,{
-        protocol:'POSTA_MAIN_RECEIPT_FIXTURE_OPERATION_AUTHORITY_V1',op:'reserveOperation',
-        challenge:randomUUID().replaceAll('-',''),...operation,
-      }),{message:'Processo autoritativo da fixture 0019 indisponível.'});
+      const operationProtocol='POSTA_MAIN_RECEIPT_FIXTURE_OPERATION_AUTHORITY_V1';
+      const callOperation=(op,fields={})=>exchangeMainReceiptBindingPeerFixture(peer,{
+        protocol:operationProtocol,op,challenge:randomUUID().replaceAll('-',''),...operation,...fields,
+      });
+      const reserved=await callOperation('reserveOperation');
+      assert.deepEqual(reserved,{
+        protocol:operationProtocol,op:'reserveOperation',challenge:reserved.challenge,...operation,
+        transport:'RESPONSE_RECEIVED',state:'PREPARED',successor:null,simulatorOnly:true,sqliteCommitVerified:false,
+      });
+      assert.equal((await callOperation('observeOperation')).state,'PREPARED');
+      assert.equal((await inspectMainReceiptSupervisorProofFixture(snapshot)).scopeAvailable,false);
+      await assert.rejects(callOperation('confirmOperation',{successor:{
+        position:'1',version:String(BigInt(predecessor.version)+2n),commitment:'a'.repeat(64),snapshot:'b'.repeat(64),
+      }}),{message:'Processo autoritativo da fixture 0019 indisponível.'});
       await assert.rejects(inspectMainReceiptSupervisorProofFixture(snapshot));
       await assert.rejects(inspectMainReceiptCoordinatorFixture(coordinator));
       assertClosed(leaseFd);

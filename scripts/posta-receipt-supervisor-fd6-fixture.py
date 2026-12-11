@@ -36,7 +36,7 @@ def startup_profile(compound):
     profile = AUTHORITY.parse_frame(sys.stdin.buffer.readline(AUTHORITY.LIMIT + 1))
     fields = {"scope", "instance", "nodePid", "authorityPid", "nodeStart", "authorityStart", "bridgeStart", "pin"}
     if compound:
-        fields.add("compoundBinding")
+        fields.update(("compoundBinding", "compoundPredecessor"))
     if (set(profile) != fields
             or not all(AUTHORITY.matches(AUTHORITY.UINT64, profile[field])
                        for field in ("nodeStart", "authorityStart", "bridgeStart"))
@@ -52,6 +52,7 @@ def startup_profile(compound):
         raise AUTHORITY.unavailable()
     if compound:
         AUTHORITY.valid_binding(profile["compoundBinding"])
+        AUTHORITY.valid_head(profile["compoundPredecessor"])
     return profile
 
 
@@ -153,7 +154,37 @@ def activation_chain(profile):
     AUTHORITY.valid_binding(winner)
     if activation_dir(profile) != (path, directory):
         raise AUTHORITY.unavailable()
-    return winner, (directory, intent_stamp, terminal_stamp, lease_stamp)
+    evidence = None
+    if "compoundBinding" in profile:
+        predecessor = intent["genesis"]
+        AUTHORITY.valid_head(predecessor)
+        if winner != profile["compoundBinding"] or predecessor != profile["compoundPredecessor"]:
+            raise AUTHORITY.unavailable()
+        evidence = {"scope": profile["scope"], "instance": profile["instance"], "binding": winner,
+                    "intentSha256": intent_sha, "profileSha256": common["profileSha256"], "predecessor": predecessor}
+    return winner, (directory, intent_stamp, terminal_stamp, lease_stamp), evidence
+
+
+def attest_activation(observer, authority_cred, evidence, reprove):
+    def exchange(op, **fields):
+        reprove()
+        request = {"protocol": AUTHORITY.ATTESTATION_PROTOCOL, "op": op, "challenge": secrets.token_hex(16),
+                   **evidence, **fields}
+        outgoing = AUTHORITY.canonical(request)
+        if observer.send(outgoing) != len(outgoing):
+            raise AUTHORITY.unavailable()
+        reply = AUTHORITY.credentialled_packet(observer, authority_cred)
+        if (set(reply) != {*request, "state", "transport", "witness"}
+                or any(reply[key] != value for key, value in request.items())
+                or reply["transport"] != "RESPONSE_RECEIVED"
+                or reply["state"] != ("STAGED" if op == "stageActivation" else "FINALIZED")
+                or not AUTHORITY.matches(AUTHORITY.HEX64, reply["witness"])):
+            raise AUTHORITY.unavailable()
+        reprove()
+        return reply["witness"]
+
+    witness = exchange("stageActivation")
+    exchange("finalizeActivation", witness=witness)
 
 
 def serve(observe_fd, ready_fd, signal_fd=None):
@@ -220,9 +251,13 @@ def serve(observe_fd, ready_fd, signal_fd=None):
                     raise AUTHORITY.unavailable()
                 check_peers()
                 completed_chain = activation_chain(profile)
-                if completed_chain[0] != profile["compoundBinding"] or select.select([fd6], [], [], 0)[0]:
-                    raise AUTHORITY.unavailable()
-                check_peers()
+                def reprove():
+                    check_peers()
+                    if activation_chain(profile) != completed_chain or select.select([fd6], [], [], 0)[0]:
+                        raise AUTHORITY.unavailable()
+                    check_peers()
+
+                attest_activation(observer, authority_cred, completed_chain[2], reprove)
                 signal.sendall(AUTHORITY.canonical({**completion, "accepted": True}))
         while True:
             readable, _, _ = select.select(peers, [], [])
@@ -241,8 +276,9 @@ def serve(observe_fd, ready_fd, signal_fd=None):
                     or not AUTHORITY.matches(AUTHORITY.HEX32, request["sessionId"])):
                 raise AUTHORITY.unavailable()
             check_peers()
-            expected_winner, before = activation_chain(profile)
-            if completed_chain is not None and completed_chain != (expected_winner, before):
+            before = activation_chain(profile)
+            expected_winner = before[0]
+            if completed_chain is not None and completed_chain != before:
                 raise AUTHORITY.unavailable()
             observe = {"protocol": AUTHORITY.PROTOCOL, "op": "observeBinding",
                        "scope": profile["scope"], "challenge": secrets.token_hex(16)}
@@ -256,7 +292,7 @@ def serve(observe_fd, ready_fd, signal_fd=None):
                 raise AUTHORITY.unavailable()
             AUTHORITY.valid_binding(result["winner"])
             check_peers()
-            if result["winner"] != expected_winner or activation_chain(profile) != (expected_winner, before):
+            if result["winner"] != expected_winner or activation_chain(profile) != before:
                 raise AUTHORITY.unavailable()
             check_peers()
             response = AUTHORITY.canonical({

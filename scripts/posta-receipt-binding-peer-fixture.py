@@ -137,7 +137,7 @@ def launch(scope, supervisor_pin, operation_enabled, compound=False):
             operation_args = ["--operation-bootstrap-fd", str(OPERATION_BOOTSTRAP),
                               "--operation-bootstrap-sha256", PROTOCOL.operation_bootstrap_digest(operation_profile)]
             if compound:
-                operation_args.append("--operation-closed")
+                operation_args.append("--operation-attestation")
         service = owned.enter_context(subprocess.Popen(
             [sys.executable, "-I", "-B", str(SOURCE), "--elect-fd", str(elect_service.fileno()),
              "--observe-fd", str(observe_service.fileno()), "--ready-fd", str(sender.fileno()),
@@ -168,6 +168,7 @@ def launch(scope, supervisor_pin, operation_enabled, compound=False):
             }
             if compound:
                 startup["compoundBinding"] = operation_profile["binding"]
+                startup["compoundPredecessor"] = operation_profile["predecessor"]
                 if operation_profile["profileSha256"] != supervisor_pin.get("profileSha256"):
                     raise PROTOCOL.unavailable()
             observer.stdin.write(PROTOCOL.canonical(startup))
