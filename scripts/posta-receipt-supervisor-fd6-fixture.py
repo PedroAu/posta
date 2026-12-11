@@ -2,8 +2,12 @@
 """Dedicated Linux fixture FD6 handshake. No domain or scope operations."""
 
 from contextlib import ExitStack
+import fcntl
+import hashlib
 import importlib.util
+import json
 import os
+import re
 from pathlib import Path
 import secrets
 import select
@@ -17,15 +21,20 @@ SPEC = importlib.util.spec_from_file_location("receipt_fixture_peer",
 BRIDGE = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(BRIDGE)
 AUTHORITY = BRIDGE.PROTOCOL
-PROTOCOL = "POSTA_MAIN_RECEIPT_FIXTURE_SUPERVISOR_FD6_V1"
+PROTOCOL = "POSTA_MAIN_RECEIPT_FIXTURE_SUPERVISOR_FD6_V2"
+DIRECTORY = BRIDGE.ACTIVATION_DIRECTORY
+TERMINAL = "POSTA_MAIN_RECEIPT_FIXTURE_ACTIVATION_TERMINAL_V2"
+INTENT = "POSTA_MAIN_RECEIPT_FIXTURE_ACTIVATION_INTENT_V2"
+PIN_FIELDS = ("dev", "ino", "mode", "uid", "gid", "nlink")
+MAX_ARTIFACT = 32768
 PROFILE = {"schemaVersion": "0019", "possibleKind": "campaign-revision",
-           "queryOnly": True, "snapshotOnly": True, "scopeAvailable": False}
+           "queryOnly": True, "snapshotOnly": True, "scopeAvailable": False, "leaseObserved": True}
 
 
 def startup_profile():
     profile = AUTHORITY.parse_frame(sys.stdin.buffer.readline(AUTHORITY.LIMIT + 1))
     if (set(profile) != {"scope", "instance", "nodePid", "authorityPid",
-                         "nodeStart", "authorityStart", "bridgeStart"}
+                         "nodeStart", "authorityStart", "bridgeStart", "pin"}
             or not all(AUTHORITY.matches(AUTHORITY.UINT64, profile[field])
                        for field in ("nodeStart", "authorityStart", "bridgeStart"))
             or not AUTHORITY.matches(AUTHORITY.HEX64, profile["instance"])
@@ -33,12 +42,118 @@ def startup_profile():
                        for field in ("nodePid", "authorityPid"))):
         raise AUTHORITY.unavailable()
     AUTHORITY.scope_key(profile["scope"])
+    pin = profile["pin"]
+    if (not isinstance(pin, dict) or set(pin) != {"activationDirectory", "leaseSlot", "profileSha256"}
+            or type(pin["leaseSlot"]) is not int or not 3 <= pin["leaseSlot"] < 2**20
+            or not AUTHORITY.matches(AUTHORITY.HEX64, pin["profileSha256"])):
+        raise AUTHORITY.unavailable()
     return profile
+
+
+def pin_stat(value):
+    return {field: str(getattr(value, f"st_{field}")) for field in PIN_FIELDS}
+
+
+def stamp(value):
+    return (pin_stat(value), value.st_size, value.st_mtime_ns, value.st_ctime_ns)
+
+
+def activation_dir(profile):
+    directory = os.fstat(DIRECTORY)
+    flags = fcntl.fcntl(DIRECTORY, fcntl.F_GETFL)
+    path = os.readlink(f"/proc/self/fd/{DIRECTORY}")
+    if (not stat.S_ISDIR(directory.st_mode) or stat.S_IMODE(directory.st_mode) != 0o700
+            or flags & os.O_ACCMODE != os.O_RDONLY or not flags & os.O_DIRECTORY
+            or not flags & os.O_NOFOLLOW or (directory.st_uid, directory.st_gid) != (os.getuid(), os.getgid())
+            or not os.path.isabs(path) or not path.endswith(".activation")
+            or os.path.realpath(path) != path
+            or pin_stat(directory) != profile["pin"]["activationDirectory"]
+            or stamp(directory) != stamp(os.stat(path, follow_symlinks=False))):
+        raise AUTHORITY.unavailable()
+    return path, stamp(directory)
+
+
+def read_artifact(name):
+    descriptor = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK, dir_fd=DIRECTORY)
+    with os.fdopen(descriptor, "rb") as source:
+        image = os.fstat(descriptor)
+        if (not stat.S_ISREG(image.st_mode) or stat.S_IMODE(image.st_mode) != 0o400
+                or image.st_nlink != 1 or (image.st_uid, image.st_gid) != (os.getuid(), os.getgid())
+                or not 0 < image.st_size <= MAX_ARTIFACT):
+            raise AUTHORITY.unavailable()
+        raw = source.read(MAX_ARTIFACT + 1)
+        if (len(raw) != image.st_size or not raw.endswith(b"\n")
+                or stamp(image) != stamp(os.fstat(descriptor))
+                or stamp(image) != stamp(os.stat(name, dir_fd=DIRECTORY, follow_symlinks=False))):
+            raise AUTHORITY.unavailable()
+    value = json.loads(raw, object_pairs_hook=AUTHORITY.pairs, parse_constant=AUTHORITY.reject_constant)
+    if not isinstance(value, dict) or not AUTHORITY.matches(AUTHORITY.HEX64, value.get("mac")):
+        raise AUTHORITY.unavailable()
+    return value, hashlib.sha256(raw).hexdigest(), stamp(image)
+
+
+FLOCK = re.compile(r"lock:\s+\d+: FLOCK\s+ADVISORY\s+WRITE\s+-?\d+\s+([0-9a-f]+):([0-9a-f]+):(\d+)\s+0 EOF")
+
+
+def observe_lease(profile, path):
+    node, slot = profile["nodePid"], profile["pin"]["leaseSlot"]
+    remote = f"/proc/{node}/fd/{slot}"
+    image = os.stat("lease", dir_fd=DIRECTORY, follow_symlinks=False)
+    if (not stat.S_ISREG(image.st_mode) or stat.S_IMODE(image.st_mode) != 0o600 or image.st_nlink != 1
+            or (image.st_uid, image.st_gid) != (os.getuid(), os.getgid())
+            or os.readlink(remote) != os.path.join(path, "lease")
+            or stamp(image) != stamp(os.stat(remote))):
+        raise AUTHORITY.unavailable()
+    with open(f"/proc/{node}/fdinfo/{slot}", "r", encoding="ascii") as info:
+        wire = info.read(8193)
+    if len(wire) > 8192:
+        raise AUTHORITY.unavailable()
+    lines = wire.splitlines()
+    flags = [line.split()[1] for line in lines if re.fullmatch(r"flags:\s+[0-7]+", line)]
+    locks = [lock for line in lines if (lock := FLOCK.fullmatch(line))]
+    if len(flags) != 1 or int(flags[0], 8) & os.O_ACCMODE != os.O_RDWR or len(locks) != 1:
+        raise AUTHORITY.unavailable()
+    major, minor, ino = locks[0].groups()
+    if ((int(major, 16), int(minor, 16), int(ino)) != (os.major(image.st_dev), os.minor(image.st_dev), image.st_ino)
+            or os.readlink(remote) != os.path.join(path, "lease")
+            or stamp(image) != stamp(os.stat(remote))
+            or stamp(image) != stamp(os.stat("lease", dir_fd=DIRECTORY, follow_symlinks=False))):
+        raise AUTHORITY.unavailable()
+    return {"path": os.path.join(path, "lease"), **pin_stat(image)}, stamp(image)
+
+
+def activation_chain(profile):
+    path, directory = activation_dir(profile)
+    intent, intent_sha, intent_stamp = read_artifact("activate-intent.json")
+    terminal, terminal_sha, terminal_stamp = read_artifact("activate-terminal.json")
+    lease, lease_stamp = observe_lease(profile, path)
+    common = {"bindingInstance": profile["instance"], "profileSha256": profile["pin"]["profileSha256"]}
+    terminal_fields = {"protocol", "intentSha256", "main", "mac", *common, "e2MaterialsSha256", "handoverSha256"}
+    intent_fields = {"protocol", "lease", "genesisPin", "backupPin", "externalPin", "genesis", "mac",
+                     *common, "e2MaterialsSha256", "handoverSha256"}
+    if (set(intent) != intent_fields or set(terminal) != terminal_fields
+            or intent["protocol"] != INTENT or terminal["protocol"] != TERMINAL
+            or terminal["intentSha256"] != intent_sha or intent["lease"] != lease
+            or any(item[field] != expected for item in (intent, terminal) for field, expected in common.items())
+            or any(terminal[field] != intent[field] for field in ("e2MaterialsSha256", "handoverSha256"))):
+        raise AUTHORITY.unavailable()
+    main, genesis = terminal["main"], intent["genesisPin"]
+    if (not isinstance(main, dict) or set(main) != set(PIN_FIELDS) or not isinstance(genesis, dict)
+            or main["mode"] != str(stat.S_IFREG | 0o600) or genesis.get("mode") != str(stat.S_IFREG | 0o444)
+            or any(main[field] != genesis.get(field) for field in ("dev", "ino", "uid", "gid", "nlink"))
+            or (main["uid"], main["gid"], main["nlink"]) != (str(os.getuid()), str(os.getgid()), "1")):
+        raise AUTHORITY.unavailable()
+    winner = {"bindingSha256": terminal_sha, "mainDev": main["dev"], "mainIno": main["ino"],
+              "e2MaterialsSha256": terminal["e2MaterialsSha256"], "handoverSha256": terminal["handoverSha256"]}
+    AUTHORITY.valid_binding(winner)
+    if activation_dir(profile) != (path, directory):
+        raise AUTHORITY.unavailable()
+    return winner, (directory, intent_stamp, terminal_stamp, lease_stamp)
 
 
 def serve(observe_fd, ready_fd):
     AUTHORITY.fixture_required()
-    if (min(observe_fd, ready_fd) <= 2 or len({observe_fd, ready_fd, 6}) != 3
+    if (min(observe_fd, ready_fd) <= 2 or len({observe_fd, ready_fd, 6, DIRECTORY}) != 4
             or not stat.S_ISFIFO(os.fstat(0).st_mode) or not stat.S_ISFIFO(os.fstat(ready_fd).st_mode)):
         raise AUTHORITY.unavailable()
     profile = startup_profile()
@@ -63,13 +178,19 @@ def serve(observe_fd, ready_fd):
             if BRIDGE.process_start(pid) != start:
                 raise AUTHORITY.unavailable()
             peer_fds.append(identity)
+        def check_peers():
+            if (select.select(peer_fds, [], [], 0)[0]
+                    or any(BRIDGE.process_start(pid) != start for pid, start in expected)):
+                raise AUTHORITY.unavailable()
+
+        path, _ = activation_dir(profile)
+        observe_lease(profile, path)
         peers = [fd6, *peer_fds]
         node_cred = (profile["nodePid"], os.getuid(), os.getgid())
         authority_cred = (profile["authorityPid"], os.getuid(), os.getgid())
         completed = False
         with os.fdopen(ready_fd, "wb", buffering=0) as ready:
-            if select.select(peer_fds, [], [], 0)[0]:
-                raise AUTHORITY.unavailable()
+            check_peers()
             ready.write(b"1")
         while True:
             readable, _, _ = select.select(peers, [], [])
@@ -87,6 +208,8 @@ def serve(observe_fd, ready_fd):
                     or not AUTHORITY.matches(AUTHORITY.HEX32, request["challenge"])
                     or not AUTHORITY.matches(AUTHORITY.HEX32, request["sessionId"])):
                 raise AUTHORITY.unavailable()
+            check_peers()
+            expected_winner, before = activation_chain(profile)
             observe = {"protocol": AUTHORITY.PROTOCOL, "op": "observeBinding",
                        "scope": profile["scope"], "challenge": secrets.token_hex(16)}
             outgoing = AUTHORITY.canonical(observe)
@@ -98,8 +221,10 @@ def serve(observe_fd, ready_fd):
                     or result["transport"] != "RESPONSE_RECEIVED" or result["state"] != "ELECTED"):
                 raise AUTHORITY.unavailable()
             AUTHORITY.valid_binding(result["winner"])
-            if select.select(peer_fds, [], [], 0)[0]:
+            check_peers()
+            if result["winner"] != expected_winner or activation_chain(profile) != (expected_winner, before):
                 raise AUTHORITY.unavailable()
+            check_peers()
             response = AUTHORITY.canonical({
                 **request, "instance": profile["instance"],
                 "profile": PROFILE, "winner": result["winner"],

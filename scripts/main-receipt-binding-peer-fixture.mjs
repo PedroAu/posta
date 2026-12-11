@@ -55,15 +55,37 @@ export function closeMainReceiptBindingPeerFixture(peer){
   peers.get(peer)?.close();
 }
 
-export async function startMainReceiptBindingPeerFixture(scope){
+function captureSupervisorPin(pin){
+  if(pin===undefined)return undefined;
+  const input=capturePlainData(pin,['activationDirectoryFd','leaseFd','profileSha256']);
+  const {activationDirectoryFd,leaseFd,profileSha256}=input;
+  if(!Number.isSafeInteger(activationDirectoryFd)||activationDirectoryFd<3||
+     !Number.isSafeInteger(leaseFd)||leaseFd<3||leaseFd===activationDirectoryFd||
+     typeof profileSha256!=='string'||!/^[0-9a-f]{64}$/.test(profileSha256))throw fail();
+  const directory=fstatSync(activationDirectoryFd,{bigint:true}),lease=fstatSync(leaseFd,{bigint:true});
+  if(!directory.isDirectory()||(directory.mode&0o7777n)!==0o700n||!lease.isFile()||
+     directory.uid!==BigInt(process.getuid())||directory.gid!==BigInt(process.getgid()))throw fail();
+  const activationDirectory=Object.fromEntries(['dev','ino','mode','uid','gid','nlink'].map(key=>[key,String(directory[key])]));
+  return {activationDirectoryFd,profileSha256,activationDirectory,leaseSlot:leaseFd};
+}
+
+export async function startMainReceiptBindingPeerFixture(scope,supervisorInput){
   if(!campaignRevisionFixtureEnabled())throw fail();
   const profile=capturePlainData(scope,scopeFields);
   if(profile.storeId!=='main'||scopeFields.some(key=>typeof profile[key]!=='string'||
      !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(profile[key])))throw fail();
-  const frame=canonical(profile);
+  const frame=canonical(profile),supervisorPin=captureSupervisorPin(supervisorInput);
   if(launches.has(frame))throw fail();
   launches.add(frame);
-  const child=spawn('python3',['-I','-B',source,frame],{stdio:['pipe','pipe','inherit','pipe','ignore','ignore','pipe']});
+  const stdio=['pipe','pipe','inherit','pipe','ignore','ignore','ignore'];
+  const args=['-I','-B',source,frame];
+  if(supervisorPin){
+    const {activationDirectoryFd,...pin}=supervisorPin;
+    stdio[6]='pipe';
+    stdio[7]=activationDirectoryFd;
+    args.push(canonical(pin));
+  }
+  const child=spawn('python3',args,{stdio});
   let closed=false,pending,received=Buffer.alloc(0),tail=Promise.resolve();
   const close=()=>{
     if(closed)return;
@@ -72,7 +94,7 @@ export async function startMainReceiptBindingPeerFixture(scope){
     pending=undefined;
     child.stdin.end();
     child.stdio[3].destroy();
-    child.stdio[6].destroy();
+    child.stdio[6]?.destroy();
   };
   child.on('error',close);
   child.on('exit',close);
@@ -80,9 +102,9 @@ export async function startMainReceiptBindingPeerFixture(scope){
   child.stdout.on('error',close);
   child.stdout.on('end',close);
   child.stdio[3].on('error',close);
-  child.stdio[6].on('error',close);
-  child.stdio[6].on('end',close);
-  child.stdio[6].on('close',close);
+  child.stdio[6]?.on('error',close);
+  child.stdio[6]?.on('end',close);
+  child.stdio[6]?.on('close',close);
   child.stdout.on('data',chunk=>{
     if(closed)return;
     received=Buffer.concat([received,chunk]);
@@ -109,16 +131,16 @@ export async function startMainReceiptBindingPeerFixture(scope){
   try{
     const ready=await next();
     if(ready.protocol!=='POSTA_RECEIPT_BINDING_PEER_FIXTURE_V1'||
-       Object.keys(ready).length!==5||typeof ready.instance!=='string'||!/^[0-9a-f]{64}$/.test(ready.instance)||
+       Object.keys(ready).length!==6||ready.supervisorEnabled!==Boolean(supervisorPin)||typeof ready.instance!=='string'||!/^[0-9a-f]{64}$/.test(ready.instance)||
        canonical(ready.scope)!==frame)throw fail();
     const bridge=processPin(child.pid),authority=processPin(ready.authorityPid),supervisor=processPin(ready.supervisorPid);
     if(bridge.parent!==process.pid||authority.parent!==bridge.pid||supervisor.parent!==bridge.pid||
        authority.pid===supervisor.pid)throw fail();
-    const sentinel=child.stdio[3]._handle?.fd,supervisorFd=child.stdio[6]._handle?.fd;
+    const sentinel=child.stdio[3]._handle?.fd,supervisorFd=child.stdio[6]?._handle?.fd;
     const peer=Object.freeze({});
     const identity=Object.freeze({instance:ready.instance,authorityPid:authority.pid,scope:profile});
     peers.set(peer,{pins:[bridge,authority,supervisor],identity,sentinel,sentinelInode:fdPin(sentinel),
-      supervisorFd,supervisorInode:fdPin(supervisorFd),supervisorClaimed:false,supervisorSocket:child.stdio[6],
+      supervisorFd,supervisorInode:supervisorPin?fdPin(supervisorFd):null,supervisorClaimed:false,supervisorSocket:child.stdio[6],
       probe:Buffer.alloc(1),close,get closed(){return closed;},
       exchange(request){
         const queued=tail.then(async()=>{
@@ -148,7 +170,7 @@ export async function exchangeMainReceiptBindingPeerFixture(peer,request){
 export function takeMainReceiptSupervisorChannelFixture(peer){
   inspectMainReceiptBindingPeerFixture(peer);
   const state=peers.get(peer);
-  if(state.supervisorClaimed)throw fail();
+  if(state.supervisorClaimed||!state.supervisorSocket)throw fail();
   state.supervisorClaimed=true;
   const assertLive=()=>{
     inspectMainReceiptBindingPeerFixture(peer);

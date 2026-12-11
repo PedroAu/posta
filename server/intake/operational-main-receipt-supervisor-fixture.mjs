@@ -5,9 +5,9 @@ import {
 } from '../../scripts/main-receipt-binding-peer-fixture.mjs';
 import {inspectMainReceiptCoordinatorForSupervisorFixture} from './operational-main-receipt-possession-fixture.mjs';
 
-export const receiptSupervisorFixtureProtocol='POSTA_MAIN_RECEIPT_FIXTURE_SUPERVISOR_FD6_V1';
+export const receiptSupervisorFixtureProtocol='POSTA_MAIN_RECEIPT_FIXTURE_SUPERVISOR_FD6_V2';
 const expectedProfile=Object.freeze({schemaVersion:'0019',possibleKind:'campaign-revision',
-  queryOnly:true,snapshotOnly:true,scopeAvailable:false});
+  queryOnly:true,snapshotOnly:true,scopeAvailable:false,leaseObserved:true});
 const sessions=new WeakMap(), proofs=new WeakMap();
 const fail=()=>{throw new Error('Handshake FD6 da fixture 0019 indisponível.');};
 

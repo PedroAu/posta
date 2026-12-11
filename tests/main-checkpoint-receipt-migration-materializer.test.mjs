@@ -260,14 +260,20 @@ test('offline 0018 V2 materialization seals a distinct inode without granting ho
     assert.equal(permissions(path),0o444);
     const scope={installationId:handover.installationId,storeId:handover.storeId,
       generationId:handover.newGenerationId,epochId:handover.newEpochId};
-    const peer=await startMainReceiptBindingPeerFixture(scope);
-    fixtureTest.after(()=>closeMainReceiptBindingPeerFixture(peer));
-    const syntheticAuthority=createReceiptActivationAuthorityFixture(verifiedHandover,async request=>({
-      ...request,transport:'RESPONSE_RECEIVED',remoteState:'CONFIRMED',head:handover.newGenesis,
-    }),peer);
     const f0=await bundle.openF0(),leaseFd=bundle.leaseFd();
-    let activated,possession,coordinator,supervisorSession;
+    const directoryFd=openSync(bundle.directory,constants.O_RDONLY|constants.O_DIRECTORY|constants.O_NOFOLLOW);
+    const profileSha256=hash(JSON.stringify(inspectMainReceiptCandidateContextFixture(f0).profile)+'\n');
+    let peer,activated,possession,coordinator,supervisorSession,activationEntered=false;
     try{
+      try{
+        peer=await startMainReceiptBindingPeerFixture(scope,{
+          activationDirectoryFd:directoryFd,leaseFd,profileSha256,
+        });
+      }finally{closeSync(directoryFd);}
+      const syntheticAuthority=createReceiptActivationAuthorityFixture(verifiedHandover,async request=>({
+        ...request,transport:'RESPONSE_RECEIVED',remoteState:'CONFIRMED',head:handover.newGenesis,
+      }),peer);
+      activationEntered=true;
       activated=await activateMainReceiptCandidateFixture({
         candidate:bundle.selected,context:f0,leaseFd,backupPin:bundle.backupPin,authority:syntheticAuthority,
       });
@@ -292,7 +298,7 @@ test('offline 0018 V2 materialization seals a distinct inode without granting ho
       assert.throws(()=>assertOperationalSupervisorSession(supervisorSession,coordinator));
       await assert.rejects(executeOperationalMainOperation(coordinator,supervisorSession,'campaign-revision',{}));
       assert.deepEqual(await inspectMainReceiptSupervisorProofFixture(supervisorProof),{
-        schemaVersion:'0019',possibleKind:'campaign-revision',queryOnly:true,snapshotOnly:true,scopeAvailable:false,
+        schemaVersion:'0019',possibleKind:'campaign-revision',queryOnly:true,snapshotOnly:true,scopeAvailable:false,leaseObserved:true,
         scope,binding,head:handover.newGenesis,
       });
       process.kill(inspectMainReceiptBindingPeerFixture(peer).authorityPid,'SIGKILL');
@@ -315,6 +321,7 @@ test('offline 0018 V2 materialization seals a distinct inode without granting ho
       closeMainReceiptActivationFixture(activated);
       closeMainReceiptCandidateContextFixture(f0);
       closeMainReceiptBindingPeerFixture(peer);
+      if(!activationEntered)closeSync(leaseFd);
     }
   });
 
