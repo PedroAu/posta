@@ -70,6 +70,13 @@ export async function inspectMainReceiptCoordinatorForSupervisorFixture(context,
   return inspectMainReceiptCoordinatorFixture(context);
 }
 
+export function authorizeMainReceiptCoordinatorIngressFixture(context,peer,pinFd,session){
+  requireFixture();
+  const owned=contexts.get(context);
+  if(!owned||owned.bindingPeer!==peer)fail();
+  return owned.authorizeIngress(pinFd,session);
+}
+
 export function commitMainReceiptCoordinatorFixture(context,ticket,pinFd,input){
   requireFixture();
   const owned=contexts.get(context);

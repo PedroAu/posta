@@ -11,7 +11,7 @@ import {closeOperationalSupervisorSession} from '../../server/intake/operational
 import {addApprovedRevisionToMainFixture, createMainV3Fixture, createMainV3Supervisor} from './operational-main-v3-fixture.mjs';
 
 const [role, scenario, dropOperationId] = process.argv.slice(2);
-const writing = scenario === 'write';
+const writing = scenario === 'write' || scenario === 'v4';
 const origin = 'http://127.0.0.1';
 const session = 'a'.repeat(64);
 const channel = loadOperationalDomainSocketFixture(role);

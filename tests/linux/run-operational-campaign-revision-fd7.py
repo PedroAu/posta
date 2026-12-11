@@ -1,9 +1,13 @@
 """Exercise the approval CLI, application and MAIN in separate offline processes."""
 import json
+import hashlib
+from contextlib import closing
 import os
 from pathlib import Path
 import select
 import socket
+import sqlite3
+import sys
 import subprocess
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
@@ -12,10 +16,11 @@ from urllib.request import Request, urlopen
 
 ROOT = Path(__file__).resolve().parents[2]
 CHILD = ROOT / 'tests/helpers/operational-campaign-revision-fd7-child.mjs'
+RECEIPT_TEST = ROOT / 'tests/main-checkpoint-receipt-migration-materializer.test.mjs'
 ENV = {**os.environ, 'NODE_ENV': 'test', 'POSTA_TEST_SLICE': '1'}
 
 
-def child(endpoint, role, scenario='inspect', drop_id=''):
+def child(endpoint, role, scenario='inspect', drop_id='', v4=None):
     endpoint.setblocking(False)
     descriptor = endpoint.fileno()
     # Map FD7 in the selected process. The harness may already be using
@@ -30,8 +35,14 @@ if source != 7:
     os.close(source)
 os.execvpe('node', sys.argv[2:], os.environ)
 '''
-    return subprocess.Popen(['python3', '-c', launch, str(descriptor), 'node', str(CHILD), role, scenario, drop_id],
-                            env=ENV, pass_fds=(descriptor,), stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+    args = ['node', str(CHILD), role, scenario, drop_id]
+    env = ENV
+    if v4 is not None and role == 'coordinator':
+        args = ['node', '--test', '--test-isolation=none',
+                '--test-name-pattern=^same-generation E2 review and approval over literal FD7$', str(RECEIPT_TEST)]
+        env = {**ENV, 'POSTA_FD7_V4_TEST': json.dumps(v4)}
+    return subprocess.Popen(['python3', '-c', launch, str(descriptor), *args],
+                            env=env, pass_fds=(descriptor,), stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
 
 
 def line(process):
@@ -193,6 +204,138 @@ def main_write():
                 process.communicate(timeout=10)
 
 
+def main_v4(escaped=False, drop_approval_ack=False):
+    left, right = socket.socketpair()
+    children = []
+    review_id, approve_id = str(uuid4()), str(uuid4())
+    now = datetime.now(timezone.utc)
+    purpose = ('"' + chr(92)) * 500 if escaped else 'Capacitação da equipe'
+    review = {'action': 'review', 'purpose': purpose,
+              'windowStart': (now + timedelta(minutes=2)).isoformat(timespec='milliseconds'),
+              'windowEnd': (now + timedelta(hours=1)).isoformat(timespec='milliseconds')}
+    plan = {'reviewId': review_id, 'approveId': approve_id, 'review': review, 'dropApprovalAck': drop_approval_ack}
+    owner, foreign, alternate, expired, refreshed = (value * 64 for value in 'abcde')
+    base = '/api/campaigns/campaign'
+    review_path = f'{base}/revision-operations/{review_id}'
+    approve_path = f'{base}/revision-operations/{approve_id}'
+    try:
+        coordinator = child(left, 'coordinator', 'v4', review_id, plan)
+        children.append(coordinator)
+        application = child(right, 'application', 'v4', review_id, plan)
+        children.append(application)
+        left.close()
+        right.close()
+        ready = line(coordinator)
+        assert ready.startswith('FD7-V4-READY '), ready
+        database = Path(json.loads(ready.removeprefix('FD7-V4-READY '))['path'])
+        origin = line(application)
+
+        def cli(command, session, *arguments, payload=None, check=True):
+            return subprocess.run(['node', ROOT / 'scripts/campaign-approval-cli.mjs', command, origin,
+                                   'campaign', *arguments], input=json.dumps({'session': session, **(payload or {})}),
+                                  text=True, check=check, capture_output=True, timeout=55)
+
+        def sqlite_snapshot():
+            with closing(sqlite3.connect(database.as_uri() + '?mode=ro', uri=True)) as db:
+                head = db.execute('SELECT position,version,commitment,snapshot FROM posta_freshness_head').fetchone()
+                journal = db.execute('SELECT position,operation_id,prior_commitment,commitment FROM posta_freshness_log ORDER BY length(position),position').fetchall()
+                receipts = db.execute('SELECT action,operation_id,authority_id,status,revision_id,approval_id FROM campaign_revision_receipts ORDER BY action DESC').fetchall()
+                jobs = db.execute('SELECT count(*) FROM jobs').fetchone()[0]
+            return head, journal, receipts, jobs, hashlib.sha256(database.read_bytes()).hexdigest()
+
+        def inspect_http(revision, session):
+            request = Request(origin + f'{base}/revisions/{revision}', headers={'Cookie': f'posta_session={session}'})
+            try:
+                with urlopen(request, timeout=40) as response:
+                    return response.status, json.load(response)
+            except HTTPError as error:
+                with error:
+                    return error.code, json.load(error)
+
+        before = sqlite_snapshot()
+        with closing(sqlite3.connect(database.as_uri() + '?mode=ro', uri=True)) as db:
+            seeded = db.execute('SELECT s.user,u.tenant FROM sessions s JOIN users u ON u.id=s.user WHERE s.token=?',
+                                (foreign,)).fetchone()
+        assert seeded == ('foreign-owner', 'foreign'), seeded
+        assert post(origin, review_path, review, None)[0] == 401
+        assert post(origin, review_path, review, expired)[0] == 401
+        foreign_reply = post(origin, review_path, review, foreign)
+        assert foreign_reply[0] == 403, foreign_reply
+        assert post(origin, review_path, review, alternate)[0] == 403
+        assert post(origin, review_path, {**review, 'tenant': 'foreign'}, owner)[0] == 400
+        assert post(origin, approve_path, {'action': 'approve', 'revision': 'premature'}, owner)[0] == 400
+        mismatch = {'error': 'Chave vinculada a outro pedido.', 'reason': 'request_conflict'}
+        assert post(origin, review_path, {**review, 'purpose': 'Outro pedido'}, owner) == (409, mismatch)
+        assert sqlite_snapshot() == before
+        lost = cli('review', owner, '--operation', review_id, payload=review, check=False)
+        assert lost.returncode == 1 and not lost.stdout and 'Resultado incerto' in lost.stderr
+        reviewed = json.loads(cli('review', refreshed, '--operation', review_id, payload=review).stdout)
+        assert reviewed['window']['purpose'] == purpose
+        revision = reviewed['id']
+        after_review = sqlite_snapshot()
+        assert int(after_review[0][0]) == int(before[0][0]) + 1
+        assert after_review[2] == [('review', review_id, after_review[1][-1][1], 201, revision, None)]
+        if not escaped:
+            inspected = json.loads(cli('inspect', refreshed, revision).stdout)
+            assert inspected['id'] == revision and inspected['approval'] is None
+        else:
+            oversized = cli('inspect', refreshed, revision, check=False)
+            assert oversized.returncode == 1
+            assert inspect_http(revision, refreshed)[0] == 503
+        assert post(origin, review_path, {**review, 'purpose': 'Outro pedido'}, refreshed) == (409, mismatch)
+        assert post(origin, review_path, {**review, 'purpose': 'Outro pedido'}, foreign)[0] == 403
+        approval = {'action': 'approve', 'revision': revision}
+        assert post(origin, approve_path, approval, expired)[0] == 401
+        assert post(origin, approve_path, approval, alternate)[0] == 403
+        assert post(origin, approve_path, {**approval, 'revision': 'caller-selected'}, refreshed) == (409, mismatch)
+        assert sqlite_snapshot() == after_review
+        status, approved = post(origin, approve_path, approval, refreshed)
+        if drop_approval_ack:
+            assert (status, approved) == (503, {'error': 'Operação indisponível.'})
+            assert post(origin, approve_path, approval, owner) == (503, approved)
+            assert post(origin, f'{base}/revision-operations/{uuid4()}', approval, owner) == (503, approved)
+            application.communicate(timeout=15)
+            coordinator_stdout, _ = coordinator.communicate(timeout=15)
+            assert application.returncode == coordinator.returncode == 0, coordinator_stdout
+            assert 'FD7-V4-ACK-LOSS head2 persisted, lane closed' in coordinator_stdout
+            print(json.dumps({'scenario': 'v4-ack-loss', 'indeterminate503': True,
+                              'head2Persisted': True, 'closedLane': True, 'zeroJobs': True}), flush=True)
+            return
+        assert status == 200 and approved['revision'] == revision and approved['idempotent'] is False
+        after_approval = sqlite_snapshot()
+        assert int(after_approval[0][0]) == int(after_review[0][0]) + 1
+        assert after_approval[1][-1][2] == after_review[0][2]
+        assert after_approval[2] == after_review[2] + [('approve', approve_id, after_approval[1][-1][1], 200, revision, approved['id'])]
+        assert after_approval[3] == before[3] == 0
+        if not escaped:
+            inspection = json.loads(cli('inspect', owner, revision).stdout)
+            assert inspection['approval']['id'] == approved['id']
+            assert inspect_http(revision, foreign)[0] == 403
+            assert inspect_http(revision, expired)[0] == 401
+        assert post(origin, approve_path, approval, expired)[0] == 401
+        assert json.loads(cli('approve', owner, revision, '--operation', approve_id).stdout) == approved
+        assert post(origin, review_path, review, refreshed) == (201, reviewed)
+        assert post(origin, f'{base}/revision-operations/{uuid4()}', approval, refreshed)[0] == 400
+        assert post(origin, f'{base}/send', {}, owner)[0] == 503
+        assert sqlite_snapshot() == after_approval
+        application.communicate(timeout=15)
+        coordinator_stdout, _ = coordinator.communicate(timeout=15)
+        assert application.returncode == coordinator.returncode == 0, coordinator_stdout
+        print(json.dumps({'scenario': 'v4-escaped' if escaped else 'v4',
+                          'twoReceipts': True, 'originalFD7': True, 'currentCookieWrites': True,
+                          'readOnlyReplays': True, 'zeroJobs': True}), flush=True)
+    finally:
+        left.close()
+        right.close()
+        for process in children:
+            if process.poll() is None:
+                process.kill()
+                process.communicate(timeout=10)
+
+
 if __name__ == '__main__':
-    main_inspect()
-    main_write()
+    if sys.argv[1:] in (['v4'], ['v4-escaped'], ['v4-ack-loss']):
+        main_v4(escaped=sys.argv[1] == 'v4-escaped', drop_approval_ack=sys.argv[1] == 'v4-ack-loss')
+    else:
+        main_inspect()
+        main_write()

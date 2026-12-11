@@ -12,8 +12,10 @@ import {
 } from '../server/campaign-revision-receipts.mjs';
 import {campaignRevisionRejections} from '../server/campaign-revision-write-contract.mjs';
 import {
-  authorizeOperationalCampaignRevisionFixture, campaignRevisionFixtureStatements, captureOperationalCampaignRevisionFixtureRequest,
+  authorizeOperationalCampaignRevisionFixture, authorizeOperationalCampaignRevisionSessionFixture,
+  campaignRevisionFixtureStatements, captureOperationalCampaignRevisionFixtureRequest, inspectOperationalCampaignRevisionFixture,
 } from '../server/intake/operational-campaign-revision-domain.mjs';
+import {consentDomainFailure} from '../server/intake/operational-consent-domain.mjs';
 import {operationalScheduleStore} from '../server/intake/operational-schedule-domain.mjs';
 import {
   authenticateMainCheckpointV2JournalHead, closeFreshnessJournalVerifier, createMainCheckpointV2JournalHeadVerifier, deriveFreshnessJournalEntryCommitment,
@@ -275,6 +277,19 @@ export function handoffMainReceiptPossessionFixture(possession,destination){
       await exchangeBinding(check,authority,observation.scope,'observeBinding',observation.binding);
     },
     commitReview:(pinFd,input,seed,guard,clock)=>commitOwnedCompoundReview(state,pinFd,input,seed,guard,clock),
+    authorizeIngress:(pinFd,session)=>{
+      if(!inspectMainReceiptBindingPeerFixture(authority.bindingPeer).compoundReviewApproval)fail();
+      assertActivationState(state);
+      const pin=readSeededReviewPin(pinFd);
+      assertSeededReviewPin(state,pin);
+      const result=authenticateMainReceiptFixtureHead(state.db,state.journalConfig,state.history.verified.genesis,state.lease,head=>{
+        if(!equal(head,observation.head,headFields))fail();
+        assertSeededReviewSource(state.db,pin);
+        return authorizeReceiptIngress(state.db,pin,session,Date.now());
+      });
+      assertActivationState(state);
+      return result;
+    },
     close:()=>closeActivationState(state),
   });
   possessions.delete(possession);
@@ -742,8 +757,8 @@ function readSeededReviewPin(fd,approval=false){
   const path=readlinkSync(`/proc/self/fd/${fd}`);
   const version=pinStat(fd,path,0o400n);
   if(fdAccess(fd).mode!==constants.O_RDONLY||BigInt(version.size)>4096n)fail();
-  const raw=readFileSync(fd);
-  if(String(raw.length)!==version.size||!equal(version,pinStat(fd,path,0o400n),stableFields))fail();
+  const raw=Buffer.alloc(Number(version.size));
+  if(readSync(fd,raw,0,raw.length,0)!==raw.length||!equal(version,pinStat(fd,path,0o400n),stableFields))fail();
   const seedFields=approval?approvalSeedFields:reviewSeedFields;
   const pinFields=['protocol',...reviewScope,...seedFields,...pinBindingFields];
   const value=capturePlainData(parseStrictJson(raw,{maxBytes:4096,maxDepth:4}),pinFields);
@@ -931,7 +946,13 @@ function uncertainReviewCommit(cause){
   return Object.assign(new Error('Commit da revisão da fixture 0019 indeterminado.',{cause}),{status:503,indeterminate:true});
 }
 
-function readCommittedSeededOperation(review,committed,store,reauthorize,sampleSessionClock){
+function authorizeReceiptIngress(db,pin,session,now){
+  const actor=authorizeOperationalCampaignRevisionSessionFixture(db,pin.value,session,now);
+  if(actor.actor!==pin.value.actor)throw consentDomainFailure(403);
+  return actor;
+}
+
+function readCommittedSeededOperation(review,committed,store,reauthorize,sampleSessionClock,cookie){
   const {state,seed,pin,clock}=review,{authorized,local}=committed;
   const journalRow=state.db.prepare('SELECT operation_type,prior_commitment,position,version,snapshot,commitment FROM main.posta_freshness_log WHERE operation_id=?')
     .get(seed.authorityId);
@@ -939,7 +960,8 @@ function readCommittedSeededOperation(review,committed,store,reauthorize,sampleS
      journalRow.prior_commitment!==(review.predecessor??state.status.head).commitment||!equal(journalRow,local.head,headFields))fail();
   if(reauthorize){
     const sessionNow=sampleSessionClock?sampleSessionClock():clock(null,true).sessionNow;
-    const identity=authorizeSeededReview(store.db,pin,committed.request,sessionNow);
+    const request=cookie===undefined?committed.request:{...committed.request,session:cookie};
+    const identity=authorizeSeededReview(store.db,pin,request,sessionNow);
     assertReviewSeedIdentity(review,identity.input,identity.identity);
   }
   const historical=inspectCampaignRevisionReceiptInTransaction(store,authorized);
@@ -970,7 +992,7 @@ function commitOwnedCompoundReview(state,pinFd,input,seed,guard,clock){
     let version=assertActivationRuntimeFence(state);
     if(dataVersion()!==postCommitDataVersion)fail();
     let continuationSpent=false,next,approved;
-    const audit=(tip,stamp,reauthorize,sampleSessionClock,approvalResult)=>{
+    const audit=(tip,stamp,reauthorize,sampleSessionClock,approvalResult,cookie,ingress)=>{
       if(state.db.isTransaction!==false||!equal(assertActivationRuntimeFence(state),stamp,stableFields)||
          dataVersion()!==postCommitDataVersion)fail();
       const snapshot=authenticateMainReceiptFixtureHead(
@@ -978,14 +1000,21 @@ function commitOwnedCompoundReview(state,pinFd,input,seed,guard,clock){
           const {authorized,local}=committed;
           if(!equal(head,(tip??committed).local.head,headFields))fail();
           const store=seededReviewStore(state.db,()=>assertPinnedActivationInode(state));
-          const {result:receipt}=readCommittedSeededOperation(review,committed,store,reauthorize&&!approvalResult,sampleSessionClock);
+          const now=ingress?clock(null,true).sessionNow:undefined;
+          const actor=ingress?authorizeReceiptIngress(store.db,pin,cookie,now):undefined;
+          const {result:receipt}=readCommittedSeededOperation(review,committed,store,reauthorize&&!approvalResult,sampleSessionClock,cookie);
           if(tip){
-            const {result,row}=readCommittedSeededOperation(next,tip,store,reauthorize&&approvalResult,sampleSessionClock);
+            const {result,row}=readCommittedSeededOperation(next,tip,store,reauthorize&&approvalResult,sampleSessionClock,cookie);
             if(approvalResult)return Object.freeze({head:tip.local.head,receipt:result,projection:Object.freeze({
               status:row.status,approvalId:row.approval_id,revision:row.revision_id,rejectCode:row.reject_code,
             })});
           }
           if(approvalResult)fail();
+          if(ingress){
+            if(!ingress.campaign)return actor;
+            if(ingress.campaign!==authorized.campaign||ingress.revision!==receipt.body.id)throw consentDomainFailure(404);
+            return inspectOperationalCampaignRevisionFixture(store,{...actor,campaign:authorized.campaign},ingress.revision,now);
+          }
           let projection;
           if(peer.compoundReviewApproval){
             if(receipt.status!==201)fail();
@@ -998,23 +1027,23 @@ function commitOwnedCompoundReview(state,pinFd,input,seed,guard,clock){
       if(dataVersion()!==postCommitDataVersion||!equal(assertActivationRuntimeFence(state),stamp,stableFields))fail();
       return snapshot;
     };
-    const read=(reauthorize=false,sampleSessionClock)=>audit(approved,version,reauthorize,sampleSessionClock,false);
-    const approve=(intent,nextSeed,predecessor,nextGuard,nextClock)=>{
+    const read=(reauthorize=false,sampleSessionClock,cookie)=>audit(approved,version,reauthorize,sampleSessionClock,false,cookie);
+    const approve=(intent,nextSeed,predecessor,nextGuard,nextClock,cookie)=>{
       if(!peer.compoundReviewApproval||continuationSpent)fail();
       continuationSpent=true;
       const sample=()=>nextClock(null,false).sessionNow;
-      const first=read(true,sample);
+      const first=read(true,sample,cookie);
       if(!equal(first.head,predecessor,headFields)||
          !equal(intent,first.projection,['tenant','actor','campaign'])||intent.parentReviewOperationId!==seed.operationId||
          nextSeed.action!=='approve'||intent.operationId!==nextSeed.operationId||first.projection.revision!==nextSeed.revision)fail();
       const anchor={value:Object.freeze({...pin.value,action:'approve',operationId:nextSeed.operationId,
         revision:nextSeed.revision,requestDigest:nextSeed.requestDigest})};
-      const request={session:committed.request.session,campaign:intent.campaign,operationId:intent.operationId,
+      const request={session:cookie??committed.request.session,campaign:intent.campaign,operationId:intent.operationId,
         payload:{action:'approve',revision:nextSeed.revision}};
       next={state,pin:anchor,seed:nextSeed,approval:true,predecessor,guard:nextGuard,clock:nextClock,checkpoint:()=>true,
         verifySource(store){
           if(dataVersion()!==postCommitDataVersion)fail();
-          readCommittedSeededOperation(review,committed,store,true,sample);
+          readCommittedSeededOperation(review,committed,store,true,sample,cookie);
         }};
       try{
         const candidate=executeLocalSeededReview(next,request);
@@ -1022,7 +1051,8 @@ function commitOwnedCompoundReview(state,pinFd,input,seed,guard,clock){
         const snapshot=audit(candidate,stamp,false,undefined,true);
         approved=candidate;
         version=stamp;
-        const reprove=(reauthorize=false,sampleSessionClock)=>audit(approved,version,reauthorize,sampleSessionClock,true);
+        const reprove=(reauthorize=false,sampleSessionClock,currentCookie)=>
+          audit(approved,version,reauthorize,sampleSessionClock,true,currentCookie);
         return Object.freeze({snapshot,reprove});
       }catch(error){
         if(next.commitAttempted&&!error.indeterminate)throw uncertainReviewCommit(error);
@@ -1030,7 +1060,8 @@ function commitOwnedCompoundReview(state,pinFd,input,seed,guard,clock){
       }
     };
     return Object.freeze({snapshot:read(),reprove:read,close:()=>closeActivationState(state),
-      ...(peer.compoundReviewApproval?{approve}:{})});
+      ...(peer.compoundReviewApproval?{approve,ingress:(cookie,inspection={})=>
+        audit(approved,version,false,undefined,false,cookie,inspection)}:{})});
   }catch(error){
     if(review?.commitAttempted&&!error.indeterminate)throw uncertainReviewCommit(error);
     throw error;

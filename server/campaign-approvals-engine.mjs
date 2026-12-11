@@ -16,6 +16,7 @@ export const campaignApprovalSql = Object.freeze({
       ON i.id=r.id AND i.tenant=r.tenant AND i.campaign=r.campaign
       WHERE r.tenant=? AND r.campaign=? AND r.id=? AND r.created_by=? AND r.created_at=?`,
   approvalScoped: "SELECT * FROM campaign_approvals WHERE tenant=? AND campaign=? AND revision=?",
+  inspectApprovalScoped: "SELECT id,actor,approved_at,invalidated_at,invalidation_reason FROM campaign_approvals WHERE tenant=? AND campaign=? AND revision=?",
   insertApproval: "INSERT INTO campaign_approvals(id,tenant,campaign,revision,actor,approved_at) VALUES(?,?,?,?,?,?)",
 });
 
@@ -198,7 +199,7 @@ function inspectCampaignApproval(store, { tenant, campaign, revision, now = Date
   // Scheduled operations also use this engine through an existing fixed SQL
   // statement catalogue. Keep that statement stable for legacy callers.
   const approval = (strict
-    ? store.db.prepare("SELECT id,actor,approved_at,invalidated_at,invalidation_reason FROM campaign_approvals WHERE tenant=? AND campaign=? AND revision=?").get(tenant, campaign, revision)
+    ? store.db.prepare(campaignApprovalSql.inspectApprovalScoped).get(tenant, campaign, revision)
     : store.db.prepare("SELECT id,actor,approved_at,invalidated_at,invalidation_reason FROM campaign_approvals WHERE tenant=? AND revision=?").get(tenant, revision)) || null;
   let current = false;
   try {

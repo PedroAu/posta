@@ -51,7 +51,9 @@ import {
   receiptSupervisorApprovalInspectionFixtureProtocol,
   requestMainReceiptSupervisorPreparedApprovalWriteGrantFixture, inspectMainReceiptSupervisorPreparedApprovalWriteGrantFixture,
   executeMainReceiptSupervisorPreparedApprovalWriteFixture, replayMainReceiptSupervisorPreparedApprovalWriteFixture,
+  runMainReceiptCampaignIngressFixture,
 } from '../server/intake/operational-main-receipt-supervisor-fixture.mjs';
+import {loadOperationalDomainSocketFixture} from '../server/intake/operational-domain-channel.mjs';
 import {
   closeMainReceiptBindingPeerFixture, exchangeMainReceiptBindingPeerFixture,
   inspectMainReceiptBindingPeerFixture, startMainReceiptBindingPeerFixture, startMainReceiptOperationAuthorityFixture,
@@ -677,7 +679,9 @@ async function verifyReceiptMigrationFixture(t,approvalScenario,sameGenerationSc
   t.after(()=>{for(const [key,value]of Object.entries(saved)){if(value===undefined)delete process.env[key];else process.env[key]=value;}});
   const history=await loadMigrations();
   const shortOwnerExpiry=Date.now()+1800000;
-  const seededRequest={session:sameGenerationScenario==='grant-clock'?'short-owner':'fixture-session',
+  const fd7=sameGenerationScenario==='fd7'?JSON.parse(process.env.POSTA_FD7_V4_TEST):undefined;
+  const seededRequest=fd7?{session:'a'.repeat(64),campaign:'campaign',operationId:fd7.reviewId,payload:fd7.review}:
+    {session:sameGenerationScenario==='grant-clock'?'short-owner':'fixture-session',
     campaign:'campaign',operationId:randomUUID(),payload:{
     action:'review',purpose:'Cursos',windowStart:new Date(Date.now()+60000).toISOString(),
     windowEnd:new Date(Date.now()+3600000).toISOString(),
@@ -741,6 +745,14 @@ async function verifyReceiptMigrationFixture(t,approvalScenario,sameGenerationSc
       }
       session.run('expired-owner','actor',1);
       session.run('short-owner','actor',shortOwnerExpiry);
+      if(fd7){
+        user.run('case-peer','tenant','oWNER@example.invalid','Case Peer','synthetic');
+        session.run('a'.repeat(64),'actor',shortOwnerExpiry);
+        session.run('b'.repeat(64),'foreign-owner',shortOwnerExpiry);
+        session.run('c'.repeat(64),'case-peer',shortOwnerExpiry);
+        session.run('d'.repeat(64),'actor',1);
+        session.run('e'.repeat(64),'actor',shortOwnerExpiry);
+      }
       if(approvalScenario)seedApprovals(db);
     }});
   t.after(()=>f.close());
@@ -939,7 +951,7 @@ async function verifyReceiptMigrationFixture(t,approvalScenario,sameGenerationSc
       const seed=approval?.seed??{action:'review',operationId:seededRequest.operationId,authorityId:seededAuthorityId,requestDigest};
       const operation={instance,scope,binding,profileSha256,predecessor,seed};
       const approvalIntent=sameGeneration?{action:'approve',tenant:'tenant',actor:'actor',campaign:seededRequest.campaign,
-        operationId:randomUUID(),parentReviewOperationId:seededRequest.operationId}:undefined;
+        operationId:fd7?.approveId??randomUUID(),parentReviewOperationId:seededRequest.operationId}:undefined;
       const bootstrapProtocol=sameGeneration?'POSTA_MAIN_RECEIPT_FIXTURE_REVIEW_APPROVAL_BOOTSTRAP_V4':
         approval?'POSTA_MAIN_RECEIPT_FIXTURE_APPROVAL_WRITE_BOOTSTRAP_V3':
         write?'POSTA_MAIN_RECEIPT_FIXTURE_REVIEW_WRITE_BOOTSTRAP_V2':'POSTA_MAIN_RECEIPT_FIXTURE_OPERATION_BOOTSTRAP_V1';
@@ -1048,6 +1060,51 @@ async function verifyReceiptMigrationFixture(t,approvalScenario,sameGenerationSc
         return;
       }
       if(sameGeneration){
+        if(fd7){
+          const channel=loadOperationalDomainSocketFixture('coordinator');
+          const ownedPin=openSync(reviewPinPath,constants.O_RDONLY|constants.O_NOFOLLOW);
+          const writeCookies=new Set();
+          const prepare=DatabaseSync.prototype.prepare;
+          const observe=fixtureTest.mock.method(DatabaseSync.prototype,'prepare',function(sql){
+            const statement=prepare.call(this,sql);
+            if(sql===SESSION_USER_SQL&&this.location('main')===path&&prepare.call(this,'PRAGMA query_only').get().query_only===0){
+              return {get(...args){writeCookies.add(args[0]);return statement.get(...args);}};
+            }
+            return statement;
+          });
+          let dropped=false;
+          const emit=Socket.prototype.emit;
+          const loss=fd7.dropApprovalAck?fixtureTest.mock.method(Socket.prototype,'emit',function(event,...args){
+            const [chunk]=args;
+            if(event==='data'&&Buffer.isBuffer(chunk)&&chunk.includes('"op":"confirmCommittedApproval"')&&
+               chunk.includes('"state":"CONFIRMED"')){
+              dropped=true;
+              this.destroy();
+              return true;
+            }
+            return emit.call(this,event,...args);
+          }):null;
+          const loop=runMainReceiptCampaignIngressFixture(channel,supervisorSession,coordinator,ownedPin);
+          process.stdout.write(`FD7-V4-READY ${JSON.stringify({path})}\n`);
+          // The FD7 fixture stream closes with an error on peer EOF.
+          try{await assert.rejects(loop,/operational domain channel unavailable/);}
+          finally{loss?.mock.restore();observe.mock.restore();}
+          assert.deepEqual([...writeCookies],['a'.repeat(64),'e'.repeat(64)]);
+          if(loss){
+            assert.equal(dropped,true);
+            const db=new DatabaseSync(path,{readOnly:true});
+            try{
+              assert.equal(db.prepare(headQuery).get().position,'2');
+              assert.deepEqual(db.prepare('SELECT action,status FROM campaign_revision_receipts ORDER BY action DESC')
+                .all().map(row=>({...row})),[{action:'review',status:201},{action:'approve',status:200}]);
+              assert.equal(db.prepare('SELECT count(*) n FROM posta_freshness_log').get().n,2);
+              assert.equal(db.prepare('SELECT count(*) n FROM jobs').get().n,0);
+            }finally{db.close();}
+            process.stdout.write('FD7-V4-ACK-LOSS head2 persisted, lane closed\n');
+          }
+          assert.deepEqual(f.calls,authorityCalls);
+          return;
+        }
         await verifySameGenerationPreparation({fixtureTest,scenario:sameGenerationScenario,coordinator,supervisorSession,
           reviewPinPath,path,seededRequest,approvalIntent,scope,peer,identity,leaseFd,canonical,binding});
         assert.deepEqual(f.calls,authorityCalls);
@@ -2310,3 +2367,6 @@ for(const scenario of approvalModes){
 for(const scenario of sameGenerationModes){
   test(`same-generation E2 preparation: ${scenario}`,directoryFixtures,t=>verifyReceiptMigrationFixture(t,undefined,scenario));
 }
+test('same-generation E2 review and approval over literal FD7',
+  {skip:process.platform!=='linux'||!process.env.POSTA_FD7_V4_TEST},
+  t=>verifyReceiptMigrationFixture(t,undefined,'fd7'));
