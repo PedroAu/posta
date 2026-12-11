@@ -30,6 +30,9 @@ import { assertOperationalMainCoordinatorContext, executeOperationalMainOperatio
 import {
   closeMainReceiptCoordinatorFixture, inspectMainReceiptCoordinatorFixture, openMainReceiptCoordinatorFixture,
 } from '../server/intake/operational-main-receipt-possession-fixture.mjs';
+import {
+  closeMainReceiptBindingPeerFixture, inspectMainReceiptBindingPeerFixture, startMainReceiptBindingPeerFixture,
+} from '../scripts/main-receipt-binding-peer-fixture.mjs';
 import { closeOperationalSupervisorSession } from '../server/intake/operational-supervisor-scope.mjs';
 import { loadMigrations } from '../server/migrations/runner.mjs';
 import { createMainV3Fixture, createMainV3Supervisor } from './helpers/operational-main-v3-fixture.mjs';
@@ -200,7 +203,19 @@ test('offline 0018 V2 materialization seals a distinct inode without granting ho
     assert.deepEqual(f.calls,authorityCalls);
   });
 
-  await t.test('activates once under an exclusive fixture lease and reopens authenticated current state',async()=>{
+  await t.test('activates once under an exclusive fixture lease and reopens authenticated current state',async activationTest=>{
+    const handover=signed.verifiedHandover.payload;
+    const scope={installationId:handover.installationId,storeId:handover.storeId,
+      generationId:handover.newGenerationId,epochId:handover.newEpochId};
+    const startup=await Promise.allSettled([
+      startMainReceiptBindingPeerFixture(scope),startMainReceiptBindingPeerFixture({...scope}),
+    ]);
+    for(const result of startup)if(result.status==='fulfilled'){
+      activationTest.after(()=>closeMainReceiptBindingPeerFixture(result.value));
+    }
+    assert.deepEqual(startup.map(result=>result.status),['fulfilled','rejected']);
+    const peer=startup[0].value;
+    const makeAuthority=(statement,exchange,hook)=>createReceiptActivationAuthorityFixture(statement,exchange,peer,hook);
     let pinIndex=0;
     async function setup(label){
       const outputDirectory=join(f.root,label);
@@ -238,7 +253,7 @@ test('offline 0018 V2 materialization seals a distinct inode without granting ho
     const observations=[],bindingCalls=[];
     let bindingTransport=(_request,reply)=>reply;
     const observeHead=async request=>({...request,transport:'RESPONSE_RECEIVED',remoteState:'CONFIRMED',head:remoteHead});
-    const confirmedAuthority=createReceiptActivationAuthorityFixture(signed.verifiedHandover,async request=>{
+    const confirmedAuthority=makeAuthority(signed.verifiedHandover,async request=>{
       observations.push(request.op);
       return observeHead(request);
     },(request,reply)=>{
@@ -275,7 +290,7 @@ test('offline 0018 V2 materialization seals a distinct inode without granting ho
     };
     const authorityWithDrift=artifact=>{
       const calls=[];
-      const authority=createReceiptActivationAuthorityFixture(signed.verifiedHandover,async request=>{
+      const authority=makeAuthority(signed.verifiedHandover,async request=>{
         calls.push(request.op);
         if(request.op==='observeFinalization'){
           await new Promise(resolve=>setImmediate(resolve));
@@ -287,6 +302,16 @@ test('offline 0018 V2 materialization seals a distinct inode without granting ho
     };
 
     const other=await setup('f1a-other');
+    const wrongScopePeer=await startMainReceiptBindingPeerFixture({...scope,epochId:'unrelated-epoch'});
+    try{
+      assert.throws(()=>createReceiptActivationAuthorityFixture(signed.verifiedHandover,observeHead,wrongScopePeer));
+      const fd=live.leaseFd();
+      await assert.rejects(activate(live,Object.freeze({}),{},fd));
+      assertClosed(fd);
+      assert.equal(permissions(live.built.targetFile.path),0o444);
+      assert.equal(existsSync(intentPath(live)),false);
+      assert.equal(existsSync(terminalPath(live)),false);
+    }finally{closeMainReceiptBindingPeerFixture(wrongScopePeer);}
     const context=await activate(live),activePath=live.built.targetFile.path;
     let installed,election;
     try{
@@ -312,7 +337,7 @@ test('offline 0018 V2 materialization seals a distinct inode without granting ho
       assert.throws(()=>inspectMainReceiptActivationFixture({...context}));
 
       const competingCalls=[];
-      const otherAuthority=createReceiptActivationAuthorityFixture(signed.verifiedHandover,observeHead,(request,reply)=>{
+      const otherAuthority=makeAuthority(signed.verifiedHandover,observeHead,(request,reply)=>{
         const forgedReply={...reply,state:'ELECTED',winner:request.binding};
         competingCalls.push({request,reply,forgedReply});
         return forgedReply;
@@ -416,7 +441,7 @@ test('offline 0018 V2 materialization seals a distinct inode without granting ho
     const holding=Promise.withResolvers(),resume=Promise.withResolvers();
     let holdHead=false;
     const transferOps=[];
-    const transferAuthority=createReceiptActivationAuthorityFixture(signed.verifiedHandover,async request=>{
+    const transferAuthority=makeAuthority(signed.verifiedHandover,async request=>{
       transferOps.push(request.op);
       if(holdHead&&request.op==='observeHead'){
         holding.resolve();
@@ -488,7 +513,7 @@ test('offline 0018 V2 materialization seals a distinct inode without granting ho
     }
 
     let loseAuthority=false;
-    const disconnected=createReceiptActivationAuthorityFixture(signed.verifiedHandover,async request=>{
+    const disconnected=makeAuthority(signed.verifiedHandover,async request=>{
       if(loseAuthority&&request.op==='observeFinalization')throw new Error('synthetic transfer authority lost');
       return observeHead(request);
     });
@@ -504,7 +529,7 @@ test('offline 0018 V2 materialization seals a distinct inode without granting ho
     let forgeTransferBinding=false;
     const forgeOps=[];
     let forgedObservation;
-    const forgedAuthority=createReceiptActivationAuthorityFixture(signed.verifiedHandover,async request=>{
+    const forgedAuthority=makeAuthority(signed.verifiedHandover,async request=>{
       if(forgeTransferBinding)forgeOps.push(request.op);
       return observeHead(request);
     },(request,reply)=>{
@@ -543,7 +568,7 @@ test('offline 0018 V2 materialization seals a distinct inode without granting ho
     }
 
     let writeAba=false,abaObserved=false;
-    const abaAuthority=createReceiptActivationAuthorityFixture(signed.verifiedHandover,observeHead,async(request,reply)=>{
+    const abaAuthority=makeAuthority(signed.verifiedHandover,observeHead,async(request,reply)=>{
       if(writeAba&&request.op==='observeBinding'){
         await new Promise(resolve=>setImmediate(resolve));
         // Deliberately violate the cooperative lease from a second SQLite
@@ -703,10 +728,10 @@ test('offline 0018 V2 materialization seals a distinct inode without granting ho
     }
 
     const failures=[
-      ['authority-diverged',0o444,createReceiptActivationAuthorityFixture(signed.verifiedHandover,async request=>({
+      ['authority-diverged',0o444,makeAuthority(signed.verifiedHandover,async request=>({
         ...request,transport:'RESPONSE_RECEIVED',remoteState:'CONFIRMED',head:{...remoteHead,snapshot:'7'.repeat(64)},
       }))],
-      ['authority-response-lost',0o444,createReceiptActivationAuthorityFixture(signed.verifiedHandover,async request=>({
+      ['authority-response-lost',0o444,makeAuthority(signed.verifiedHandover,async request=>({
         ...request,transport:'UNKNOWN',remoteState:'UNCERTAIN',head:null,
       }))],
       ['before-chmod',0o444,confirmedAuthority],['after-chmod',0o600,confirmedAuthority],
@@ -731,6 +756,57 @@ test('offline 0018 V2 materialization seals a distinct inode without granting ho
       assert.deepEqual(readFileSync(intentPath(bundle)),durableIntent,name);
       assert.equal(lstatSync(path,{bigint:true}).ctimeNs,stat.ctimeNs,name);
       assert.equal(existsSync(terminalPath(bundle)),false,name);
+    }
+    remoteHead=updated;
+    const deathLease=live.leaseFd(),deathContext=await reopen(live,confirmedAuthority,deathLease);
+    let deathPossession,deathCoordinator;
+    try{
+      const proof=await electMainReceiptActivationBindingFixture(deathContext);
+      deathPossession=await transferMainReceiptBindingElectionFixture(proof);
+      deathCoordinator=await openMainReceiptCoordinatorFixture(deathPossession);
+      const {authorityPid}=inspectMainReceiptBindingPeerFixture(peer);
+      const lateActivation=await setup('f1a-local-authority-death'),latePath=lateActivation.built.targetFile.path;
+      const lateFd=lateActivation.leaseFd();
+      const lateAuthority=makeAuthority(signed.verifiedHandover,async request=>({
+        ...request,transport:'RESPONSE_RECEIVED',remoteState:'CONFIRMED',head:signed.verifiedHandover.payload.newGenesis,
+      }));
+      const pause=new Int32Array(new SharedArrayBuffer(4));
+      let killedDuringLocalWork=false,deathObservedInFence=false;
+      const assertFence=()=>{
+        if(!killedDuringLocalWork&&permissions(latePath)===0o600){
+          killedDuringLocalWork=true;
+          process.kill(authorityPid,'SIGKILL');
+          const until=Date.now()+5000;
+          while(Date.now()<until){
+            try{inspectMainReceiptBindingPeerFixture(peer);}
+            catch(error){
+              deathObservedInFence=error.message==='Processo autoritativo da fixture 0019 indisponível.';
+              break;
+            }
+            Atomics.wait(pause,0,0,5);
+          }
+        }
+        return true;
+      };
+      await assert.rejects(activate(lateActivation,lateAuthority,{assertFence},lateFd),{
+        message:'Processo autoritativo da fixture 0019 indisponível.',
+      });
+      assert.equal(killedDuringLocalWork,true);
+      assert.equal(deathObservedInFence,true);
+      assert.equal(permissions(latePath),0o600);
+      assert.equal(existsSync(intentPath(lateActivation)),true);
+      assert.equal(existsSync(terminalPath(lateActivation)),false);
+      assertClosed(lateFd);
+      assert.throws(()=>inspectMainReceiptBindingPeerFixture(peer));
+      await assert.rejects(inspectMainReceiptCoordinatorFixture(deathCoordinator));
+      assertClosed(deathLease);
+      await rejectedReopen(live);
+
+      await assert.rejects(startMainReceiptBindingPeerFixture(scope));
+    }finally{
+      closeMainReceiptCoordinatorFixture(deathCoordinator);
+      closeMainReceiptPossessionFixture(deathPossession);
+      closeMainReceiptActivationFixture(deathContext);
     }
     assert.deepEqual(f.calls,originalCalls);
   });
