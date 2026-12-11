@@ -369,31 +369,38 @@ export async function materializeMainReceiptMigrationCandidate(input) {
 }
 
 export function verifyMainReceiptMigrationCandidate(input) {
+  requireFixture();
+  if (!isAbsolute(input.outputDirectory) || !isAbsolute(input.sourcePin.path)) failure();
+  const sourceFd=openSync(input.sourcePin.path,constants.O_RDONLY|noFollow);
+  let targetFd;
+  try {
+    targetFd=openSync(join(input.outputDirectory,candidateFile),constants.O_RDONLY|noFollow);
+    return verifyMainReceiptMigrationCandidatePinned(input,sourceFd,targetFd);
+  } finally {
+    if (targetFd !== undefined) closeSync(targetFd);
+    closeSync(sourceFd);
+  }
+}
+
+// The F0 reader already owns these descriptors. Reuse both throughout the
+// audit so a pathname reopen cannot substitute either file between proofs.
+export function verifyMainReceiptMigrationCandidatePinned(input,sourceFd,targetFd) {
   const {source,target,sourcePin,outputDirectory,assertFence} = input;
   const proposal=validateProposal(input);
   if (!isAbsolute(outputDirectory) || !isAbsolute(sourcePin.path)) failure();
   checkFence(assertFence);
   const directory=directoryVersion(outputDirectory), path=join(outputDirectory,candidateFile);
-  const sourceFd=openSync(sourcePin.path,constants.O_RDONLY|noFollow);
-  let targetFd;
-  try {
-    const original=verifyFile(sourceFd,sourcePin);
-    targetFd=openSync(path,constants.O_RDONLY|noFollow);
-    const targetFile=sealedFile(targetFd,path);
-    if (equal(original,targetFile,['dev','ino'])) failure();
-    const expected=materials(proposal,source,target,original,targetFile);
-    compareMaterials(outputDirectory,expected);
-    auditCandidate(targetFd,path,target,proposal,assertFence);
-    checkFence(assertFence);
-    verifyFile(sourceFd,original);
-    verifyFile(targetFd,targetFile);
-    compareMaterials(outputDirectory,expected);
-    if (!equal(directory,directoryVersion(outputDirectory),Object.keys(directory))) failure();
-    return result(outputDirectory,targetFile,proposal,expected);
-  } finally {
-    if (targetFd !== undefined) closeSync(targetFd);
-    closeSync(sourceFd);
-  }
+  const original=verifyFile(sourceFd,sourcePin), targetFile=sealedFile(targetFd,path);
+  if (equal(original,targetFile,['dev','ino'])) failure();
+  const expected=materials(proposal,source,target,original,targetFile);
+  compareMaterials(outputDirectory,expected);
+  auditCandidate(targetFd,path,target,proposal,assertFence);
+  checkFence(assertFence);
+  verifyFile(sourceFd,original);
+  verifyFile(targetFd,targetFile);
+  compareMaterials(outputDirectory,expected);
+  if (!equal(directory,directoryVersion(outputDirectory),Object.keys(directory))) failure();
+  return result(outputDirectory,targetFile,proposal,expected);
 }
 
 // The activation binding supplies the authenticated original 0444 inode/image

@@ -13,6 +13,7 @@ import {
 import { describeMainReceiptMigrationPlan, proveMainReceiptMigrationCandidate } from '../scripts/main-checkpoint-receipt-migration-plan.mjs';
 import {
   closeMainReceiptCandidateContextFixture, inspectMainReceiptCandidateContextFixture, loadMainReceiptCandidateContextFixture,
+  closeClosedMainReceiptProjectionFixture, inspectClosedMainReceiptProjectionFixture, openClosedMainReceiptProjectionFixture,
 } from '../scripts/main-checkpoint-receipt-candidate-fixture-loader.mjs';
 import {
   activateMainReceiptCandidateFixture, closeMainReceiptActivationFixture, createReceiptActivationAuthorityFixture,
@@ -806,6 +807,118 @@ async function verifyReceiptMigrationFixture(t,approvalScenario,sameGenerationSc
 
   let materialized;
   const candidate=async()=>materialized??=await materializeMainReceiptMigrationCandidate(input);
+
+  if(sameGenerationScenario==='closed-projection'){
+    const calls=[...f.calls];
+    const built=await candidate();
+    const externalPin={protocol:'POSTA_MAIN_RECEIPT_CANDIDATE_EXTERNAL_PIN_V1',version:1,
+      completeSha256:built.materialDigests.find(({name})=>name===marker).sha256,
+      anchorSha256:built.materialDigests.find(({name})=>name===anchorName).sha256};
+    const image=(side,file,head)=>({identity:side.identity,file,head,schemaHash:side.schemaHash,
+      indexCatalogHash:side.indexCatalogHash});
+    const expected={
+      protocol:'POSTA_MAIN_RECEIPT_CLOSED_PROJECTION_V1',version:1,mode:'CLOSED',
+      sourceSchemaVersion:'0018',targetSchemaVersion:'0019',planSha256:plan.planSha256,
+      source:image(evidence.source,sourcePin,oldHead),target:image(evidence.target,built.targetFile,built.genesis),
+      handoverSha256:signed.verifiedHandover.digest,externalPin,
+      materialDigests:built.materialDigests,e2MaterialsSha256:built.e2MaterialsSha256,
+      authorityCurrent:false,selectionActive:false,scopeAvailable:false,activationPermitted:false,
+    };
+    const encode=value=>JSON.stringify(value)+'\n';
+    const digest=value=>hash(encode(value));
+    const selectionPin=value=>({protocol:'POSTA_MAIN_RECEIPT_CLOSED_PROJECTION_PIN_V1',version:1,
+      projectionSha256:digest(value)});
+    let count=0;
+    const pin=(value,mode=0o444)=>{
+      const path=join(f.root,`fixture-closed-pin-${++count}`);
+      writeFileSync(path,encode(value),{mode,flag:'wx'});
+      return {path,fd:openSync(path,constants.O_RDONLY|constants.O_NOFOLLOW)};
+    };
+    const readImage=file=>{
+      const db=new DatabaseSync(`file:${file.path}?mode=ro&immutable=1`,{readOnly:true});
+      try {
+        return {seal:inspectReceiptMigrationSealedFile(file.path),head:{...db.prepare(headQuery).get()},
+          journal:db.prepare('SELECT * FROM posta_freshness_log ORDER BY length(position),position').all(),
+          jobs:db.prepare('SELECT count(*) AS count FROM jobs').get().count};
+      }finally{db.close();}
+    };
+    const before=[sourcePin,built.targetFile].map(readImage);
+    const parentPin=pin(externalPin);
+    const substitutedHandover={...input.verifiedHandover,digest:'e'.repeat(64)};
+    let duringFence=()=>{loaderInput.verifiedHandover=substitutedHandover;};
+    const loaderInput={...input,assertFence(){
+      duringFence();
+      return true;
+    }};
+    const original=await loadMainReceiptCandidateContextFixture(loaderInput,parentPin.fd);
+    assert.equal(loaderInput.verifiedHandover,substitutedHandover);
+    duringFence=()=>{};
+    t.after(()=>closeMainReceiptCandidateContextFixture(original));
+    const rejects=(value=selectionPin(expected),mode=0o444,context=original)=>{
+      const {fd}=pin(value,mode);
+      assert.throws(()=>openClosedMainReceiptProjectionFixture(context,fd));
+      assert.throws(()=>fstatSync(fd),{code:'EBADF'});
+    };
+    const forkFile=(side,key,value)=>({...expected,[side]:{...expected[side],file:{...expected[side].file,[key]:value}}});
+    const forkHead=(side,key,value)=>({...expected,[side]:{...expected[side],head:{...expected[side].head,[key]:value}}});
+    rejects(selectionPin(forkFile('source','ino',built.targetFile.ino)));
+    rejects(selectionPin(forkFile('target','ino',sourcePin.ino)));
+    for(const side of ['source','target']){
+      for(const key of ['position','version','commitment','snapshot']){
+        rejects(selectionPin(forkHead(side,key,key==='position'||key==='version'?'99':'f'.repeat(64))));
+      }
+    }
+    rejects(selectionPin({...expected,planSha256:'f'.repeat(64)}));
+    rejects(selectionPin({...expected,handoverSha256:substitutedHandover.digest}));
+    rejects(selectionPin({...expected,materialDigests:expected.materialDigests.slice(1)}));
+    rejects(externalPin);
+    rejects(selectionPin(expected),0o600);
+    rejects(selectionPin(expected),0o444,{...original});
+    assert.throws(()=>openClosedMainReceiptProjectionFixture(original,parentPin.fd));
+    assert.throws(()=>openClosedMainReceiptProjectionFixture({...original},parentPin.fd));
+    assert.equal(inspectMainReceiptCandidateContextFixture(original).profile.mainIno,built.targetFile.ino);
+    const firstPin=pin(selectionPin(expected)),projection=openClosedMainReceiptProjectionFixture(original,firstPin.fd);
+    try {
+      assert.throws(()=>openClosedMainReceiptProjectionFixture(original,firstPin.fd));
+      await assert.rejects(loadMainReceiptCandidateContextFixture(input,firstPin.fd));
+      const proof=inspectClosedMainReceiptProjectionFixture(projection);
+      assert.equal(proof.projectionSha256,digest(expected));
+      assert.deepEqual(JSON.parse(encode(proof.observation)),expected);
+      assert.equal(proof.observation.materialDigests.length,7);
+      assert.throws(()=>inspectClosedMainReceiptProjectionFixture({...projection}));
+      duringFence=()=>{
+        duringFence=()=>{};
+        chmodSync(firstPin.path,0o600);
+        writeFileSync(firstPin.path,encode({...selectionPin(expected),projectionSha256:'f'.repeat(64)}));
+        chmodSync(firstPin.path,0o444);
+      };
+      assert.throws(()=>inspectClosedMainReceiptProjectionFixture(projection));
+      assert.throws(()=>fstatSync(firstPin.fd),{code:'EBADF'});
+      assert.equal(inspectMainReceiptCandidateContextFixture(original).profile.mainIno,built.targetFile.ino);
+    }finally{closeClosedMainReceiptProjectionFixture(projection);}
+    assert.deepEqual([sourcePin,built.targetFile].map(readImage),before);
+    assert.deepEqual(f.calls,calls);
+
+    const replacement=pin(selectionPin(expected)),late=openClosedMainReceiptProjectionFixture(original,replacement.fd);
+    const moved=join(f.root,'original-frozen-candidate.sqlite');
+    renameSync(built.targetFile.path,moved);
+    try {
+      copyFileSync(moved,built.targetFile.path);
+      chmodSync(built.targetFile.path,0o444);
+      assert.equal(hash(readFileSync(built.targetFile.path)),built.targetFile.sha256);
+      assert.throws(()=>inspectClosedMainReceiptProjectionFixture(late));
+      assert.throws(()=>fstatSync(replacement.fd),{code:'EBADF'});
+      assert.throws(()=>inspectMainReceiptCandidateContextFixture(original));
+    }finally{
+      unlinkSync(built.targetFile.path);
+      renameSync(moved,built.targetFile.path);
+      closeClosedMainReceiptProjectionFixture(late);
+    }
+    assert.deepEqual([sourcePin,built.targetFile].map(readImage).map(({seal,...data})=>({sha256:seal.sha256,...data})),
+      before.map(({seal,...data})=>({sha256:seal.sha256,...data})));
+    assert.deepEqual(f.calls,calls);
+    return;
+  }
 
   if(!approvalScenario&&!sameGenerationScenario)await t.test('opens only the externally pinned E2 candidate inode for read-only inspection',async()=>{
     const authorityCalls=[...f.calls];
@@ -2361,6 +2474,8 @@ async function verifyReceiptMigrationFixture(t,approvalScenario,sameGenerationSc
 
 test('offline 0018 V2 materialization seals a distinct inode without granting host selection',directoryFixtures,
   t=>verifyReceiptMigrationFixture(t));
+test('projects the genuine offline 0018 to 0019 E2 as CLOSED with an independent protected pin',directoryFixtures,
+  t=>verifyReceiptMigrationFixture(t,undefined,'closed-projection'));
 for(const scenario of approvalModes){
   test(`isolated E2 approval: ${scenario}`,directoryFixtures,t=>verifyReceiptMigrationFixture(t,scenario));
 }
