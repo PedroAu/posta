@@ -451,7 +451,7 @@ def _docker_architecture():
     return architecture
 
 
-def _prepare_esbuild(directory, architecture):
+def _prepare_esbuild(directory, architecture, *, offline=False):
     lock = json.loads((ROOT / "package-lock.json").read_bytes())
     locked = lock.get("packages", {}).get(f"node_modules/@esbuild/linux-{architecture}")
     if (
@@ -462,7 +462,8 @@ def _prepare_esbuild(directory, architecture):
         raise RuntimeError("selected release fixture unavailable")
     package = f"@esbuild/linux-{architecture}@{ESBUILD_VERSION}"
     result = _run(
-        ["npm", "pack", package, "--ignore-scripts", "--pack-destination", str(directory)],
+        ["npm", "pack", package, "--ignore-scripts", "--pack-destination", str(directory),
+         *(["--offline"] if offline else [])],
         cwd=directory,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
@@ -487,9 +488,10 @@ def _prepare_esbuild(directory, architecture):
     return path, hashlib.sha256(binary).hexdigest()
 
 
-def _prepare_node(directory):
+def _prepare_node(directory, *, offline=False):
     container = _run(
-        ["docker", "create", "--network", "none", NODE_IMAGE],
+        ["docker", "create", "--network", "none",
+         *(["--pull=never"] if offline else []), NODE_IMAGE],
         stdout=subprocess.PIPE,
         text=True,
     ).stdout.strip()

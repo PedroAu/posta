@@ -45,6 +45,7 @@ DEPENDENCY_UNITS = (
     "posta-authority-egress-v2-dlq-guard.service",
 )
 MATERIALIZER = ROOT / "tests/helpers/operational-v2-systemd-composition-materializer.mjs"
+CLOSED_PROBE = ROOT / "tests/linux/probe-operational-v2-closed-selection.py"
 
 
 def _selected():
@@ -193,6 +194,37 @@ def _prepare_domain_entry():
     # Only the private fixture input changes. The normal production builder
     # still hashes and seals the actual bytes installed for this experiment.
     path.write_text(source, encoding='utf-8')
+
+
+def _prepare_closed_application_entry():
+    path = Path("/var/lib/posta-intake-release-build/inputs/intake-coordinator-context.mjs")
+    source = path.read_text(encoding="utf-8")
+    dispatch = 'import { runOperationalDomainRequests } from "../server/intake/operational-domain-coordinator.mjs";'
+    recovery = 'import { runOperationalCoordinatorRecovery } from "../server/intake/operational-coordinator-recovery.mjs";'
+    start = '\tif (supervisorMode.mode !== "recovery"'
+    end = '\t} else await stopped;'
+    for marker in (dispatch, recovery, start, end):
+        if source.count(marker) != 1:
+            raise RuntimeError("closed fixture entry unavailable")
+    source = source.replace(dispatch, 'import { runOperationalDomainRequestLoop } from "../server/intake/operational-domain-channel.mjs";')
+    source = source.replace(recovery, '')
+    first, last = source.index(start), source.index(end) + len(end)
+    closed = """
+    if (supervisorMode.mode !== 'normal' || supervisorMode.providerDiagnosticsConfigured ||
+        supervisorMode.ingressConfigured || supervisorMode.certificateConfigured ||
+        mainContext.status().recoveryRequired || !mainContext.status().domainOperationsConfigured)
+        throw new Error('closed fixture requires the normal Policy5 FD7 composition');
+    domainChannel = loadOperationalDomainCoordinatorChannel();
+    console.log('POSTA_CLOSED_FD7_READY');
+    domainLoop = runOperationalDomainRequestLoop(domainChannel, request => {
+        console.log('POSTA_CLOSED_FD7_DENIED', request.operation);
+        throw Object.assign(new Error('closed fixture'), {status: 403});
+    });
+    await Promise.race([stopped, domainLoop]);
+"""
+    # The normal builder seals these bytes before installation. The live entry
+    # has no selector, and the regular production entry remains unchanged.
+    path.write_text(source[:first] + closed + source[last:], encoding="utf-8")
 
 
 def _prepare_application(selected):
@@ -441,6 +473,15 @@ def _prepare_and_init():
             0o644, selected.BUILDER_UID, selected.BUILDER_GID)
     if os.environ.get("POSTA_SYSTEMD_DOMAIN_FIXTURE") == "1":
         _prepare_domain_entry()
+    if os.environ.get("POSTA_SYSTEMD_CLOSED_APPLICATION_FIXTURE") == "1":
+        if (os.environ.get("POSTA_SYSTEMD_APPLICATION_FIXTURE") != "1"
+            or any(os.environ.get(key) == "1" for key in (
+                "POSTA_SYSTEMD_DOMAIN_FIXTURE", "POSTA_SYSTEMD_RECOVERY_FIXTURE",
+                "POSTA_SYSTEMD_DIAGNOSTICS_FIXTURE", "POSTA_SYSTEMD_INGRESS_FIXTURE",
+                "POSTA_SYSTEMD_CERTIFICATE_FIXTURE", "POSTA_SYSTEMD_CHECKPOINT_V3_FIXTURE",
+                "POSTA_SYSTEMD_CHECKPOINT_V4_FIXTURE"))):
+            raise RuntimeError("closed fixture requires Policy5")
+        _prepare_closed_application_entry()
     try:
         build_fact = selected._run_real_packager()
     except subprocess.CalledProcessError as error:
@@ -1126,7 +1167,7 @@ print(json.dumps({'login':200,'loginRetrySameSession':True,'wrongPassword':401,'
     return json.loads(value.stdout)
 
 
-def _outer(domain=False, recovery=False, refuse_mutation=False, application=False, refuse_application=False, diagnostics=False, diagnostics_positive=False, diagnostics_loss=False, checkpoint_v3=False, checkpoint_refuse=False, checkpoint_v4=False, auth_only=False, ingress=False, certificate=False, certificate_tls=False):
+def _outer(domain=False, recovery=False, refuse_mutation=False, application=False, refuse_application=False, diagnostics=False, diagnostics_positive=False, diagnostics_loss=False, checkpoint_v3=False, checkpoint_refuse=False, checkpoint_v4=False, auth_only=False, ingress=False, certificate=False, certificate_tls=False, closed_application=False):
     if sys.platform != "darwin" or os.geteuid() == 0:
         raise RuntimeError("operational V2 systemd composition unavailable")
     selected = _selected()
@@ -1135,11 +1176,15 @@ def _outer(domain=False, recovery=False, refuse_mutation=False, application=Fals
     extra_units = (('posta-application.service',) if application else ()) + (('posta-provider-diagnostics.service',) if diagnostics else ()) + (('posta-receiver.service',) if ingress else ()) + (('posta-sns-certificate.service',) if certificate else ())
     with tempfile.TemporaryDirectory(prefix="posta-v2-systemd-composition-") as temporary:
         dependencies = Path(temporary)
-        esbuild, esbuild_sha256 = selected._prepare_esbuild(dependencies, architecture)
-        node = selected._prepare_node(dependencies)
+        esbuild, esbuild_sha256 = selected._prepare_esbuild(dependencies, architecture, offline=closed_application)
+        node = selected._prepare_node(dependencies, offline=closed_application)
+        modules = ROOT / "node_modules"
+        container_modules = modules.resolve(strict=True) if modules.is_symlink() else Path("/workspace/node_modules")
+        module_mount = ["--mount", f"type=bind,src={modules.resolve()},dst={container_modules},readonly"] if modules.is_symlink() else []
         command = [
             "run",
             "-d",
+            *(["--pull=never"] if closed_application else []),
             "--name",
             name,
             "--network",
@@ -1175,6 +1220,8 @@ def _outer(domain=False, recovery=False, refuse_mutation=False, application=Fals
             "-e",
             "POSTA_SYSTEMD_APPLICATION_FIXTURE=" + ("1" if application else "0"),
             "-e",
+            "POSTA_SYSTEMD_CLOSED_APPLICATION_FIXTURE=" + ("1" if closed_application else "0"),
+            "-e",
             "POSTA_SYSTEMD_DIAGNOSTICS_FIXTURE=" + ("1" if diagnostics else "0"),
             "-e", "POSTA_SYSTEMD_INGRESS_FIXTURE=" + ("1" if ingress else "0"),
             "-e", "POSTA_SYSTEMD_CERTIFICATE_FIXTURE=" + ("1" if certificate else "0"),
@@ -1186,8 +1233,9 @@ def _outer(domain=False, recovery=False, refuse_mutation=False, application=Fals
             "POSTA_SYSTEMD_DIAGNOSTICS_POSITIVE_FIXTURE=" + ("1" if diagnostics_positive else "0"),
             "--mount",
             f"type=bind,src={ROOT},dst=/workspace,readonly",
+            *module_mount,
             "--mount",
-            f"type=bind,src={esbuild},dst=/workspace/node_modules/esbuild/bin/esbuild,readonly",
+            f"type=bind,src={esbuild},dst={container_modules}/esbuild/bin/esbuild,readonly",
             "--mount",
             f"type=bind,src={node},dst=/fixture-deps/node,readonly",
             "--entrypoint",
@@ -1234,6 +1282,14 @@ def _outer(domain=False, recovery=False, refuse_mutation=False, application=Fals
                 print(json.dumps(result, sort_keys=True))
                 return
             states, dependencies = _observe_until_settled(name, extra_units=extra_units)
+            if closed_application:
+                if not _all_active(states, dependencies):
+                    raise RuntimeError("closed fixture roles unavailable")
+                proof = _docker(["exec", name, "/usr/bin/python3", "-I", "-B",
+                    "/workspace/" + str(CLOSED_PROBE.relative_to(ROOT))], check=True, stdout=subprocess.PIPE,
+                    text=True, timeout=35)
+                print(proof.stdout.strip())
+                return
             if auth_only:
                 if not _all_active(states,dependencies):raise RuntimeError('auth composition unavailable')
                 auth_proof=_application_auth_proof(name)
@@ -1524,6 +1580,8 @@ def main():
         _outer(application=True, diagnostics=True)
     elif sys.argv[1:] == ["--application-operation"]:
         _outer(application=True)
+    elif sys.argv[1:] == ["--closed-application-selection"]:
+        _outer(application=True, closed_application=True)
     else:
         raise RuntimeError("operational V2 systemd composition unavailable")
 
