@@ -2,9 +2,12 @@
 """Single-process synthetic CAS for the receipt-fixture binding. Linux only."""
 
 import argparse
+import fcntl
+import hashlib
 from contextlib import ExitStack
 import json
 import os
+from pathlib import Path
 import re
 import select
 import selectors
@@ -15,6 +18,12 @@ import sys
 
 
 PROTOCOL = "POSTA_MAIN_RECEIPT_FIXTURE_BINDING_ELECTION_V1"
+OPERATION_PROTOCOL = "POSTA_MAIN_RECEIPT_FIXTURE_OPERATION_AUTHORITY_V1"
+OPERATION_BOOTSTRAP = "POSTA_MAIN_RECEIPT_FIXTURE_OPERATION_BOOTSTRAP_V1"
+OPERATION_FIELDS = ("instance", "scope", "binding", "profileSha256", "predecessor", "seed")
+HEAD_FIELDS = ("position", "version", "commitment", "snapshot")
+UUID4 = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
+
 LIMIT = 4096
 MAX_CHALLENGES = 65536
 CREDENTIAL = struct.Struct("3i")
@@ -119,33 +128,149 @@ def private_endpoint(fd, owned):
     return connection
 
 
+def process_identity(pid):
+    raw = Path(f"/proc/{pid}/stat").read_text(encoding="ascii")
+    fields = raw[raw.rfind(")") + 2:].split()
+    if len(fields) < 20 or fields[0] not in "RSDTtIW" or not matches(UINT64, fields[19]):
+        raise unavailable()
+    return int(fields[1]), fields[19]
+
+
+def valid_head(head):
+    if (not isinstance(head, dict) or set(head) != set(HEAD_FIELDS)
+            or not all(matches(UINT64, head[field]) and int(head[field]) < 2**64
+                       for field in ("position", "version"))
+            or not all(matches(HEX64, head[field]) for field in ("commitment", "snapshot"))):
+        raise unavailable()
+
+
+def bootstrap_file_stamp(fd, path):
+    named = os.stat(path, follow_symlinks=False)
+    image = os.fstat(fd)
+    fields = ("st_dev", "st_ino", "st_mode", "st_uid", "st_gid", "st_nlink",
+              "st_size", "st_ctime_ns", "st_mtime_ns")
+    stamp = tuple(getattr(image, field) for field in fields)
+    if (stamp != tuple(getattr(named, field) for field in fields)
+            or not stat.S_ISREG(image.st_mode) or stat.S_IMODE(image.st_mode) != 0o400
+            or (image.st_uid, image.st_gid, image.st_nlink) != (os.getuid(), os.getgid(), 1)
+            or not 0 < image.st_size <= LIMIT):
+        raise unavailable()
+    return stamp
+
+
+def read_operation_bootstrap(fd, scope, launcher_pid):
+    fixture_required()
+    path = os.readlink(f"/proc/self/fd/{fd}")
+    if (fd < 3 or not os.path.isabs(path) or os.path.realpath(path) != path
+            or fcntl.fcntl(fd, fcntl.F_GETFL) & os.O_ACCMODE != os.O_RDONLY):
+        raise unavailable()
+    before = bootstrap_file_stamp(fd, path)
+    raw = os.pread(fd, LIMIT + 1, 0)
+    if len(raw) != before[6] or bootstrap_file_stamp(fd, path) != before:
+        raise unavailable()
+    profile = parse_frame(raw)
+    boot_id = Path("/proc/sys/kernel/random/boot_id").read_text(encoding="ascii").strip()
+    expected_launcher = {
+        "pid": launcher_pid, "startTime": process_identity(launcher_pid)[1], "bootId": boot_id,
+    }
+    if (set(profile) != {"protocol", "launcher", *OPERATION_FIELDS}
+            or profile["protocol"] != OPERATION_BOOTSTRAP or scope_key(profile["scope"]) != scope_key(scope)
+            or profile["launcher"] != expected_launcher or not matches(HEX64, profile["instance"])
+            or not matches(HEX64, profile["profileSha256"])):
+        raise unavailable()
+    valid_binding(profile["binding"])
+    valid_head(profile["predecessor"])
+    if profile["predecessor"]["position"] != "0" or int(profile["predecessor"]["version"]) > 2**64 - 3:
+        raise unavailable()
+    seed = profile["seed"]
+    if (not isinstance(seed, dict) or set(seed) != {"operationId", "authorityId", "action", "requestDigest"}
+            or seed["action"] != "review" or not matches(UUID4, seed["operationId"])
+            or not all(matches(HEX64, seed[field]) for field in ("authorityId", "requestDigest"))):
+        raise unavailable()
+    return profile
+
+
+def operation_bootstrap_digest(profile):
+    return hashlib.sha256(canonical(profile)).hexdigest()
+
+
+class OperationAuthority:
+    """Volatile simulator state for one prebooted review, never a SQLite assertion."""
+
+    def __init__(self, profile):
+        self.expected = {field: profile[field] for field in OPERATION_FIELDS}
+        self.state = "ABSENT"
+        self.successor = None
+
+    def reply(self, request, elected):
+        op = request.get("op")
+        expected = {"protocol", "op", "challenge", *OPERATION_FIELDS}
+        if op == "confirmOperation":
+            expected.add("successor")
+        elif op not in ("reserveOperation", "observeOperation"):
+            raise unavailable()
+        if (set(request) != expected or elected != self.expected["binding"]
+                or any(request[field] != value for field, value in self.expected.items())):
+            raise unavailable()
+        if op == "reserveOperation":
+            if self.state == "ABSENT":
+                self.state = "PREPARED"
+        elif op == "confirmOperation":
+            successor, predecessor = request["successor"], self.expected["predecessor"]
+            valid_head(successor)
+            if (self.state == "ABSENT" or int(successor["position"]) != int(predecessor["position"]) + 1
+                    or int(successor["version"]) != int(predecessor["version"]) + 2
+                    or (self.successor is not None and successor != self.successor)):
+                raise unavailable()
+            if self.state == "PREPARED":
+                self.successor = successor
+                self.state = "CONFIRMED"
+        return {
+            "protocol": OPERATION_PROTOCOL, "op": op, "challenge": request["challenge"],
+            **self.expected, "state": self.state, "successor": self.successor,
+            "transport": "RESPONSE_RECEIVED", "simulatorOnly": True, "sqliteCommitVerified": False,
+        }
+
+
 class BindingAuthority:
     """One CAS store shared by both roles. The observer can never propose a value."""
 
-    def __init__(self, scope):
+    def __init__(self, scope, operation_bootstrap=None):
         self.scope = scope_key(scope)
         self.winner = None
         self.seen = set()
+        self.operation = OperationAuthority(operation_bootstrap) if operation_bootstrap is not None else None
+
+    def spend_challenge(self, challenge):
+        if not matches(HEX32, challenge) or challenge in self.seen or len(self.seen) >= MAX_CHALLENGES:
+            raise unavailable()
+        self.seen.add(challenge)
 
     def reply(self, request, may_elect):
         operation = request.get("op")
         challenge = request.get("challenge")
+        if request.get("protocol") == OPERATION_PROTOCOL:
+            if not may_elect or self.operation is None:
+                raise unavailable()
+            self.spend_challenge(challenge)
+            return self.operation.reply(request, self.winner)
         expected = {"protocol", "op", "challenge", "scope"}
         if operation == "electBinding" and may_elect:
             expected.add("binding")
         elif operation != "observeBinding":
             raise unavailable()
         if (set(request) != expected or request["protocol"] != PROTOCOL
-                or scope_key(request["scope"]) != self.scope or not matches(HEX32, challenge)
-                or challenge in self.seen or len(self.seen) >= MAX_CHALLENGES):
+                or scope_key(request["scope"]) != self.scope):
             raise unavailable()
-        self.seen.add(challenge)
+        self.spend_challenge(challenge)
 
         state = "ELECTED"
         if operation == "electBinding":
             proposed = request["binding"]
             valid_binding(proposed)
             if self.winner is None:
+                if self.operation is not None and proposed != self.operation.expected["binding"]:
+                    raise unavailable()
                 self.winner = proposed
             elif proposed != self.winner:
                 state = "CONFLICT"
@@ -158,14 +283,29 @@ class BindingAuthority:
         }
 
 
-def serve(elect_fd, observe_fd, ready_fd, elect_pid, observe_pid, scope):
+def serve(elect_fd, observe_fd, ready_fd, elect_pid, observe_pid, scope,
+          operation_bootstrap_fd=None, expected_bootstrap_digest=None):
     fixture_required()
     if (min(elect_fd, observe_fd, ready_fd) < 3 or len({elect_fd, observe_fd, ready_fd}) != 3
             or min(elect_pid, observe_pid) <= 1 or elect_pid == observe_pid
             or os.fstat(elect_fd).st_ino == os.fstat(observe_fd).st_ino
             or not stat.S_ISFIFO(os.fstat(ready_fd).st_mode)):
         raise unavailable()
-    authority = BindingAuthority(scope)
+    operation_bootstrap = None
+    if (operation_bootstrap_fd is None) != (expected_bootstrap_digest is None):
+        raise unavailable()
+    if operation_bootstrap_fd is not None:
+        if (operation_bootstrap_fd in (elect_fd, observe_fd, ready_fd) or elect_pid != os.getppid()
+                or not matches(HEX64, expected_bootstrap_digest)):
+            raise unavailable()
+        try:
+            launcher_pid, _ = process_identity(elect_pid)
+            operation_bootstrap = read_operation_bootstrap(operation_bootstrap_fd, scope, launcher_pid)
+            if operation_bootstrap_digest(operation_bootstrap) != expected_bootstrap_digest:
+                raise unavailable()
+        finally:
+            os.close(operation_bootstrap_fd)
+    authority = BindingAuthority(scope, operation_bootstrap)
     with ExitStack() as owned:
         selector = owned.enter_context(selectors.DefaultSelector())
         peer_fds = []
@@ -207,12 +347,15 @@ def main():
     parser.add_argument("--ready-fd", type=int, required=True)
     parser.add_argument("--elect-pid", type=int, required=True)
     parser.add_argument("--observe-pid", type=int, required=True)
+    parser.add_argument("--operation-bootstrap-fd", type=int)
+    parser.add_argument("--operation-bootstrap-sha256")
     for field in SCOPE_FIELDS:
         parser.add_argument(f"--{field}", required=True)
     args = parser.parse_args()
     try:
         serve(args.elect_fd, args.observe_fd, args.ready_fd, args.elect_pid, args.observe_pid,
-              {field: getattr(args, field) for field in SCOPE_FIELDS})
+              {field: getattr(args, field) for field in SCOPE_FIELDS},
+              args.operation_bootstrap_fd, args.operation_bootstrap_sha256)
     except (OSError, ValueError, RuntimeError, RecursionError):
         return 1
     return 1

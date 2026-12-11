@@ -1,6 +1,7 @@
 """Two real Unix peers consult one receipt-fixture election service."""
 
 from contextlib import contextmanager, ExitStack
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -157,6 +158,32 @@ class ReceiptBindingAuthorityFixtureTest(unittest.TestCase):
             with self.subTest(op=op), harness() as (authority, _, observer, _):
                 self.assertIsNone(exchange(authority, observer, request(op, binding=WINNER), observer=True))
                 self.assertEqual(authority.wait(timeout=5), 1)
+
+    def test_operation_enabled_authority_denies_the_observer_role(self):
+        spec = importlib.util.spec_from_file_location("receipt_binding_authority_fixture_tested", SOURCE)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        profile = {
+            "instance": "d" * 64, "scope": SCOPE, "binding": WINNER, "profileSha256": "e" * 64,
+            "predecessor": {"position": "0", "version": "42", "commitment": "f" * 64, "snapshot": "1" * 64},
+            "seed": {"operationId": "11111111-2222-4333-8444-555555555555", "authorityId": "2" * 64,
+                     "action": "review", "requestDigest": "3" * 64},
+        }
+        authority = module.BindingAuthority(SCOPE, profile)
+        self.assertEqual(authority.reply(request("electBinding", binding=WINNER), True)["winner"], WINNER)
+
+        def operation(op, **fields):
+            return request(op, protocol=module.OPERATION_PROTOCOL, **profile, **fields)
+
+        self.assertEqual(authority.reply(operation("reserveOperation"), True)["state"], "PREPARED")
+        successor = {"position": "1", "version": "44", "commitment": "a" * 64, "snapshot": "b" * 64}
+        for frame in (operation("observeOperation"), operation("reserveOperation"),
+                      operation("confirmOperation", successor=successor)):
+            with self.assertRaisesRegex(RuntimeError, "receipt binding authority fixture unavailable"):
+                authority.reply(frame, False)
+
+        self.assertEqual(authority.reply(request("observeBinding"), False)["winner"], WINNER)
+        self.assertEqual(authority.reply(operation("observeOperation"), True)["state"], "PREPARED")
 
     def test_neither_endpoint_can_begin_a_scope(self):
         for is_observer in (False, True):

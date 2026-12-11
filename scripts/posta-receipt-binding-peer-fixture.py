@@ -21,6 +21,7 @@ READY_PROTOCOL = "POSTA_RECEIPT_BINDING_PEER_FIXTURE_V1"
 SENTINEL = 3
 FD6 = 6
 ACTIVATION_DIRECTORY = 7
+OPERATION_BOOTSTRAP = 8
 SUPERVISOR = Path(__file__).with_name("posta-receipt-supervisor-fd6-fixture.py")
 
 
@@ -64,12 +65,13 @@ def stop(process):
         process.wait(timeout=3)
 
 
-def launch(scope, supervisor_pin):
+def launch(scope, supervisor_pin, operation_enabled):
     PROTOCOL.fixture_required()
     PROTOCOL.scope_key(scope)
     parent = os.getppid()
     if parent <= 1 or not stat.S_ISSOCK(os.fstat(SENTINEL).st_mode):
         raise PROTOCOL.unavailable()
+    operation_profile = PROTOCOL.read_operation_bootstrap(OPERATION_BOOTSTRAP, scope, parent) if operation_enabled else None
     with ExitStack() as owned:
         parent_pidfd = os.pidfd_open(parent)
         owned.callback(os.close, parent_pidfd)
@@ -115,15 +117,24 @@ def launch(scope, supervisor_pin):
         read_fd, write_fd = os.pipe()
         ready = owned.enter_context(os.fdopen(read_fd, "rb", buffering=0))
         sender = owned.enter_context(os.fdopen(write_fd, "wb", buffering=0))
+        operation_args = []
+        service_fds = (elect_service.fileno(), observe_service.fileno(), sender.fileno(), SENTINEL)
+        if operation_profile is not None:
+            service_fds += (OPERATION_BOOTSTRAP,)
+            operation_args = ["--operation-bootstrap-fd", str(OPERATION_BOOTSTRAP),
+                              "--operation-bootstrap-sha256", PROTOCOL.operation_bootstrap_digest(operation_profile)]
         service = owned.enter_context(subprocess.Popen(
             [sys.executable, "-I", "-B", str(SOURCE), "--elect-fd", str(elect_service.fileno()),
              "--observe-fd", str(observe_service.fileno()), "--ready-fd", str(sender.fileno()),
              "--elect-pid", str(os.getpid()), "--observe-pid", str(observer.pid),
-             *[item for field in PROTOCOL.SCOPE_FIELDS for item in (f"--{field}", scope[field])]],
-            pass_fds=(elect_service.fileno(), observe_service.fileno(), sender.fileno(), SENTINEL),
+             *[item for field in PROTOCOL.SCOPE_FIELDS for item in (f"--{field}", scope[field])],
+             *operation_args],
+            pass_fds=service_fds,
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
         ))
         owned.callback(stop, service)
+        if operation_profile is not None:
+            os.close(OPERATION_BOOTSTRAP)
         # The service alone keeps the writing end for the rest of its life.
         os.close(SENTINEL)
         elect_service.close()
@@ -133,7 +144,7 @@ def launch(scope, supervisor_pin):
         owned.callback(os.close, service_pidfd)
         if not select.select([ready], [], [], 3)[0] or ready.read(1) != b"1":
             raise PROTOCOL.unavailable()
-        instance = secrets.token_hex(32)
+        instance = operation_profile["instance"] if operation_profile is not None else secrets.token_hex(32)
         if supervisor_pin is not None:
             observer.stdin.write(PROTOCOL.canonical({
                 "scope": scope, "instance": instance, "nodePid": parent, "authorityPid": service.pid,
@@ -143,11 +154,14 @@ def launch(scope, supervisor_pin):
             observer.stdin.close()
             if not select.select([supervisor_ready], [], [], 3)[0] or supervisor_ready.read(1) != b"1":
                 raise PROTOCOL.unavailable()
-        sys.stdout.buffer.write(PROTOCOL.canonical({
+        peer_ready = {
             "protocol": READY_PROTOCOL, "instance": instance,
             "authorityPid": service.pid, "supervisorPid": observer.pid, "scope": scope,
             "supervisorEnabled": supervisor_pin is not None,
-        }))
+        }
+        if operation_profile is not None:
+            peer_ready["operationEnabled"] = True
+        sys.stdout.buffer.write(PROTOCOL.canonical(peer_ready))
         sys.stdout.buffer.flush()
 
         while True:
@@ -172,9 +186,12 @@ def launch(scope, supervisor_pin):
 
 def main():
     try:
+        if len(sys.argv) not in (2, 3):
+            raise PROTOCOL.unavailable()
         scope = PROTOCOL.parse_frame(sys.argv[1].encode("ascii"))
-        pin = PROTOCOL.parse_frame(sys.argv[2].encode("ascii")) if len(sys.argv) == 3 else None
-        launch(scope, pin)
+        operation_enabled = len(sys.argv) == 3 and sys.argv[2] == "--operation-bootstrap"
+        pin = PROTOCOL.parse_frame(sys.argv[2].encode("ascii")) if len(sys.argv) == 3 and not operation_enabled else None
+        launch(scope, pin, operation_enabled)
     except (IndexError, OSError, ValueError, RuntimeError, RecursionError):
         return 1
     return 0

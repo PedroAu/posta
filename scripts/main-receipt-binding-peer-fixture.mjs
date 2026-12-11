@@ -70,6 +70,15 @@ function captureSupervisorPin(pin){
 }
 
 export async function startMainReceiptBindingPeerFixture(scope,supervisorInput){
+  return startFixturePeer(scope,supervisorInput);
+}
+
+export async function startMainReceiptOperationAuthorityFixture(scope,bootstrapFd){
+  if(!Number.isSafeInteger(bootstrapFd)||bootstrapFd<3)throw fail();
+  return startFixturePeer(scope,undefined,bootstrapFd);
+}
+
+async function startFixturePeer(scope,supervisorInput,operationBootstrapFd){
   if(!campaignRevisionFixtureEnabled())throw fail();
   const profile=capturePlainData(scope,scopeFields);
   if(profile.storeId!=='main'||scopeFields.some(key=>typeof profile[key]!=='string'||
@@ -84,6 +93,10 @@ export async function startMainReceiptBindingPeerFixture(scope,supervisorInput){
     stdio[6]='pipe';
     stdio[7]=activationDirectoryFd;
     args.push(canonical(pin));
+  }else if(operationBootstrapFd!==undefined){
+    stdio[7]='ignore';
+    stdio[8]=operationBootstrapFd;
+    args.push('--operation-bootstrap');
   }
   const child=spawn('python3',args,{stdio});
   let closed=false,pending,received=Buffer.alloc(0),tail=Promise.resolve();
@@ -130,15 +143,19 @@ export async function startMainReceiptBindingPeerFixture(scope,supervisorInput){
   });
   try{
     const ready=await next();
+    const operationEnabled=operationBootstrapFd!==undefined;
     if(ready.protocol!=='POSTA_RECEIPT_BINDING_PEER_FIXTURE_V1'||
-       Object.keys(ready).length!==6||ready.supervisorEnabled!==Boolean(supervisorPin)||typeof ready.instance!=='string'||!/^[0-9a-f]{64}$/.test(ready.instance)||
+       Object.keys(ready).length!==(operationEnabled?7:6)||
+       ready.operationEnabled!==(operationEnabled?true:undefined)||ready.supervisorEnabled!==Boolean(supervisorPin)||
+       typeof ready.instance!=='string'||!/^[0-9a-f]{64}$/.test(ready.instance)||
        canonical(ready.scope)!==frame)throw fail();
     const bridge=processPin(child.pid),authority=processPin(ready.authorityPid),supervisor=processPin(ready.supervisorPid);
     if(bridge.parent!==process.pid||authority.parent!==bridge.pid||supervisor.parent!==bridge.pid||
        authority.pid===supervisor.pid)throw fail();
     const sentinel=child.stdio[3]._handle?.fd,supervisorFd=child.stdio[6]?._handle?.fd;
     const peer=Object.freeze({});
-    const identity=Object.freeze({instance:ready.instance,authorityPid:authority.pid,scope:profile});
+    const identity=Object.freeze({instance:ready.instance,authorityPid:authority.pid,scope:profile,
+      ...(operationEnabled?{operationEnabled:true}:{})});
     peers.set(peer,{pins:[bridge,authority,supervisor],identity,sentinel,sentinelInode:fdPin(sentinel),
       supervisorFd,supervisorInode:supervisorPin?fdPin(supervisorFd):null,supervisorClaimed:false,supervisorSocket:child.stdio[6],
       probe:Buffer.alloc(1),close,get closed(){return closed;},
