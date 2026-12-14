@@ -9,6 +9,8 @@ import json
 import os
 from pathlib import Path
 import re
+import secrets
+import select
 import socket
 import stat
 import subprocess
@@ -30,6 +32,9 @@ MODULES = ("posta_main_receipt_closed_pair_fixture.py", "posta_main_receipt_clos
            "posta_intake_coordinator_openat.py", "posta-intake-peer.py")
 ARTIFACTS = {19: "bin/node", 20: "app/intake-coordinator-context.mjs",
              21: "app/intake-loader.mjs", 22: "app/intake-bootstrap.mjs"}
+FD6_TOPOLOGY = {"protocol": "POSTA_CLOSED_E2_RESERVED_FD6_TOPOLOGY_V1", "coordinatorFd": 6,
+                "domainFd": 7, "targetFd": 4, "sourceFd": 9, "childSlots": [3, 6, 7, 8, 9],
+                "hello": False, "authority": False, "lease": False}
 DIR = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 FILE = os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK
 STAMP = ("st_dev", "st_ino", "st_uid", "st_gid", "st_mode", "st_nlink", "st_size", "st_mtime_ns", "st_ctime_ns")
@@ -98,8 +103,9 @@ def pair_record(credential, owner):
     raw = raw_file(credential, "closed-e2-pair", owner, 0o400, 16384)
     require(sha(raw) == pin["pairSha256"], "independent paired pin mismatch")
     pair = canonical(raw)
-    require(pair.keys() == {"protocol", "generation", "projectionSha256", "projectionIdentitySha256", "controls", "modules", "roles"} and
+    require(pair.keys() == {"protocol", "generation", "projectionSha256", "projectionIdentitySha256", "controls", "modules", "roles", "fd6Topology"} and
             pair["protocol"] == "POSTA_CLOSED_E2_LIVE_PAIR_V1" and digest(pair["generation"]) and
+            pair["fd6Topology"] == FD6_TOPOLOGY and
             digest(pair["projectionSha256"]) and digest(pair["projectionIdentitySha256"]) and digest_record(pair["modules"], MODULES) and
             digest_record(pair["controls"], CONTROLS) and pair["projectionSha256"] == pair["controls"]["projection"] and
             type(pair["roles"]) is dict and
@@ -232,6 +238,89 @@ def connect(role, pair_sha, peer, stack, end):
         return stream, pin, before
 
 
+def reserved_fd6_child(address, ready, parent, uid, gid):
+    """Hold a peer socket only; FD3/7/8/9 are inert topology placeholders."""
+    try:
+        for name in os.listdir("/proc/self/fd"):
+            fd = int(name)
+            if fd > 2 and fd != ready:
+                try:
+                    os.close(fd)
+                except OSError as error:
+                    if error.errno != errno.EBADF:
+                        raise
+        listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        listener.bind(address)
+        listener.listen(1)
+        os.write(ready, b"1")
+        os.close(ready)
+        connected, _ = listener.accept()
+        require(peer_credentials(connected) == (parent, uid, gid), "reserved FD6 parent mismatch")
+        connected.setblocking(False)
+        sources = {6: connected.fileno()}
+        for number in (3, 7, 8, 9):
+            sources[number] = os.open("/dev/null", os.O_RDONLY | os.O_CLOEXEC)
+        copies = {number: fcntl.fcntl(fd, fcntl.F_DUPFD_CLOEXEC, 64) for number, fd in sources.items()}
+        for number, fd in copies.items():
+            os.dup2(fd, number, inheritable=True)
+        for name in os.listdir("/proc/self/fd"):
+            fd = int(name)
+            if fd > 2 and fd not in copies:
+                try:
+                    os.close(fd)
+                except OSError as error:
+                    if error.errno != errno.EBADF:
+                        raise
+        require({int(name) for name in os.listdir("/proc/self/fd")
+                 if os.path.lexists("/proc/self/fd/" + name)} == {0, 1, 2, 3, 6, 7, 8, 9},
+                "reserved FD6 child descriptor list mismatch")
+        while os.getppid() == parent:
+            if select.select([6], [], [], .2)[0]:
+                # Even a syntactically valid hello is forbidden in this slice.
+                os._exit(3 if os.read(6, 1) else 0)
+        os._exit(0)
+    except BaseException:
+        os._exit(4)
+
+
+def peer_credentials(stream):
+    return tuple(int(value) for value in __import__("struct").unpack("3i", stream.getsockopt(
+        socket.SOL_SOCKET, socket.SO_PEERCRED, 12)))
+
+
+def reserved_fd6(pair, pair_sha, invocation, stack, end):
+    require(pair["generation"] and invocation, "reserved FD6 pair unavailable")
+    parent, uid, gid = os.getpid(), os.getuid(), os.getgid()
+    address = "\0posta-e2-fd6-" + pair_sha[:12] + "-" + pair["generation"][:12] + "-" + secrets.token_hex(8)
+    read_ready, write_ready = os.pipe2(os.O_CLOEXEC)
+    child = os.fork()
+    if child == 0:
+        os.close(read_ready)
+        reserved_fd6_child(address, write_ready, parent, uid, gid)
+        os._exit(4)
+    os.close(write_ready)
+    try:
+        require(select.select([read_ready], [], [], max(.01, end - time.monotonic()))[0] == [read_ready] and
+                os.read(read_ready, 1) == b"1", "reserved FD6 child not ready")
+    finally:
+        os.close(read_ready)
+    stream = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    stack.enter_context(stream)
+    stream.connect(address)
+    stream.setblocking(False)
+    child_start = starttime(child)
+    expected_group = "0::/system.slice/" + unit("coordinator")
+    require(peer_credentials(stream) == (child, uid, gid) and
+            Path(f"/proc/{child}/cgroup").read_text().splitlines() == [expected_group] and
+            b"INVOCATION_ID=" + invocation.encode() in Path(f"/proc/{child}/environ").read_bytes().split(b"\0") and
+            Path(f"/proc/{child}/stat").read_text().rsplit(")", 1)[1].split()[1] == str(parent),
+            "reserved FD6 child identity mismatch")
+    pidfd = os.pidfd_open(child)
+    stack.callback(os.close, pidfd)
+    require(not select.select([pidfd], [], [], 0)[0], "reserved FD6 child exited")
+    return stream, child, child_start, pidfd
+
+
 def role_identity():
     role = next((name for name, uid in UIDS.items() if uid == os.geteuid()), None)
     require(role is not None and sys.platform == "linux" and sys.argv[1:] == [] and
@@ -313,7 +402,11 @@ def main():
         stream, peer_pin, peer_start = connect(role, pair_sha, peer, stack, deadline)
         peer_cred = stream.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, peer.CRED.size)
         peer_socket = stamp(os.fstat(stream.fileno()))
-        sources = {7: stream.fileno(), **{fd: contract["artifact_fds"][name] for fd, name in ARTIFACTS.items()}}
+        fd6 = None
+        if role == "coordinator":
+            fd6, fd6_child, fd6_start, fd6_pidfd = reserved_fd6(pair, pair_sha, invocation, stack, deadline)
+        sources = {7: stream.fileno(), **({6: fd6.fileno()} if fd6 is not None else {}),
+                   **{fd: contract["artifact_fds"][name] for fd, name in ARTIFACTS.items()}}
         loader = release._loader_data_url(contract)
         copies = {}
         with ExitStack() as mapping:
@@ -334,6 +427,12 @@ def main():
                 require(all(stamp(path.lstat()) == expected for path, expected in named.items()),
                         "paired release named edge drift")
                 peer.check_pinned_peer(peer_pin, deadline)
+                if fd6 is not None:
+                    require(peer_credentials(fd6) == (fd6_child, owner, owner) and
+                            starttime(fd6_child) == fd6_start and
+                            not select.select([fd6_pidfd], [], [], 0)[0] and
+                            pair_record(credentials, owner) == (pair, pair_sha),
+                            "reserved FD6 peer drift")
                 require(starttime(peer_pin[1]) == peer_start and starttime(os.getpid()) == own_start and
                         service_identity(unit(role), os.getpid(), deadline) == invocation,
                         "paired process generation drift")
@@ -344,8 +443,11 @@ def main():
             # Close retained verification resources before any dup2 can replace them.
             last_peer_fd = fcntl.fcntl(peer_pin[0], fcntl.F_DUPFD_CLOEXEC, 64)
             last_peer_pin = (last_peer_fd, *peer_pin[1:])
+            last_fd6_pidfd = fcntl.fcntl(fd6_pidfd, fcntl.F_DUPFD_CLOEXEC, 64) if fd6 is not None else None
             stack.close()
             stack.callback(os.close, last_peer_fd)
+            if last_fd6_pidfd is not None:
+                stack.callback(os.close, last_fd6_pidfd)
             for fixed, fd in copies.items():
                 os.dup2(fd, fixed, inheritable=True)
 
@@ -362,6 +464,14 @@ def main():
         with socket.fromfd(7, socket.AF_UNIX, socket.SOCK_STREAM) as endpoint:
             require(endpoint.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, peer.CRED.size) == peer_cred,
                     "paired FD7 kernel credentials drifted")
+        if role == "coordinator":
+            with socket.fromfd(6, socket.AF_UNIX, socket.SOCK_STREAM) as endpoint:
+                require(peer_credentials(endpoint) == (fd6_child, owner, owner) and
+                        os.fstat(6).st_ino != os.fstat(7).st_ino and
+                        not select.select([last_fd6_pidfd], [], [], 0)[0] and
+                        starttime(fd6_child) == fd6_start and
+                        fcntl.fcntl(6, fcntl.F_GETFL) & os.O_NONBLOCK,
+                        "reserved FD6 mapping drifted")
 
         stack.close()
         allowed = {0, 1, 2, *copies}
@@ -384,7 +494,10 @@ def main():
                   {"PATH": "/usr/bin:/bin", "LC_ALL": "C", "NODE_ENV": "production", "INVOCATION_ID": invocation,
                    "POSTA_INTAKE_ROLE": role, "SYSTEMD_EXEC_PID": str(os.getpid()),
                    "POSTA_CLOSED_E2_PAIR_SHA256": pair_sha, "POSTA_CLOSED_E2_PEER_PID": str(peer_pin[1]),
-                   "POSTA_CLOSED_E2_PEER_STARTTIME": peer_start, "POSTA_CLOSED_E2_PEER_INVOCATION": peer_pin[3]})
+                   "POSTA_CLOSED_E2_PEER_STARTTIME": peer_start, "POSTA_CLOSED_E2_PEER_INVOCATION": peer_pin[3],
+                   **({"POSTA_CLOSED_E2_FD6_PEER_PID": str(fd6_child),
+                       "POSTA_CLOSED_E2_FD6_PEER_STARTTIME": fd6_start,
+                       "POSTA_CLOSED_E2_FD6_GENERATION": pair["generation"]} if role == "coordinator" else {})})
 
 
 if __name__ == "__main__":

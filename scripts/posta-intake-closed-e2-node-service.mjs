@@ -32,16 +32,18 @@ if (process.version !== 'v22.23.5' || process.geteuid() !== 23101 || process.get
   throw new Error('CLOSED E2 Node identity mismatch');
 }
 
+const paired = process.env.POSTA_CLOSED_E2_PAIR_SHA256 !== undefined;
+if (paired) await observeClosedE2Pair('coordinator', false);
+
 console.log(JSON.stringify({protocol:'POSTA_CLOSED_E2_NODE_OBSERVATION_V1',
   pid:process.pid, invocation:process.env.INVOCATION_ID, node:process.version,
   source:original(9), target:original(4), fixtureOnly:true, selectionActive:false,
   scopeAvailable:false, authorityCurrent:false, sqliteOpened:false, send:false}));
 
 // Keep the exact systemd PID observable without creating a listening channel.
-if (process.env.POSTA_CLOSED_E2_PAIR_SHA256 === undefined) {
+if (!paired) {
   await new Promise(resolve=>setTimeout(resolve,5000));
 } else {
-  await observeClosedE2Pair('coordinator', false);
   const channel = loadOperationalDomainCoordinatorChannel();
   let denied = false;
   try {

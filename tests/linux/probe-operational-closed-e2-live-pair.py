@@ -2,12 +2,17 @@
 
 from contextlib import contextmanager
 import base64
+import ctypes
 import importlib.util
 import json
 import os
 from pathlib import Path
 import secrets
+import select
 import stat
+import socket
+import struct
+import subprocess
 import time
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlparse
@@ -77,6 +82,7 @@ def stage(records, projection):
     declaration = {"protocol": "POSTA_CLOSED_E2_LIVE_PAIR_V1", "generation": secrets.token_hex(32),
                    "projectionSha256": LAUNCH.sha(records["projection"]),
                    "projectionIdentitySha256": LAUNCH.sha(identity), "roles": roles,
+                   "fd6Topology": LAUNCH.FD6_TOPOLOGY,
                    "controls": {name: LAUNCH.sha(raw) for name, raw in records.items()},
                    "modules": {name: LAUNCH.sha((LAUNCH.TOOLS / name).read_bytes()) for name in LAUNCH.MODULES}}
     pair_raw = encode(declaration)
@@ -130,6 +136,63 @@ def units(*roles):
 
 def start(role):
     run("systemctl", "start", "--no-block", LAUNCH.unit(role))
+
+
+def duplicate_socket(pid, number):
+    """Duplicate a post-exec endpoint through pidfd, without trusting a path."""
+    pidfd = os.pidfd_open(pid)
+    try:
+        libc = ctypes.CDLL(None, use_errno=True)
+        descriptor = libc.syscall(438, pidfd, number, 0)  # pidfd_getfd on fixture Linux
+        require(descriptor >= 0, f"pidfd_getfd refused FD{number}: {ctypes.get_errno()}")
+        return socket.socket(fileno=descriptor)
+    finally:
+        os.close(pidfd)
+
+
+def kernel_peer(pid, number):
+    with duplicate_socket(pid, number) as endpoint:
+        return struct.unpack("3i", endpoint.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
+
+
+def reserved_slot_layout(pid, child, application, slots):
+    six, seven, nine = slots
+    try:
+        return (kernel_peer(pid, six)[0] == child and
+                kernel_peer(pid, seven)[0] == application and
+                stat.S_ISREG(Path(f"/proc/{pid}/fd/{nine}").stat().st_mode))
+    except (OSError, RuntimeError):
+        return False
+
+
+def child_alive(pid):
+    descriptor = os.pidfd_open(pid)
+    try:
+        return not select.select([descriptor], [], [], 0)[0]
+    finally:
+        os.close(descriptor)
+
+
+def outside_same_uid_refused(coordinator):
+    name = "posta-e2-fd6-outsider-" + secrets.token_hex(12)
+    address = "\0" + name
+    script = ("import socket,sys; s=socket.socket(socket.AF_UNIX); s.bind(chr(0)+sys.argv[1]); "
+              "s.listen(1); print('ready',flush=True); c,_=s.accept(); sys.stdin.buffer.read(1)")
+    with subprocess.Popen(["/usr/bin/setpriv", "--reuid=23101", "--regid=23101", "--clear-groups",
+                           "/usr/bin/python3", "-I", "-c", script, name],
+                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                          text=True) as outsider:
+        require(outsider.stdout.readline().strip() == "ready", "same-UID outsider did not bind")
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as endpoint:
+            endpoint.connect(address)
+            credentials = struct.unpack("3i", endpoint.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
+            outside_group = Path(f"/proc/{outsider.pid}/cgroup").read_text().splitlines()
+            selected_group = Path(f"/proc/{coordinator}/cgroup").read_text().splitlines()
+            require(credentials == (outsider.pid, 23101, 23101) and outside_group != selected_group,
+                    "same-UID outside invocation could impersonate the reserved peer")
+        outsider.stdin.write("x")
+        outsider.stdin.flush()
+        outsider.wait(timeout=3)
 
 
 def proc_role(role, event, declaration, projection, pair_sha, ready=None):
@@ -197,6 +260,26 @@ def proc_role(role, event, declaration, projection, pair_sha, ready=None):
                 listening.add("socket:[" + fields[9] + "]")
         require(len(listening) == 1, "paired application listener missing")
     if role == "coordinator":
+        child = event["fd6PeerPid"]
+        child_proc = Path(f"/proc/{child}")
+        require(event["fd6Reserved"] is True and event["fd6Generation"] == declaration["generation"] and
+                child_alive(child) and
+                event["fd6PeerStarttime"] == int(LAUNCH.starttime(child)) and
+                kernel_peer(pid, 6) == (child, int(identity), int(identity)) and
+                kernel_peer(child, 6) == (pid, int(identity), int(identity)) and
+                (child_proc / "cgroup").read_text().splitlines() == ["0::" + state["ControlGroup"]] and
+                b"INVOCATION_ID=" + state["InvocationID"].encode() in
+                (child_proc / "environ").read_bytes().split(b"\0") and
+                (child_proc / "stat").read_text().rsplit(")", 1)[1].split()[1] == str(pid) and
+                {int(item.name) for item in (child_proc / "fd").iterdir()} == {0, 1, 2, 3, 6, 7, 8, 9},
+                "selected reserved FD6 child identity mismatch")
+        fd6 = proc / "fd/6"
+        flags6 = next(line.split()[1] for line in (proc / "fdinfo/6").read_text().splitlines()
+                      if line.startswith("flags:"))
+        require(stat.S_ISSOCK(fd6.stat().st_mode) and fds[6] != fds[7] and
+                int(flags6, 8) & os.O_NONBLOCK and
+                all((child_proc / "fd" / str(number)).resolve() == Path("/dev/null")
+                    for number in (3, 7, 8, 9)), "reserved FD6 topology mismatch")
         for key, number in (("source", 9), ("target", 4)):
             file = projection[key]["file"]
             fd = proc / "fd" / str(number)
@@ -206,12 +289,13 @@ def proc_role(role, event, declaration, projection, pair_sha, ready=None):
                     PROBE.STAGE.GATE._stamp(fd.stat()) == {k: file[k] for k in PROBE.STAGE.GATE._STAMP} and
                     int(flags, 8) & os.O_ACCMODE == os.O_RDONLY and LAUNCH.sha(fd.read_bytes()) == file["sha256"],
                     "paired coordinator lost an original FD")
-    original_numbers = {4, 9} if role == "coordinator" else set()
+    original_numbers = {4, 6, 9} if role == "coordinator" else set()
     require(all(target in listening or target == "/dev/null" or target.startswith(("anon_inode:", "pipe:["))
                 for fd, target in fds.items() if fd not in {0, 1, 2, 7, *LAUNCH.ARTIFACTS, *original_numbers}),
             "paired Node inherited an unexpected additional descriptor")
     require(stat.S_ISSOCK((proc / "fd/7").stat().st_mode), "paired selected FD7 is not a socket")
     return {"pid": pid, "uid": int(identity), "gid": int(identity), "fd7": fds[7][8:-1],
+            **({"fd6": fds[6][8:-1], "fd6PeerPid": child} if role == "coordinator" else {}),
             "invocation": event["invocation"], "starttime": int(LAUNCH.starttime(pid))}
 
 
@@ -228,12 +312,35 @@ def positive(declaration, projection, pair_sha, *, request=False):
                                     ready if role == "application" else None)
         CLOSED.connected_pair(roles["coordinator"], roles["application"])
         require(roles["coordinator"]["fd7"] != roles["application"]["fd7"], "duplicate paired endpoint identity")
+        coordinator_pid = roles["coordinator"]["pid"]
+        child = roles["coordinator"]["fd6PeerPid"]
+        application_pid = roles["application"]["pid"]
+        require(reserved_slot_layout(coordinator_pid, child, application_pid, (6, 7, 9)) and
+                all(not reserved_slot_layout(coordinator_pid, child, application_pid, slots)
+                    for slots in ((7, 6, 9), (9, 7, 6), (6, 9, 7))),
+                "swapped reserved/domain/original descriptors were accepted")
         for own, other in (("coordinator", "application"), ("application", "coordinator")):
             evidence, peer = observations[own], roles[other]
             require((evidence["peerPid"], evidence["peerStarttime"], evidence["peerInvocation"]) ==
                     (peer["pid"], peer["starttime"], peer["invocation"]), "paired runtime and native peer pins differ")
         require(any(line.get("sqliteRefused") is True and line.get("pid") == roles["coordinator"]["pid"]
                     for line in events("coordinator")), "selected coordinator did not prove loader SQLite denial")
+        if not request:
+            outside_same_uid_refused(coordinator_pid)
+            child_pidfd = os.pidfd_open(child)
+            try:
+                with duplicate_socket(coordinator_pid, 6) as endpoint:
+                    endpoint.sendall(b'{"protocol":"POSTA_MAIN_RECEIPT_FIXTURE_SUPERVISOR_FD6_V2","op":"hello"}\n')
+                    require(select.select([child_pidfd], [], [], 3)[0] == [child_pidfd],
+                            "early FD6 hello did not close the child")
+                    try:
+                        reply = endpoint.recv(1)
+                    except ConnectionResetError:
+                        reply = b""
+                    require(reply == b"", "early FD6 hello received a reply")
+                require(not child_alive(child), "dead reserved FD6 peer was accepted")
+            finally:
+                os.close(child_pidfd)
         if request:
             operation_id = str(uuid4())
             now = datetime.now(timezone.utc)
