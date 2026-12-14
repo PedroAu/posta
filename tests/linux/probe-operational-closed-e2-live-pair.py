@@ -9,6 +9,9 @@ from pathlib import Path
 import secrets
 import stat
 import time
+from datetime import datetime, timedelta, timezone
+from urllib.parse import urlparse
+from uuid import uuid4
 
 
 def load(name, path):
@@ -129,7 +132,7 @@ def start(role):
     run("systemctl", "start", "--no-block", LAUNCH.unit(role))
 
 
-def proc_role(role, event, declaration, projection, pair_sha):
+def proc_role(role, event, declaration, projection, pair_sha, ready=None):
     name = LAUNCH.unit(role)
     pid = event["pid"]
     proc = Path(f"/proc/{pid}")
@@ -182,6 +185,17 @@ def proc_role(role, event, declaration, projection, pair_sha):
              b"--import=posta:intake-bootstrap", b"--input-type=module", b"--eval=import 'posta:intake-entry';"],
             "paired runtime command line differs from selected loader and exact permission list")
     fds = {int(fd.name): os.readlink(fd) for fd in (proc / "fd").iterdir()}
+    listening = set()
+    if role == "application":
+        require(ready is not None and ready["pid"] == pid and ready["route"] == "review-only",
+                "paired application ingress missing")
+        port = urlparse(ready["origin"]).port
+        require(ready["origin"] == f"http://127.0.0.1:{port}", "paired application origin mismatch")
+        for line in (proc / "net/tcp").read_text().splitlines()[1:]:
+            fields = line.split()
+            if fields[1] == f"0100007F:{port:04X}" and fields[3] == "0A":
+                listening.add("socket:[" + fields[9] + "]")
+        require(len(listening) == 1, "paired application listener missing")
     if role == "coordinator":
         for key, number in (("source", 9), ("target", 4)):
             file = projection[key]["file"]
@@ -193,7 +207,7 @@ def proc_role(role, event, declaration, projection, pair_sha):
                     int(flags, 8) & os.O_ACCMODE == os.O_RDONLY and LAUNCH.sha(fd.read_bytes()) == file["sha256"],
                     "paired coordinator lost an original FD")
     original_numbers = {4, 9} if role == "coordinator" else set()
-    require(all(target == "/dev/null" or target.startswith(("anon_inode:", "pipe:["))
+    require(all(target in listening or target == "/dev/null" or target.startswith(("anon_inode:", "pipe:["))
                 for fd, target in fds.items() if fd not in {0, 1, 2, 7, *LAUNCH.ARTIFACTS, *original_numbers}),
             "paired Node inherited an unexpected additional descriptor")
     require(stat.S_ISSOCK((proc / "fd/7").stat().st_mode), "paired selected FD7 is not a socket")
@@ -201,15 +215,17 @@ def proc_role(role, event, declaration, projection, pair_sha):
             "invocation": event["invocation"], "starttime": int(LAUNCH.starttime(pid))}
 
 
-def positive(declaration, projection, pair_sha):
+def positive(declaration, projection, pair_sha, *, request=False):
     with units(*LAUNCH.UIDS):
         for role in LAUNCH.UIDS:
             start(role)
         observations, roles = {}, {}
+        ready = wait_event("application", lambda item: item.get("protocol") == "POSTA_CLOSED_E2_HTTP_READY_V1")
         for role in LAUNCH.UIDS:
             event = wait_event(role, lambda item: item.get("protocol") == "POSTA_CLOSED_E2_PAIRED_OBSERVATION_V1")
             observations[role] = event
-            roles[role] = proc_role(role, event, declaration, projection, pair_sha)
+            roles[role] = proc_role(role, event, declaration, projection, pair_sha,
+                                    ready if role == "application" else None)
         CLOSED.connected_pair(roles["coordinator"], roles["application"])
         require(roles["coordinator"]["fd7"] != roles["application"]["fd7"], "duplicate paired endpoint identity")
         for own, other in (("coordinator", "application"), ("application", "coordinator")):
@@ -218,6 +234,34 @@ def positive(declaration, projection, pair_sha):
                     (peer["pid"], peer["starttime"], peer["invocation"]), "paired runtime and native peer pins differ")
         require(any(line.get("sqliteRefused") is True and line.get("pid") == roles["coordinator"]["pid"]
                     for line in events("coordinator")), "selected coordinator did not prove loader SQLite denial")
+        if request:
+            operation_id = str(uuid4())
+            now = datetime.now(timezone.utc)
+            body = {"session": "a" * 64, "purpose": "closed E2 fixture",
+                    "windowStart": (now + timedelta(minutes=2)).isoformat(timespec="milliseconds"),
+                    "windowEnd": (now + timedelta(hours=1)).isoformat(timespec="milliseconds")}
+            cli = run("/usr/bin/nsenter", "--target", str(roles["application"]["pid"]), "--net",
+                      "/fixture-deps/node", "/workspace/scripts/campaign-approval-cli.mjs", "review",
+                      ready["origin"], "campaign", "--operation", operation_id,
+                      input=json.dumps(body), check=False)
+            require(cli.returncode == 1 and not cli.stdout and "Resultado incerto" in cli.stderr and
+                    "mesmo --operation" in cli.stderr and body["purpose"] not in cli.stderr,
+                    "selected CLI did not receive an uncertain denial: " + cli.stderr)
+            coordinator = wait_event("coordinator", lambda item: item.get("protocol") == "POSTA_CLOSED_E2_FD7_DENIAL_V1")
+            application = wait_event("application", lambda item: item.get("protocol") == "POSTA_CLOSED_E2_FD7_DENIAL_V1")
+            http = wait_event("application", lambda item: item.get("protocol") == "POSTA_CLOSED_E2_HTTP_DENIAL_V1")
+            require(all(item["operationId"] == operation_id and item["status"] == 503
+                        for item in (coordinator, application, http)) and
+                    coordinator["pid"] == roles["coordinator"]["pid"] and
+                    application["pid"] == http["pid"] == roles["application"]["pid"] and
+                    application["fd7Response"] is True and
+                    coordinator["operation"] == "campaign.revision.write",
+                    "selected FD7 or HTTP denial correlation mismatch")
+            require(all(sum(item.get("protocol") == "POSTA_CLOSED_E2_FD7_DENIAL_V1" for item in events(role)) == 1
+                        for role in LAUNCH.UIDS) and
+                    sum(item.get("protocol") == "POSTA_CLOSED_E2_HTTP_DENIAL_V1"
+                        for item in events("application")) == 1,
+                    "selected pair observed more than one domain request")
         return roles
 
 
@@ -293,12 +337,12 @@ def verify(records, projection):
     initial = positive(declaration, projection, pair_sha)
     negative_inputs(declaration)
     impostor()
-    final = positive(declaration, projection, pair_sha)
+    final = positive(declaration, projection, pair_sha, request=True)
     require(originals(projection) == before and
             all(initial[role]["invocation"] != final[role]["invocation"] for role in initial),
             "paired restart or original seal invariant failed")
     print(json.dumps({"fixtureOnly": True, "pairSha256": pair_sha, "roles": final,
-                      "networkOffline": True, "domainRequests": False, "send": False,
+                      "networkOffline": True, "domainRequests": 1, "send": False,
                       "distinctSelectedReleases": True, "noOriginalOrSidecarChange": True,
                       "swappedReleaseAndOldPinAndIndependentGenerationRefused": True,
                       "connectedSameUidImpostorRefused": True, "coordinatorSqliteDenied": True}, sort_keys=True))

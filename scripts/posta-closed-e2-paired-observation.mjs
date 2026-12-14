@@ -1,6 +1,6 @@
 import { fstatSync, readSync } from 'node:fs';
 
-export async function observeClosedE2Pair(role) {
+export async function observeClosedE2Pair(role, hold = true) {
   const env = process.env;
   const uid = role === 'coordinator' ? 23101 : 23106;
   if (process.version !== 'v22.23.5' || process.geteuid() !== uid || process.getegid() !== uid ||
@@ -22,5 +22,5 @@ export async function observeClosedE2Pair(role) {
     invocation:env.INVOCATION_ID, pairSha256:env.POSTA_CLOSED_E2_PAIR_SHA256, peerPid:Number(env.POSTA_CLOSED_E2_PEER_PID),
     peerStarttime:Number(env.POSTA_CLOSED_E2_PEER_STARTTIME), peerInvocation:env.POSTA_CLOSED_E2_PEER_INVOCATION,
     fd:7, domainRequests:false}));
-  await new Promise(resolve=>setTimeout(resolve,8000));
+  if (hold) await new Promise(resolve=>setTimeout(resolve,8000));
 }

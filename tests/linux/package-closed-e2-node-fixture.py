@@ -25,7 +25,7 @@ BUILDER = 23001
 LOADER = b"""import{readFileSync}from'node:fs';
 const ENTRY='posta:intake-entry';
 const BOOT='posta:intake-bootstrap';
-const BUILTINS=new Set(['node:fs','node:crypto']);
+const BUILTINS=new Set(['node:fs','node:crypto','node:util']);
 const deny=()=>{throw new Error('closed E2 module unavailable')};
 export function resolve(name,context,next){
  if(name===ENTRY||name===BOOT)return{url:name,shortCircuit:true};
@@ -76,11 +76,11 @@ def build_candidate(role=None):
     directory = build_directory(role)
 
     def closed_loader(builtins):
-        builder._require(builtins == ("node:crypto", "node:fs"))
+        builder._require(builtins == ("node:crypto", "node:fs", "node:util"))
         return LOADER
 
     if role != "application":
-        builder.ALLOWED_BUILTINS = frozenset(("node:fs", "node:crypto"))
+        builder.ALLOWED_BUILTINS = frozenset(("node:fs", "node:crypto", "node:util"))
         builder._loader_source = closed_loader
     return builder.build_candidate_test_fixture(directory, directory / "node", directory / "entry.mjs",
                                                 directory / "node-trust.json", BUILDER)
