@@ -112,10 +112,22 @@ O controlador de teste observa o mesmo hash do banco e ausência de WAL, SHM e j
 
 **Limites.** A autoridade de migração é simulada pelo controlador. O CAS e o supervisor são processos reais de teste. O pai continua vivo e compartilha a trava. A referência de comparação chega pelo controlador, sem prova independente de uma seleção pelo systemd. A comunicação por FD6 usa o perfil de teste existente. O ensaio não cria uma marca de adoção operacional, não concede grant e não abre uma sessão de campanha. O FD7 da aplicação foi testado separadamente. O perfil CLOSED permanece inalterado.
 
+## Par de ativação em systemd em 14/12/2026
+
+O [ensaio isolado](../qa/story-1-1-activated-e2-pair-20261214.json) cria duas unidades de teste distintas do par CLOSED. A preparação termina, o controlador testa e libera a trava e o [lançador](../../scripts/posta-activated-e2-systemd-fixture.py) abre os originais e toma a trava de leitura FD24 com bloqueio exclusivo. A declaração protegida vincula a geração aleatória aos hashes dos auxiliares, entradas, seleções, unidades e lançadores. As duas confirmações sintéticas exigem desafios distintos, credenciais do socket, PID e invocação do coordenador selecionado.
+
+Antes de substituir o processo pelo Node, o lançador confere novamente os pares, arquivos e descritores, aplica Landlock e testa a recusa de reabertura para escrita pelo caminho do MAIN e pelo FD4. Após a troca de programa, o [coordenador](../../scripts/posta-activated-e2-coordinator-fixture.mjs) confere a identidade do processo e a trava e exige a resposta exata do supervisor por FD6. O [observador externo](../../tests/linux/verify-activated-e2-pair.py) compara os executáveis e artefatos nos FDs 19–22, tenta adquirir a mesma trava por outra abertura e confere ambas as pontas de FD7 pelo kernel.
+
+| Cenário | Evidência esperada após o hello |
+| --- | --- |
+| `--activated-e2-live-pair` | A mesma operação aparece na recusa do coordenador, na resposta FD7 recebida pela aplicação e no HTTP 503. |
+| `--activated-e2-authority-exit` | O observador encerra exclusivamente o CAS descartável identificado por pidfd. A revogação e a saída do coordenador antecedem o POST. A aplicação responde 503 sem resposta FD7. |
+
+Em ambos os casos, o controlador confere os hashes e inodes da origem, do MAIN e do backup, ausência de arquivos auxiliares SQLite, terminal e liberação da trava. A sessão HTTP é sintética. O perfil apenas confirma o estado e recusa a operação. A autoridade de migração simulada, o CAS volátil e o uso de `--allow-worker` para carregar a release de teste limitam esta prova ao contêiner.
+
 ## Decisões abertas antes de implementar autoridade
 
-- Integrar a publicação nativa ao perfil de ativação selecionado com os pins protegidos da unidade. Na mesma execução, vincular o serviço à invocação, à geração e à release, provar continuidade da trava sem depender de um controlador que conserva uma cópia e validar o FD7 do par.
-- Comprovar Landlock no focal systemd com auditoria de FDs/mappings e reaberturas; atualizar perfil de unidade e hashes da seleção somente após QA. A microprova do contêiner não fecha este gate.
+- Repetir os controles do perfil de teste sob a política de produção, com autoridade independente, auditoria de Landlock e seleção da release sujeita a QA.
 - Definir formato, custódia, autenticação independente e consumo único do handoff pós-exec; como o supervisor vincula esse handoff ao CAS e à ativação sem confiar em bytes fornecidos pelo caller.
 - Criar API de adoção e transporte FD6 por `node:fs`, separada dos tickets/`WeakMap` existentes; critérios de revogação após cada limite assíncrono e de recuperação após perda de resposta.
 - QA da composição integral sob os dois processos selecionados, incluindo morte do preparador/bridge/CAS, reinício, competição de gerações e conservação de head, journal, originais E2 e sidecars. O CAS atual é de fixture e volátil; o host real e a origem V0 não foram qualificados.

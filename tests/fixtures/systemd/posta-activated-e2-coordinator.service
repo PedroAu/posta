@@ -1,0 +1,33 @@
+[Unit]
+Description=Posta isolated activated E2 test coordinator
+ConditionPathExists=/.dockerenv
+
+[Service]
+Type=simple
+User=posta-intake-coordinator
+Group=posta-intake-coordinator
+SupplementaryGroups=posta-domain
+ExecStart=/usr/bin/python3 -I -B /run/posta-closed-e2-service-tools/activated-coordinator.py
+LoadCredential=activation-pin:/run/posta-closed-e2-service-authority/activated-coordinator-pin.json
+LoadCredential=activation-pair:/run/posta-closed-e2-service-authority/activated-coordinator.json
+LoadCredential=posta-intake-coordinator-release-selection:/run/posta-closed-e2-service-authority/activated-coordinator-selection.json
+LoadCredential=activation-input:/run/posta-closed-e2-service-authority/activation-input.json
+Environment=NODE_ENV=test POSTA_TEST_SLICE=1 PATH=/fixture-deps:/usr/bin:/bin
+WorkingDirectory=/workspace
+StandardInput=null
+StandardOutput=truncate:/run/posta-closed-e2-service-authority/activated-coordinator-result.jsonl
+StandardError=journal
+ProtectSystem=strict
+ProtectHome=yes
+ReadOnlyPaths=/run/posta-closed-e2-service-tools /opt/posta/releases/activated-e2-coordinator /run/posta-closed-e2-service-controls
+ReadWritePaths=/run/posta-closed-e2-paired-domain /run/posta-closed-e2-service-originals
+InaccessiblePaths=/run/posta-closed-e2-service-authority /var/lib/posta-intake-coordinator
+PrivateNetwork=yes
+PrivateDevices=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+UMask=0077
+Restart=no
+TimeoutStartSec=15s

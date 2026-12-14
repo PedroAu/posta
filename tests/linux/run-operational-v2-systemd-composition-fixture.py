@@ -1214,7 +1214,7 @@ print(json.dumps({'login':200,'loginRetrySameSession':True,'wrongPassword':401,'
     return json.loads(value.stdout)
 
 
-def _outer(domain=False, recovery=False, refuse_mutation=False, application=False, refuse_application=False, diagnostics=False, diagnostics_positive=False, diagnostics_loss=False, checkpoint_v3=False, checkpoint_refuse=False, checkpoint_v4=False, auth_only=False, ingress=False, certificate=False, certificate_tls=False, closed_application=False, projection_pin=None, native_closed_e2=False, service_closed_e2=False, node_closed_e2=False, live_pair_closed_e2=False, extra_fd=False):
+def _outer(domain=False, recovery=False, refuse_mutation=False, application=False, refuse_application=False, diagnostics=False, diagnostics_positive=False, diagnostics_loss=False, checkpoint_v3=False, checkpoint_refuse=False, checkpoint_v4=False, auth_only=False, ingress=False, certificate=False, certificate_tls=False, closed_application=False, projection_pin=None, native_closed_e2=False, service_closed_e2=False, node_closed_e2=False, live_pair_closed_e2=False, extra_fd=False, activated_pair=False):
     if sys.platform != "darwin" or os.geteuid() == 0:
         raise RuntimeError("operational V2 systemd composition unavailable")
     selected = _selected()
@@ -1317,6 +1317,13 @@ def _outer(domain=False, recovery=False, refuse_mutation=False, application=Fals
             if not started.stdout.strip() or started.stderr:
                 raise RuntimeError("operational V2 systemd composition unavailable")
             system_state = _wait_systemd(name)
+            if activated_pair:
+                proof = _docker(["exec", name, "/usr/bin/python3", "-I", "-B",
+                                 "/workspace/tests/linux/probe-activated-e2-pair.py",
+                                 *(["--authority-exit"] if activated_pair == "authority-exit" else [])],
+                                check=True, stdout=subprocess.PIPE, text=True, timeout=150)
+                print(proof.stdout.strip())
+                return
             if service_closed_e2 or node_closed_e2 or live_pair_closed_e2:
                 proof = _docker(["exec", name, "/usr/bin/python3", "-I", "-B",
                                  "/workspace/tests/linux/probe-operational-closed-e2-service-preopen.py",
@@ -1669,6 +1676,10 @@ def main():
         _outer(application=True, closed_application=True, service_closed_e2=True)
     elif sys.argv[1:] == ["--closed-e2-node-service"]:
         _outer(application=True, closed_application=True, node_closed_e2=True)
+    elif sys.argv[1:] == ["--activated-e2-live-pair"]:
+        _outer(application=True, closed_application=True, activated_pair="live")
+    elif sys.argv[1:] == ["--activated-e2-authority-exit"]:
+        _outer(application=True, closed_application=True, activated_pair="authority-exit")
     elif sys.argv[1:] == ["--closed-e2-live-pair"]:
         _outer(application=True, closed_application=True, live_pair_closed_e2=True)
     elif sys.argv[1:] == ["--closed-e2-live-pair-extra-fd"]:

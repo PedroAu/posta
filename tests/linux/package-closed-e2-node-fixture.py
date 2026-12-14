@@ -86,13 +86,22 @@ def build_candidate(role=None):
                                                 directory / "node-trust.json", BUILDER)
 
 
-def stage(role=None):
+def stage(role=None, *, activated=False):
     release_root = ROOT_RELEASE if role is None else ROOT_RELEASE.with_name("closed-e2-paired-" + role)
     launcher = TOOLS / (ENTRY if role is None else "paired-" + role + ".py")
     unit = UNIT if role is None else UNIT.with_name("posta-closed-e2-paired-" + role + ".service")
     entry = ("posta-closed-e2-paired-application.mjs" if role == "application"
              else "posta-intake-closed-e2-node-service.mjs")
     selection_path = AUTHORITY / ("node-selection.json" if role is None else "paired-" + role + "-selection.json")
+    if activated:
+        if role not in ("coordinator", "application"):
+            raise RuntimeError("activated role required")
+        release_root = ROOT_RELEASE.with_name("activated-e2-" + role)
+        launcher = TOOLS / ("activated-" + role + ".py")
+        unit = UNIT.with_name("posta-activated-e2-" + role + ".service")
+        selection_path = AUTHORITY / ("activated-" + role + "-selection.json")
+        if role == "coordinator":
+            entry = "posta-activated-e2-coordinator-fixture.mjs"
     directory = build_directory(role)
     directory.mkdir(mode=0o700)
     os.chown(directory, BUILDER, BUILDER)
@@ -137,8 +146,8 @@ if __name__ == "__main__":
         arguments.pop()
     if arguments == ["--build"] and os.geteuid() == BUILDER:
         print(json.dumps(build_candidate(role), sort_keys=True))
-    elif arguments == [] and os.geteuid() == 0 and Path("/.dockerenv").exists():
-        result = stage(role)
+    elif arguments in ([], ["--activated"]) and os.geteuid() == 0 and Path("/.dockerenv").exists():
+        result = stage(role, activated=bool(arguments))
         print(json.dumps({"selection": result["selection"].decode("ascii"),
                           "manifestSha256": result["manifestSha256"]}, sort_keys=True))
     else:

@@ -521,10 +521,10 @@ def landlock_candidate(target_path, expected):
                       "authority": False, "fixtureOnly": True}), flush=True)
 
 
-def role_identity():
+def role_identity(executing_file=__file__):
     role = next((name for name, uid in UIDS.items() if uid == os.geteuid()), None)
     require(role is not None and sys.platform == "linux" and sys.argv[1:] == [] and
-            Path("/.dockerenv").is_file() and Path(__file__) == launcher(role) and
+            Path("/.dockerenv").is_file() and Path(executing_file) == launcher(role) and
             os.getresuid() == os.getresgid() == (UIDS[role],) * 3 and
             set(os.getgroups()) == {UIDS[role], GROUP}, "unexpected paired execution identity")
     directory = "/run/credentials/" + unit(role)

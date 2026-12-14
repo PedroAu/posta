@@ -777,7 +777,8 @@ async function verifyReceiptMigrationFixture(t,approvalScenario,sameGenerationSc
     closeSync(configFd);
     closeSync(sourceFd);
     assert.equal(hash(bytes),input.donor.sha256,'independent sealed 0018 donor hash mismatch');
-    const root=mkdtempSync(native?'/tmp/posta-main-v3-':'/run/posta-closed-e2-service-originals/posta-main-v3-');
+    const root=mkdtempSync(native&&sameGenerationScenario!=='native-f1a-systemd'?
+      '/tmp/posta-main-v3-':'/run/posta-closed-e2-service-originals/posta-main-v3-');
     t.after(()=>{if(!keepServiceOriginals)rmSync(root,{recursive:true,force:true});});
     const sourcePath=join(root,'selected-source.sqlite');
     writeFileSync(sourcePath,bytes,{flag:'wx',mode:0o444});
@@ -1214,6 +1215,19 @@ async function verifyReceiptMigrationFixture(t,approvalScenario,sameGenerationSc
         bootId:readFileSync('/proc/sys/kernel/random/boot_id','ascii').trim()};
       const seed=approval?.seed??{action:'review',operationId:seededRequest.operationId,authorityId:seededAuthorityId,requestDigest};
       const operation={instance,scope,binding,profileSha256,predecessor,seed};
+      if(sameGenerationScenario==='native-f1a-systemd'){
+        assert.ok(confirmedDonorHead&&custody&&process.getuid()===23101);
+        const {maxRows,maxBytes,maxJournalEntries}=source;
+        const fd=Number(process.env.POSTA_ACTIVATED_PAIR_FD);
+        assert.ok(Number.isSafeInteger(fd)&&fd>2);
+        closeCompoundReceiptActivationFixture(preview);
+        assertClosed(leaseFd);
+        assert.equal(existsSync(intentPath)||existsSync(terminalPath),false);
+        publishFixtureAndWait(fd,{...projection,operation,intentSha256,backup:bundle.backupPin,
+          publicKey:artifacts.administrativePublicKeyPem,limits:{maxRows,maxBytes,maxJournalEntries}});
+        keepServiceOriginals=true;
+        return;
+      }
       if(sameGenerationScenario?.startsWith('native-f1a-')){
         const mode=sameGenerationScenario.slice('native-f1a-'.length);
         const stdio=Array(25).fill('ignore'),owned=[];
@@ -2729,6 +2743,9 @@ for(const scenario of ['lease-loss','write-lease-loss']){
 test('same-generation E2 review and approval over literal FD7',
   {skip:process.platform!=='linux'||!process.env.POSTA_FD7_V4_TEST},
   t=>verifyReceiptMigrationFixture(t,undefined,'fd7'));
+test('stage native F1a systemd pair',
+  {skip:process.platform!=='linux'||process.getuid()!==23101||!process.env.POSTA_ACTIVATED_PAIR_FD},
+  t=>verifyReceiptMigrationFixture(t,undefined,'native-f1a-systemd',true));
 for(const mode of ['live','denied','genesis-mismatch','authority-exit']){
   test('native F1a publication: '+mode,
     {skip:process.platform!=='linux'||process.getuid()!==23101||process.env.POSTA_NATIVE_F1A_TEST!=='1'},
