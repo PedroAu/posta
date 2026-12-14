@@ -77,9 +77,21 @@ Após a morte do coordenador e a saída comprovada do CAS, o controlador obtém 
 
 O retorno `historicalOnly:true` não concede contexto de operação, nova sessão FD6, fila ou envio. O controlador de teste sobrevive ao reinício e conserva os valores de referência. Não se demonstrou recuperação após perda do controlador ou do host, durabilidade de toda a autoridade, arbitragem entre gerações, reconciliação de uma transação sem registro externo ou repetição pública do POST no serviço selecionado. O perfil segue restrito à fixture Linux isolada.
 
+### Equivalência de bytes da ativação V3 em 14/12/2026
+
+O [projetor Python](../../scripts/posta_main_receipt_activation_v3_fixture.py) recebe a observação E2 fechada e seu hash, a instância e os descritores de origem, destino, backup e trava. A [sonda](../../tests/linux/probe-receipt-activation-v3.py) usa uma chave sintética fixa de teste. O projetor reproduz o enquadramento binário do checkpoint V2, a derivação de chave de migração e o MAC dos dois registros em ordem canônica, incluindo a quebra de linha final. A intenção registra o MAIN original 0444. O terminal prevê o mesmo inode em 0600 e inclui o hash da intenção.
+
+No [ensaio de materialização](../../tests/main-checkpoint-receipt-migration-materializer.test.mjs), o carregador F0 confere a projeção contra um arquivo de pin separado. O processo Python recebe a trava compartilhada no FD24 e verifica o bloqueio exclusivo, os descritores de leitura, os sete materiais de migração e a ausência de publicação anterior. O processo retorna os bytes ao teste. O teste confere os três digests antes de iniciar o par de recibos e compara os dois arquivos byte a byte após a ativação JavaScript. Só o JavaScript publica os arquivos. A sonda não recebe a prévia JavaScript, os MACs esperados ou a autorização privada.
+
+O consumo local descarta a permissão antes da primeira revalidação. O ensaio recusa reentrada, cópia por fork, repetição após falha, troca de descritores e perda da condição de validade antes e depois da entrega. A comparação com chave ou instância diferente precisa divergir nos dois digests assinados. Essa garantia é por prévia no processo. A eleição entre processos e gerações ainda depende do CAS.
+
+A revisão independente destacou que uma falha na conferência final impede o retorno, mas não recupera bytes que a função de teste já recebeu. Por isso o consumidor apenas compara a projeção. Uma futura publicação terá de conferir a autoridade em cada transição e reconciliar qualquer gravação sem confirmação.
+
+O executável selecionado pelo systemd continua em CLOSED. A sonda roda em outro PID, usa a projeção autenticada pelo controlador de teste e não abre o SQLite. A integração exige um perfil próprio para fazer a publicação durável no PID que executará o Node, observar a autoridade antes do terminal e bloquear reabertura para escrita.
+
 ## Decisões abertas antes de implementar autoridade
 
-- Extrair ou portar a projeção F1a e o consumo do permit para o launcher selecionado, com equivalência canônica e teste de perda de resposta; provar a mesma descrição aberta do lease e `flock` contínuo através de `exec`.
+- Integrar a projeção F1a e o consumo local ao launcher selecionado com os pins protegidos da unidade, autoridade e escrita durável. Provar nessa mesma execução que a descrição aberta do lease e o `flock` permanecem através de `exec`.
 - Comprovar Landlock no focal systemd com auditoria de FDs/mappings e reaberturas; atualizar perfil de unidade e hashes da seleção somente após QA. A microprova do contêiner não fecha este gate.
 - Definir formato, custódia, autenticação independente e consumo único do handoff pós-exec; como o supervisor vincula esse handoff ao CAS e à ativação sem confiar em bytes fornecidos pelo caller.
 - Criar API de adoção e transporte FD6 por `node:fs`, separada dos tickets/`WeakMap` existentes; critérios de revogação após cada limite assíncrono e de recuperação após perda de resposta.

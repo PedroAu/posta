@@ -878,22 +878,27 @@ async function verifyReceiptMigrationFixture(t,approvalScenario,sameGenerationSc
   let materialized;
   const candidate=async()=>materialized??=await materializeMainReceiptMigrationCandidate(input);
 
-  if(sameGenerationScenario==='closed-projection'){
-    const calls=[...f.calls];
-    const built=await candidate();
+  function expectedProjection(built,evidence,handoverSha256){
     const externalPin={protocol:'POSTA_MAIN_RECEIPT_CANDIDATE_EXTERNAL_PIN_V1',version:1,
       completeSha256:built.materialDigests.find(({name})=>name===marker).sha256,
       anchorSha256:built.materialDigests.find(({name})=>name===anchorName).sha256};
     const image=(side,file,head)=>({identity:side.identity,file,head,schemaHash:side.schemaHash,
       indexCatalogHash:side.indexCatalogHash});
-    const expected={
+    return {
       protocol:'POSTA_MAIN_RECEIPT_CLOSED_PROJECTION_V1',version:1,mode:'CLOSED',
       sourceSchemaVersion:'0018',targetSchemaVersion:'0019',planSha256:plan.planSha256,
       source:image(evidence.source,sourcePin,oldHead),target:image(evidence.target,built.targetFile,built.genesis),
-      handoverSha256:signed.verifiedHandover.digest,externalPin,
+      handoverSha256,externalPin,
       materialDigests:built.materialDigests,e2MaterialsSha256:built.e2MaterialsSha256,
       authorityCurrent:false,selectionActive:false,scopeAvailable:false,activationPermitted:false,
     };
+  }
+
+  if(sameGenerationScenario==='closed-projection'){
+    const calls=[...f.calls];
+    const built=await candidate();
+    const expected=expectedProjection(built,evidence,signed.verifiedHandover.digest);
+    const {externalPin}=expected;
     const encode=value=>JSON.stringify(value)+'\n';
     const digest=value=>hash(encode(value));
     const selectionPin=value=>({protocol:'POSTA_MAIN_RECEIPT_CLOSED_PROJECTION_PIN_V1',version:1,
@@ -1142,11 +1147,22 @@ async function verifyReceiptMigrationFixture(t,approvalScenario,sameGenerationSc
       });
     }finally{compoundSource.close();}
     const {verifiedHandover,artifacts}=await signFixtureHandover(compoundEvidence.target.projectedRoot,compoundTarget);
-    const bundle=await setup(label,{
+    const bundle=await setup(custody?'candidate':label,{
       ...input,target:compoundTarget,evidence:compoundEvidence,verifiedHandover,
     });
     const f0=await bundle.openF0();
+    let projection,native;
     if(custody){
+      const expected=expectedProjection(bundle.built,compoundEvidence,verifiedHandover.digest);
+      const projectionSha256=hash(JSON.stringify(expected)+'\n');
+      const pin=join(f.root,'activation-projection-pin');
+      writeFileSync(pin,JSON.stringify({protocol:'POSTA_MAIN_RECEIPT_CLOSED_PROJECTION_PIN_V1',
+        version:1,projectionSha256})+'\n',{flag:'wx',mode:0o444});
+      const closed=openClosedMainReceiptProjectionFixture(f0,openSync(pin,constants.O_RDONLY|constants.O_NOFOLLOW));
+      try{
+        const verified=inspectClosedMainReceiptProjectionFixture(closed);
+        projection={projection:JSON.stringify(verified.observation)+'\n',sha256:verified.projectionSha256};
+      }finally{closeClosedMainReceiptProjectionFixture(closed);}
       // Each protocol must reject the other's descriptor before consuming F0.
       for(const [prepare,mode] of [[prepareCompoundReceiptActivationFixture,constants.O_RDONLY],
         [prepareReadOnlyLeaseCompoundReceiptActivationFixture,constants.O_RDWR]]){
@@ -1170,6 +1186,27 @@ async function verifyReceiptMigrationFixture(t,approvalScenario,sameGenerationSc
       assert.equal(permissions(path),0o444);
       assert.equal(existsSync(intentPath)||existsSync(terminalPath),false);
       const {instance,scope,binding,profileSha256,predecessor,intentSha256}=inspectCompoundReceiptActivationFixture(preview);
+      if(custody){
+        const stdio=Array(25).fill('ignore'),owned=[];
+        try{
+          stdio.fill('pipe',0,3);
+          stdio[24]=leaseFd;
+          for(const [slot,file] of [[4,path],[5,bundle.backupPin.path],[9,sourcePin.path]]){
+            stdio[slot]=openSync(file,constants.O_RDONLY|constants.O_NOFOLLOW);
+            owned.push(stdio[slot]);
+          }
+          const probe=spawnSync('python3',['-I','-B','tests/linux/probe-receipt-activation-v3.py'],{
+            stdio,encoding:'utf8',timeout:30000,input:JSON.stringify({...projection,backup:bundle.backupPin,instance}),
+          });
+          assert.equal(probe.status,0,probe.stderr);
+          native=JSON.parse(probe.stdout);
+          assert.equal(native.profileSha256,profileSha256);
+          assert.equal(hash(native.intent),intentSha256);
+          assert.equal(hash(native.terminal),binding.bindingSha256);
+          assert.equal(native.lostReplySpent,true);
+          assert.equal(existsSync(intentPath)||existsSync(terminalPath),false);
+        }finally{for(const fd of owned)closeSync(fd);}
+      }
       const stat=readFileSync('/proc/self/stat','ascii');
       const launcher={pid:process.pid,startTime:stat.slice(stat.lastIndexOf(')')+2).split(' ')[19],
         bootId:readFileSync('/proc/sys/kernel/random/boot_id','ascii').trim()};
@@ -1237,6 +1274,8 @@ async function verifyReceiptMigrationFixture(t,approvalScenario,sameGenerationSc
       assert.equal(terminal.intentSha256,intentSha256);
       assert.equal(intent.lease.leaseProfile,custody?'POSTA_CLOSED_E2_CUSTODY_RO_V1':undefined);
       if(custody){
+        assert.ok(readFileSync(intentPath).equals(Buffer.from(native.intent)));
+        assert.ok(readFileSync(terminalPath).equals(Buffer.from(native.terminal)));
         assert.equal(fstatSync(leaseFd,{bigint:true}).ino.toString(),intent.lease.ino);
         assert.equal(spawnSync('python3',['-c',competingWriter,bundle.leasePath]).status,73);
       }
