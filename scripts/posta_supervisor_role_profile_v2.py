@@ -537,7 +537,9 @@ class RoleProfileV2:
         _require(len(helper_pids) == 2)
         expected_uids = {item["uid"] for item in helpers.values()}
         _require(len(expected_uids) == 1)
-        main_start = _proc_starttime(main_pid)
+        # Pin the complete set before inspecting any member. A helper may be
+        # replaced while the other helper is still being verified.
+        starts = {pid: _proc_starttime(pid) for pid in (main_pid, *sorted(helper_pids))}
         self._validate_coordinator_main(main_pid)
         for kind, spec in helpers.items():
             matches = [pid for pid in helper_pids if _proc_parent(pid) == main_pid]
@@ -555,8 +557,10 @@ class RoleProfileV2:
             _require(_proc_gid(match) == spec["gid"])
             self._verify_release_helper(kind, match, spec["sourceFd"])
             helper_pids.remove(match)
-        _require(_proc_starttime(main_pid) == main_start)
         _require(not helper_pids)
+        final_starts = {pid: _proc_starttime(pid) for pid in starts}
+        final_parents = {pid: _proc_parent(pid) for pid in starts if pid != main_pid}
+        _require(final_starts == starts and all(parent == main_pid for parent in final_parents.values()))
 
     def _verify_release_main(self, main_pid):
         verifier = self.release_verifier
@@ -812,7 +816,9 @@ def _proc_starttime(pid, *, proc_root=Path("/proc")):
     _require(close > 0)
     fields = raw[close + 2:].split()
     # Field 22 in /proc/<pid>/stat; the suffix starts at field 3.
-    _require(len(fields) > 19 and re.fullmatch(r"[0-9]+", fields[19]) is not None)
+    # An exited child can retain both its PID and start time until waitpid.
+    _require(len(fields) > 19 and fields[0] in ("R", "S", "D", "T", "t", "I", "W")
+             and re.fullmatch(r"[0-9]+", fields[19]) is not None)
     return int(fields[19], 10)
 
 

@@ -317,7 +317,7 @@ class ReleaseVerifier:
         if close < 0:
             _fail()
         fields = raw[close + 2:].split()
-        if len(fields) < 20:
+        if len(fields) < 20 or fields[0] not in ("R", "S", "D", "T", "t", "I", "W"):
             _fail()
         try:
             return int(fields[1]), int(fields[19])
@@ -353,7 +353,7 @@ class ReleaseVerifier:
             _fail()
 
     @staticmethod
-    def _read_fd(fd, limit):
+    def _read_fd(fd, limit, *, hasher=None):
         before = os.fstat(fd)
         if not stat.S_ISREG(before.st_mode) or before.st_size <= 0 or before.st_size > limit:
             _fail()
@@ -362,19 +362,23 @@ class ReleaseVerifier:
             chunk = os.pread(fd, min(65536, before.st_size - offset), offset)
             if not chunk:
                 _fail()
-            chunks.append(chunk)
+            if hasher is None:
+                chunks.append(chunk)
+            else:
+                hasher.update(chunk)
             offset += len(chunk)
         if _identity(os.fstat(fd)) != _identity(before):
             _fail()
-        return b"".join(chunks), _identity(before)
+        return (b"".join(chunks) if hasher is None else None), _identity(before)
 
-    def _hashed_fd(self, pid, fd, expected_hash, limit, mode=None):
+    def _hashed_fd(self, pid, fd, expected_hash, limit, mode=None, *, capture=True):
+        hasher = None if capture else hashlib.sha256()
         descriptor = self._open_proc_fd(pid, fd)
         try:
-            raw, identity = self._read_fd(descriptor, limit)
+            raw, identity = self._read_fd(descriptor, limit, hasher=hasher)
         finally:
             os.close(descriptor)
-        digest = hashlib.sha256(raw).hexdigest()
+        digest = (hashlib.sha256(raw) if capture else hasher).hexdigest()
         if digest != expected_hash:
             _fail()
         if (identity[2] != 0 or identity[3] != 0 or identity[5] != 1
@@ -518,7 +522,7 @@ class ReleaseVerifier:
         }
         for fd, artifact in expected.items():
             self._regular_fd(pid, fd, expected_identity=artifact["identity"])
-            actual_identity, _raw = self._hashed_fd(pid, fd, artifact["sha256"], artifact["size"])
+            actual_identity, _raw = self._hashed_fd(pid, fd, artifact["sha256"], artifact["size"], capture=False)
             if actual_identity != artifact["identity"]:
                 _fail()
         exe_descriptor = self._open_proc_exe(pid)
@@ -528,7 +532,7 @@ class ReleaseVerifier:
             os.close(exe_descriptor)
         if exe_identity != expected[19]["identity"]:
             _fail()
-        self._hashed_fd(pid, 19, expected[19]["sha256"], expected[19]["size"])
+        self._hashed_fd(pid, 19, expected[19]["sha256"], expected[19]["size"], capture=False)
         anchor_path = self.launcher.FIXED_AUTHORITY_V2_ANCHOR_PIN
         anchor_raw, anchor_identity = self._open_read(anchor_path, 65)
         if _ANCHOR.fullmatch(anchor_raw) is None:
@@ -822,7 +826,7 @@ class ApplicationReleaseVerifier(ReleaseVerifier):
             for fd, name in ((19, 'bin/node'), (20, 'app/intake-coordinator-context.mjs'),
                              (21, 'app/intake-loader.mjs'), (22, 'app/intake-bootstrap.mjs')):
                 artifact = artifacts[name]
-                actual, _ = self._hashed_fd(pid, fd, artifact['sha256'], artifact['size'])
+                actual, _ = self._hashed_fd(pid, fd, artifact['sha256'], artifact['size'], capture=False)
                 if actual != artifact['identity']:
                     _fail()
             descriptor = self._open_proc_exe(pid)

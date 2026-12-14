@@ -70,6 +70,19 @@ def policy_fixture():
 
 
 class RoleProfileV2Test(unittest.TestCase):
+    def test_process_that_exited_can_still_have_the_original_start_time(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            path = root / '123' / 'stat'
+            path.parent.mkdir()
+            for state in ('S', 'Z', 'X', 'x', '?'):
+                path.write_text(f'123 (coordinator) {state} 42 ' + '0 ' * 17 + '77\n')
+                if state == 'S':
+                    self.assertEqual(MODULE._proc_starttime(123, proc_root=root), 77)
+                else:
+                    with self.subTest(state=state), self.assertRaises(RuntimeError):
+                        MODULE._proc_starttime(123, proc_root=root)
+
     def test_address_family_allowlist_is_order_independent_but_exact(self):
         expected = "AF_UNIX AF_INET AF_INET6"
         self.assertTrue(MODULE.sandbox_property_matches("RestrictAddressFamilies", "AF_INET AF_INET6 AF_UNIX", expected))
@@ -273,12 +286,13 @@ class RoleProfileV2Test(unittest.TestCase):
         policy = profile.load_policy()
 
         class CompleteVerifier:
-            def __init__(self, *, fail_main=False, fail_helper=None):
+            def __init__(self, *, fail_main=False, fail_helper=None, on_witness=None):
                 self.fail_main = fail_main
                 self.fail_helper = fail_helper
                 self.main_calls = []
                 self.helper_calls = []
                 self.starting_calls = []
+                self.on_witness = on_witness
 
             def verify_starting_process(self, pid, *, processes):
                 self.starting_calls.append((pid, processes))
@@ -290,6 +304,8 @@ class RoleProfileV2Test(unittest.TestCase):
 
             def verify_helper_process(self, kind, pid, *, source_fd):
                 self.helper_calls.append((kind, pid, source_fd))
+                if kind == "witness" and self.on_witness is not None:
+                    self.on_witness()
                 if kind == self.fail_helper:
                     return False
                 return True
@@ -335,15 +351,15 @@ class RoleProfileV2Test(unittest.TestCase):
             "--eval=import 'posta:intake-entry';",
         ]
 
-        def run(verifier):
+        def run(verifier, *, starttime=None, parent=None):
             profile, _ = self.make_profile(raw, release_verifier=verifier)
             policy = profile.load_policy()
             with patch.object(MODULE, "sys_platform_linux_root", return_value=True), \
                     patch.object(profile, "_properties", return_value=props), \
                     patch.object(profile, "_effective_commands", return_value=policy["units"][unit]), \
                     patch.object(MODULE, "_proc_cgroup", return_value="0::" + group + "\n"), \
-                    patch.object(MODULE, "_proc_starttime", return_value=77), \
-                    patch.object(MODULE, "_proc_parent", return_value=123), \
+                    patch.object(MODULE, "_proc_starttime", side_effect=starttime or (lambda _pid: 77)), \
+                    patch.object(MODULE, "_proc_parent", side_effect=parent or (lambda _pid: 123)), \
                     patch.object(MODULE, "_proc_uid", return_value=21001), \
                     patch.object(MODULE, "_proc_gid", return_value=21001), \
                     patch.object(MODULE, "_proc_exe", side_effect=lambda pid: "/usr/bin/node" if pid == 123 else "/usr/bin/python3.11"), \
@@ -371,6 +387,26 @@ class RoleProfileV2Test(unittest.TestCase):
             with self.subTest(failure=(failure.fail_main, failure.fail_helper)), self.assertRaises(RuntimeError):
                 run(failure)
             self.assertEqual(failure.starting_calls, [])
+
+        # The first helper changes only while the second helper is verified.
+        # Its initial checks pass; the final set-wide pin must catch both cases.
+        for lost in (False, True):
+            state = {"changed": False}
+            def first_helper_start(pid):
+                if pid == 124 and state["changed"]:
+                    if lost:
+                        raise RuntimeError("first helper disappeared")
+                    return 78
+                return 77
+            verifier = CompleteVerifier(on_witness=lambda: state.update(changed=True))
+            with self.subTest(first_helper_lost=lost), self.assertRaises(RuntimeError):
+                run(verifier, starttime=first_helper_start)
+            self.assertEqual(verifier.helper_calls,
+                             [("authority", 124, 25), ("witness", 125, 27)])
+        state = {"changed": False}
+        verifier = CompleteVerifier(on_witness=lambda: state.update(changed=True))
+        with self.assertRaises(RuntimeError):
+            run(verifier, parent=lambda pid: 1 if pid == 124 and state["changed"] else 123)
 
     def make_profile(self, raw, release_verifier=None):
         encoded = json.dumps(raw, sort_keys=True, separators=(",", ":")).encode("ascii")

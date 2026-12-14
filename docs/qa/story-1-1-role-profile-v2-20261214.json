@@ -1,0 +1,99 @@
+{
+  "date": "2026-12-14",
+  "scope": "Posta 1.1 / Linux systemd offline / synthetic authority",
+  "sha256": {
+    "scripts/posta-supervisor-operational-v2.py": "2d57a9fff015d7eea4e9c6da95b6562c0558b4a8a3f51410876749be8d3c6de9",
+    "scripts/posta_supervisor_release_v2.py": "2cbf738c6783a1965bef45718ea920b90263081fb1722cfcd5677520f8242df3",
+    "scripts/posta_supervisor_role_profile_v2.py": "0379b20fa3ddea4ae8af417eb3241dabab11733584f575d1e28f8e8a0bf0b60a",
+    "tests/linux/probe-operational-v2-live-profile.py": "f825448899ab1693fd9effed51922d5e41aaf5fbb78f6262ed2a9d42624c2df2",
+    "tests/linux/run-operational-v2-systemd-composition-fixture.py": "a3c5e1bffed396c264754f5b6187e307d2891fa1ba9c9f9b209faec91b0225f4"
+  },
+  "--checkpoint-v4": {
+    "profile": "RoleProfileV2",
+    "policyVersion": 6,
+    "manifestSha256": "e2151d772dba6a1bdfcec37da3e900a8370be875fadf1d4d3e1dea1286d44004",
+    "policySha256": "3ddd6d3b9ff78117947c74133eb9494e08df48d209ceddd172f86e0996fbeadb",
+    "processesPerService": {
+      "posta-application.service": 1,
+      "posta-intake-coordinator.service": 3,
+      "posta-provider-diagnostics.service": 1,
+      "posta-witness-egress-dlq.service": 1,
+      "posta-witness-egress-main.service": 1,
+      "posta-witness-observe.service": 1
+    },
+    "helpers": [
+      "authority",
+      "witness"
+    ],
+    "identicalRoleSnapshots": 2,
+    "awsUsed": false,
+    "productionReady": false,
+    "allGenerationPidsGone": true,
+    "dirtyPreserved": true,
+    "compositionConverged": true,
+    "failedUnits": [],
+    "sustainedHealthSeconds": 25,
+    "watchdogObservation": {
+      "maxObservedGapMicroseconds": 1923248,
+      "observedTimestamps": 19,
+      "samplingPeriodSeconds": 0.15,
+      "watchdogLimitMicroseconds": 3000000
+    },
+    "authorityExternalVerified": false,
+    "networkMode": "none",
+    "fixtureEntrypointAdapted": false,
+    "coordinatorCredentialAccessDenied": true,
+    "httpConsent": {
+      "conflict": 409,
+      "first": 200,
+      "inspect": 200,
+      "invalidSession": 401,
+      "missingSession": 401,
+      "retry": 200,
+      "wrongOrigin": 403
+    },
+    "syntheticAuthorityState": "CONFIRMED"
+  },
+  "--checkpoint-v4-auth": {
+    "profile": "RoleProfileV2",
+    "policyVersion": 6,
+    "manifestSha256": "e2151d772dba6a1bdfcec37da3e900a8370be875fadf1d4d3e1dea1286d44004",
+    "policySha256": "3ddd6d3b9ff78117947c74133eb9494e08df48d209ceddd172f86e0996fbeadb",
+    "processesPerService": {
+      "posta-application.service": 1,
+      "posta-intake-coordinator.service": 3,
+      "posta-provider-diagnostics.service": 1,
+      "posta-witness-egress-dlq.service": 1,
+      "posta-witness-egress-main.service": 1,
+      "posta-witness-observe.service": 1
+    },
+    "helpers": [
+      "authority",
+      "witness"
+    ],
+    "identicalRoleSnapshots": 2,
+    "awsUsed": false,
+    "productionReady": false,
+    "allGenerationPidsGone": true,
+    "dirtyPreserved": true,
+    "http": {
+      "closedCampaignRoutes": {
+        "approve": 503,
+        "inspect": 503,
+        "review": 503,
+        "revisionOperation": 503,
+        "testSend": 503
+      },
+      "cookieAttributesVerified": true,
+      "login": 200,
+      "loginRetrySameSession": true,
+      "logout": 200,
+      "logoutRetry": 200,
+      "oldLoginReplay": 409,
+      "revokedSessionAbsent": true,
+      "secretsPrinted": false,
+      "session": 200,
+      "wrongPassword": 401
+    }
+  }
+}

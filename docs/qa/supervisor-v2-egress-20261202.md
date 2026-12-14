@@ -27,6 +27,8 @@ As fixtures rodam em contêineres descartáveis com workspace somente leitura e 
 
 ## Integração ainda em validação
 
+**Atualização de 14/12/2026.** O P1 descrito abaixo retrata 02/12. O verificador atual confere individualmente os FDs 19 a 22 com as identidades e hashes da release. Os [ensaios offline com policy 6](story-1-1-role-profile-v2-20261214.json) observaram o Node e os dois auxiliares simultaneamente no systemd com a linha de comando verificada. A comprovação vale para a autoridade sintética. A ativação 0019 no serviço selecionado, o host AWS, os ingressos reais e a recuperação seguem pendentes.
+
 O adaptador RoleProfileV2 está integrado ao bootstrap sem selecionar perfil por ambiente/argv. A cadeia V2 usa seu ledger, faz preflight antes da gravação e retira a slice somente após aquisição; o caminho legado preserva seu comportamento anterior. Contraprovas cobrem FD arbitrário, helper não pinado, GID errado, UID misto/fora do cgroup e preflight sem gravação/retirada. As 79 verificações Python dirigidas passaram.
 
 **P1 aberto:** FDs 19–22 do Node ainda não são comparados individualmente aos hashes da seleção/release; propriedade root, inode relativo ao exe e argv não substituem esse vínculo. Falta também executar a transição Python launcher → Node com os dois helpers e a composição completa sob systemd. A janela de bootstrap e as propriedades efetivas das units precisam dessa prova; parse/ordenação não as resolve. O perfil permanece candidato, sem promoção.

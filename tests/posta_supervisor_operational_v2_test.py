@@ -24,6 +24,25 @@ def manifest():
 
 
 class SupervisorV2EntryTest(unittest.TestCase):
+    def test_measured_read_requires_exact_size_and_eof_even_on_short_reads(self):
+        raw = b'node' * 50000
+        real_read = os.read
+        with tempfile.TemporaryFile() as stream, patch.object(entry, '_protected'):
+            stream.write(raw)
+            stream.seek(0)
+            fd = stream.fileno()
+            with patch.object(entry.os, 'read', wraps=real_read) as read:
+                self.assertEqual(entry._read_fd(fd, len(raw))[0], raw)
+                self.assertEqual([item.args[1] for item in read.call_args_list], [len(raw), 1])
+            stream.seek(0)
+            with patch.object(entry.os, 'read', side_effect=lambda f, n: real_read(f, min(n, 2048))):
+                self.assertEqual(entry._read_fd(fd, len(raw))[0], raw)
+            for chunks in ([raw, b'x'], [raw[:-1], b'']):
+                with patch.object(entry.os, 'read', side_effect=chunks), self.assertRaises(RuntimeError):
+                    entry._read_fd(fd, len(raw))
+            with self.assertRaises(RuntimeError):
+                entry._read_fd(fd, len(raw) - 1)
+
     def test_recovery_manifest_requires_fixed_pinned_request_and_exact_variant(self):
         payload = manifest()
         payload.update(protocol=entry.RECOVERY_PROTOCOL,

@@ -140,15 +140,18 @@ def _read_fd(fd, limit):
     if not 0 < before.st_size <= limit:
         _fail()
     chunks, size = [], 0
-    while size <= limit:
-        chunk = os.read(fd, min(65536, limit + 1 - size))
+    # The installed Node executable is rechecked many times per watchdog
+    # cycle. Read the measured length directly, avoiding a second full-sized
+    # copy on the common single-read path. Still require exact length and EOF.
+    while size < before.st_size:
+        chunk = os.read(fd, min(128 * 1024 * 1024, before.st_size - size))
         if not chunk:
-            break
+            _fail()
         chunks.append(chunk)
         size += len(chunk)
-    if size != before.st_size or _identity(before) != _identity(os.fstat(fd)):
+    if size != before.st_size or os.read(fd, 1) or _identity(before) != _identity(os.fstat(fd)):
         _fail()
-    return b''.join(chunks), _identity(before)
+    return (chunks[0] if len(chunks) == 1 else b''.join(chunks)), _identity(before)
 
 
 def read_protected(path, limit=_LIMIT):

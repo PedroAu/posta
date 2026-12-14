@@ -33,6 +33,17 @@ def identity(mode, size, inode):
 
 
 class ReleaseVerifierTest(unittest.TestCase):
+    def test_release_rejects_exited_tasks_before_reusing_their_identity(self):
+        verifier = RELEASE.ReleaseVerifier.__new__(RELEASE.ReleaseVerifier)
+        for state in ('R', 'Z', 'X', 'x', '?'):
+            raw = f'123 (node) {state} 42 '.encode() + b'0 ' * 17 + b'77\n'
+            with patch.object(verifier, '_proc_bytes', return_value=raw):
+                if state == 'R':
+                    self.assertEqual(verifier._proc_stat(123), (42, 77))
+                else:
+                    with self.subTest(state=state), self.assertRaises(RuntimeError):
+                        verifier._proc_stat(123)
+
     def fixture(self):
         source_path = str(ROOT / "scripts/posta_intake_coordinator_openat.py")
         source_bytes = (ROOT / "scripts/posta_intake_coordinator_openat.py").read_bytes()
@@ -292,6 +303,21 @@ class ReleaseVerifierTest(unittest.TestCase):
                 else:
                     mocks["_proc_cmdline"].assert_called_once_with(43)
 
+    def test_streamed_hash_covers_last_chunk_and_rejects_early_eof(self):
+        raw = b"release" * 20000 + b"!"
+        with tempfile.TemporaryFile() as stream:
+            stream.write(raw)
+            stream.flush()
+            fd = stream.fileno()
+            digest = hashlib.sha256()
+            observed, identity = RELEASE.ReleaseVerifier._read_fd(fd, len(raw), hasher=digest)
+            self.assertIsNone(observed)
+            self.assertEqual(digest.digest(), hashlib.sha256(raw).digest())
+            self.assertEqual(identity, RELEASE._identity(os.fstat(fd)))
+            self.assertEqual(stream.tell(), len(raw))
+            with patch.object(os, "pread", side_effect=[raw[:65536], b""]), self.assertRaises(RuntimeError):
+                RELEASE.ReleaseVerifier._read_fd(fd, len(raw), hasher=hashlib.sha256())
+
     @unittest.skipUnless(sys.platform == "linux" and os.geteuid() == 0 and Path("/proc/self").exists(),
                          "requires root in isolated Linux procfs")
     def test_linux_proc_reader_and_real_fd_rejections(self):
@@ -305,6 +331,9 @@ class ReleaseVerifierTest(unittest.TestCase):
             with path.open("rb") as fixture:
                 args = (os.getpid(), fixture.fileno(), hashlib.sha256(b"release-fd-proof").hexdigest(), 1024)
                 observed_identity, observed_raw = value._hashed_fd(*args, mode=0o444)
+                self.assertEqual(value._hashed_fd(*args, mode=0o444, capture=False), (observed_identity, None))
+                with self.assertRaises(RuntimeError):
+                    value._hashed_fd(args[0], args[1], "0" * 64, 1024, mode=0o444, capture=False)
                 self.assertEqual(observed_raw, b"release-fd-proof")
                 self.assertEqual(observed_identity, RELEASE._identity(os.fstat(fixture.fileno())))
                 with self.assertRaises(RuntimeError):

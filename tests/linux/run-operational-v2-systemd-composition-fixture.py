@@ -670,7 +670,7 @@ def _unit_state(name, unit):
             "systemctl",
             "show",
             "--no-pager",
-            "--property=LoadState,ActiveState,SubState,Result,MainPID,ControlGroup",
+            "--property=LoadState,ActiveState,SubState,Result,MainPID,ControlGroup,InvocationID",
             unit,
         ],
         check=False,
@@ -1145,6 +1145,19 @@ def _application_shutdown_probe(name, diagnostics=False, stop_diagnostics=False,
     return {'triggerUnit': target, 'allGenerationPidsGone': True, 'dirtyPreserved': True, 'finalUnits': observed}
 
 
+def _live_profile_proof(name, states, baseline=None):
+    result = _docker(['exec', name, '/usr/bin/python3', '-I', '-B',
+                      '/workspace/tests/linux/probe-operational-v2-live-profile.py'],
+                     check=True, stdout=subprocess.PIPE, text=True, timeout=30)
+    observed = json.loads(result.stdout)
+    if (observed['profile'] != 'RoleProfileV2' or
+            any(str(value['main']) != states[unit]['MainPID'] or value['invocation'] != states[unit]['InvocationID']
+                for unit, value in observed['roles'].items())
+            or (baseline is not None and baseline != observed)):
+        raise RuntimeError('live role profile changed across the exercise')
+    return observed
+
+
 def _application_auth_proof(name):
     value=_docker(['exec',name,'/usr/bin/python3','-I','-B','-c',r"""
 import json,urllib.request,urllib.error,time,sys
@@ -1351,9 +1364,11 @@ def _outer(domain=False, recovery=False, refuse_mutation=False, application=Fals
                     observed["nativeClosedE2"] = json.loads(prepared_result.stdout)["nativeClosedE2"]
                 print(json.dumps(observed, sort_keys=True))
                 return
+            live_profile = _live_profile_proof(name, states) if checkpoint_v4 and _all_active(states, dependencies) else None
             if auth_only:
                 if not _all_active(states,dependencies):raise RuntimeError('auth composition unavailable')
                 auth_proof=_application_auth_proof(name)
+                auth_proof['verifiedRoleProfile'] = _live_profile_proof(name, states, live_profile)
                 shutdown=_application_shutdown_probe(name,diagnostics=True)
                 snapshot=_recovery_snapshot(name)
                 if snapshot['head']['position']!='2' or snapshot['authority']['methods'].get('/v2/authority/reserve')!=2 or snapshot['authority']['methods'].get('/v2/authority/confirm')!=2:raise RuntimeError('auth authority count unavailable')
@@ -1403,6 +1418,8 @@ print(json.dumps({'observedTimestamps':len(values),'maxObservedGapMicroseconds':
                     )
                 )
                 states, dependencies = sustained_states, sustained_dependencies
+            if checkpoint_v4 and sustained:
+                _live_profile_proof(name, states, live_profile)
             dac = _coordinator_credential_dac_probe(name, states) if sustained else {"denied": False}
             failed = sorted(
                 unit
@@ -1511,6 +1528,7 @@ print(json.dumps({'observedTimestamps':len(values),'maxObservedGapMicroseconds':
                         "authorityExternalVerified": False,
                         "awsUsed": False,
                         "compositionConverged": sustained,
+                        "verifiedRoleProfile": live_profile,
                         "coordinatorCredentialAccessDenied": dac.get("denied") is True,
                         "coordinatorCredentialDacDenied": all(p.get("mechanism") == "dac" and p.get("denied") is True for p in dac.get("probes", {}).values()) if dac.get("probes") else False,
                         "coordinatorFailureLocation": coordinator_diagnostic,
