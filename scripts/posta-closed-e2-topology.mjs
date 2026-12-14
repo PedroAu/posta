@@ -1,12 +1,24 @@
 // Disposable process identity proof. Never issues a receipt session or grant.
 import {createHmac, randomBytes, timingSafeEqual} from 'node:crypto';
-import {closeSync, fstatSync, readSync, writeSync} from 'node:fs';
+import {closeSync, fstatSync, readFileSync, readSync, writeSync} from 'node:fs';
 
 const marks = new WeakMap();
 let attempted = false;
 const unavailable = () => new Error('CLOSED E2 topology unavailable');
 const digest = value => /^[0-9a-f]{64}$/.test(value ?? '');
 const positive = value => /^[1-9][0-9]{0,19}$/.test(value ?? '');
+
+// The peer may still be idle after an unlock. Recheck our own open
+// description at consumption and on every use, without duplicating it.
+function checkCustody(custody) {
+  const info = readFileSync('/proc/self/fdinfo/24', 'ascii');
+  const flags = info.match(/^flags:\s+([0-7]+)$/m);
+  const locks = info.split('\n').filter(line => line.startsWith('lock:'));
+  const lock = locks[0]?.match(/^lock:\s+\d+: FLOCK\s+ADVISORY\s+WRITE\s+(\d+)\s+[0-9a-f]+:[0-9a-f]+:(\d+) 0 EOF$/);
+  // Linux O_ACCMODE | O_PATH. A path-only descriptor is not a read lease.
+  if (!flags || (Number.parseInt(flags[1], 8) & 0o10000003) !== 0 || locks.length !== 1 ||
+      !lock || lock[1] !== String(process.pid) || lock[2] !== String(custody.ino)) throw unavailable();
+}
 
 function topologyContext() {
   const env = process.env;
@@ -19,6 +31,7 @@ function topologyContext() {
   const socket = fstatSync(6, {bigint: true});
   const domain = fstatSync(7, {bigint: true});
   const custody = fstatSync(24, {bigint: true});
+  checkCustody(custody);
   if (env.POSTA_INTAKE_ROLE !== 'coordinator' || env.SYSTEMD_EXEC_PID !== String(process.pid) ||
       !/^[0-9a-f]{32}$/.test(env.INVOCATION_ID ?? '') || ![pair, generation, manifest].every(digest) ||
       ![parentStart, child, childStart].every(positive) || child === String(process.pid) ||

@@ -62,9 +62,13 @@ export function closeMainReceiptBindingPeerFixture(peer){
   peers.get(peer)?.close();
 }
 
-function captureSupervisorPin(pin){
+export const readOnlyReceiptLeaseProfile='POSTA_CLOSED_E2_CUSTODY_RO_V1';
+
+function captureSupervisorPin(pin,compound){
   if(pin===undefined)return undefined;
-  const input=capturePlainData(pin,['activationDirectoryFd','leaseFd','profileSha256']);
+  const input=capturePlainData(pin,['activationDirectoryFd','leaseFd','profileSha256','leaseProfile']);
+  const readOnly=Object.hasOwn(input,'leaseProfile');
+  if(readOnly&&(!compound||input.leaseProfile!==readOnlyReceiptLeaseProfile))throw fail();
   const {activationDirectoryFd,leaseFd,profileSha256}=input;
   if(!Number.isSafeInteger(activationDirectoryFd)||activationDirectoryFd<3||
      !Number.isSafeInteger(leaseFd)||leaseFd<3||leaseFd===activationDirectoryFd||
@@ -73,7 +77,8 @@ function captureSupervisorPin(pin){
   if(!directory.isDirectory()||(directory.mode&0o7777n)!==0o700n||!lease.isFile()||
      directory.uid!==BigInt(process.getuid())||directory.gid!==BigInt(process.getgid()))throw fail();
   const activationDirectory=Object.fromEntries(['dev','ino','mode','uid','gid','nlink'].map(key=>[key,String(directory[key])]));
-  return {activationDirectoryFd,profileSha256,activationDirectory,leaseSlot:leaseFd};
+  return {activationDirectoryFd,profileSha256,activationDirectory,leaseSlot:leaseFd,
+    ...(readOnly?{leaseProfile:readOnlyReceiptLeaseProfile}:{})};
 }
 
 export async function startMainReceiptBindingPeerFixture(scope,supervisorInput){
@@ -99,7 +104,7 @@ async function startFixturePeer(scope,supervisorInput,operationBootstrapFd,compo
   const profile=capturePlainData(scope,scopeFields);
   if(profile.storeId!=='main'||scopeFields.some(key=>typeof profile[key]!=='string'||
      !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(profile[key])))throw fail();
-  const frame=canonical(profile),supervisorPin=captureSupervisorPin(supervisorInput);
+  const frame=canonical(profile),supervisorPin=captureSupervisorPin(supervisorInput,compound);
   if(launches.has(frame))throw fail();
   launches.add(frame);
   const stdio=['pipe','pipe','inherit','pipe','ignore','ignore','ignore'];

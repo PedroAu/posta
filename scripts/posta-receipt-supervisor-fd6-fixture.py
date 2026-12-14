@@ -35,6 +35,9 @@ DIRECTORY = BRIDGE.ACTIVATION_DIRECTORY
 ACTIVATION_SIGNAL_PROTOCOL = "POSTA_MAIN_RECEIPT_FIXTURE_ACTIVATION_COMPLETE_V1"
 TERMINAL = "POSTA_MAIN_RECEIPT_FIXTURE_ACTIVATION_TERMINAL_V2"
 INTENT = "POSTA_MAIN_RECEIPT_FIXTURE_ACTIVATION_INTENT_V2"
+CUSTODY_RO = "POSTA_CLOSED_E2_CUSTODY_RO_V1"
+TERMINAL_RO = "POSTA_MAIN_RECEIPT_FIXTURE_ACTIVATION_TERMINAL_V3"
+INTENT_RO = "POSTA_MAIN_RECEIPT_FIXTURE_ACTIVATION_INTENT_V3"
 PIN_FIELDS = ("dev", "ino", "mode", "uid", "gid", "nlink")
 MAX_ARTIFACT = 32768
 PROFILE = {"schemaVersion": "0019", "possibleKind": "campaign-revision",
@@ -57,9 +60,12 @@ def startup_profile(compound, approval_write, review_approval=False):
         raise AUTHORITY.unavailable()
     AUTHORITY.scope_key(profile["scope"])
     pin = profile["pin"]
-    if (not isinstance(pin, dict) or set(pin) != {"activationDirectory", "leaseSlot", "profileSha256"}
+    pin_fields = {"activationDirectory", "leaseSlot", "profileSha256"}
+    if (not isinstance(pin, dict) or set(pin) not in (pin_fields, pin_fields | {"leaseProfile"})
             or type(pin["leaseSlot"]) is not int or not 3 <= pin["leaseSlot"] < 2**20
             or not AUTHORITY.matches(AUTHORITY.HEX64, pin["profileSha256"])):
+        raise AUTHORITY.unavailable()
+    if "leaseProfile" in pin and (not compound or pin["leaseProfile"] != CUSTODY_RO):
         raise AUTHORITY.unavailable()
     if compound:
         AUTHORITY.valid_binding(profile["compoundBinding"])
@@ -119,9 +125,11 @@ FLOCK = re.compile(r"lock:\s+\d+: FLOCK\s+ADVISORY\s+WRITE\s+-?\d+\s+([0-9a-f]+)
 
 def observe_lease(profile, path):
     node, slot = profile["nodePid"], profile["pin"]["leaseSlot"]
+    custody_ro = profile["pin"].get("leaseProfile") == CUSTODY_RO
     remote = f"/proc/{node}/fd/{slot}"
     image = os.stat("lease", dir_fd=DIRECTORY, follow_symlinks=False)
     if (not stat.S_ISREG(image.st_mode) or stat.S_IMODE(image.st_mode) != 0o600 or image.st_nlink != 1
+            or (custody_ro and image.st_size != 0)
             or (image.st_uid, image.st_gid) != (os.getuid(), os.getgid())
             or os.readlink(remote) != os.path.join(path, "lease")
             or stamp(image) != stamp(os.stat(remote))):
@@ -133,7 +141,9 @@ def observe_lease(profile, path):
     lines = wire.splitlines()
     flags = [line.split()[1] for line in lines if re.fullmatch(r"flags:\s+[0-7]+", line)]
     locks = [lock for line in lines if (lock := FLOCK.fullmatch(line))]
-    if len(flags) != 1 or int(flags[0], 8) & os.O_ACCMODE != os.O_RDWR or len(locks) != 1:
+    mode = os.O_RDONLY if custody_ro else os.O_RDWR
+    if (len(flags) != 1 or int(flags[0], 8) & (os.O_ACCMODE | os.O_PATH) != mode
+            or len(locks) != 1):
         raise AUTHORITY.unavailable()
     major, minor, ino = locks[0].groups()
     if ((int(major, 16), int(minor, 16), int(ino)) != (os.major(image.st_dev), os.minor(image.st_dev), image.st_ino)
@@ -141,7 +151,10 @@ def observe_lease(profile, path):
             or stamp(image) != stamp(os.stat(remote))
             or stamp(image) != stamp(os.stat("lease", dir_fd=DIRECTORY, follow_symlinks=False))):
         raise AUTHORITY.unavailable()
-    return {"path": os.path.join(path, "lease"), **pin_stat(image)}, stamp(image)
+    lease = {"path": os.path.join(path, "lease"), **pin_stat(image)}
+    if custody_ro:
+        lease["leaseProfile"] = CUSTODY_RO
+    return lease, stamp(image)
 
 
 def activation_chain(profile):
@@ -153,8 +166,10 @@ def activation_chain(profile):
     terminal_fields = {"protocol", "intentSha256", "main", "mac", *common, "e2MaterialsSha256", "handoverSha256"}
     intent_fields = {"protocol", "lease", "genesisPin", "backupPin", "externalPin", "genesis", "mac",
                      *common, "e2MaterialsSha256", "handoverSha256"}
+    custody_ro = profile["pin"].get("leaseProfile") == CUSTODY_RO
     if (set(intent) != intent_fields or set(terminal) != terminal_fields
-            or intent["protocol"] != INTENT or terminal["protocol"] != TERMINAL
+            or intent["protocol"] != (INTENT_RO if custody_ro else INTENT)
+            or terminal["protocol"] != (TERMINAL_RO if custody_ro else TERMINAL)
             or terminal["intentSha256"] != intent_sha or intent["lease"] != lease
             or any(item[field] != expected for item in (intent, terminal) for field, expected in common.items())
             or any(terminal[field] != intent[field] for field in ("e2MaterialsSha256", "handoverSha256"))):

@@ -20,7 +20,7 @@ import {
   activateCompoundReceiptFixture, closeCompoundReceiptActivationFixture, inspectCompoundReceiptActivationFixture,
   launchCompoundReceiptActivationFixture, launchCompoundReceiptWriteActivationFixture,
   launchCompoundReceiptApprovalActivationFixture, launchCompoundReceiptReviewApprovalActivationFixture,
-  prepareCompoundReceiptActivationFixture,
+  prepareCompoundReceiptActivationFixture, prepareReadOnlyLeaseCompoundReceiptActivationFixture,
   closeSeededMainReceiptReviewFixture, executeSeededMainReceiptReviewFixture, issueSeededMainReceiptReviewFixture,
   electMainReceiptActivationBindingFixture, inspectMainReceiptActivationFixture,
   inspectMainReceiptBindingElectionFixture, reopenMainReceiptActivationFixture,
@@ -684,12 +684,13 @@ function publishFixtureAndWait(fd,value){
   assert.equal(release.toString(),'\n');
 }
 
-async function verifyReceiptMigrationFixture(t,approvalScenario,sameGenerationScenario){
+async function verifyReceiptMigrationFixture(t,approvalScenario,sameGenerationScenario,readOnlyLease=false){
   const saved=Object.fromEntries(['NODE_ENV','POSTA_TEST_SLICE','AWS_LAMBDA_FUNCTION_NAME'].map(name=>[name,process.env[name]]));
   t.after(()=>{for(const [key,value]of Object.entries(saved)){if(value===undefined)delete process.env[key];else process.env[key]=value;}});
   const history=await loadMigrations();
   const shortOwnerExpiry=Date.now()+1800000;
   const fd7=sameGenerationScenario==='fd7'?JSON.parse(process.env.POSTA_FD7_V4_TEST):undefined;
+  const custody=readOnlyLease||fd7?.readOnlyLease===true;
   const seededRequest=fd7?{session:'a'.repeat(64),campaign:'campaign',operationId:fd7.reviewId,payload:fd7.review}:
     {session:sameGenerationScenario==='grant-clock'?'short-owner':'fixture-session',
     campaign:'campaign',operationId:randomUUID(),payload:{
@@ -1114,8 +1115,8 @@ async function verifyReceiptMigrationFixture(t,approvalScenario,sameGenerationSc
       writeFileSync(path,JSON.stringify(pin)+'\n',{mode:0o444,flag:'wx'});
       return loadMainReceiptCandidateContextFixture(selected,openSync(path,constants.O_RDONLY|constants.O_NOFOLLOW));
     };
-    const leaseFd=()=>{
-      const fd=openSync(leasePath,constants.O_RDWR|constants.O_NOFOLLOW);
+    const leaseFd=(mode=constants.O_RDWR)=>{
+      const fd=openSync(leasePath,mode|constants.O_NOFOLLOW);
       const acquired=spawnSync('python3',['-c',flockHelper],{stdio:['ignore','ignore','pipe',fd]});
       assert.equal(acquired.status,0,String(acquired.stderr));
       return fd;
@@ -1143,13 +1144,26 @@ async function verifyReceiptMigrationFixture(t,approvalScenario,sameGenerationSc
     const bundle=await setup(label,{
       ...input,target:compoundTarget,evidence:compoundEvidence,verifiedHandover,
     });
-    const f0=await bundle.openF0(),leaseFd=bundle.leaseFd();
+    const f0=await bundle.openF0();
+    if(custody){
+      // Each protocol must reject the other's descriptor before consuming F0.
+      for(const [prepare,mode] of [[prepareCompoundReceiptActivationFixture,constants.O_RDONLY],
+        [prepareReadOnlyLeaseCompoundReceiptActivationFixture,constants.O_RDWR]]){
+        const mismatched=bundle.leaseFd(mode);
+        assert.throws(()=>prepare({candidate:bundle.selected,context:f0,leaseFd:mismatched,backupPin:bundle.backupPin}));
+        assertClosed(mismatched);
+        assert.equal(permissions(bundle.built.targetFile.path),0o444);
+        assert.equal(existsSync(join(bundle.directory,intentName)),false);
+      }
+    }
+    const leaseFd=bundle.leaseFd(custody?constants.O_RDONLY:constants.O_RDWR);
     const path=bundle.built.targetFile.path;
     const intentPath=join(bundle.directory,intentName),terminalPath=join(bundle.directory,terminalName);
     const authorityCalls=[...f.calls];
     let preview,peer,activated,possession,coordinator,supervisorSession;
     try{
-      preview=prepareCompoundReceiptActivationFixture({candidate:bundle.selected,context:f0,leaseFd,backupPin:bundle.backupPin});
+      const prepare=custody?prepareReadOnlyLeaseCompoundReceiptActivationFixture:prepareCompoundReceiptActivationFixture;
+      preview=prepare({candidate:bundle.selected,context:f0,leaseFd,backupPin:bundle.backupPin});
       assert.throws(()=>inspectMainReceiptCandidateContextFixture(f0));
       assert.throws(()=>inspectCompoundReceiptActivationFixture({...preview}));
       assert.equal(permissions(path),0o444);
@@ -1209,6 +1223,16 @@ async function verifyReceiptMigrationFixture(t,approvalScenario,sameGenerationSc
       assert.equal(permissions(path),0o600);
       assert.equal(hash(readFileSync(intentPath)),intentSha256);
       assert.equal(hash(readFileSync(terminalPath)),binding.bindingSha256);
+      const intent=JSON.parse(readFileSync(intentPath)),terminal=JSON.parse(readFileSync(terminalPath));
+      const version=custody?'V3':'V2';
+      assert.equal(intent.protocol,'POSTA_MAIN_RECEIPT_FIXTURE_ACTIVATION_INTENT_'+version);
+      assert.equal(terminal.protocol,'POSTA_MAIN_RECEIPT_FIXTURE_ACTIVATION_TERMINAL_'+version);
+      assert.equal(terminal.intentSha256,intentSha256);
+      assert.equal(intent.lease.leaseProfile,custody?'POSTA_CLOSED_E2_CUSTODY_RO_V1':undefined);
+      if(custody){
+        assert.equal(fstatSync(leaseFd,{bigint:true}).ino.toString(),intent.lease.ino);
+        assert.equal(spawnSync('python3',['-c',competingWriter,bundle.leasePath]).status,73);
+      }
       const reviewPinPath=join(f.root,`${label}-valid-c3a-pin`);
       const tenantId=inspectMainReceiptActivationFixture(activated).profile.tenantId;
       writeFileSync(reviewPinPath,JSON.stringify({
@@ -1295,7 +1319,7 @@ async function verifyReceiptMigrationFixture(t,approvalScenario,sameGenerationSc
             return emit.call(this,event,...args);
           }):null;
           const loop=runMainReceiptCampaignIngressFixture(channel,supervisorSession,coordinator,ownedPin);
-          process.stdout.write(`FD7-V4-READY ${JSON.stringify({path})}\n`);
+          process.stdout.write(`FD7-V4-READY ${JSON.stringify({path,activation:version})}\n`);
           // The FD7 fixture stream closes with an error on peer EOF.
           try{await assert.rejects(loop,/operational domain channel unavailable/);}
           finally{loss?.mock.restore();observe.mock.restore();}
@@ -2578,6 +2602,9 @@ for(const scenario of approvalModes){
 }
 for(const scenario of sameGenerationModes){
   test(`same-generation E2 preparation: ${scenario}`,directoryFixtures,t=>verifyReceiptMigrationFixture(t,undefined,scenario));
+}
+for(const scenario of ['lease-loss','write-lease-loss']){
+  test(`read-only activation lease: ${scenario}`,directoryFixtures,t=>verifyReceiptMigrationFixture(t,undefined,scenario,true));
 }
 test('same-generation E2 review and approval over literal FD7',
   {skip:process.platform!=='linux'||!process.env.POSTA_FD7_V4_TEST},

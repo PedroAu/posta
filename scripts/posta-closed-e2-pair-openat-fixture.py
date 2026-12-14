@@ -88,7 +88,7 @@ def stamp(info):
 
 
 def custody_pin():
-    """Read-only custody exercise, independent of the writable F1a lease."""
+    """Read-only custody exercise, independent of F1a activation."""
     directory, file = LEASE_DIRECTORY.lstat(), LEASE_PATH.lstat()
     owner = UIDS["coordinator"]
     require(directory.st_mode == stat.S_IFDIR | 0o700 and file.st_mode == stat.S_IFREG | 0o600 and
@@ -697,7 +697,9 @@ def main():
         runtime = "/proc/self/fd/19"
         os.execve(runtime, (runtime, "--no-addons", "--permission", "--allow-worker",
                             "--disable-warning=ExperimentalWarning", "--allow-fs-read=/proc/self/fd/20",
-                            "--allow-fs-read=/proc/self/fd/22", "--experimental-loader=" + loader,
+                            "--allow-fs-read=/proc/self/fd/22",
+                            *(("--allow-fs-read=/proc/self/fdinfo/24",) if role == "coordinator" else ()),
+                            "--experimental-loader=" + loader,
                             "--import=posta:intake-bootstrap", "--input-type=module",
                             "--eval=import 'posta:intake-entry';"),
                   {"PATH": "/usr/bin:/bin", "LC_ALL": "C", "NODE_ENV": "production", "INVOCATION_ID": invocation,

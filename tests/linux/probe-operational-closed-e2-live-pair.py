@@ -392,7 +392,9 @@ def proc_role(role, event, declaration, projection, pair_sha, ready=None):
     require((proc / "cmdline").read_bytes().split(b"\0")[:-1] ==
             [b"/proc/self/fd/19", b"--no-addons", b"--permission", b"--allow-worker",
              b"--disable-warning=ExperimentalWarning", b"--allow-fs-read=/proc/self/fd/20",
-             b"--allow-fs-read=/proc/self/fd/22", b"--experimental-loader=" + selected_loader,
+             b"--allow-fs-read=/proc/self/fd/22",
+             *([b"--allow-fs-read=/proc/self/fdinfo/24"] if role == "coordinator" else []),
+             b"--experimental-loader=" + selected_loader,
              b"--import=posta:intake-bootstrap", b"--input-type=module", b"--eval=import 'posta:intake-entry';"],
             "paired runtime command line differs from selected loader and exact permission list")
     fds = {int(fd.name): os.readlink(fd) for fd in (proc / "fd").iterdir()}

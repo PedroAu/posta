@@ -157,16 +157,20 @@ def pin_stat(value):
     return {name: str(getattr(value, f"st_{name}")) for name in ("dev", "ino", "mode", "uid", "gid", "nlink")}
 
 
-def write_chain(directory, lease):
+def write_chain(directory, lease, *, lease_profile=False, intent_v3=False, terminal_v3=False):
     pin = {"path": str(directory / "lease"), **pin_stat(os.fstat(lease.fileno()))}
+    if lease_profile:
+        pin["leaseProfile"] = "POSTA_CLOSED_E2_CUSTODY_RO_V1"
     main = {"dev": WINNER["mainDev"], "ino": WINNER["mainIno"], "mode": str(0o100600),
             "uid": str(os.getuid()), "gid": str(os.getgid()), "nlink": "1"}
     shared = {"bindingInstance": INSTANCE, "profileSha256": PROFILE_SHA, "mac": "e" * 64,
               "e2MaterialsSha256": WINNER["e2MaterialsSha256"], "handoverSha256": WINNER["handoverSha256"]}
-    intent = wire({"protocol": "POSTA_MAIN_RECEIPT_FIXTURE_ACTIVATION_INTENT_V2", "lease": pin,
+    intent = wire({"protocol": "POSTA_MAIN_RECEIPT_FIXTURE_ACTIVATION_INTENT_V3" if intent_v3 else
+                   "POSTA_MAIN_RECEIPT_FIXTURE_ACTIVATION_INTENT_V2", "lease": pin,
                    "genesisPin": {**main, "mode": str(0o100444)}, "backupPin": {},
                    "externalPin": {}, "genesis": PREDECESSOR, **shared}).encode("ascii")
-    terminal = wire({"protocol": "POSTA_MAIN_RECEIPT_FIXTURE_ACTIVATION_TERMINAL_V2",
+    terminal = wire({"protocol": "POSTA_MAIN_RECEIPT_FIXTURE_ACTIVATION_TERMINAL_V3" if terminal_v3 else
+                     "POSTA_MAIN_RECEIPT_FIXTURE_ACTIVATION_TERMINAL_V2",
                      "intentSha256": hashlib.sha256(intent).hexdigest(), "main": main, **shared}).encode("ascii")
     for name, data in (("activate-intent.json", intent), ("activate-terminal.json", terminal)):
         path = directory / name
@@ -183,17 +187,27 @@ def receive(pipe_read):
 
 @unittest.skipUnless(sys.platform == "linux", "literal Linux FD6 and kernel credentials")
 class LiteralFd6FixtureTest(unittest.TestCase):
-    def run_exchange(self, attack):
+    def run_exchange(self, attack, *, lease_profile=False, v3_intent=None, v3_terminal=None,
+                     readonly_lease=None, startup_rejection=False, chain_rejection=False):
         with ExitStack() as owned:
             root = Path(owned.enter_context(tempfile.TemporaryDirectory()))
             directory = root / "main.activation"
             directory.mkdir(mode=0o700)
             directory_fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
             owned.callback(os.close, directory_fd)
-            lease = owned.enter_context(open(directory / "lease", "x+b"))
-            os.fchmod(lease.fileno(), 0o600)
+            if readonly_lease is None:
+                readonly_lease = lease_profile
+            if readonly_lease:
+                with open(directory / "lease", "xb") as created:
+                    os.fchmod(created.fileno(), 0o600)
+                lease = owned.enter_context(open(directory / "lease", "rb"))
+            else:
+                lease = owned.enter_context(open(directory / "lease", "x+b"))
+                os.fchmod(lease.fileno(), 0o600)
             fcntl.flock(lease.fileno(), fcntl.LOCK_EX)
-            binding = write_chain(directory, lease)
+            binding = write_chain(directory, lease, lease_profile=lease_profile,
+                                  intent_v3=lease_profile if v3_intent is None else v3_intent,
+                                  terminal_v3=lease_profile if v3_terminal is None else v3_terminal)
             stage_fault = attack in ("lost-stage-ack", "lost-final-ack", "stage-ack-unlock")
             wrong_claim = {"confirm-wrong-grant": "grantId", "confirm-wrong-session": "sessionId",
                            "review-tries-v4-inspection": "v4Inspection",
@@ -305,9 +319,10 @@ class LiteralFd6FixtureTest(unittest.TestCase):
                     "compoundSeed": seed, "compoundSessionId": REVIEW_SESSION} if compound else {}), pin={
                     "activationDirectory": pin_stat(os.fstat(directory_fd)),
                     "profileSha256": PROFILE_SHA, "leaseSlot": LEASE_SLOT,
+                    **({"leaseProfile": "POSTA_CLOSED_E2_CUSTODY_RO_V1"} if lease_profile else {}),
                 })).encode("ascii"))
             startup_send.close()
-            if attack in ("stale-authority", "missing-fd9"):
+            if attack in ("stale-authority", "missing-fd9") or startup_rejection:
                 self.assertEqual(receive(ready), b"")
                 return None
             self.assertEqual(receive(ready), b"1")
@@ -344,6 +359,12 @@ class LiteralFd6FixtureTest(unittest.TestCase):
                 if attack == "review-early":
                     frame = wire(review)
                 main_send.write(wire({"slot": slot, "frame": frame}).encode("ascii"))
+                if chain_rejection:
+                    main_send.close()
+                    self.assertEqual(json.loads(receive(main_received)), "")
+                    _, status = os.waitpid(supervisor_pid, 0)
+                    self.assertEqual(os.waitstatus_to_exitcode(status), 1)
+                    return None
                 if not review_after_signal:
                     main_send.close()
                 if controlled:
@@ -473,6 +494,26 @@ class LiteralFd6FixtureTest(unittest.TestCase):
 
     def test_compound_requires_signal_slot_before_ready(self):
         self.assertIsNone(self.run_exchange("missing-fd9"))
+
+    def test_compound_readonly_custody_profile_accepts_v3_chain(self):
+        # Activation completes; the later review is refused only because CAS reports ABSENT.
+        self.assertIsNone(self.run_exchange("review-absent", lease_profile=True))
+
+    def test_readonly_custody_profile_is_not_a_noncompound_fallback(self):
+        self.assertIsNone(self.run_exchange(None, lease_profile=True, startup_rejection=True))
+
+    def test_readonly_custody_profile_requires_v3_intent_and_terminal(self):
+        for incompatible in ({"v3_intent": False}, {"v3_terminal": False}):
+            with self.subTest(incompatible=incompatible):
+                self.assertIsNone(self.run_exchange("review-absent", lease_profile=True,
+                                                    chain_rejection=True, **incompatible))
+
+    def test_legacy_v2_rejects_readonly_lease_without_profile(self):
+        self.assertIsNone(self.run_exchange("review-absent", readonly_lease=True,
+                                            startup_rejection=True))
+
+    def test_compound_readonly_custody_profile_rechecks_lock_at_signal(self):
+        self.assertIsNone(self.run_exchange("signal-unlock", lease_profile=True))
 
     def test_compound_refuses_exact_hello_with_healthy_cas_before_signal(self):
         self.assertIsNone(self.run_exchange("early-hello"))

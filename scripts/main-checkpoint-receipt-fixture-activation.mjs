@@ -35,7 +35,7 @@ import {parseStrictJson} from '../server/intake/strict-json.mjs';
 import {consumeMainReceiptCandidateContextFixture} from './main-checkpoint-receipt-candidate-fixture-loader.mjs';
 import {
   closeMainReceiptBindingPeerFixture, exchangeMainReceiptBindingPeerFixture, inspectMainReceiptBindingPeerFixture,
-  startMainReceiptCompoundBindingPeerFixture,
+  readOnlyReceiptLeaseProfile, startMainReceiptCompoundBindingPeerFixture,
 } from './main-receipt-binding-peer-fixture.mjs';
 import {
   assertReceiptMigrationCandidateMaterialDigests, assertReceiptMigrationSealedDescriptor, assertSeededReviewCandidateMaterialDigests, inspectReceiptMigrationSealedFile, verifyMainReceiptMigrationHistoricalMaterials,
@@ -57,6 +57,12 @@ const identityFields=['installationId','storeId','generationId','epochId','polic
 const intentName='activate-intent.json',terminalName='activate-terminal.json';
 const intentProtocol='POSTA_MAIN_RECEIPT_FIXTURE_ACTIVATION_INTENT_V2';
 const terminalProtocol='POSTA_MAIN_RECEIPT_FIXTURE_ACTIVATION_TERMINAL_V2';
+// Only the lock file is opened read-only. MAIN and the signed activation
+// artifacts retain their own access rules and the existing transaction fence.
+const legacyLease=Object.freeze({mode:constants.O_RDWR,intentProtocol,terminalProtocol});
+const readOnlyLease=Object.freeze({mode:constants.O_RDONLY,
+  intentProtocol:'POSTA_MAIN_RECEIPT_FIXTURE_ACTIVATION_INTENT_V3',
+  terminalProtocol:'POSTA_MAIN_RECEIPT_FIXTURE_ACTIVATION_TERMINAL_V3'});
 const flags=Object.freeze({fixtureOnly:true,scopeAvailable:false,admission:false,send:false});
 const proofFields=['protocol','op','challenge','handoverSha256','transport','remoteState','head'];
 const bindingProtocol='POSTA_MAIN_RECEIPT_FIXTURE_BINDING_ELECTION_V1';
@@ -96,7 +102,7 @@ function fdAccess(fd){
 
 // A Linux flock on a distinct open-file description is excluded. This is
 // cooperative containment of the fixture harness, not exclusion of host writers.
-function acquireLease(candidate,fd){
+function acquireLease(candidate,fd,profile=legacyLease){
   if(!Number.isSafeInteger(fd)||fd<3||leases.has(fd))fail();
   const directory=`${candidate.outputDirectory}.activation`,path=join(directory,'lease');
   let dirFd;
@@ -105,10 +111,12 @@ function acquireLease(candidate,fd){
     dirFd=openSync(directory,constants.O_RDONLY|constants.O_DIRECTORY|noFollow);
     const dirPin=pinStat(dirFd,directory,0o700n,'directory');
     const lockPin=pinStat(fd,path,0o600n);
+    const extra=profile===readOnlyLease?{leaseProfile:readOnlyReceiptLeaseProfile}:{};
+    if(profile===readOnlyLease&&lockPin.size!=='0')fail();
     const check=()=>{
       requireFixture();
       const {info,mode}=fdAccess(fd),lock=info.split('\n').find(line=>/^lock:\s+\d+: FLOCK\s+ADVISORY\s+WRITE\s+\d+\s+/.test(line));
-      if(!lock||mode!==constants.O_RDWR||!lock.trimEnd().endsWith(`:${lockPin.ino} 0 EOF`)||
+      if(!lock||mode!==profile.mode||!lock.trimEnd().endsWith(`:${lockPin.ino} 0 EOF`)||
          !equal(dirPin,pinStat(dirFd,directory,0o700n,'directory'),pinFields)||
          !equal(lockPin,pinStat(fd,path,0o600n),stableFields))fail();
       requireSynchronousGuard(candidate.assertFence(),'Ativação 0019 da fixture indisponível.');
@@ -116,7 +124,7 @@ function acquireLease(candidate,fd){
     };
     check();
     if([...leases.values()].some(lease=>lease.path===path))fail();
-    const lease={fd,dirFd,directory,path,check,pin:Object.freeze({path,...pick(lockPin,pinFields)})};
+    const lease={fd,dirFd,directory,path,check,profile,pin:Object.freeze({path,...pick(lockPin,pinFields),...extra})};
     leases.set(fd,lease);
     return lease;
   }catch(error){closeFds(dirFd,fd);throw error;}
@@ -443,11 +451,11 @@ function projectActivation(candidate,original,lease,input,instance){
   const handover=assertOperationalAuthorityHandoverClosed(candidate.verifiedHandover);
   const profileSha256=sha(canonical(profile));
   const fields={profileSha256,e2MaterialsSha256:profile.e2MaterialsSha256,handoverSha256:handover.digest,bindingInstance:instance};
-  const intent=signed({protocol:intentProtocol,lease:lease.pin,genesisPin:mainPin,backupPin:pinnedBackup,
+  const intent=signed({protocol:lease.profile.intentProtocol,lease:lease.pin,genesisPin:mainPin,backupPin:pinnedBackup,
     profileSha256,e2MaterialsSha256:fields.e2MaterialsSha256,externalPin:externalPinFrom(verified),
     genesis:verified.genesis,handoverSha256:fields.handoverSha256,bindingInstance:instance},candidate.target);
   const intentBytes=canonical(intent),intentSha256=sha(intentBytes);
-  const terminalFor=main=>signed({protocol:terminalProtocol,intentSha256,main:pick(main,pinFields),...fields},candidate.target);
+  const terminalFor=main=>signed({protocol:lease.profile.terminalProtocol,intentSha256,main:pick(main,pinFields),...fields},candidate.target);
   const predictedMain={...mainPin,mode:String((BigInt(mainPin.mode)&~0o7777n)|0o600n)};
   const terminalBytes=canonical(terminalFor(predictedMain));
   const binding=Object.freeze({bindingSha256:sha(terminalBytes),e2MaterialsSha256:profile.e2MaterialsSha256,
@@ -455,9 +463,17 @@ function projectActivation(candidate,original,lease,input,instance){
   return {intent,intentBytes,intentSha256,terminalFor,terminalBytes,binding,profileSha256};
 }
 
-export function prepareCompoundReceiptActivationFixture({candidate,context,leaseFd,backupPin}){
+export function prepareCompoundReceiptActivationFixture(input){
+  return prepareCompound(input,legacyLease);
+}
+
+export function prepareReadOnlyLeaseCompoundReceiptActivationFixture(input){
+  return prepareCompound(input,readOnlyLease);
+}
+
+function prepareCompound({candidate,context,leaseFd,backupPin},leaseProfile){
   requireFixture();
-  const lease=acquireLease(candidate,leaseFd);
+  const lease=acquireLease(candidate,leaseFd,leaseProfile);
   let original;
   try{
     original=consumeMainReceiptCandidateContextFixture(context);
@@ -539,7 +555,8 @@ export function claimCompoundReceiptPeerLaunchFixture(permit){
   lease.check();
   return Object.freeze({
     scope:summary.scope,expected:Object.freeze({...expected,writeAction,prepareApproval}),
-    supervisorPin:Object.freeze({activationDirectoryFd:lease.dirFd,leaseFd:lease.fd,profileSha256:summary.profileSha256}),
+    supervisorPin:Object.freeze({activationDirectoryFd:lease.dirFd,leaseFd:lease.fd,profileSha256:summary.profileSha256,
+      ...(lease.profile===readOnlyLease?{leaseProfile:readOnlyReceiptLeaseProfile}:{})}),
     installed(peer,complete){
       if(compoundPreviews.get(preview)!==entry||entry.peer)fail();
       entry.lease.check();

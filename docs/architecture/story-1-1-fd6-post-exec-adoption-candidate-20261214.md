@@ -57,7 +57,15 @@ O ensaio separou duas perguntas para evitar que o próprio observador mantivesse
 
 Em uma execução separada, depois de o Node confirmar a identidade, o observador liberou o bloqueio via uma duplicata da descrição aberta. Com FD7 ocioso, o filho encerrou FD6, o Node fechou o canal de domínio e o observador confirmou o término do coordenador pelo pidfd. A verificação é periódica. O ensaio não comprova revogação instantânea nem exclusão de escritores que ignorem o bloqueio cooperativo.
 
-**Limite da prova.** A [ativação F1a existente](../../scripts/main-checkpoint-receipt-fixture-activation.mjs) e o [supervisor de recibos](../../scripts/posta-receipt-supervisor-fd6-fixture.py) exigem um lease `O_RDWR`. Ambos permanecem intactos. A identidade descartável ainda informa `lease:false`, indicando ausência do lease F1a. Para combinar esse mecanismo com a ativação é preciso versionar os dois verificadores, demonstrar a equivalência dos artefatos assinados e provar perda de custódia nos limites de confirmação e consumo. O ensaio não seleciona uma origem real ou abre SQLite.
+O coordenador também verifica diretamente `/proc/self/fdinfo/24` durante o desafio, no consumo da marca e nas verificações seguintes. Só esse arquivo de metadados foi acrescentado à lista de leitura do coordenador da fixture. O observador confere os argumentos exatos dos dois processos. No teste sincronizado, o pai esperou o Node receber a marca válida, liberou o bloqueio e só então autorizou o consumo, mantendo FD6 conectado. O Node recusou o consumo e a reutilização. São observações pontuais, sem garantia de atomicidade para uma futura escrita.
+
+### Ativação com trava de leitura em sessão viva
+
+A [ativação F1a](../../scripts/main-checkpoint-receipt-fixture-activation.mjs) e o [supervisor de recibos](../../scripts/posta-receipt-supervisor-fd6-fixture.py) distinguem dois contratos. O fluxo V2 exige `O_RDWR`. A entrada separada `prepareReadOnlyLeaseCompoundReceiptActivationFixture` exige o arquivo de controle vazio em `O_RDONLY` com bloqueio exclusivo e inclui `leaseProfile=POSTA_CLOSED_E2_CUSTODY_RO_V1` na intenção assinada V3. O terminal V3 referencia o hash dessa intenção. O supervisor confere o perfil, o descritor e os dois protocolos juntos. Somente a trava é de leitura. O MAIN sintético muda de 0444 para 0600 no ensaio de ativação.
+
+O [ensaio FD7](../../tests/linux/run-operational-campaign-revision-fd7.py) executou revisão e aprovação com duas versões de ativação, usando processos separados em Linux sem rede externa. Em `v4-ro-lease-ack-loss`, a confirmação da aprovação foi descartada depois do commit. O canal fechou, o cliente recebeu 503 e as tentativas com o mesmo UUID e com outro UUID foram recusadas. A base registrou uma revisão, uma aprovação, posição 2 e zero jobs.
+
+**Limite da prova.** A reabertura existente exige V2. Perder a confirmação em V3 não autoriza reconexão ou nova aprovação automática. Ainda falta demonstrar reconciliação após reinício com autoridade independente e persistente. O ensaio systemd continua separado, com `lease:false` para F1a, sem sessão de recibos e sem abrir SQLite. O vínculo entre essa execução e os artefatos assinados ainda depende da projeção equivalente no launcher, do CAS e do perfil de ativação selecionada.
 
 ## Decisões abertas antes de implementar autoridade
 

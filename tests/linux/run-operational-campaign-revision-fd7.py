@@ -213,7 +213,7 @@ def main_write():
                 process.communicate(timeout=10)
 
 
-def main_v4(escaped=False, drop_approval_ack=False):
+def main_v4(escaped=False, drop_approval_ack=False, read_only_lease=False):
     left, right = socket.socketpair()
     children = []
     review_id, approve_id = str(uuid4()), str(uuid4())
@@ -222,7 +222,8 @@ def main_v4(escaped=False, drop_approval_ack=False):
     review = {'action': 'review', 'purpose': purpose,
               'windowStart': (now + timedelta(minutes=2)).isoformat(timespec='milliseconds'),
               'windowEnd': (now + timedelta(hours=1)).isoformat(timespec='milliseconds')}
-    plan = {'reviewId': review_id, 'approveId': approve_id, 'review': review, 'dropApprovalAck': drop_approval_ack}
+    plan = {'reviewId': review_id, 'approveId': approve_id, 'review': review, 'dropApprovalAck': drop_approval_ack,
+            'readOnlyLease': read_only_lease}
     owner, foreign, alternate, expired, refreshed = (value * 64 for value in 'abcde')
     base = '/api/campaigns/campaign'
     review_path = f'{base}/revision-operations/{review_id}'
@@ -236,7 +237,9 @@ def main_v4(escaped=False, drop_approval_ack=False):
         right.close()
         ready = line(coordinator)
         assert ready.startswith('FD7-V4-READY '), ready
-        database = Path(json.loads(ready.removeprefix('FD7-V4-READY '))['path'])
+        prepared = json.loads(ready.removeprefix('FD7-V4-READY '))
+        assert prepared['activation'] == ('V3' if read_only_lease else 'V2')
+        database = Path(prepared['path'])
         origin = line(application)
 
         def cli(command, session, *arguments, payload=None, check=True):
@@ -307,7 +310,8 @@ def main_v4(escaped=False, drop_approval_ack=False):
             coordinator_stdout, _ = coordinator.communicate(timeout=15)
             assert application.returncode == coordinator.returncode == 0, coordinator_stdout
             assert 'FD7-V4-ACK-LOSS head2 persisted, lane closed' in coordinator_stdout
-            print(json.dumps({'scenario': 'v4-ack-loss', 'indeterminate503': True,
+            print(json.dumps({'scenario': 'v4-ro-lease-ack-loss' if read_only_lease else 'v4-ack-loss',
+                              'activation': prepared['activation'], 'indeterminate503': True,
                               'head2Persisted': True, 'closedLane': True, 'zeroJobs': True}), flush=True)
             return
         assert status == 200, ('approval HTTP status', status)
@@ -331,7 +335,8 @@ def main_v4(escaped=False, drop_approval_ack=False):
         application.communicate(timeout=15)
         coordinator_stdout, _ = coordinator.communicate(timeout=15)
         assert application.returncode == coordinator.returncode == 0, coordinator_stdout
-        print(json.dumps({'scenario': 'v4-escaped' if escaped else 'v4',
+        print(json.dumps({'scenario': 'v4-ro-lease' if read_only_lease else 'v4-escaped' if escaped else 'v4',
+                          'activation': prepared['activation'],
                           'twoReceipts': True, 'originalFD7': True, 'currentCookieWrites': True,
                           'readOnlyReplays': True, 'zeroJobs': True}), flush=True)
     finally:
@@ -346,8 +351,9 @@ def main_v4(escaped=False, drop_approval_ack=False):
 if __name__ == '__main__':
     if sys.argv[1:] == ['inspect-1000']:
         main_inspect(scaled=True)
-    elif sys.argv[1:] in (['v4'], ['v4-escaped'], ['v4-ack-loss']):
-        main_v4(escaped=sys.argv[1] == 'v4-escaped', drop_approval_ack=sys.argv[1] == 'v4-ack-loss')
+    elif sys.argv[1:] in (['v4'], ['v4-escaped'], ['v4-ack-loss'], ['v4-ro-lease'], ['v4-ro-lease-ack-loss']):
+        main_v4(escaped=sys.argv[1] == 'v4-escaped', drop_approval_ack=sys.argv[1].endswith('-ack-loss'),
+                read_only_lease=sys.argv[1].startswith('v4-ro-lease'))
     else:
         main_inspect()
         main_write()

@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 ENTRY = """
 import {adoptClosedTopology,consumeClosedTopology} from './scripts/posta-closed-e2-topology.mjs';
 import assert from 'node:assert/strict';
-import {fstatSync} from 'node:fs';
+import {fstatSync,readSync,writeSync} from 'node:fs';
 let mark;
 try { mark = await adoptClosedTopology(); }
 catch (error) {
@@ -25,7 +25,14 @@ catch (error) {
 assert.throws(() => fstatSync(23), {code:'EBADF'});
 await assert.rejects(adoptClosedTopology(), /topology unavailable/);
 assert.throws(() => consumeClosedTopology({...mark}), /topology unavailable/);
-if (mark) {
+if (process.env.TOPOLOGY_UNLOCK === '1') {
+  assert.ok(mark);
+  writeSync(7, Buffer.from('M'));
+  assert.equal(readSync(7, Buffer.alloc(1), 0, 1, null), 1);
+  assert.throws(() => consumeClosedTopology(mark), /topology unavailable/);
+  assert.throws(() => consumeClosedTopology(mark), /topology unavailable/);
+  mark = undefined;
+} else if (mark) {
   consumeClosedTopology(mark);
   assert.throws(() => consumeClosedTopology(mark), /topology unavailable/);
 }
@@ -37,6 +44,8 @@ target = [4,6,7,9,23,24]
 sources = [fcntl.fcntl(int(fd),fcntl.F_DUPFD_CLOEXEC,64) for fd in sys.argv[1:7]]
 for source,fd in zip(sources,target):
     os.dup2(source,fd)
+if os.environ.get('TOPOLOGY_NO_LOCK') != '1':
+    fcntl.flock(24,fcntl.LOCK_EX | fcntl.LOCK_NB)
 os.environ['SYSTEMD_EXEC_PID']=str(os.getpid())
 os.execvp('node',['node','--input-type=module','-e',sys.argv[7]])
 """
@@ -51,13 +60,14 @@ class ClosedTopologyTest(unittest.TestCase):
             for endpoint in (node, peer, domain, other):
                 stack.enter_context(endpoint)
             node.setblocking(False)
-            domain.setblocking(False)
+            domain.setblocking(scenario == 'unlock-before-consume')
+            other.settimeout(4)
             peer.settimeout(4)
             file = stack.enter_context(open(__file__, 'rb'))
             directory = stack.enter_context(tempfile.TemporaryDirectory())
             lease = Path(directory) / 'lease'
             lease.touch(mode=0o600)
-            custody = stack.enter_context(lease.open('rb'))
+            custody = stack.enter_context(lease.open('r+b' if scenario == 'writable' else 'rb'))
             key = os.urandom(32)
             pipe, writer = os.pipe()
             stack.callback(os.close, pipe)
@@ -74,6 +84,8 @@ class ClosedTopologyTest(unittest.TestCase):
             if scenario == 'dead':
                 peer.close()
             env = dict(PATH=os.environ['PATH'], POSTA_INTAKE_ROLE='coordinator',
+                       TOPOLOGY_UNLOCK=str(int(scenario == 'unlock-before-consume')),
+                       TOPOLOGY_NO_LOCK=str(int(scenario in ('no-lock', 'wrong-file'))),
                        POSTA_CLOSED_E2_FD6_INO=ino, POSTA_CLOSED_E2_PAIR_SHA256='a'*64,
                        POSTA_CLOSED_E2_FD6_GENERATION='b'*64, INVOCATION_ID='c'*32,
                        POSTA_CLOSED_E2_FD6_MANIFEST='d'*64, POSTA_CLOSED_E2_FD6_PARENT_STARTTIME='50',
@@ -84,7 +96,7 @@ class ClosedTopologyTest(unittest.TestCase):
                 cwd=ROOT, env=env, text=True))
             stack.callback(child.kill)
             node.close()
-            if scenario not in ('swap-domain', 'swap-source', 'dead', 'excess', 'wrong-file'):
+            if scenario not in ('swap-domain', 'swap-source', 'dead', 'excess', 'wrong-file', 'no-lock', 'writable'):
                 frame = peer.recv(68, socket.MSG_WAITALL)
                 self.assertEqual(frame[:4], b'P6Q1')
                 parts = ['POSTA_CLOSED_E2_TOPOLOGY_V2', 'a'*64, 'b'*64, 'c'*32, 'd'*64,
@@ -112,12 +124,18 @@ class ClosedTopologyTest(unittest.TestCase):
                     peer.sendall(response[5:])
                 else:
                     peer.sendall(response * (2 if scenario == 'twice' else 1))
+                if scenario == 'unlock-before-consume':
+                    import fcntl
+                    self.assertEqual(other.recv(1), b'M')
+                    fcntl.flock(custody, fcntl.LOCK_UN)
+                    other.sendall(b'U')
             out, err = child.communicate(timeout=5)
             self.assertEqual(child.returncode, 0, err)
             self.assertEqual(out.strip(), 'consumed' if scenario == 'fragment' else 'refused')
 
     def test_one_shot_identity_and_refusals(self):
         for case in ('fragment', 'replay', 'pair', 'generation', 'manifest', 'pid', 'peer', 'copy', 'twice',
-                     'excess', 'swap-domain', 'swap-source', 'dead', 'late', 'custody', 'wrong-file'):
+                     'excess', 'swap-domain', 'swap-source', 'dead', 'late', 'custody', 'wrong-file',
+                     'no-lock', 'writable', 'unlock-before-consume'):
             with self.subTest(case=case):
                 self.exercise(case)
