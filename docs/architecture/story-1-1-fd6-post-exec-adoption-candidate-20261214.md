@@ -89,9 +89,32 @@ A revisão independente destacou que uma falha na conferência final impede o re
 
 O executável selecionado pelo systemd continua em CLOSED. A sonda roda em outro PID, usa a projeção autenticada pelo controlador de teste e não abre o SQLite. A integração exige um perfil próprio para fazer a publicação durável no PID que executará o Node, observar a autoridade antes do terminal e bloquear reabertura para escrita.
 
+### Publicação nativa e confirmação após exec em 14/12/2026
+
+O [novo ensaio Linux](../../tests/linux/run-native-receipt-donor.py) separa a preparação administrativa da execução. O processo root prepara exclusivamente a fonte sintética 0018. O processo com UID e GID 23101 recebe a fonte e a configuração por descritores de leitura, confere o hash e o head e prepara a cópia 0018 e o candidato 0019. A cópia antecede F0. O destino 0019 permanece no mesmo inode durante toda a ativação.
+
+O [lançador de teste](../../tests/linux/run-native-receipt-activation.py) recebe o FD4 de destino, o FD5 de backup, o FD9 de origem e o FD24 com a descrição aberta que detém o bloqueio. Cria o bridge, o CAS volátil e o supervisor FD6 usando o bootstrap de consulta. Antes de gravar, confere a eleição e a identidade dos processos por pidfds. A [publicação nativa](../../scripts/posta_main_receipt_activation_v3_fixture.py) consome a permissão local e compara os hashes do perfil e dos dois registros com a prévia independente do JavaScript. Só o Python publica neste ensaio.
+
+1. Gravar a intenção com criação exclusiva e sincronizar arquivo e diretório. Confirmar o conteúdo, a continuidade da trava e os arquivos E2.
+2. Pedir ao controlador sintético duas confirmações com desafios distintos, uma para o head e outra para a finalização. Conferir a resposta com a gênese do handover. Revalidar o vencedor no CAS.
+3. Passar o inode original de 0444 para 0600 e sincronizá-lo. Um [processo de verificação](../../tests/helpers/receipt-native-head-check.mjs) confere a assinatura, a gênese, o catálogo e o journal, testa a exclusão SQLite e autentica o head com query_only. Só esse processo abre o MAIN para escrita e ele termina antes da publicação do terminal.
+4. Repetir as conferências e persistir o terminal com criação exclusiva e sincronização do arquivo e do diretório. O supervisor compara os registros no disco, a trava e a confirmação do CAS antes de aceitar a conclusão.
+5. Conferir os descritores restantes, recusar mapeamentos compartilhados graváveis e aplicar Landlock. Verificar a recusa de nova abertura para escrita pelo caminho e por FD4. Executar o [Node restrito](../../tests/helpers/receipt-native-post-exec.mjs) no mesmo PID. Ele confere PID, instante de criação, FD4 e trava antes e depois de um único hello pelo FD6. O supervisor confere as credenciais do remetente e observa o vencedor no CAS.
+
+| Cenário | Resultado exigido |
+| --- | --- |
+| `live` | Intenção e terminal idênticos aos bytes de referência, hello válido após exec, sem escopo de operação |
+| `denied` | Primeira observação da autoridade inconclusiva, intenção preservada, MAIN 0444, sem terminal nem repetição |
+| `genesis-mismatch` | Divergência deliberada no compromisso esperado da gênese, saída específica 65 do autenticador, intenção preservada, MAIN 0600, sem terminal nem repetição |
+| `authority-exit` | Término do CAS de teste após a confirmação dos dois registros, saída confirmada por pidfd e recusa antes de exec e hello |
+
+O controlador de teste observa o mesmo hash do banco e ausência de WAL, SHM e journal nos quatro cenários. Os materiais são descartáveis. Uma falha após a intenção não apaga arquivos nem desfaz a troca de modo. Recuperar um caso incompleto ainda exige reconciliação externa.
+
+**Limites.** A autoridade de migração é simulada pelo controlador. O CAS e o supervisor são processos reais de teste. O pai continua vivo e compartilha a trava. A referência de comparação chega pelo controlador, sem prova independente de uma seleção pelo systemd. A comunicação por FD6 usa o perfil de teste existente. O ensaio não cria uma marca de adoção operacional, não concede grant e não abre uma sessão de campanha. O FD7 da aplicação foi testado separadamente. O perfil CLOSED permanece inalterado.
+
 ## Decisões abertas antes de implementar autoridade
 
-- Integrar a projeção F1a e o consumo local ao launcher selecionado com os pins protegidos da unidade, autoridade e escrita durável. Provar nessa mesma execução que a descrição aberta do lease e o `flock` permanecem através de `exec`.
+- Integrar a publicação nativa ao perfil de ativação selecionado com os pins protegidos da unidade. Na mesma execução, vincular o serviço à invocação, à geração e à release, provar continuidade da trava sem depender de um controlador que conserva uma cópia e validar o FD7 do par.
 - Comprovar Landlock no focal systemd com auditoria de FDs/mappings e reaberturas; atualizar perfil de unidade e hashes da seleção somente após QA. A microprova do contêiner não fecha este gate.
 - Definir formato, custódia, autenticação independente e consumo único do handoff pós-exec; como o supervisor vincula esse handoff ao CAS e à ativação sem confiar em bytes fornecidos pelo caller.
 - Criar API de adoção e transporte FD6 por `node:fs`, separada dos tickets/`WeakMap` existentes; critérios de revogação após cada limite assíncrono e de recuperação após perda de resposta.

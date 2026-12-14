@@ -1,0 +1,48 @@
+{
+  "date": "2026-12-14",
+  "scope": "Posta Story 1.1 / offline Linux fixture only",
+  "container": "node:26.14.0-bookworm",
+  "networkMode": "none",
+  "coordinatorUid": 23101,
+  "command": "python3 tests/linux/run-native-receipt-donor.py",
+  "fixtures": {
+    "live": {
+      "passed": true,
+      "durationMs": 10012.568422
+    },
+    "denied": {
+      "passed": true,
+      "durationMs": 3949.513502
+    },
+    "genesis-mismatch": {
+      "passed": true,
+      "durationMs": 3680.895543
+    },
+    "authority-exit": {
+      "passed": true,
+      "durationMs": 9868.301587
+    }
+  },
+  "separateFD7Regression": {
+    "scenario": "v4-ro-lease",
+    "activation": "V3",
+    "twoReceipts": true,
+    "originalFD7": true,
+    "currentCookieWrites": true,
+    "readOnlyReplays": true,
+    "zeroJobs": true
+  },
+  "productionReady": false,
+  "systemdSelectedPairTestedTogether": false,
+  "externalAuthorityVerified": false,
+  "awsUsed": false,
+  "sendPermitted": false,
+  "sourceSha256": {
+    "scripts/posta_main_receipt_activation_v3_fixture.py": "f1e921663a96adac23dce6659d49eb2c5933df5d3d5d4576a5bde3ab030b07a1",
+    "tests/helpers/receipt-native-head-check.mjs": "cd31654fa5895f32556e694a69db82e0f20568d71fbe049278412a1c4caa78c3",
+    "tests/helpers/receipt-native-post-exec.mjs": "52a306385efeedd5d1e900090343f153d2a152ffe9d6d1ecb50e3ad10f9577f6",
+    "tests/linux/run-native-receipt-activation.py": "8b77f6a849241ec0bb8804d6958d72b0da449fa3e828573a63f90ec0f404e5ff",
+    "tests/linux/run-native-receipt-donor.py": "9dcf2d444729e04d61234dbd99ce1bd6768e524503921e05c46cffc1ab54511d",
+    "tests/main-checkpoint-receipt-migration-materializer.test.mjs": "41db3607b2837bae0314a170ca68ef84bbddcfe989742f642a04a78ca4bff867"
+  }
+}

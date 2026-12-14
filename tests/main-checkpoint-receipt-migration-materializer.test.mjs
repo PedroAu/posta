@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
+import { createInterface } from 'node:readline';
 import { createHash, randomUUID } from 'node:crypto';
 import { chmodSync, constants, copyFileSync, cpSync, existsSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, closeSync, readFileSync, readSync, renameSync, rmSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -743,7 +744,8 @@ async function verifyReceiptMigrationFixture(t,approvalScenario,sameGenerationSc
   const serviceSourceFd=process.env.POSTA_TEST_SERVICE_0018_SOURCE_FD;
   let f,oldPin,sourcePin,source,confirmedDonorHead,keepServiceOriginals=false;
   if(serviceSourceFd!==undefined){
-    assert.equal(sameGenerationScenario,'closed-projection');
+    const native=process.env.POSTA_NATIVE_F1A_TEST==='1'&&sameGenerationScenario?.startsWith('native-f1a-');
+    if(!native)assert.equal(sameGenerationScenario,'closed-projection');
     assert.deepEqual([process.getuid(),process.geteuid(),process.getgid(),process.getegid()],[23101,23101,23101,23101]);
     process.env.NODE_ENV='test';
     process.env.POSTA_TEST_SLICE='1';
@@ -775,7 +777,7 @@ async function verifyReceiptMigrationFixture(t,approvalScenario,sameGenerationSc
     closeSync(configFd);
     closeSync(sourceFd);
     assert.equal(hash(bytes),input.donor.sha256,'independent sealed 0018 donor hash mismatch');
-    const root=mkdtempSync('/run/posta-closed-e2-service-originals/posta-main-v3-');
+    const root=mkdtempSync(native?'/tmp/posta-main-v3-':'/run/posta-closed-e2-service-originals/posta-main-v3-');
     t.after(()=>{if(!keepServiceOriginals)rmSync(root,{recursive:true,force:true});});
     const sourcePath=join(root,'selected-source.sqlite');
     writeFileSync(sourcePath,bytes,{flag:'wx',mode:0o444});
@@ -1212,6 +1214,63 @@ async function verifyReceiptMigrationFixture(t,approvalScenario,sameGenerationSc
         bootId:readFileSync('/proc/sys/kernel/random/boot_id','ascii').trim()};
       const seed=approval?.seed??{action:'review',operationId:seededRequest.operationId,authorityId:seededAuthorityId,requestDigest};
       const operation={instance,scope,binding,profileSha256,predecessor,seed};
+      if(sameGenerationScenario?.startsWith('native-f1a-')){
+        const mode=sameGenerationScenario.slice('native-f1a-'.length);
+        const stdio=Array(25).fill('ignore'),owned=[];
+        let child;
+        try{
+          stdio[0]='pipe';stdio[1]='pipe';stdio[2]='inherit';stdio[24]=leaseFd;
+          for(const [slot,file] of [[4,path],[5,bundle.backupPin.path],[9,sourcePin.path]]){
+            stdio[slot]=openSync(file,constants.O_RDONLY|constants.O_NOFOLLOW);
+            owned.push(stdio[slot]);
+          }
+          child=spawn('python3',['-I','-B','tests/linux/run-native-receipt-activation.py'],{stdio,timeout:45000});
+          const exit=new Promise(resolve=>child.once('close',(code,signal)=>resolve({code,signal})));
+          const lines=createInterface({input:child.stdout,crlfDelay:Infinity});
+          const {maxRows,maxBytes,maxJournalEntries}=source;
+          child.stdin.write(JSON.stringify({...projection,mode,operation,intentSha256,backup:bundle.backupPin,
+            publicKey:artifacts.administrativePublicKeyPem,limits:{maxRows,maxBytes,maxJournalEntries}})+'\n');
+          const observed=[];
+          let proof;
+          for await(const line of lines){
+            const request=JSON.parse(line);
+            if(request.outcome){assert.equal(proof,undefined);proof=request;continue;}
+            assert.equal(request.op,['observeHead','observeFinalization'][observed.length]);
+            assert.match(request.challenge,/^[a-f0-9]{32}$/);
+            assert.equal(request.instance,instance);
+            assert.equal(request.handoverSha256,verifiedHandover.digest);
+            assert.deepEqual(inspectCompoundReceiptActivationFixture(preview).predecessor,predecessor);
+            assert.ok(readFileSync(intentPath).equals(Buffer.from(native.intent)));
+            assert.equal(existsSync(terminalPath),false);
+            observed.push(request.op);
+            child.stdin.write(JSON.stringify({...request,head:verifiedHandover.payload.newGenesis,
+              remoteState:mode==='denied'?'UNKNOWN':'CONFIRMED'})+'\n');
+          }
+          assert.deepEqual(await exit,{code:0,signal:null});
+          assert.equal(proof.outcome,mode);
+          assert.equal(proof.pid,child.pid);
+          assert.deepEqual(observed,mode==='denied'?['observeHead']:['observeHead','observeFinalization']);
+          assert.ok(readFileSync(intentPath).equals(Buffer.from(native.intent)));
+          assert.equal(permissions(path),mode==='denied'?0o444:0o600);
+          if(mode==='live'){
+            assert.ok(readFileSync(terminalPath).equals(Buffer.from(native.terminal)));
+            assert.deepEqual(proof,{pid:child.pid,outcome:mode,hello:true,scopeAvailable:false,
+              readOnlyMain:true,leaseHeld:true,grant:false});
+          }else if(mode==='authority-exit'){
+            assert.ok(readFileSync(terminalPath).equals(Buffer.from(native.terminal)));
+            assert.deepEqual(proof,{outcome:mode,pid:child.pid,authorityExited:true,hello:false});
+          }else{
+            assert.equal(existsSync(terminalPath),false);
+            assert.equal(proof.retryRejected,true);
+          }
+          assert.equal(hash(readFileSync(path)),bundle.built.targetFile.sha256);
+          for(const suffix of ['-wal','-shm','-journal'])assert.equal(existsSync(path+suffix),false);
+          return;
+        }finally{
+          if(child?.exitCode===null)child.kill();
+          for(const fd of owned)closeSync(fd);
+        }
+      }
       const approvalIntent=sameGeneration?{action:'approve',tenant:'tenant',actor:'actor',campaign:seededRequest.campaign,
         operationId:fd7?.approveId??randomUUID(),parentReviewOperationId:seededRequest.operationId}:undefined;
       const bootstrapProtocol=sameGeneration?'POSTA_MAIN_RECEIPT_FIXTURE_REVIEW_APPROVAL_BOOTSTRAP_V4':
@@ -2670,3 +2729,8 @@ for(const scenario of ['lease-loss','write-lease-loss']){
 test('same-generation E2 review and approval over literal FD7',
   {skip:process.platform!=='linux'||!process.env.POSTA_FD7_V4_TEST},
   t=>verifyReceiptMigrationFixture(t,undefined,'fd7'));
+for(const mode of ['live','denied','genesis-mismatch','authority-exit']){
+  test('native F1a publication: '+mode,
+    {skip:process.platform!=='linux'||process.getuid()!==23101||process.env.POSTA_NATIVE_F1A_TEST!=='1'},
+    t=>verifyReceiptMigrationFixture(t,undefined,'native-f1a-'+mode,true));
+}
