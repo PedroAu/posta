@@ -36,6 +36,16 @@ O bridge pode nascer antes do `exec`, mas não pode emitir `hello` nem grant ant
 
 Antes de ligar a ativação F1a, provar uma **adoção topológica descartável**: o launcher entrega ao mesmo PID após `exec` FD6 e um handoff de uso único preso ao par/release/geração; uma fábrica isolada cria marca privada somente depois de um challenge de identidade a um peer de teste. Esse protocolo deve ter nome e resposta distintos do `hello` de recibos e nunca devolver `snapshotOnly`, lease observado ou grant. Conferir pelo observador root PID/starttime/cgroup/InvocationID, inode e peer FD6, FD7 independente, FD4/9 intactos e lista exata de FDs. Recusar handoff copiado/repetido, peer trocado ou morto, PID diferente, pin antigo, geração divergente, FD6/7/9 invertidos, FD extra, resposta tardia e tentativa de `hello` antes da conclusão. Repetir o POST deny-only pelo FD7 para provar que o novo canal não substituiu o domínio.
 
+### Resultado do protótipo sem autoridade — 14/12/2026
+
+A declaração V2 do par fixa um pipe de leitura no FD23. Antes do `fork`, o [launcher da fixture](../../scripts/posta-closed-e2-pair-openat-fixture.py) gera 32 bytes aleatórios por invocação. O filho recebe a chave em memória. O processo selecionado recebe a outra cópia pelo pipe, confere o tamanho e EOF e fecha o descritor. A chave não é argumento, variável de ambiente, arquivo de controle ou campo de telemetria.
+
+O [módulo do Node](../../scripts/posta-closed-e2-topology.mjs) usa um nonce de 32 bytes e etiquetas distintas para pedido e resposta. O HMAC associa o hash do par, geração, invocação systemd, manifesto, PID e instante de início de ambos os processos e inode do FD6. O filho confere credenciais entregues pelo kernel, parentesco, cgroup e identidade do executável selecionado. Só responde uma vez. O Node exige resposta íntegra em até dois segundos, confere a conexão e consome a marca privada uma única vez. Os eventos públicos omitem o nonce, os MACs e a chave.
+
+O [observador independente](../../tests/linux/probe-operational-closed-e2-live-pair.py) confrontou a prova com os processos em execução e confirmou o fechamento do FD23. Na variante instrumentada, o coordenador recusou o pipe consumido por outra referência, uma chave substituída, geração divergente, um processo de mesmo UID que respondeu sem a chave, uma conexão encerrada e um `hello` antecipado. O [teste de transporte](../../tests/closed_e2_topology_test.py) também repetiu uma resposta de execução anterior com um novo desafio. Esse último caso usa sockets sintéticos.
+
+Essa marca só comprova o teste de identidade entre o launcher e o filho da fixture. A ativação F1a continua exigindo prova independente do lease contínuo, do CAS, das permissões do inode 0019 e da revogação após perda de um peer. O FD6 continua sem sessão de recibos. A única operação de domínio admitida no ensaio pelo FD7 termina em recusa.
+
 ## Decisões abertas antes de implementar autoridade
 
 - Extrair ou portar a projeção F1a e o consumo do permit para o launcher selecionado, com equivalência canônica e teste de perda de resposta; provar a mesma descrição aberta do lease e `flock` contínuo através de `exec`.

@@ -2,6 +2,7 @@
 import { createHash } from 'node:crypto';
 import { closeSync, constants, fstatSync, openSync, readSync, writeSync } from 'node:fs';
 import { observeClosedE2Pair } from './posta-closed-e2-paired-observation.mjs';
+import {adoptClosedTopology, consumeClosedTopology} from './posta-closed-e2-topology.mjs';
 import {loadOperationalDomainCoordinatorChannel, runOperationalDomainRequestLoop} from '/workspace/server/intake/operational-domain-channel.mjs';
 import {campaignRevisionOperationIdValid, campaignRevisionWriteOperation, captureCampaignRevisionWritePayload} from '/workspace/server/campaign-revision-write-contract.mjs';
 
@@ -33,8 +34,6 @@ if (process.version !== 'v22.23.5' || process.geteuid() !== 23101 || process.get
 }
 
 const paired = process.env.POSTA_CLOSED_E2_PAIR_SHA256 !== undefined;
-if (paired) await observeClosedE2Pair('coordinator', false);
-
 if (paired) {
   const target = process.env.POSTA_CLOSED_E2_LANDLOCK_TARGET;
   const alias = process.env.POSTA_CLOSED_E2_LANDLOCK_ALIAS;
@@ -61,6 +60,19 @@ if (paired) {
   console.log(JSON.stringify({protocol:'POSTA_CLOSED_E2_LANDLOCK_NODE_DENIAL_V1', pid:process.pid,
     fd4ReadOnlyObserved:true, pathOpensRefused:5, landlockAttribution:'preexec-synthetic',
     authority:false, send:false}));
+  try {
+    consumeClosedTopology(await adoptClosedTopology());
+  } catch {
+    console.log(JSON.stringify({protocol:'POSTA_CLOSED_E2_TOPOLOGY_REFUSED_V1',
+      pid:process.pid, authority:false, send:false}));
+    throw new Error('CLOSED E2 topology unavailable');
+  }
+  console.log(JSON.stringify({protocol:'POSTA_CLOSED_E2_TOPOLOGY_V1', pid:process.pid,
+    invocation:process.env.INVOCATION_ID, pairSha256:process.env.POSTA_CLOSED_E2_PAIR_SHA256,
+    manifestSha256:process.env.POSTA_CLOSED_E2_FD6_MANIFEST,
+    peerPid:Number(process.env.POSTA_CLOSED_E2_FD6_PEER_PID), fd6:process.env.POSTA_CLOSED_E2_FD6_INO,
+    authority:false, lease:false, hello:false, send:false}));
+  await observeClosedE2Pair('coordinator', false);
 }
 
 console.log(JSON.stringify({protocol:'POSTA_CLOSED_E2_NODE_OBSERVATION_V1',

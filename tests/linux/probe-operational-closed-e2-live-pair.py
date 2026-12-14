@@ -74,12 +74,71 @@ def stage(records, projection, *, extra_fd=False):
             # inheritable across exec, without touching the descriptor guard.
             close = b"    os.close(trial)\n"
             require(role_launcher.count(close) == 1, "writable trial hook drifted")
-            role_launcher = role_launcher.replace(close, b"""    os.set_inheritable(trial, True)
+            role_launcher = role_launcher.replace(close, b"""    if (TOOLS / "topology-negative").read_text() == "extra":
+        inject_extra_fd(trial, expected)
+    else:
+        os.close(trial)
+""")
+            hook = b'        runtime = "/proc/self/fd/19"'
+            require(role_launcher.count(hook) == 1, "topology fault hook drifted")
+            role_launcher = role_launcher.replace(hook, b'        inject_topology_fault(pair)\n' + hook)
+            helpers = b'''def inject_extra_fd(trial, expected):
+    os.set_inheritable(trial, True)
     require(trial not in expected and os.get_inheritable(trial) and
             fcntl.fcntl(trial, fcntl.F_GETFL) & os.O_ACCMODE == os.O_RDWR and
             os.path.samestat(os.fstat(trial), LANDLOCK_SYNTHETIC.stat()), "extra FD fixture unavailable")
     print(json.dumps({"extraWritableFd": True, "pid": os.getpid()}), flush=True)
-""")
+
+def inject_topology_fault(pair):
+    fault = (TOOLS / "topology-negative").read_text()
+    if fault == "consumed":
+        copy = os.dup(23)
+        require(len(os.read(copy, 33)) == 32 and not os.read(23, 1), "handoff already absent")
+        os.close(copy)
+    elif fault == "wrong-key":
+        read_end, write_end = os.pipe()
+        require(os.write(write_end, secrets.token_bytes(32)) == 32, "replacement unavailable")
+        os.close(write_end)
+        os.dup2(read_end, 23)
+        os.close(read_end)
+    elif fault == "generation":
+        pair["generation"] = format(int(pair["generation"], 16) ^ 1, "064x")
+    elif fault in ("peer", "dead"):
+        replacement, substitute = socket.socketpair()
+        with replacement, substitute:
+            if fault == "peer" and os.fork() == 0:
+                # Same UID, no handoff key and no original sockets or files.
+                try:
+                    os.dup2(substitute.fileno(), 6)
+                    os.closerange(3, 6)
+                    os.closerange(7, 1024)
+                    endpoint = socket.socket(fileno=6)
+                    require(select.select([6], [], [], 4)[0], "missing topology request")
+                    frame = endpoint.recv(68, socket.MSG_WAITALL)
+                    require(len(frame) == 68 and frame[:4] == b"P6Q1", "wrong topology request")
+                    endpoint.sendall(b"P6R1" + bytes(32))
+                    print(json.dumps({"substituteReplied": True, "parent": os.getppid()}), flush=True)
+                    select.select([6], [], [], 3)
+                finally:
+                    os._exit(0)
+            replacement.setblocking(False)
+            os.dup2(replacement.fileno(), 6)
+    elif fault == "hello":
+        message = b'{"protocol":"POSTA_MAIN_RECEIPT_FIXTURE_SUPERVISOR_FD6_V2","op":"hello"}'
+        require(os.write(6, message) == len(message) and select.select([6], [], [], 2)[0],
+                "premature hello not closed")
+        try:
+            require(not os.read(6, 1), "premature hello answered")
+        except ConnectionResetError:
+            pass
+    else:
+        raise ValueError("unknown topology fault")
+    print(json.dumps({"fault": fault, "pid": os.getpid()}), flush=True)
+
+
+'''
+            require(role_launcher.count(b"def main():") == 1, "fault helper hook drifted")
+            role_launcher = role_launcher.replace(b"def main():", helpers + b"def main():")
         PROBE.protected_file(path, role_launcher, mode=0o555)
         PROBE.protected_file(LAUNCH.UNIT_ROOT / unit_name, unit_raw, mode=0o644)
         result = run(PROBE.PYTHON, "-I", "-B", str(ROOT / "tests/linux/package-closed-e2-node-fixture.py"), role,
@@ -315,6 +374,15 @@ def proc_role(role, event, declaration, projection, pair_sha, ready=None):
                 {int(item.name) for item in (child_proc / "fd").iterdir()} == {0, 1, 2, 3, 6, 7, 8, 9},
                 "selected reserved FD6 child identity mismatch")
         fd6 = proc / "fd/6"
+        adoption = [entry for entry in events(role) if entry.get("protocol") == "POSTA_CLOSED_E2_TOPOLOGY_V1"]
+        require(adoption == [{"protocol": "POSTA_CLOSED_E2_TOPOLOGY_V1", "pid": pid,
+                              "invocation": state["InvocationID"], "pairSha256": pair_sha,
+                              "manifestSha256": binding["manifestSha256"], "peerPid": child,
+                              "fd6": str(fd6.stat().st_ino), "authority": False, "lease": False,
+                              "hello": False, "send": False}] and
+                f"POSTA_CLOSED_E2_FD6_PARENT_STARTTIME={LAUNCH.starttime(pid)}".encode() in environments and
+                23 not in fds and declaration["fd6Topology"]["handoffFd"] == 23,
+                "one-shot FD6 topology proof missing or handoff still open")
         flags6 = next(line.split()[1] for line in (proc / "fdinfo/6").read_text().splitlines()
                       if line.startswith("flags:"))
         require(stat.S_ISSOCK(fd6.stat().st_mode) and fds[6] != fds[7] and
@@ -544,6 +612,8 @@ def verify_extra_fd(records, projection):
             "fault launcher selection drifted")
     before = originals(projection)
     synthetic = LAUNCH.LANDLOCK_SYNTHETIC.read_bytes()
+    selector = LAUNCH.TOOLS / "topology-negative"
+    PROBE.protected_file(selector, b"extra")
     with units(*LAUNCH.UIDS):
         for name in LAUNCH.UIDS:
             start(name)
@@ -554,10 +624,27 @@ def verify_extra_fd(records, projection):
                 history[0].get("pid", 0) == history[1].get("pid", 0) > 1 and
                 history[2] == result and result["refused"] == "unexpected pre-exec descriptor",
                 "writable extra FD reached the wrong boundary: " + repr(history))
+    faults = ("consumed", "wrong-key", "generation", "peer", "dead", "hello")
+    for fault in faults:
+        PROBE.replace(selector, fault.encode("ascii"))
+        with units(*LAUNCH.UIDS):
+            for name in LAUNCH.UIDS:
+                start(name)
+            refusal = wait_event(role, lambda item: item.get("protocol") == "POSTA_CLOSED_E2_TOPOLOGY_REFUSED_V1")
+            if fault == "peer":
+                wait_event(role, lambda item: item == {"substituteReplied": True, "parent": refusal["pid"]})
+            history = events(role)
+            require(refusal == {"protocol": "POSTA_CLOSED_E2_TOPOLOGY_REFUSED_V1",
+                                "pid": history[0]["pid"], "authority": False, "send": False} and
+                    {"fault": fault, "pid": refusal["pid"]} in history and
+                    not any(event.get("protocol") in ("POSTA_CLOSED_E2_TOPOLOGY_V1",
+                            "POSTA_CLOSED_E2_PAIRED_OBSERVATION_V1", "POSTA_CLOSED_E2_FD7_DENIAL_V1")
+                            for event in history), "topology fault not contained: " + fault)
     require(originals(projection) == before and LAUNCH.LANDLOCK_SYNTHETIC.read_bytes() == synthetic,
             "pre-exec refusal changed the sealed originals or synthetic file")
     print(json.dumps({"fixtureOnly": True, "pairSha256": pair_sha, "instrumentedCoordinator": True,
                       "extraWritableFdRejectedBeforeExec": True, "noOriginalOrSidecarChange": True,
+                      "topologyFaultsRejected": faults,
                       "send": False, "networkOffline": True}, sort_keys=True))
 
 
@@ -579,6 +666,7 @@ def verify(records, projection):
             "paired restart or original seal invariant failed")
     print(json.dumps({"fixtureOnly": True, "pairSha256": pair_sha, "roles": final,
                       "networkOffline": True, "domainRequests": 1, "send": False,
+                      "topologyProofVerified": True, "receiptSession": False,
                       "invalidHttpDeniedBeforeFD7": 5,
                       "distinctSelectedReleases": True, "noOriginalOrSidecarChange": True,
                       "swappedReleaseAndOldPinAndIndependentGenerationRefused": True,

@@ -1,5 +1,7 @@
 # Estado consolidado da Posta
 
+> **Story 1.1 em 14/12/2026 — identidade dos processos.** O [par de teste isolado](architecture/story-1-1-fd6-post-exec-adoption-candidate-20261214.md) confirmou a identidade após a inicialização e recusou a troca por outro processo ativo. A consulta operacional da campanha ainda exige ativação, custódia contínua do banco e sessão autorizada. O envio permanece fechado.
+
 > **Story 1.1 em 14/12/2026.** O teste local da [CLI e API](cli-aprovacao-campanhas.md) percorreu revisão, consulta, aprovação, invalidação e histórico com duas empresas. A aplicação selecionada sob systemd recusou as cinco rotas de campanha verificadas mesmo após login válido. O [preflight AWS autorizado](qa/post-p1-readonly-preflight-attempt-20261214.md) parou em STS por sessão expirada. O primeiro teste interno ainda depende da integração operacional, validação do ambiente e aprovação da mensagem e destinatário pelo proprietário.
 
 > **Story 1.1, nova medição de 14/12/2026.** Após a otimização das duas auditorias de leitura, a [fixture de 1.000 contatos](qa/story-1.1-escala-inspecao-20261214.md) respondeu em 13,6 s no teste em memória. Em processos Linux separados as três leituras no mesmo FD7 levaram de 9,5 a 10,3 s. A versão com 15.000 contatos excede os limites de preparação da base de teste. A leitura positiva no par selecionado com autoridade real ainda não foi comprovada. Produção e envio continuam bloqueados.

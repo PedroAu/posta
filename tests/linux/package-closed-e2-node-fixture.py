@@ -100,6 +100,7 @@ def stage(role=None):
     for name, original, mode in (
         ("entry.mjs", ROOT / "scripts" / entry, 0o444),
         ("posta-closed-e2-paired-observation.mjs", ROOT / "scripts/posta-closed-e2-paired-observation.mjs", 0o444),
+        ("posta-closed-e2-topology.mjs", ROOT / "scripts/posta-closed-e2-topology.mjs", 0o444),
         ("node", Path("/fixture-deps/node"), 0o555),
         ("node-trust.json", trust, 0o444),
     ):

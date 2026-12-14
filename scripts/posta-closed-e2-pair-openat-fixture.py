@@ -6,6 +6,7 @@ import ctypes
 import errno
 import fcntl
 import hashlib
+import hmac
 import json
 import os
 from pathlib import Path
@@ -14,6 +15,7 @@ import secrets
 import select
 import socket
 import stat
+import struct
 import subprocess
 import sys
 import time
@@ -37,9 +39,9 @@ MODULES = ("posta_main_receipt_closed_pair_fixture.py", "posta_main_receipt_clos
            "posta_intake_coordinator_openat.py", "posta-intake-peer.py")
 ARTIFACTS = {19: "bin/node", 20: "app/intake-coordinator-context.mjs",
              21: "app/intake-loader.mjs", 22: "app/intake-bootstrap.mjs"}
-FD6_TOPOLOGY = {"protocol": "POSTA_CLOSED_E2_RESERVED_FD6_TOPOLOGY_V1", "coordinatorFd": 6,
+FD6_TOPOLOGY = {"protocol": "POSTA_CLOSED_E2_RESERVED_FD6_TOPOLOGY_V2", "coordinatorFd": 6,
                 "domainFd": 7, "targetFd": 4, "sourceFd": 9, "childSlots": [3, 6, 7, 8, 9],
-                "hello": False, "authority": False, "lease": False}
+                "handoffFd": 23, "hello": False, "authority": False, "lease": False}
 LANDLOCK_CANDIDATE = {"protocol": "POSTA_CLOSED_E2_LANDLOCK_CANDIDATE_V1", "minAbi": 3,
                       "handledWriteRights": LANDLOCK_WRITE_RIGHTS, "writeRules": 0,
                       "synthetic": str(LANDLOCK_SYNTHETIC), "alias": str(LANDLOCK_ALIAS),
@@ -248,8 +250,9 @@ def connect(role, pair_sha, peer, stack, end):
         return stream, pin, before
 
 
-def reserved_fd6_child(address, ready, parent, uid, gid):
-    """Hold a peer socket only; FD3/7/8/9 are inert topology placeholders."""
+def reserved_fd6_child(address, ready, parent, uid, gid, parent_start, pair_sha,
+                       generation, invocation, manifest, node_identity, key, end):
+    """Answer one disposable topology challenge; no receipt hello or authority."""
     try:
         for name in os.listdir("/proc/self/fd"):
             fd = int(name)
@@ -265,9 +268,11 @@ def reserved_fd6_child(address, ready, parent, uid, gid):
         os.write(ready, b"1")
         os.close(ready)
         connected, _ = listener.accept()
+        listener.close()  # Its descriptor must not survive the fixed-slot remap.
         require(peer_credentials(connected) == (parent, uid, gid), "reserved FD6 parent mismatch")
+        connected.setsockopt(socket.SOL_SOCKET, socket.SO_PASSCRED, 1)
         connected.setblocking(False)
-        sources = {6: connected.fileno()}
+        sources = {6: connected.detach()}
         for number in (3, 7, 8, 9):
             sources[number] = os.open("/dev/null", os.O_RDONLY | os.O_CLOEXEC)
         copies = {number: fcntl.fcntl(fd, fcntl.F_DUPFD_CLOEXEC, 64) for number, fd in sources.items()}
@@ -284,10 +289,61 @@ def reserved_fd6_child(address, ready, parent, uid, gid):
         require({int(name) for name in os.listdir("/proc/self/fd")
                  if os.path.lexists("/proc/self/fd/" + name)} == {0, 1, 2, 3, 6, 7, 8, 9},
                 "reserved FD6 child descriptor list mismatch")
+        endpoint = socket.socket(fileno=6)
+        child_start = starttime(os.getpid())
+        request = bytearray()
+        while len(request) < 68:
+            require(os.getppid() == parent and time.monotonic() < end,
+                    "reserved FD6 challenge deadline expired")
+            if not select.select([6], [], [], max(0, min(.2, end - time.monotonic())))[0]:
+                continue
+            try:
+                chunk, ancillary, flags, _ = endpoint.recvmsg(69 - len(request), socket.CMSG_SPACE(12))
+            except BlockingIOError:
+                continue
+            require(chunk and not flags & socket.MSG_CTRUNC, "reserved FD6 challenge truncated")
+            credentials = []
+            for level, kind, data in ancillary:
+                if level == socket.SOL_SOCKET and kind == socket.SCM_RIGHTS:
+                    for offset in range(0, len(data) // 4 * 4, 4):
+                        os.close(struct.unpack_from("i", data, offset)[0])
+                    raise ValueError("reserved FD6 received descriptor")
+                require(level == socket.SOL_SOCKET and kind == socket.SCM_CREDENTIALS and len(data) == 12,
+                        "reserved FD6 ancillary mismatch")
+                credentials.append(struct.unpack("3i", data))
+            require(credentials == [(parent, uid, gid)], "reserved FD6 frame credentials mismatch")
+            request.extend(chunk)
+            require(len(request) <= 68 and request[:min(len(request), 4)] == b"P6Q1"[:min(len(request), 4)],
+                    "reserved FD6 challenge framing mismatch")
+        selected_node = os.stat(f"/proc/{parent}/exe")
+        require(os.getppid() == parent and starttime(parent) == parent_start and
+                peer_credentials(endpoint) == (parent, uid, gid) and
+                Path(f"/proc/{parent}/cgroup").read_text().splitlines() ==
+                ["0::/system.slice/" + unit("coordinator")] and
+                b"INVOCATION_ID=" + invocation.encode() in
+                Path(f"/proc/{parent}/environ").read_bytes().split(b"\0") and
+                (selected_node.st_dev, selected_node.st_ino) == node_identity,
+                "reserved FD6 selected Node identity mismatch")
+        parent_fd6 = os.stat(f"/proc/{parent}/fd/6")
+        require(stat.S_ISSOCK(parent_fd6.st_mode), "reserved FD6 parent socket mismatch")
+        context = ":".join(("POSTA_CLOSED_E2_TOPOLOGY_V1", pair_sha, generation, invocation,
+                            manifest, str(parent), parent_start, str(os.getpid()), child_start,
+                            str(parent_fd6.st_ino))).encode("ascii")
+        nonce = bytes(request[4:36])
+        require(hmac.compare_digest(bytes(request[36:]), hmac.new(key, b"P6Q1" + context + nonce,
+                                                                  hashlib.sha256).digest()),
+                "reserved FD6 challenge authentication failed")
+        reply = b"P6R1" + hmac.new(key, b"P6R1" + context + nonce, hashlib.sha256).digest()
+        key[:] = bytes(len(key))
+        sent = 0
+        while sent < len(reply):
+            require(os.getppid() == parent and time.monotonic() < end,
+                    "reserved FD6 response deadline expired")
+            if select.select([], [6], [], max(0, end - time.monotonic()))[1]:
+                sent += endpoint.send(reply[sent:])
         while os.getppid() == parent:
             if select.select([6], [], [], .2)[0]:
-                # Even a syntactically valid hello is forbidden in this slice.
-                os._exit(3 if os.read(6, 1) else 0)
+                os._exit(3 if endpoint.recv(1) else 0)
         os._exit(0)
     except BaseException:
         os._exit(4)
@@ -298,17 +354,26 @@ def peer_credentials(stream):
         socket.SOL_SOCKET, socket.SO_PEERCRED, 12)))
 
 
-def reserved_fd6(pair, pair_sha, invocation, stack, end):
+def reserved_fd6(pair, pair_sha, invocation, manifest, parent_start, node_identity, stack, end):
     require(pair["generation"] and invocation, "reserved FD6 pair unavailable")
     parent, uid, gid = os.getpid(), os.getuid(), os.getgid()
     address = "\0posta-e2-fd6-" + pair_sha[:12] + "-" + pair["generation"][:12] + "-" + secrets.token_hex(8)
+    key = bytearray(secrets.token_bytes(32))
+    handoff_read, handoff_write = os.pipe2(os.O_CLOEXEC | os.O_NONBLOCK)
+    stack.callback(os.close, handoff_read)
     read_ready, write_ready = os.pipe2(os.O_CLOEXEC)
     child = os.fork()
     if child == 0:
         os.close(read_ready)
-        reserved_fd6_child(address, write_ready, parent, uid, gid)
+        reserved_fd6_child(address, write_ready, parent, uid, gid, parent_start, pair_sha,
+                           pair["generation"], invocation, manifest, node_identity, key, end)
         os._exit(4)
     os.close(write_ready)
+    try:
+        require(os.write(handoff_write, key) == 32, "reserved FD6 handoff incomplete")
+    finally:
+        key[:] = bytes(len(key))
+        os.close(handoff_write)
     try:
         require(select.select([read_ready], [], [], max(.01, end - time.monotonic()))[0] == [read_ready] and
                 os.read(read_ready, 1) == b"1", "reserved FD6 child not ready")
@@ -328,7 +393,7 @@ def reserved_fd6(pair, pair_sha, invocation, stack, end):
     pidfd = os.pidfd_open(child)
     stack.callback(os.close, pidfd)
     require(not select.select([pidfd], [], [], 0)[0], "reserved FD6 child exited")
-    return stream, child, child_start, pidfd
+    return stream, child, child_start, pidfd, handoff_read
 
 
 def check_writable_resources(expected, expected_stdout=None):
@@ -478,8 +543,12 @@ def main():
         peer_socket = stamp(os.fstat(stream.fileno()))
         fd6 = None
         if role == "coordinator":
-            fd6, fd6_child, fd6_start, fd6_pidfd = reserved_fd6(pair, pair_sha, invocation, stack, deadline)
+            node_stat = os.fstat(contract["artifact_fds"]["bin/node"])
+            fd6, fd6_child, fd6_start, fd6_pidfd, fd6_handoff = reserved_fd6(
+                pair, pair_sha, invocation, binding["manifestSha256"], own_start,
+                (node_stat.st_dev, node_stat.st_ino), stack, deadline)
         sources = {7: stream.fileno(), **({6: fd6.fileno()} if fd6 is not None else {}),
+                   **({23: fd6_handoff} if fd6 is not None else {}),
                    **{fd: contract["artifact_fds"][name] for fd, name in ARTIFACTS.items()}}
         loader = release._loader_data_url(contract)
         copies = {}
@@ -574,6 +643,9 @@ def main():
                    **({"POSTA_CLOSED_E2_FD6_PEER_PID": str(fd6_child),
                        "POSTA_CLOSED_E2_FD6_PEER_STARTTIME": fd6_start,
                        "POSTA_CLOSED_E2_FD6_GENERATION": pair["generation"],
+                       "POSTA_CLOSED_E2_FD6_INO": str(os.fstat(6).st_ino),
+                       "POSTA_CLOSED_E2_FD6_PARENT_STARTTIME": own_start,
+                       "POSTA_CLOSED_E2_FD6_MANIFEST": binding["manifestSha256"],
                        "POSTA_CLOSED_E2_LANDLOCK_TARGET": projection["target"]["file"]["path"],
                        "POSTA_CLOSED_E2_LANDLOCK_ALIAS": str(LANDLOCK_ALIAS),
                        "POSTA_CLOSED_E2_LANDLOCK_SYNTHETIC": str(LANDLOCK_SYNTHETIC)}
