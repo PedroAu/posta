@@ -1,6 +1,6 @@
 # Story 1.1 — contrato candidato de adoção FD6 após `exec`
 
-**Estado:** proposta arquitetural para revisão; somente fixture Linux. Não autoriza `hello`, grant, GET 0019, escrita, seleção produtiva ou envio. A [Story 1.1](../stories/1.1.story.md) permanece `InProgress`.
+**Estado em 14/12/2026.** O perfil de teste selecionado sob systemd comprova uma confirmação de estado por FD6. O perfil CLOSED continua separado. A consulta 0019, autorização de escrita, seleção produtiva e envio permanecem bloqueados nesse par. A [Story 1.1](../stories/1.1.story.md) continua `InProgress`.
 
 ## Problema e fontes
 
@@ -125,13 +125,24 @@ Antes de substituir o processo pelo Node, o lançador confere novamente os pares
 
 Em ambos os casos, o controlador confere os hashes e inodes da origem, do MAIN e do backup, ausência de arquivos auxiliares SQLite, terminal e liberação da trava. A sessão HTTP é sintética. O perfil apenas confirma o estado e recusa a operação. A autoridade de migração simulada, o CAS volátil e o uso de `--allow-worker` para carregar a release de teste limitam esta prova ao contêiner.
 
+## Confirmação vinculada à execução selecionada em 14/12/2026
+
+No [ensaio de adoção](../qa/story-1-1-selected-snapshot-20261214.json), o supervisor aceita o protocolo `POSTA_SELECTED_SNAPSHOT_FD6_V1` exclusivamente no modo de teste `--selected-snapshot`, com sinal de conclusão da ativação V3, FD24 e sem modo de escrita. Esse caminho recusa a confirmação anterior e pedidos de autorização. Os demais modos preservam seu protocolo.
+
+1. O [supervisor](../../scripts/posta-receipt-supervisor-fd6-fixture.py) confirma os processos, trava, intenção, terminal e eleição da ativação. Obtém do systemd o PID principal, a invocação, o grupo de controle e o arquivo da unidade. Reconstrói a identidade a partir das credenciais protegidas do par e da seleção. Confere os hashes da declaração, unidade, seleção e manifesto.
+2. Depois da confirmação, o supervisor gera 32 bytes aleatórios próprios desta ativação. O [lançador](../../scripts/posta-activated-e2-systemd-fixture.py) os recebe pelo canal privado de conclusão e transfere uma única cópia ao Node por pipe anônimo não bloqueante no FD23. A chave não integra ambiente, argumentos, evidência ou arquivos. O consumidor exige exatamente 32 bytes e EOF, fecha o descritor e limpa o buffer. A ausência do pipe original no processo é conferida de fora.
+3. O [consumidor de FD6](../../scripts/posta-activated-e2-adoption.mjs) gera desafio e identificador novos. O HMAC-SHA256 abrange o JSON canônico com LF, prefixado por `Q1` e byte zero no pedido ou `R1` e byte zero na resposta. A seleção vincula declaração do par, geração, invocação, manifesto, PID e instante de início de ambos os processos e inode do canal do coordenador. O supervisor exige as credenciais de processo do kernel e a seleção exata, confronta o executável e os quatro descritores com a release e repete as verificações após observar o CAS.
+4. O Node compara a resposta inteira e o MAC, reconfere a trava e os canais e consome uma marca privada uma vez, dentro de quatro segundos. A resposta limita o estado a `snapshotOnly:true`, `queryOnly:true` e `scopeAvailable:false`. A marca não abre o banco nem identifica um operador conectado. Qualquer falha encerra a tentativa.
+
+O cenário `--activated-e2-stale-generation` altera apenas a geração fornecida pelo lançador descartável antes de empacotá-lo. A chave é válida. O teste exige a recusa explícita pelo supervisor após validar o MAC, saída da unidade sem confirmação positiva e originais intactos. Os [testes de protocolo](../../tests/posta_selected_snapshot_test.py) exercitam ainda perda de resposta, geração ou desafio divergente, troca de chave, ampliação de escopo e reutilização da marca.
+
 ## Decisões abertas antes de implementar autoridade
 
 - Repetir os controles do perfil de teste sob a política de produção, com autoridade independente, auditoria de Landlock e seleção da release sujeita a QA.
-- Definir formato, custódia, autenticação independente e consumo único do handoff pós-exec; como o supervisor vincula esse handoff ao CAS e à ativação sem confiar em bytes fornecidos pelo caller.
-- Criar API de adoção e transporte FD6 por `node:fs`, separada dos tickets/`WeakMap` existentes; critérios de revogação após cada limite assíncrono e de recuperação após perda de resposta.
+- Validar barreiras contra descritor ou mapping gravável herdado, troca de descritor após execução e reinício sem proteção. O perfil de teste usa auxiliares e credenciais próprias do contêiner.
+- Antes de atender GET, separar a confirmação de estado da autorização de leitura, autenticar a sessão do operador e o tenant no coordenador, confrontar o head com a autoridade e repetir a auditoria antes de liberar a projeção. A resposta incerta exige reconciliação.
 - QA da composição integral sob os dois processos selecionados, incluindo morte do preparador/bridge/CAS, reinício, competição de gerações e conservação de head, journal, originais E2 e sidecars. O CAS atual é de fixture e volátil; o host real e a origem V0 não foram qualificados.
 
 Nenhuma decisão do proprietário é necessária para desenhar ou testar essa fixture local. Para a fonte real, ainda são necessários o plano V0 e as decisões administrativas da [Story 1.1.2](../stories/1.1.2.story.md), o pacote P2/backup/corte aprovado e, antes de qualquer transmissão, a aprovação específica da campanha e do envio. A decisão já registrada de invalidar sessões V0 não autoriza esses passos.
 
-Até as decisões técnicas acima serem fechadas e testadas, a topologia FD6 é somente uma prova de descritores e o primeiro envio permanece **NO-GO**.
+O primeiro envio permanece **NO-GO**.

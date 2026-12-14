@@ -1,7 +1,8 @@
 // Fixture-only selected Node entry. FD6 proves a snapshot-only receipt session;
 // FD7 remains deny-only and never opens a database or a send scope.
-import {createHash, randomBytes} from 'node:crypto';
-import {fstatSync, readFileSync, readSync, writeSync} from 'node:fs';
+import {adoptSnapshot, consumeSnapshot} from './posta-activated-e2-adoption.mjs';
+import {createHash} from 'node:crypto';
+import {fstatSync, readFileSync, readSync} from 'node:fs';
 import {closeOperationalDomainChannel, loadOperationalDomainCoordinatorChannel,
   runOperationalDomainRequestLoop} from '/workspace/server/intake/operational-domain-channel.mjs';
 import {campaignRevisionOperationIdValid, campaignRevisionWriteOperation,
@@ -12,9 +13,6 @@ const O_PATH=0o10000000;
 const O_NONBLOCK=0o4000;
 const O_ACCMODE=3;
 const hex64=value=>typeof value==='string'&&/^[a-f0-9]{64}$/.test(value);
-const wire=value=>JSON.stringify(value,(_key,item)=>item&&typeof item==='object'?
-  Object.fromEntries(Object.entries(item).sort(([a],[b])=>a<b?-1:a>b?1:0)):item)+'\n';
-
 function fdFlags(fd){
   const info=readFileSync(`/proc/self/fdinfo/${fd}`,'ascii');
   const flags=/^flags:\s+([0-7]+)$/m.exec(info);
@@ -51,30 +49,6 @@ function leaseHeld(){
   return {dev:lease.dev,ino:lease.ino,ctimeNs:lease.ctimeNs};
 }
 
-async function readHello(){
-  const deadline=performance.now()+4000;
-  const frame=Buffer.alloc(8192);
-  let length=0;
-  while(length<frame.length){
-    if(performance.now()>=deadline)fail();
-    let count;
-    try{count=readSync(6,frame,length,frame.length-length,null);}
-    catch(error){
-      if(!['EAGAIN','EWOULDBLOCK'].includes(error?.code))throw error;
-      await new Promise(resolve=>setTimeout(resolve,10));
-      continue;
-    }
-    if(count<=0)fail();
-    length+=count;
-    const newline=frame.subarray(0,length).indexOf(10);
-    if(newline!==-1){
-      if(newline!==length-1)fail();
-      return frame.subarray(0,length);
-    }
-  }
-  fail();
-}
-
 function quietSocket(fd){
   if(!(fdFlags(fd).flags&O_NONBLOCK)||!fstatSync(fd).isSocket())fail();
   try{
@@ -87,7 +61,7 @@ if(process.platform!=='linux'||process.version!=='v22.23.5'||
    process.geteuid()!==23101||process.getegid()!==23101)fail();
 const data=JSON.parse(process.env.POSTA_NATIVE_RECEIPT_TEST??'null');
 if(!data||Object.keys(data).sort().join(',')!==
-   'instance,invocation,launcher,manifestSha256,pairSha256,scope,source,targetSha256,winner'||
+   'handoffIno,instance,invocation,launcher,manifestSha256,pairSha256,scope,selection,source,targetSha256,winner'||
    !hex64(data.pairSha256)||!hex64(data.manifestSha256)||!hex64(data.targetSha256)||
    typeof data.invocation!=='string'||!/^[a-f0-9]{32}$/.test(data.invocation)||
    data.launcher?.pid!==process.pid||typeof data.launcher.startTime!=='string'||
@@ -100,23 +74,26 @@ if(source.dev!==data.source?.dev||source.ino!==data.source?.ino||
    source.sha256!==data.source?.sha256||target.dev!==data.winner?.mainDev||
    target.ino!==data.winner?.mainIno||target.sha256!==data.targetSha256)fail();
 const lease=leaseHeld();
-quietSocket(3);
-const request={protocol:'POSTA_MAIN_RECEIPT_FIXTURE_SUPERVISOR_FD6_V2',op:'hello',
-  challenge:randomBytes(16).toString('hex'),sessionId:randomBytes(16).toString('hex'),scope:data.scope};
-const outgoing=Buffer.from(wire(request));
-if(writeSync(6,outgoing)!==outgoing.length)fail();
-const profile={schemaVersion:'0019',possibleKind:'campaign-revision',queryOnly:true,
-  snapshotOnly:true,scopeAvailable:false,leaseObserved:true};
-if(!(await readHello()).equals(Buffer.from(wire({...request,instance:data.instance,profile,winner:data.winner}))))fail();
-const afterHello=leaseHeld();
-if(afterHello.dev!==lease.dev||afterHello.ino!==lease.ino||afterHello.ctimeNs!==lease.ctimeNs)fail();
-if(original(9,0o100444n).sha256!==source.sha256||original(4,0o100600n).sha256!==target.sha256)fail();
-quietSocket(3);
-quietSocket(7);
-if(fstatSync(7).ino===fstatSync(6).ino||
+const selection=data.selection;
+if(!selection||selection.nodePid!==process.pid||selection.nodeStart!==data.launcher.startTime||
+   selection.manifestSha256!==data.manifestSha256||selection.pairSha256!==data.pairSha256||
+   selection.invocation!==data.invocation||!hex64(selection.generation)||
    process.env.POSTA_INTAKE_ROLE!=='coordinator'||process.env.POSTA_CLOSED_E2_PAIR_SHA256!==data.pairSha256)fail();
+function checkSelected(){
+  const current=leaseHeld();
+  if(current.dev!==lease.dev||current.ino!==lease.ino||current.ctimeNs!==lease.ctimeNs||
+     String(fstatSync(6,{bigint:true}).ino)!==selection.channelIno||fstatSync(7).ino===fstatSync(6).ino)fail();
+  quietSocket(3);
+  quietSocket(7);
+}
+const handoff=fstatSync(23,{bigint:true});
+if(!handoff.isFIFO()||String(handoff.ino)!==data.handoffIno)fail();
+const snapshot=await adoptSnapshot(data,checkSelected);
+if(original(9,0o100444n).sha256!==source.sha256||original(4,0o100600n).sha256!==target.sha256)fail();
+if(!consumeSnapshot(snapshot))fail();
 console.log(JSON.stringify({protocol:'POSTA_ACTIVE_E2_HELLO_V1',pid:process.pid,
-  role:'coordinator',fd:7,domainRequests:false,
+  role:'coordinator',fd:7,domainRequests:false,generation:selection.generation,
+  selectedSnapshot:true,handoffIno:data.handoffIno,supervisorPid:selection.supervisorPid,supervisorStart:selection.supervisorStart,
   invocation:data.invocation,pairSha256:data.pairSha256,manifestSha256:data.manifestSha256,
   scopeAvailable:false,send:false}));
 

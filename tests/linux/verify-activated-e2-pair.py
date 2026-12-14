@@ -291,9 +291,19 @@ def verify(declaration, pair_sha, projection, events, *, revoke=False):
         item.get("pid") == coordinator["pid"] and
         item.get("invocation") == coordinator["invocation"], "active E2 hello")
     require(hello.get("pairSha256") == pair_sha and
+            hello.get("selectedSnapshot") is True and hello.get("generation") == declaration["generation"] and
             hello.get("manifestSha256") == declaration["roles"]["coordinator"]["manifestSha256"] and
             hello.get("scopeAvailable") is False and hello.get("send") is False,
             "active hello exceeds fixture scope")
+    supervisor = Path("/proc") / str(hello["supervisorPid"])
+    coord = Path("/proc") / str(coordinator_pid)
+    require((supervisor / "stat").read_text().rsplit(")", 1)[1].split()[19] == hello["supervisorStart"]
+            and (supervisor / "cgroup").read_bytes() == (coord / "cgroup").read_bytes()
+            and (supervisor / "cmdline").read_bytes().split(b"\0")[3] ==
+            b"/workspace/scripts/posta-receipt-supervisor-fd6-fixture.py", "unbound supervisor")
+    require(re.fullmatch(r"[1-9][0-9]*", hello["handoffIno"]) and
+            all(os.readlink(p) != "pipe:[" + hello["handoffIno"] + "]" for p in (coord / "fd").iterdir()),
+            "secret handoff still open")
     for own, peer in ((coordinator, application), (application, coordinator)):
         require(socket_peer(own["pid"], 7) == (peer["pid"], peer["uid"], peer["uid"]),
                 "FD7 kernel peer mismatch")
@@ -329,5 +339,6 @@ def verify(declaration, pair_sha, projection, events, *, revoke=False):
             "sameCoordinatorPidAcrossExec": True, "selectedReleaseFds": [19, 20, 21, 22],
             "coordinatorSqliteDenied": True, "mainReadOnly": True, "custodyReadOnlyLockHeld": True, "fd6Socket": True,
             "fd7KernelPeers": True, "activeHello": True, "reviewHttpStatus": 503,
+            "selectedSnapshot": True, "supervisorIdentityVerified": True, "handoffClosed": True,
             "authorityExitedAfterHello": revoke, "coordinatorRevokedBeforeReview": revoke,
             "correlatedDenials": len(denials), "scopeAvailable": False, "send": False}

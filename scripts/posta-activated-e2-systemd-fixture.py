@@ -92,7 +92,8 @@ def activate(data, target, snapshot, base, stack, pair_sha, invocation, ensure_p
     op = data['operation']
     require(op['scope'] == runner.native._pick(snapshot['target']['identity'], runner.native._SCOPE)
             and op['predecessor'] == snapshot['target']['head'])
-    check, complete, streams, identity, _ = runner.launch(stack, target.parent, op)
+    selection = dict(pairSha256=pair_sha, invocation=invocation)
+    check, complete, streams, identity, _ = runner.launch(stack, target.parent, op, selected_snapshot=selection)
     observe = observations(base, op, pair_sha, invocation, stack)
 
     def authenticate():
@@ -114,14 +115,23 @@ def activate(data, target, snapshot, base, stack, pair_sha, invocation, ensure_p
         observe=observe, authenticate=authenticate)
     verify = publish()
     verify()
-    complete()
+    secret = complete()
+    handoff, writer = os.pipe2(os.O_CLOEXEC | os.O_NONBLOCK)
+    stack.callback(os.close, handoff)
+    try:
+        require(os.write(writer, secret) == 32)
+    finally:
+        os.close(writer)
+        del secret
     verify()
     streams[0].setblocking(False)
     streams[1].setblocking(False)
     public = dict(launcher=identity, scope=op['scope'], winner=op['binding'], instance=op['instance'],
                   source=runner.native._pick(snapshot['source']['file'], ('dev', 'ino', 'sha256')),
                   targetSha256=snapshot['target']['file']['sha256'], pairSha256=pair_sha, invocation=invocation)
-    return runner, streams, public, verify
+    public['selection'] = selection
+    public['handoffIno'] = str(os.fstat(handoff).st_ino)
+    return runner, streams, public, verify, handoff
 
 
 def main():
@@ -206,10 +216,12 @@ def main():
                    POSTA_CLOSED_E2_PEER_INVOCATION=remote[3])
         fds = {7: domain.fileno(), **{slot: contract['artifact_fds'][path] for slot, path in base.ARTIFACTS.items()}}
         if coordinator:
-            runner, streams, public, verify = activate(data, target, snapshot, base, stack, pair_sha, invocation, ensure_peer)
+            runner, streams, public, verify, handoff = activate(
+                data, target, snapshot, base, stack, pair_sha, invocation, ensure_peer)
             public['manifestSha256'] = bound['manifestSha256']
+            public['selection'].update(generation=pair['generation'], manifestSha256=bound['manifestSha256'])
             env['POSTA_NATIVE_RECEIPT_TEST'] = json.dumps(public, separators=(',', ':'))
-            fds.update({4:4, 9:9, 24:24})
+            fds.update({4:4, 9:9, 23:handoff, 24:24})
             fds.update({slot: handle.fileno() for slot, handle in zip((3,6,8,10), streams)})
         release.revalidate_release_contract(contract, credentials, releases)
         require(read('activation-pair') == raw and helper_pins() == pair['helpers']
@@ -230,7 +242,7 @@ def main():
             runner.restrict(target)
             base.check_writable_resources(keep, stdout)
         runtime = '/proc/self/fd/19'
-        access = ('/proc/self/stat', *('/proc/self/fdinfo/' + str(fd) for fd in (3, 4, 6, 7, 9, 24))) if coordinator else ()
+        access = ('/proc/self/stat', *('/proc/self/fdinfo/' + str(fd) for fd in (3, 4, 6, 7, 9, 23, 24))) if coordinator else ()
         os.execve(runtime, (runtime, '--no-addons','--permission','--allow-worker',
                            '--disable-warning=ExperimentalWarning','--allow-fs-read=/proc/self/fd/20',
                            '--allow-fs-read=/proc/self/fd/22', *('--allow-fs-read='+path for path in access),

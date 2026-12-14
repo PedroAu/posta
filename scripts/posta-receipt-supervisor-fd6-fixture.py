@@ -4,6 +4,7 @@
 from contextlib import ExitStack
 import fcntl
 import hashlib
+import hmac
 import importlib.util
 import json
 import os
@@ -13,6 +14,7 @@ import secrets
 import select
 import socket
 import stat
+import subprocess
 import sys
 import time
 
@@ -393,13 +395,102 @@ def approval_continuation_reply(request, issued, profile, observer, authority_cr
     return AUTHORITY.canonical({**request, **tags})
 
 
-def serve(observe_fd, ready_fd, signal_fd=None, review_write=False, approval_write=False, review_approval=False):
+SELECTED = "POSTA_SELECTED_SNAPSHOT_FD6_V1"
+UNIT = "posta-activated-e2-coordinator.service"
+
+
+def selected_identity(profile, *, after_exec):
+    """Derive the identity here. The request and the Node environment cannot select a release."""
+    pid = profile["nodePid"]
+    proc = Path("/proc") / str(pid)
+    credentials = Path("/run/credentials") / UNIT
+    if (not Path("/.dockerenv").is_file() or os.getuid() != 23101
+            or profile["pin"].get("leaseProfile") != CUSTODY_RO or profile["pin"]["leaseSlot"] != 24
+            or os.environ.get("CREDENTIALS_DIRECTORY") != str(credentials)):
+        raise AUTHORITY.unavailable()
+    result = subprocess.run(["/usr/bin/systemctl", "show", "--property=MainPID,InvocationID,ActiveState,"
+                             "ControlGroup,FragmentPath,DropInPaths", UNIT], capture_output=True, text=True,
+                            timeout=2, check=True, env={"PATH": "/usr/bin:/bin", "LC_ALL": "C"})
+    state = dict(line.split("=", 1) for line in result.stdout.splitlines())
+    invocation = os.environ.get("INVOCATION_ID")
+    group = "/system.slice/" + UNIT
+    if (not AUTHORITY.matches(AUTHORITY.HEX32, invocation) or state != dict(
+            MainPID=str(pid), InvocationID=invocation, ActiveState="active", ControlGroup=group,
+            FragmentPath="/etc/systemd/system/" + UNIT, DropInPaths="")
+            or any((p / "cgroup").read_text().splitlines() != ["0::" + group]
+                   for p in (proc, Path("/proc/self"), Path("/proc") / str(profile["authorityPid"]),
+                             Path("/proc") / str(os.getppid())))):
+        raise AUTHORITY.unavailable()
+
+    def credential(name):
+        path = credentials / name
+        info = path.lstat()
+        if (info.st_mode != stat.S_IFREG | 0o400 or info.st_uid != 23101 or info.st_nlink != 1
+                or not 0 < info.st_size <= 65536):
+            raise AUTHORITY.unavailable()
+        raw = path.read_bytes()
+        return AUTHORITY.parse_frame(raw), hashlib.sha256(raw).hexdigest()
+
+    pair, digest = credential("activation-pair")
+    pin, _ = credential("activation-pin")
+    selection, selection_hash = credential("posta-intake-coordinator-release-selection")
+    role = pair["roles"]["coordinator"]
+    manifest = selection["manifestSha256"]
+    root = Path("/opt/posta/releases/activated-e2-coordinator") / ("sha256-" + manifest)
+    metadata = (root / "release-manifest.json").read_bytes()
+    if (pin != dict(protocol="POSTA_ACTIVATED_E2_PIN_V1", pairSha256=digest)
+            or pair["protocol"] != "POSTA_ACTIVATED_E2_PAIR_V1"
+            or not AUTHORITY.matches(AUTHORITY.HEX64, pair["generation"])
+            or role["unit"] != UNIT or selection_hash != role["selectionSha256"]
+            or manifest != role["manifestSha256"] or selection["releaseDir"] != str(root)
+            or hashlib.sha256(metadata).hexdigest() != manifest
+            or hashlib.sha256(Path(state["FragmentPath"]).read_bytes()).hexdigest() != role["unitSha256"]):
+        raise AUTHORITY.unavailable()
+    context = dict(pairSha256=digest, invocation=invocation, generation=pair["generation"],
+                   manifestSha256=manifest, nodePid=pid, nodeStart=profile["nodeStart"],
+                   supervisorPid=os.getpid(), supervisorStart=BRIDGE.process_start(os.getpid()))
+    if after_exec:
+        artifacts = json.loads(metadata)["artifacts"]
+        files = ("bin/node", "app/intake-coordinator-context.mjs", "app/intake-loader.mjs", "app/intake-bootstrap.mjs")
+        if set(artifacts) != set(files) or not os.path.samefile(proc / "exe", root / "bin/node"):
+            raise AUTHORITY.unavailable()
+        for number, name in enumerate(files, 19):
+            path = proc / "fd" / str(number)
+            if not os.path.samefile(path, root / name) or path.stat().st_mode & 0o222:
+                raise AUTHORITY.unavailable()
+        channel = (proc / "fd/6").stat()
+        if not stat.S_ISSOCK(channel.st_mode):
+            raise AUTHORITY.unavailable()
+        context["channelIno"] = str(channel.st_ino)
+    return context
+
+
+def selected_mac(key, direction, payload):
+    return hmac.digest(key, direction + b"\0" + AUTHORITY.canonical(payload), "sha256").hex()
+
+
+def accept_selected(request, selection, key):
+    if (set(request) != {"protocol", "op", "challenge", "sessionId", "scope", "selection", "mac"}
+            or request["protocol"] != SELECTED or request["op"] != "hello"
+            or not AUTHORITY.matches(AUTHORITY.HEX64, request["mac"])):
+        raise AUTHORITY.unavailable()
+    unsigned = {k: v for k, v in request.items() if k != "mac"}
+    if not hmac.compare_digest(request["mac"], selected_mac(key, b"Q1", unsigned)):
+        raise AUTHORITY.unavailable()
+    if AUTHORITY.canonical(request["selection"]) != AUTHORITY.canonical(selection):
+        print("POSTA_SELECTED_SNAPSHOT_IDENTITY_REFUSED", file=sys.stderr, flush=True)
+        raise AUTHORITY.unavailable()
+    return unsigned
+
+
+def serve(observe_fd, ready_fd, signal_fd=None, review_write=False, approval_write=False, review_approval=False,
+          selected=False):
     AUTHORITY.fixture_required()
     if (min(observe_fd, ready_fd) <= 2 or len({observe_fd, ready_fd, 6, DIRECTORY}) != 4
             or not stat.S_ISFIFO(os.fstat(0).st_mode) or not stat.S_ISFIFO(os.fstat(ready_fd).st_mode)):
         raise AUTHORITY.unavailable()
     compound = signal_fd is not None
-    if review_write and not compound:
+    if (review_write and not compound) or (selected and (not compound or review_write)):
         raise AUTHORITY.unavailable()
     if compound and (signal_fd != BRIDGE.ACTIVATION_COMPLETE or signal_fd in (observe_fd, ready_fd)):
         raise AUTHORITY.unavailable()
@@ -471,7 +562,11 @@ def serve(observe_fd, ready_fd, signal_fd=None, review_write=False, approval_wri
                     check_peers()
 
                 attest_activation(observer, authority_cred, completed_chain[2], reprove)
-                signal.sendall(AUTHORITY.canonical({**completion, "accepted": True}))
+                secret = bytearray()
+                if selected:
+                    elected = selected_identity(profile, after_exec=False)
+                    secret.extend(secrets.token_bytes(32))
+                signal.sendall(AUTHORITY.canonical({**completion, "accepted": True}) + secret)
         while True:
             readable, _, _ = select.select(peers, [], [])
             if readable != [fd6]:
@@ -514,14 +609,22 @@ def serve(observe_fd, ready_fd, signal_fd=None, review_write=False, approval_wri
                     raise AUTHORITY.unavailable()
                 fd6.sendall(response)
                 continue
+            if selected:
+                identity = selected_identity(profile, after_exec=True)
+                if {k: v for k, v in identity.items() if k != "channelIno"} != elected:
+                    raise AUTHORITY.unavailable()
+                request = accept_selected(request, identity, secret)
             mode = (request.get("protocol"), request.get("op"))
             begin = ((APPROVAL_WRITE_PROTOCOL, "beginApprovalWrite") if approval_write
                      else (REVIEW_WRITE_PROTOCOL, "beginReviewWrite") if review_write else (REVIEW_PROTOCOL, "beginReview"))
             if review_approval:
                 begin = (REVIEW_APPROVAL_PROTOCOL, "beginReviewWrite")
             review = mode == begin
-            if (set(request) != {"protocol", "op", "challenge", "sessionId", "scope"}
-                    or (mode != (PROTOCOL, "hello") and not (review and completed_chain is not None
+            fields = {"protocol", "op", "challenge", "sessionId", "scope"}
+            if selected:
+                fields.add("selection")
+            if (set(request) != fields
+                    or (mode != (SELECTED if selected else PROTOCOL, "hello") and not (review and completed_chain is not None
                         and request["sessionId"] == profile["compoundSessionId"]))
                     or request["scope"] != profile["scope"]
                     or not AUTHORITY.matches(AUTHORITY.HEX32, request["challenge"])
@@ -562,10 +665,17 @@ def serve(observe_fd, ready_fd, signal_fd=None, review_write=False, approval_wri
             if result["winner"] != expected_winner or activation_chain(profile) != before:
                 raise AUTHORITY.unavailable()
             check_peers()
-            response = AUTHORITY.canonical({
+            payload = {
                 **request, "instance": profile["instance"],
                 "profile": PROFILE, "winner": result["winner"],
-            })
+            }
+            if selected:
+                if selected_identity(profile, after_exec=True) != identity:
+                    raise AUTHORITY.unavailable()
+                reprove()
+                payload["mac"] = selected_mac(secret, b"R1", payload)
+                secret[:] = bytes(len(secret))
+            response = AUTHORITY.canonical(payload)
             if len(response) > AUTHORITY.LIMIT:
                 raise AUTHORITY.unavailable()
             fd6.sendall(response)
@@ -577,9 +687,10 @@ if __name__ == "__main__":
         review_write = len(args) == 4 and args[3] in ("--review-write", "--approval-write", "--review-approval")
         approval_write = review_write and args[3] == "--approval-write"
         review_approval = review_write and args[3] == "--review-approval"
-        if len(args) not in (2, 3) and not review_write:
+        selected = len(args) == 4 and args[3] == "--selected-snapshot"
+        if len(args) not in (2, 3) and not review_write and not selected:
             raise AUTHORITY.unavailable()
         serve(int(args[0]), int(args[1]), int(args[2]) if len(args) >= 3 else None,
-              review_write, approval_write, review_approval)
-    except (IndexError, OSError, ValueError, RuntimeError, RecursionError):
+              review_write, approval_write, review_approval, selected)
+    except (IndexError, KeyError, OSError, ValueError, RuntimeError, RecursionError, subprocess.SubprocessError):
         sys.exit(1)

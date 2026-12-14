@@ -72,7 +72,7 @@ def produce():
     return inputs, snapshot
 
 
-def stage(inputs):
+def stage(inputs, stale):
     base.DOMAIN.mkdir(mode=0o750)
     os.chown(base.DOMAIN, service.ID, base.GROUP)
     base.DOMAIN.chmod(0o2750)
@@ -83,6 +83,11 @@ def stage(inputs):
         unit = profile.unit(role)
         raw = (ROOT / 'tests/fixtures/systemd' / unit).read_bytes()
         script = (ROOT / 'scripts/posta-activated-e2-systemd-fixture.py').read_bytes() + b'\n# ' + role.encode() + b'\n'
+        if role == 'coordinator' and stale:
+            # Only the disposable launcher copy changes. The real supervisor still reads the original generation.
+            pattern = b"generation=pair['generation']"
+            require(script.count(pattern) == 1, 'generation injection target changed')
+            script = script.replace(pattern, b"generation='0' * 64")
         service.protected_file(profile.launcher(role), script, 0o555)
         service.protected_file(base.UNIT_ROOT / unit, raw, 0o644)
         result = run(service.PYTHON, '-I', '-B', str(ROOT / 'tests/linux/package-closed-e2-node-fixture.py'),
@@ -120,14 +125,16 @@ def lease_free(path):
 
 
 def main():
-    require(sys.argv[1:] in ([], ['--authority-exit']) and os.geteuid() == 0 and Path('/.dockerenv').is_file()
+    require(sys.argv[1:] in ([], ['--authority-exit'], ['--stale-generation']) and os.geteuid() == 0
+            and Path('/.dockerenv').is_file()
             and Path('/proc/1/comm').read_text().strip() == 'systemd', 'private systemd fixture required')
     service.setup()
     inputs, snapshot = produce()
     main_path = Path(snapshot['target']['file']['path'])
     directory = Path(str(main_path.parent) + '.activation')
     lease_free(directory / 'lease')
-    declaration, pair_sha = stage(inputs)
+    stale = sys.argv[1:] == ['--stale-generation']
+    declaration, pair_sha = stage(inputs, stale)
     with socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET) as server:
         server.bind(profile.ORACLE)
         os.chmod(profile.ORACLE, 0o600)
@@ -156,10 +163,22 @@ def main():
                     challenges.add(challenge)
                     connection.sendall(encode(dict(**request,remoteState='CONFIRMED',head=snapshot['target']['head'])))
             deadline = time.monotonic()+23
-            while not any(e.get('protocol') == 'POSTA_ACTIVE_E2_HELLO_V1' for e in events('coordinator')):
-                require(time.monotonic() < deadline, 'active hello timed out')
-                time.sleep(.1)
-            result = observer.verify(declaration, pair_sha, snapshot, events, revoke=bool(sys.argv[1:]))
+            if stale:
+                unit = profile.unit('coordinator')
+                while run('systemctl', 'is-active', unit, check=False).stdout.strip() != 'failed':
+                    require(time.monotonic() < deadline, 'stale coordinator survived')
+                    time.sleep(.1)
+                journal = run('journalctl', '--no-pager', '-o', 'cat', '-u', unit)
+                require(journal.stdout.splitlines().count('POSTA_SELECTED_SNAPSHOT_IDENTITY_REFUSED') == 1
+                        and not any(e.get('protocol') in ('POSTA_ACTIVE_E2_HELLO_V1', 'POSTA_CLOSED_E2_FD7_DENIAL_V1')
+                                    for e in events('coordinator')), 'stale generation was not explicitly refused')
+                result = dict(fixtureOnly=True, staleGenerationRefused=True, activeHello=False,
+                              scopeAvailable=False, send=False)
+            else:
+                while not any(e.get('protocol') == 'POSTA_ACTIVE_E2_HELLO_V1' for e in events('coordinator')):
+                    require(time.monotonic() < deadline, 'active hello timed out')
+                    time.sleep(.1)
+                result = observer.verify(declaration, pair_sha, snapshot, events, revoke=bool(sys.argv[1:]))
             require(base.sha((directory/'activate-terminal.json').read_bytes()) ==
                     inputs['operation']['binding']['bindingSha256'], 'unexpected terminal')
         except BaseException:

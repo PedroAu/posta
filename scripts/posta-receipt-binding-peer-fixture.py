@@ -68,10 +68,13 @@ def stop(process):
 
 
 def launch(scope, supervisor_pin, operation_enabled, compound=False, review_write=False, approval_write=False,
-           review_approval=False, recovery=False):
+           review_approval=False, recovery=False, selected_snapshot=False):
     PROTOCOL.fixture_required()
     PROTOCOL.scope_key(scope)
     parent = os.getppid()
+    if selected_snapshot and (not compound or review_write or recovery or not isinstance(supervisor_pin, dict) or
+                              supervisor_pin.get("leaseProfile") != PROTOCOL.CONFIRMATION_LEASE_PROFILE):
+        raise PROTOCOL.unavailable()
     if parent <= 1 or not stat.S_ISSOCK(os.fstat(SENTINEL).st_mode):
         raise PROTOCOL.unavailable()
     if (review_write and not compound) or (approval_write and not review_write):
@@ -132,6 +135,8 @@ def launch(scope, supervisor_pin, operation_enabled, compound=False, review_writ
                 fd6.setsockopt(socket.SOL_SOCKET, socket.SO_PASSCRED, 1)
                 supervisor_fds = (observe_peer.fileno(), FD6, ACTIVATION_DIRECTORY, supervisor_sender.fileno())
                 signal_args = [str(ACTIVATION_COMPLETE)] if compound else []
+                if selected_snapshot:
+                    signal_args.append("--selected-snapshot")
                 if review_write:
                     signal_args.append("--review-approval" if review_approval else
                                        "--approval-write" if approval_write else "--review-write")
@@ -257,7 +262,8 @@ def main():
         args = sys.argv[1:]
         writer_modes = ("--compound-review-write-bootstrap", "--compound-approval-write-bootstrap",
                         "--compound-review-approval-bootstrap", "--compound-review-approval-recovery-bootstrap")
-        compound = len(args) == 3 and args[2] in ("--compound-bootstrap", *writer_modes)
+        selected = len(args) == 3 and args[2] == "--selected-snapshot-bootstrap"
+        compound = selected or (len(args) == 3 and args[2] in ("--compound-bootstrap", *writer_modes))
         review_write = compound and args[2] in writer_modes
         approval_write = compound and args[2] == "--compound-approval-write-bootstrap"
         review_approval = compound and args[2] in ("--compound-review-approval-bootstrap",
@@ -268,7 +274,7 @@ def main():
         scope = PROTOCOL.parse_frame(args[0].encode("ascii"))
         operation_enabled = compound or (len(args) == 2 and args[1] == "--operation-bootstrap")
         pin = PROTOCOL.parse_frame(args[1].encode("ascii")) if compound or (len(args) == 2 and not operation_enabled) else None
-        launch(scope, pin, operation_enabled, compound, review_write, approval_write, review_approval, recovery)
+        launch(scope, pin, operation_enabled, compound, review_write, approval_write, review_approval, recovery, selected)
     except (IndexError, OSError, ValueError, RuntimeError, RecursionError):
         return 1
     return 0

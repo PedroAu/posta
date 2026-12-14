@@ -42,7 +42,7 @@ def pair(stack):
     return tuple(stack.enter_context(endpoint) for endpoint in socket.socketpair())
 
 
-def launch(stack, directory, operation):
+def launch(stack, directory, operation, *, selected_snapshot=None):
     scope = operation['scope']
     pid = os.getpid()
     launcher = dict(pid=pid, startTime=bridge.process_start(pid),
@@ -72,8 +72,9 @@ for fd in sources: os.close(fd)
 for src, dst in zip(copies, (3, 6, 7, 8, 9)): os.dup2(src, dst)
 os.execv(sys.executable, [sys.executable, '-I', '-B', *sys.argv[2:]])
 """
+    mode = '--selected-snapshot-bootstrap' if selected_snapshot is not None else '--compound-bootstrap'
     proc = subprocess.Popen([sys.executable, '-I', '-B', '-c', remap, ','.join(map(str, mapping)),
-                             bridge.__file__, wire(scope).decode(), wire(profile).decode(), '--compound-bootstrap'],
+                             bridge.__file__, wire(scope).decode(), wire(profile).decode(), mode],
                             stdin=incoming, stdout=subprocess.PIPE, pass_fds=mapping)
     stack.callback(bridge.stop, proc)
     for peer in (incoming, life, channel, reply):
@@ -86,6 +87,11 @@ os.execv(sys.executable, [sys.executable, '-I', '-B', *sys.argv[2:]])
             ready['compound'] == native._pick(operation, ('binding', 'profileSha256', 'predecessor')))
     pinned = [sentinel, supervisor]
     children = (proc.pid, ready['authorityPid'], ready['supervisorPid'])
+    if selected_snapshot is not None:
+        selected_snapshot.update(supervisorPid=ready['supervisorPid'],
+                                 supervisorStart=bridge.process_start(ready['supervisorPid']),
+                                 nodePid=pid, nodeStart=launcher['startTime'],
+                                 channelIno=str(os.fstat(supervisor.fileno()).st_ino))
     require(len(set(children)) == 3)
     handles = {}
     for child, parent in zip(children, (pid, proc.pid, proc.pid)):
@@ -111,7 +117,12 @@ os.execv(sys.executable, [sys.executable, '-I', '-B', *sys.argv[2:]])
         signal.sendall(wire(request))
         signal.shutdown(socket.SHUT_WR)
         with signal.makefile('rb') as stream:
-            require(stream.read(protocol.LIMIT + 1) == wire(dict(**request, accepted=True)))
+            ack = wire(dict(**request, accepted=True))
+            require(stream.read(len(ack)) == ack)
+            secret = stream.read(protocol.LIMIT + 1)
+            require(len(secret) == (32 if selected_snapshot is not None else 0))
+            if selected_snapshot is not None:
+                return secret
 
     require(check('electBinding'))
     return check, complete, (sentinel, supervisor, election, proc.stdout), launcher, handles[ready['authorityPid']]

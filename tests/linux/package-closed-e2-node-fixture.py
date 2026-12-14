@@ -108,6 +108,8 @@ def stage(role=None, *, activated=False):
     trust = Path("/etc/posta/intake/posta-node22-runtime-trust.json")
     for name, original, mode in (
         ("entry.mjs", ROOT / "scripts" / entry, 0o444),
+        *([("posta-activated-e2-adoption.mjs", ROOT / "scripts/posta-activated-e2-adoption.mjs", 0o444)]
+          if activated and role == "coordinator" else []),
         ("posta-closed-e2-paired-observation.mjs", ROOT / "scripts/posta-closed-e2-paired-observation.mjs", 0o444),
         ("posta-closed-e2-topology.mjs", ROOT / "scripts/posta-closed-e2-topology.mjs", 0o444),
         ("node", Path("/fixture-deps/node"), 0o555),

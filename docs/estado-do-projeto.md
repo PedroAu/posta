@@ -1,5 +1,7 @@
 # Estado consolidado da Posta
 
+> **Story 1.1 em 14/12/2026 — sessão de teste vinculada à execução.** O [supervisor no Linux](architecture/story-1-1-fd6-post-exec-adoption-candidate-20261214.md#confirmação-vinculada-à-execução-selecionada-em-14122026) rejeitou uma geração diferente mesmo com assinatura válida. A aplicação selecionada ainda precisa autenticar o operador e consultar a revisão no banco 0019. Produção e envio continuam bloqueados.
+
 > **Story 1.1 em 14/12/2026 — envio bloqueado.** No [par de teste sob systemd](qa/story-1-1-activated-e2-pair-20261214.json), a aplicação recebeu a recusa do coordenador. Quando a autoridade de teste saiu, o coordenador encerrou e a aplicação manteve o bloqueio. Ainda faltam consulta, revisão e aprovação com sessão real na composição operacional, qualificação da origem e aceite do corte. A [consulta AWS autorizada](qa/post-p1-readonly-preflight-attempt-20261214.md) parou na autenticação.
 
 > **Story 1.1 em 14/12/2026 — primeiro envio bloqueado.** O [lançador Linux de teste](architecture/story-1-1-fd6-post-exec-adoption-candidate-20261214.md#publicação-nativa-e-confirmação-após-exec-em-14122026) gravou a ativação, preservou o PID e obteve a confirmação do supervisor após iniciar o Node. Os [quatro cenários](qa/story-1-1-native-activation-20261214.json) passaram. A integração do serviço selecionado pelo systemd com a aplicação segue pendente. A confirmação local não permite consultar campanhas no serviço, aprovar ou enviar. A AWS continua sem revalidação da sessão da CLI.
