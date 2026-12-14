@@ -1,0 +1,170 @@
+{
+  "story": "1.1",
+  "date": "2026-12-14",
+  "base": "2e71ffa",
+  "fixtureOnly": true,
+  "network": "none",
+  "systemd": {
+    "node": "22.23.5",
+    "commandPrefix": "POSTA_SYSTEMD_OFFLINE=1 python3 tests/linux/run-operational-v2-systemd-composition-fixture.py",
+    "--selected-application-revision": {
+      "fixtureOnly": true,
+      "selectedApplication": true,
+      "coordinator": "V4 test harness",
+      "peerCredentials": true,
+      "http": {
+        "reviewStatus": 201,
+        "approvalStatus": 200,
+        "reviewReplay": true,
+        "originRefused": true,
+        "duplicateCookieRefused": true,
+        "duplicateFieldRefused": true,
+        "tenantOverrideRefused": true,
+        "approvalReplay": true,
+        "inspectionBeforeApproval": true,
+        "inspectionAfterApproval": true,
+        "uuidConflictStatus": 409,
+        "prematureApprovalStatus": 400,
+        "missingSessionStatus": 401,
+        "foreignStatus": 403,
+        "otherActorStatus": 403,
+        "expiredStatus": 401,
+        "sendStatus": 503,
+        "projectionStableAfterSend": true,
+        "cacheNoStore": true,
+        "send": false
+      },
+      "sqlite": {
+        "fixtureOnly": true,
+        "sameMainInode": true,
+        "integrityCheck": true,
+        "foreignKeysValid": true,
+        "twoReceipts": true,
+        "twoJournalEntries": true,
+        "oneNewRevision": true,
+        "oneNewApproval": true,
+        "exactOperationIds": true,
+        "journalHeadChained": true,
+        "zeroJobs": true,
+        "sidecarsAbsent": true,
+        "priorHistoryPreserved": true,
+        "send": false
+      },
+      "awsUsed": false,
+      "sendPermitted": false
+    },
+    "--activated-e2-inspection": {
+      "proof": {
+        "selectedSnapshot": true,
+        "handoffClosed": true,
+        "fd7KernelPeers": true,
+        "supervisorIdentityVerified": true,
+        "mainReadOnly": true,
+        "sqliteReadOnly": true,
+        "fixtureOnly": true,
+        "scopeAvailable": false,
+        "send": false,
+        "http": {
+          "owner": 200,
+          "repeat": 200,
+          "repeatIdentical": true,
+          "cliMatchesHttp": true,
+          "approvalLinked": true,
+          "contactDataAbsent": true,
+          "cacheNoStore": true,
+          "statuses": {
+            "foreign": 403,
+            "otherActor": 403,
+            "expired": 401,
+            "missingSession": 401,
+            "otherRevision": 404,
+            "edit": 503,
+            "approve": 503,
+            "send": 503
+          },
+          "send": false,
+          "afterRevocation": 503
+        },
+        "signedReadObservations": 4
+      },
+      "protocol": "POSTA_ACTIVATED_E2_PAIR_V1",
+      "pairSha256": "c21f9971d4113b03084b3ad37b3d61eb8beadabc829fc7f399c6c764579a1aef",
+      "preparationsExited": true,
+      "syntheticObservations": 2,
+      "terminalMatched": true,
+      "leaseReleased": true,
+      "unchangedDatabase": true,
+      "sourceAndBackupPreserved": true,
+      "awsUsed": false,
+      "sendPermitted": false
+    }
+  },
+  "linux": {
+    "image": "node:26.14.0-bookworm",
+    "python3 tests/linux/run-operational-campaign-revision-fd7.py v4-ro-lease": {
+      "scenario": "v4-ro-lease",
+      "activation": "V3",
+      "twoReceipts": true,
+      "originalFD7": true,
+      "currentCookieWrites": true,
+      "readOnlyReplays": true,
+      "zeroJobs": true
+    },
+    "node --test tests/operational-campaign-revision-{inspect,write}.test.mjs tests/operational-queue-api.test.mjs tests/campaign-approval-{api,cli,queue,rollback-concurrency}.test.mjs tests/campaign-revision-receipts.test.mjs": {
+      "tests": 54,
+      "pass": 53,
+      "fail": 0,
+      "cancelled": 0,
+      "skipped": 1
+    }
+  },
+  "local": {
+    "npm run lint": {
+      "exit": 0,
+      "files": 993,
+      "infos": 6
+    },
+    "npm run typecheck": {
+      "exit": 0
+    },
+    "npm run build": {
+      "exit": 0
+    },
+    "npm test": {
+      "tests": 2468,
+      "pass": 2243,
+      "fail": 0,
+      "cancelled": 0,
+      "skipped": 225
+    },
+    "npm run test:python": {
+      "tests": 984,
+      "passed": 771,
+      "skipped": 213,
+      "failed": 0
+    }
+  },
+  "scope": "Aplicação instalada em contêiner com coordenador V4 de teste. Fonte sintética 0018, migração local 0019, sessões artificiais e autoridade volátil.",
+  "pending": [
+    "Escrita e recuperação com coordenador instalado e autoridade durável",
+    "Autenticação e preflight do host",
+    "Plano e corte V0, backup e restauração",
+    "Descadastros, supressões, fila e aprovação de envio no ambiente real"
+  ],
+  "productionReady": false,
+  "sendPermitted": false,
+  "sha256": {
+    "scripts/posta-selected-revision-application.mjs": "ac9bfc2ded6ce3e72a56740db1b5153a3a60e51432d5468d7bed9687b01f0cd0",
+    "server/campaign-revision-http-write.mjs": "addaa4660d22b00aa739bfcde1341def30e4d26d861c8b1de4abd44789051999",
+    "server/operational-application.mjs": "c46fd72c8596eddc323a8bb7de87db266eb533931810301076686e8042ee90cf",
+    "tests/fixtures/systemd/posta-revision-v4-fixture.service": "40958c756be952586dd5449462638f4dd78b1a73f0832ad5a80f7186907b47fe",
+    "tests/linux/package-closed-e2-node-fixture.py": "40d5ea16748d3a1ead2f286607aea872e4aeca364fab0c19c6ddc1ed961f4ef3",
+    "tests/linux/probe-activated-e2-pair.py": "23b48547ba08b1dba2660aa0a4920fa25398a52fb47347605e025bcd4f769623",
+    "tests/linux/probe-selected-revision.py": "3476dd9b9fbed6d924e9058ab7121738e9198e5a7a4681aa576ea720a4e14cde",
+    "tests/linux/run-operational-v2-systemd-composition-fixture.py": "7656932eb6c06f605cb16e65795223950a88aa430ff1dcf41eb14687928eab94",
+    "tests/linux/selected-revision-v4-coordinator.py": "b72a83386cd59649908cd542ca2c4b3889fa79f623e3d169b19f1dc871c7e974",
+    "tests/linux/verify-activated-e2-pair.py": "ffa37b84b48942a83c8cd341d75fd45ec74e81cd36aa7cf83f44a5865badbbcb",
+    "tests/linux/verify-selected-revision.py": "c4de955e46b02e0834e3ccc3e09ac0d99b67d8920b7281aedc3c2e6c5e807a36",
+    "tests/main-checkpoint-receipt-migration-materializer.test.mjs": "279d943d3250a72b37e272d6327f9a00a6b8d03e50cfacce9afe8aadaea65da9"
+  }
+}

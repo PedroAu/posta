@@ -1,8 +1,7 @@
-import {campaignRevisionOperationIdValid, campaignRevisionWriteOperation, captureCampaignRevisionWritePayload, decodeCampaignRevisionWriteReply} from './campaign-revision-write-contract.mjs';
 import {campaignRevisionFixtureEnabled} from './intake/operational-campaign-revision-fixture.mjs';
 import {revisionJson} from './campaign-revision-http.mjs';
-import {validCampaignRevisionInspectId} from './campaign-approval-inspection-contract.mjs';
 import {readOperationalSessionCookie, inspectCampaignRevisionHttp} from './campaign-revision-http-inspection.mjs';
+import {writeCampaignRevisionHttp} from './campaign-revision-http-write.mjs';
 import {InvalidIntakeRequest,validateManualConfirmation,validateOneClick} from './intake/protocol.mjs';
 // Dedicated application adapter. No database, authority or scope handles are
 // imported here; the authenticated FD7 owner decides every domain operation.
@@ -147,30 +146,12 @@ export function createOperationalApplication({ channel, appUrl }) {
       return res.status(result.status).json(result.body);
     });
     app.post(revisionWrites, async (req, res) => {
-      const unavailable = {error: 'Operação indisponível.'};
-      if (queued >= 32) return res.status(503).json(unavailable);
       const {campaign, operationId} = req.params;
-      if (!validCampaignRevisionInspectId(campaign) || !campaignRevisionOperationIdValid(operationId)) {
-        return res.status(400).json({error: 'Operação inválida.'});
-      }
-      let session;
-      try { session = sessionCookie(req); }
-      catch { return res.status(400).json({error: 'Sessão inválida.'}); }
-      if (!session || Buffer.byteLength(session) > 4096) return res.status(401).json({error: 'Sessão indisponível.'});
-      let request;
-      try { request = captureCampaignRevisionWritePayload(req.body); }
-      catch { return res.status(400).json({error: 'Pedido inválido.'}); }
-      res.set('X-Posta-Operation-Id', operationId);
-      try {
-        const response = await enqueueDomain({operation: campaignRevisionWriteOperation, operationId, session, payload: {campaign, request}});
-        if (response.status !== 200) {
-          return res.status([400, 401, 403].includes(response.status) ? response.status : 503).json(unavailable);
-        }
-        const result = decodeCampaignRevisionWriteReply(response.result, request);
-        return res.status(result.status).json(result.body);
-      } catch {
-        return res.status(503).json(unavailable);
-      }
+      const result=await writeCampaignRevisionHttp({campaign,operationId,
+        session:readOperationalSessionCookie(req.headers.cookie),body:req.body,
+        queued,requestDomain:enqueueDomain});
+      if(result.operationId)res.set('X-Posta-Operation-Id',result.operationId);
+      return res.status(result.status).json(result.body);
     });
   }
   app.get('/api/campaigns/:campaign/report',async(req,res)=>{

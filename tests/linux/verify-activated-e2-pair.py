@@ -197,6 +197,8 @@ def role_observation(role, declaration, pair_sha, projection, events, ready):
         lease_inode = lease_held(proc, Path(projection["target"]["file"]["path"]))
     else:
         expected_route = "inspection-only" if "inspection" in declaration else "review-only"
+        if declaration.get("revisionFixture") is True:
+            expected_route = "revision-only"
         require(ready["pid"] == pid and ready.get("route") == expected_route and
                 ready.get("send") is False, "application HTTP readiness mismatch")
         lease_inode = None

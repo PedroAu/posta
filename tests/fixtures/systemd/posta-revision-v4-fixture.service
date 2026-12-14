@@ -1,0 +1,31 @@
+[Unit]
+Description=Posta private V4 revision test backend
+ConditionPathExists=/.dockerenv
+
+[Service]
+Type=simple
+User=posta-intake-coordinator
+Group=posta-intake-coordinator
+SupplementaryGroups=posta-domain
+ExecStart=/usr/bin/python3 -I -B /run/posta-closed-e2-service-tools/activated-coordinator.py
+LoadCredential=activation-pin:/run/posta-closed-e2-service-authority/activated-coordinator-pin.json
+LoadCredential=activation-pair:/run/posta-closed-e2-service-authority/activated-coordinator.json
+LoadCredential=revision-source:/run/posta-closed-e2-service-authority/revision-source.json
+WorkingDirectory=/workspace
+StandardInput=null
+StandardOutput=truncate:/run/posta-closed-e2-service-authority/revision-test-output
+StandardError=journal
+ProtectSystem=strict
+ProtectHome=yes
+ReadOnlyPaths=/run/posta-closed-e2-service-tools
+ReadWritePaths=/run/posta-closed-e2-paired-domain /run/posta-closed-e2-service-originals
+InaccessiblePaths=/run/posta-closed-e2-service-authority /var/lib/posta-intake-coordinator
+PrivateNetwork=yes
+PrivateDevices=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+UMask=0022
+Restart=no
+TimeoutStartSec=15s

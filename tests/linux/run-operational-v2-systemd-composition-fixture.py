@@ -1319,8 +1319,9 @@ def _outer(domain=False, recovery=False, refuse_mutation=False, application=Fals
             system_state = _wait_systemd(name)
             if activated_pair:
                 proof = _docker(["exec", name, "/usr/bin/python3", "-I", "-B",
-                                 "/workspace/tests/linux/probe-activated-e2-pair.py",
-                                 *(["--" + activated_pair] if activated_pair != "live" else [])],
+                                 "/workspace/tests/linux/probe-selected-revision.py" if activated_pair == "revision"
+                                 else "/workspace/tests/linux/probe-activated-e2-pair.py",
+                                 *(["--" + activated_pair] if activated_pair not in ("live", "revision") else [])],
                                 check=True, stdout=subprocess.PIPE, text=True, timeout=150)
                 print(proof.stdout.strip())
                 return
@@ -1684,6 +1685,8 @@ def main():
         _outer(application=True, closed_application=True, activated_pair="stale-generation")
     elif sys.argv[1:] == ["--activated-e2-inspection"]:
         _outer(application=True, closed_application=True, activated_pair="inspection")
+    elif sys.argv[1:] == ["--selected-application-revision"]:
+        _outer(application=True, closed_application=True, activated_pair="revision")
     elif sys.argv[1:] == ["--closed-e2-live-pair"]:
         _outer(application=True, closed_application=True, live_pair_closed_e2=True)
     elif sys.argv[1:] == ["--closed-e2-live-pair-extra-fd"]:

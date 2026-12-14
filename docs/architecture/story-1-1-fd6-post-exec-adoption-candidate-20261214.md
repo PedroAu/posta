@@ -147,6 +147,16 @@ O [ensaio de leitura](../qa/story-1-1-selected-inspection-20261214.json) usa `--
 
 **Limites da prova.** A observação confirma a eleição da gênese imutável no CAS volátil do ensaio. O verificador rejeita mudança de bytes e não acompanha um banco vivo que recebe novas gravações. Os cookies são semeados antes da migração de teste. A aplicação HTTP em loopback usa o tratamento compartilhado do GET e não executa todo o login da implantação. O processo de teste não agenda nem transmite mensagens.
 
+## Revisão e aprovação pela aplicação selecionada em 14/12/2026
+
+O [ensaio de escrita](../qa/story-1-1-selected-application-revision-20261214.json) instala a aplicação de teste em Linux com systemd e conecta seu FD7 ao coordenador V4 do teste de recibos. O observador confere a seleção da aplicação, os artefatos em execução, as credenciais dos dois extremos do socket e a identidade dos serviços. O coordenador executa o teste Node com o usuário 23101. A seleção da release do coordenador com permissão de escrita continua pendente.
+
+1. O preparador administrativo gera uma origem sintética 0018 com a revisão anterior, as sessões de teste e o pedido previsto. Confere o arquivo antes de encerrar. O serviço recebe uma cópia com metadados e hash verificados e materializa 0019 em diretório privado. O teste mantém a autoridade volátil e a trava de leitura V3 do fluxo V4.
+2. A aplicação compartilha o tratamento do POST com a rota de teste da aplicação operacional. A CLI cria a revisão e aprova seu ID em duas operações distintas. O observador inspeciona a revisão antes e depois da aprovação. Repetir os dois pedidos pelo HTTP com outra sessão do proprietário devolve os mesmos resultados. Alterar o pedido sob o mesmo UUID devolve 409.
+3. A auditoria somente leitura do SQLite compara o banco antes e depois. Exige o mesmo arquivo, os dois UUIDs, os IDs retornados pela API, duas entradas encadeadas e a nova ponta do journal. A revisão e a aprovação anteriores só podem mudar nos campos de invalidação, com a hora da nova revisão e o motivo `new_revision`. O ensaio exige integridade, chaves estrangeiras válidas e zero jobs.
+
+O perfil de leitura continua separado e sem acesso de escrita. Esta execução não demonstra login real, reinício após perda de confirmação no par selecionado, operação com autoridade externa, migração da base V0 nem execução na AWS. A rota de envio é recusada localmente. O ensaio não altera a seleção de produção.
+
 ## Decisões abertas antes de implementar autoridade
 
 - Repetir os controles do perfil de teste sob a política de produção, com autoridade independente, auditoria de Landlock e seleção da release sujeita a QA.

@@ -693,7 +693,9 @@ async function verifyReceiptMigrationFixture(t,approvalScenario,sameGenerationSc
   const shortOwnerExpiry=Date.now()+1800000;
   const fd7=sameGenerationScenario==='fd7'?JSON.parse(process.env.POSTA_FD7_V4_TEST):undefined;
   const custody=readOnlyLease||fd7?.readOnlyLease===true;
-  const seededRequest=fd7?{session:'a'.repeat(64),campaign:'campaign',operationId:fd7.reviewId,payload:fd7.review}:
+  const planned=fd7??(sameGenerationScenario==='closed-projection'&&process.env.POSTA_TEST_ROOT_0018_FD!==undefined&&
+    process.env.POSTA_TEST_REVISION_PLAN?JSON.parse(process.env.POSTA_TEST_REVISION_PLAN):undefined);
+  const seededRequest=planned?{session:'a'.repeat(64),campaign:'campaign',operationId:planned.reviewId,payload:planned.review}:
     {session:sameGenerationScenario==='grant-clock'?'short-owner':'fixture-session',
     campaign:'campaign',operationId:randomUUID(),payload:{
     action:'review',purpose:'Cursos',windowStart:new Date(Date.now()+60000).toISOString(),
@@ -745,7 +747,8 @@ async function verifyReceiptMigrationFixture(t,approvalScenario,sameGenerationSc
   let f,oldPin,sourcePin,source,confirmedDonorHead,keepServiceOriginals=false;
   if(serviceSourceFd!==undefined){
     const native=process.env.POSTA_NATIVE_F1A_TEST==='1'&&sameGenerationScenario?.startsWith('native-f1a-');
-    if(!native)assert.equal(sameGenerationScenario,'closed-projection');
+    if(!native&&!fd7)assert.equal(sameGenerationScenario,'closed-projection');
+    if(fd7)assert.equal(fd7.readOnlyLease,true);
     assert.deepEqual([process.getuid(),process.geteuid(),process.getgid(),process.getegid()],[23101,23101,23101,23101]);
     process.env.NODE_ENV='test';
     process.env.POSTA_TEST_SLICE='1';
@@ -806,7 +809,7 @@ async function verifyReceiptMigrationFixture(t,approvalScenario,sameGenerationSc
       }
       session.run('expired-owner','actor',1);
       session.run('short-owner','actor',shortOwnerExpiry);
-      if(fd7||process.env.POSTA_TEST_ROOT_0018_FD!==undefined&&process.env.POSTA_TEST_SELECTED_INSPECTION==='1'){
+      if(planned||process.env.POSTA_TEST_ROOT_0018_FD!==undefined&&process.env.POSTA_TEST_SELECTED_INSPECTION==='1'){
         user.run('case-peer','tenant','oWNER@example.invalid','Case Peer','synthetic');
         session.run('a'.repeat(64),'actor',shortOwnerExpiry);
         session.run('b'.repeat(64),'foreign-owner',shortOwnerExpiry);

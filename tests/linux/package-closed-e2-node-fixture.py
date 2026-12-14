@@ -101,7 +101,9 @@ def build_candidate(role=None, inspection=False):
                                                 directory / "node-trust.json", BUILDER)
 
 
-def stage(role=None, *, activated=False, inspection=False):
+def stage(role=None, *, activated=False, inspection=False, revision=False):
+    if revision and (role != "application" or not activated or inspection):
+        raise RuntimeError("revision is an isolated application fixture only")
     release_root = ROOT_RELEASE if role is None else ROOT_RELEASE.with_name("closed-e2-paired-" + role)
     launcher = TOOLS / (ENTRY if role is None else "paired-" + role + ".py")
     unit = UNIT if role is None else UNIT.with_name("posta-closed-e2-paired-" + role + ".service")
@@ -119,6 +121,8 @@ def stage(role=None, *, activated=False, inspection=False):
             entry = "posta-activated-e2-coordinator-fixture.mjs"
         if inspection:
             entry = "posta-selected-inspection-" + role + ".mjs"
+        if revision:
+            entry = "posta-selected-revision-application.mjs"
     directory = build_directory(role)
     directory.mkdir(mode=0o700)
     os.chown(directory, BUILDER, BUILDER)
@@ -167,8 +171,9 @@ if __name__ == "__main__":
         arguments.pop()
     if arguments in (["--build"], ["--build-inspection"]) and os.geteuid() == BUILDER:
         print(json.dumps(build_candidate(role, arguments == ["--build-inspection"]), sort_keys=True))
-    elif arguments in ([], ["--activated"], ["--inspection"]) and os.geteuid() == 0 and Path("/.dockerenv").exists():
-        result = stage(role, activated=bool(arguments), inspection=arguments == ["--inspection"])
+    elif arguments in ([], ["--activated"], ["--inspection"], ["--revision"]) and os.geteuid() == 0 and Path("/.dockerenv").exists():
+        result = stage(role, activated=bool(arguments), inspection=arguments == ["--inspection"],
+                       revision=arguments == ["--revision"])
         print(json.dumps({"selection": result["selection"].decode("ascii"),
                           "manifestSha256": result["manifestSha256"]}, sort_keys=True))
     else:

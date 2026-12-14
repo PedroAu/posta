@@ -72,7 +72,10 @@ def produce():
     return inputs, snapshot
 
 
-def stage(inputs, stale, inspection):
+def stage(inputs, stale, inspection, *, revision_plan=None):
+    revision = revision_plan is not None
+    if revision:
+        require(not stale and not inspection and inputs is None, 'separate V4 test fixture required')
     base.DOMAIN.mkdir(mode=0o750)
     os.chown(base.DOMAIN, service.ID, base.GROUP)
     base.DOMAIN.chmod(0o2750)
@@ -81,6 +84,15 @@ def stage(inputs, stale, inspection):
     roles = {}
     for role in base.UIDS:
         unit = profile.unit(role)
+        if revision and role == 'coordinator':
+            raw = (ROOT / 'tests/fixtures/systemd/posta-revision-v4-fixture.service').read_bytes()
+            script = (ROOT / 'tests/linux/selected-revision-v4-coordinator.py').read_bytes()
+            service.protected_file(profile.launcher(role), script, 0o555)
+            service.protected_file(base.UNIT_ROOT / unit, raw, 0o644)
+            roles[role] = dict(unit=unit, launcherSha256=base.sha(script), unitSha256=base.sha(raw),
+                               testSha256=observer.digest(ROOT / 'tests/main-checkpoint-receipt-migration-materializer.test.mjs'),
+                               nodeSha256=observer.digest('/fixture-deps/node'))
+            continue
         raw = (ROOT / 'tests/fixtures/systemd' / unit).read_bytes()
         script = (ROOT / 'scripts/posta-activated-e2-systemd-fixture.py').read_bytes() + b'\n# ' + role.encode() + b'\n'
         if role == 'coordinator' and stale:
@@ -91,17 +103,21 @@ def stage(inputs, stale, inspection):
         service.protected_file(profile.launcher(role), script, 0o555)
         service.protected_file(base.UNIT_ROOT / unit, raw, 0o644)
         result = run(service.PYTHON, '-I', '-B', str(ROOT / 'tests/linux/package-closed-e2-node-fixture.py'),
-                     '--inspection' if inspection else '--activated', role, check=False)
+                     '--revision' if revision else '--inspection' if inspection else '--activated', role, check=False)
         require(result.returncode == 0, 'failed to package ' + role + ': ' + result.stderr[-1500:])
         selection = json.loads(result.stdout)
         roles[role] = dict(unit=unit, launcher=str(profile.launcher(role)), launcherSha256=base.sha(script),
                            unitSha256=base.sha(raw), selectionSha256=base.sha(selection['selection'].encode('ascii')),
                            manifestSha256=selection['manifestSha256'])
-    data = encode(inputs)
-    service.protected_file(AUTH / 'activation-input.json', data, 0o400)
     declaration = dict(protocol='POSTA_ACTIVATED_E2_PAIR_V1', generation=secrets.token_hex(32),
-                       projectionSha256=inputs['sha256'], inputSha256=base.sha(data),
                        roles=roles, helpers=profile.helper_pins())
+    if revision:
+        declaration.update(revisionFixture=True, plan=revision_plan,
+                           sourceSha256=observer.digest(AUTH / 'revision-source.json'))
+    else:
+        data = encode(inputs)
+        service.protected_file(AUTH / 'activation-input.json', data, 0o400)
+        declaration.update(projectionSha256=inputs['sha256'], inputSha256=base.sha(data))
     if inspection:
         snapshot = json.loads(inputs['projection'])
         declaration['inspection'] = dict(ownerEmail='owner@example.invalid', actor='actor', tenantId='tenant',
