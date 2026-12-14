@@ -72,7 +72,7 @@ def produce():
     return inputs, snapshot
 
 
-def stage(inputs, stale):
+def stage(inputs, stale, inspection):
     base.DOMAIN.mkdir(mode=0o750)
     os.chown(base.DOMAIN, service.ID, base.GROUP)
     base.DOMAIN.chmod(0o2750)
@@ -91,7 +91,7 @@ def stage(inputs, stale):
         service.protected_file(profile.launcher(role), script, 0o555)
         service.protected_file(base.UNIT_ROOT / unit, raw, 0o644)
         result = run(service.PYTHON, '-I', '-B', str(ROOT / 'tests/linux/package-closed-e2-node-fixture.py'),
-                     '--activated', role, check=False)
+                     '--inspection' if inspection else '--activated', role, check=False)
         require(result.returncode == 0, 'failed to package ' + role + ': ' + result.stderr[-1500:])
         selection = json.loads(result.stdout)
         roles[role] = dict(unit=unit, launcher=str(profile.launcher(role)), launcherSha256=base.sha(script),
@@ -102,6 +102,10 @@ def stage(inputs, stale):
     declaration = dict(protocol='POSTA_ACTIVATED_E2_PAIR_V1', generation=secrets.token_hex(32),
                        projectionSha256=inputs['sha256'], inputSha256=base.sha(data),
                        roles=roles, helpers=profile.helper_pins())
+    if inspection:
+        snapshot = json.loads(inputs['projection'])
+        declaration['inspection'] = dict(ownerEmail='owner@example.invalid', actor='actor', tenantId='tenant',
+                                         head=snapshot['target']['head'], sha256=snapshot['target']['file']['sha256'])
     pair = encode(declaration)
     sha = base.sha(pair)
     for role in base.UIDS:
@@ -125,16 +129,19 @@ def lease_free(path):
 
 
 def main():
-    require(sys.argv[1:] in ([], ['--authority-exit'], ['--stale-generation']) and os.geteuid() == 0
+    require(sys.argv[1:] in ([], ['--authority-exit'], ['--stale-generation'], ['--inspection']) and os.geteuid() == 0
             and Path('/.dockerenv').is_file()
             and Path('/proc/1/comm').read_text().strip() == 'systemd', 'private systemd fixture required')
     service.setup()
+    inspection = sys.argv[1:] == ['--inspection']
+    if inspection:
+        os.environ['POSTA_TEST_SELECTED_INSPECTION'] = '1'
     inputs, snapshot = produce()
     main_path = Path(snapshot['target']['file']['path'])
     directory = Path(str(main_path.parent) + '.activation')
     lease_free(directory / 'lease')
     stale = sys.argv[1:] == ['--stale-generation']
-    declaration, pair_sha = stage(inputs, stale)
+    declaration, pair_sha = stage(inputs, stale, inspection)
     with socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET) as server:
         server.bind(profile.ORACLE)
         os.chmod(profile.ORACLE, 0o600)
@@ -178,7 +185,18 @@ def main():
                 while not any(e.get('protocol') == 'POSTA_ACTIVE_E2_HELLO_V1' for e in events('coordinator')):
                     require(time.monotonic() < deadline, 'active hello timed out')
                     time.sleep(.1)
-                result = observer.verify(declaration, pair_sha, snapshot, events, revoke=bool(sys.argv[1:]))
+                result = observer.verify(declaration, pair_sha, snapshot, events,
+                                         revoke=sys.argv[1:] == ['--authority-exit'], inspection=inspection)
+                if inspection:
+                    verify = load('tests/linux/verify-selected-inspection.py').verify
+                    args = result.pop('pid'), result.pop('origin'), inputs['inspectionRevision']
+                    result['http'] = verify(*args)
+                    observer.revoke_fixture(result.pop('coordinator'), pair_sha, events)
+                    result['http'].update(verify(*args, revoked=True))
+                    log = run('journalctl', '--no-pager', '-o', 'cat', '-u', profile.unit('coordinator'))
+                    observed = log.stdout.splitlines().count('POSTA_SELECTED_INSPECTION_OBSERVED')
+                    require(observed == 4, 'expected two HTTP reads, one CLI read and one scoped miss')
+                    result['signedReadObservations'] = observed
             require(base.sha((directory/'activate-terminal.json').read_bytes()) ==
                     inputs['operation']['binding']['bindingSha256'], 'unexpected terminal')
         except BaseException:

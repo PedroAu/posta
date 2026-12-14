@@ -1,0 +1,204 @@
+{
+  "story": "1.1",
+  "date": "2026-12-14",
+  "base": "c1dce86",
+  "fixtureOnly": true,
+  "network": "none",
+  "commandPrefix": "POSTA_SYSTEMD_OFFLINE=1 python3 tests/linux/run-operational-v2-systemd-composition-fixture.py",
+  "scenarios": {
+    "--activated-e2-inspection": {
+      "proof": {
+        "selectedSnapshot": true,
+        "handoffClosed": true,
+        "fd7KernelPeers": true,
+        "supervisorIdentityVerified": true,
+        "mainReadOnly": true,
+        "sqliteReadOnly": true,
+        "fixtureOnly": true,
+        "scopeAvailable": false,
+        "send": false,
+        "http": {
+          "owner": 200,
+          "repeat": 200,
+          "repeatIdentical": true,
+          "cliMatchesHttp": true,
+          "approvalLinked": true,
+          "contactDataAbsent": true,
+          "cacheNoStore": true,
+          "statuses": {
+            "foreign": 403,
+            "otherActor": 403,
+            "expired": 401,
+            "missingSession": 401,
+            "otherRevision": 404,
+            "edit": 503,
+            "approve": 503,
+            "send": 503
+          },
+          "send": false,
+          "afterRevocation": 503
+        },
+        "signedReadObservations": 4
+      },
+      "protocol": "POSTA_ACTIVATED_E2_PAIR_V1",
+      "pairSha256": "5e8252808fd0a009cc98ed31e25885e119d82ec6f3cd5805b5fa308943921404",
+      "preparationsExited": true,
+      "syntheticObservations": 2,
+      "terminalMatched": true,
+      "leaseReleased": true,
+      "unchangedDatabase": true,
+      "sourceAndBackupPreserved": true,
+      "awsUsed": false,
+      "sendPermitted": false
+    },
+    "--activated-e2-live-pair": {
+      "proof": {
+        "fixtureOnly": true,
+        "pairSha256": "ce8dcf9686df5603fe53c2484f6996a07f14aebd8788c23789d2108d920a933e",
+        "sameCoordinatorPidAcrossExec": true,
+        "selectedReleaseFds": [
+          19,
+          20,
+          21,
+          22
+        ],
+        "coordinatorSqliteDenied": true,
+        "mainReadOnly": true,
+        "custodyReadOnlyLockHeld": true,
+        "fd6Socket": true,
+        "fd7KernelPeers": true,
+        "activeHello": true,
+        "reviewHttpStatus": 503,
+        "selectedSnapshot": true,
+        "supervisorIdentityVerified": true,
+        "handoffClosed": true,
+        "authorityExitedAfterHello": false,
+        "coordinatorRevokedBeforeReview": false,
+        "correlatedDenials": 3,
+        "scopeAvailable": false,
+        "send": false
+      },
+      "protocol": "POSTA_ACTIVATED_E2_PAIR_V1",
+      "pairSha256": "ce8dcf9686df5603fe53c2484f6996a07f14aebd8788c23789d2108d920a933e",
+      "preparationsExited": true,
+      "syntheticObservations": 2,
+      "terminalMatched": true,
+      "leaseReleased": true,
+      "unchangedDatabase": true,
+      "sourceAndBackupPreserved": true,
+      "awsUsed": false,
+      "sendPermitted": false
+    },
+    "--activated-e2-stale-generation": {
+      "proof": {
+        "fixtureOnly": true,
+        "staleGenerationRefused": true,
+        "activeHello": false,
+        "scopeAvailable": false,
+        "send": false
+      },
+      "protocol": "POSTA_ACTIVATED_E2_PAIR_V1",
+      "pairSha256": "11ae661cf319fddefb78778fb69f566b99ca02763e3a7d5596542ad9af2f582e",
+      "preparationsExited": true,
+      "syntheticObservations": 2,
+      "terminalMatched": true,
+      "leaseReleased": true,
+      "unchangedDatabase": true,
+      "sourceAndBackupPreserved": true,
+      "awsUsed": false,
+      "sendPermitted": false
+    },
+    "--activated-e2-authority-exit": {
+      "proof": {
+        "fixtureOnly": true,
+        "pairSha256": "3069b8728a3a005fcccf4fac23f8568bb2484b6efbe926eb54a46162d92e400a",
+        "sameCoordinatorPidAcrossExec": true,
+        "selectedReleaseFds": [
+          19,
+          20,
+          21,
+          22
+        ],
+        "coordinatorSqliteDenied": true,
+        "mainReadOnly": true,
+        "custodyReadOnlyLockHeld": true,
+        "fd6Socket": true,
+        "fd7KernelPeers": true,
+        "activeHello": true,
+        "reviewHttpStatus": 503,
+        "selectedSnapshot": true,
+        "supervisorIdentityVerified": true,
+        "handoffClosed": true,
+        "authorityExitedAfterHello": true,
+        "coordinatorRevokedBeforeReview": true,
+        "correlatedDenials": 1,
+        "scopeAvailable": false,
+        "send": false
+      },
+      "protocol": "POSTA_ACTIVATED_E2_PAIR_V1",
+      "pairSha256": "3069b8728a3a005fcccf4fac23f8568bb2484b6efbe926eb54a46162d92e400a",
+      "preparationsExited": true,
+      "syntheticObservations": 2,
+      "terminalMatched": true,
+      "leaseReleased": true,
+      "unchangedDatabase": true,
+      "sourceAndBackupPreserved": true,
+      "awsUsed": false,
+      "sendPermitted": false
+    }
+  },
+  "separateLinuxRegressions": {
+    "posta_selected_snapshot_test.py": {
+      "passed": 6,
+      "failed": 0
+    },
+    "operational-campaign-revision-inspect.test.mjs + operational-queue-api.test.mjs": {
+      "passed": 16,
+      "skipped": 1,
+      "failed": 0
+    }
+  },
+  "quality": {
+    "lintFiles": 991,
+    "lintInfos": 6,
+    "typecheck": true,
+    "build": true,
+    "node": {
+      "passed": 2243,
+      "skipped": 225,
+      "failed": 0
+    },
+    "pythonBeforeTwoFocusedTestsAdded": {
+      "passed": 770,
+      "skipped": 212,
+      "failed": 0
+    }
+  },
+  "limits": {
+    "syntheticOwnerSessions": true,
+    "immutableGenesisOnly": true,
+    "volatileCAS": true,
+    "realHost": false,
+    "operationalWritesVerified": false,
+    "productionReady": false,
+    "sendPermitted": false
+  },
+  "sha256": {
+    "scripts/posta-activated-e2-adoption.mjs": "a1ebaa05ab32fd74c067bc5441173ca5685306e2ca76d6576910504e50b2a1b9",
+    "scripts/posta-activated-e2-boundary.mjs": "3116c4b838b27b20e45d4470ef2ccb50fa1b66c7fa1ddc5ae56e56672c4fc0e3",
+    "scripts/posta-activated-e2-coordinator-fixture.mjs": "a5f519608c5675e29451dd1bf80b9a094b012db322b357f455adcdf7291f95ad",
+    "scripts/posta-activated-e2-systemd-fixture.py": "24fc5e2040159a55837c21a009a7f08fe9759d8f40848b56fdb63c02a20dffe2",
+    "scripts/posta-receipt-supervisor-fd6-fixture.py": "cfb79aa302716febfec557b916796a22f4ac443ae460210bce663f0f03c84b0a",
+    "scripts/posta-selected-inspection-application.mjs": "0fa63485fb53f655c121de6fb0f09e6139eb21512473d9ebd28eed7ff6612dfb",
+    "scripts/posta-selected-inspection-coordinator.mjs": "6e12daf62bee3736109d4cacfc345c26a1e9e2eaf80ea8ab5dfb8ea9ca0a68d6",
+    "server/campaign-revision-http-inspection.mjs": "4a9e4e150df7f8db8585a4e6cd37e3562456553766974a9bb4f0791dbcfb922e",
+    "server/operational-application.mjs": "805014154196da7b1bd3d2a2d56bab20548ecdfcb499f667f6b924145f98e9d3",
+    "tests/linux/package-closed-e2-node-fixture.py": "c0ff235d668c214cf65db0beefda35ae4dfc9146244bdb16bcd1dc0c2605b88b",
+    "tests/linux/probe-activated-e2-pair.py": "402342d6828c7867f993508f7535b769549298c840da810c71b13309e17c1eb9",
+    "tests/linux/run-operational-v2-systemd-composition-fixture.py": "89d250c4ffcb2931f72cdb9a326170f1ec36aa0afe5db385c695179e9967cc7a",
+    "tests/linux/verify-activated-e2-pair.py": "e987288d04f38b0888d00af421f9b46bbeafa3deddb41ed329bc9ed02dc6f877",
+    "tests/linux/verify-selected-inspection.py": "29da3dc157ec4432c8a2d13cedaab3d7c9437e5552a7b1f6a955ece21396ac43",
+    "tests/main-checkpoint-receipt-migration-materializer.test.mjs": "014c626a2bfbfb4deb307a73f9eb8b2c485f48faa25f0a08e4d6d6e2d8487e09",
+    "tests/posta_selected_snapshot_test.py": "a29db2d2d19c742a433227726f97910e35c47befe556dfefd35ae8b527fec01f"
+  }
+}

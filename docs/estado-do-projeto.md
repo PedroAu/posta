@@ -1,5 +1,7 @@
 # Estado consolidado da Posta
 
+> **Story 1.1 em 14/12/2026 — consulta autenticada no Linux de teste.** A [CLI e a API](qa/story-1-1-selected-inspection-20261214.json) devolveram a mesma revisão aprovada no banco 0019 imutável. O par selecionado recusou outra conta, outro usuário, sessão vencida e nova consulta após perder a autoridade. Ainda faltam gravação e reconciliação de revisão e aprovação nesse par, autenticação do ambiente real e qualificação da implantação. O [preflight AWS](qa/post-p1-readonly-preflight-attempt-20261214.md) segue pendente de login. O envio continua bloqueado.
+
 > **Story 1.1 em 14/12/2026 — sessão de teste vinculada à execução.** O [supervisor no Linux](architecture/story-1-1-fd6-post-exec-adoption-candidate-20261214.md#confirmação-vinculada-à-execução-selecionada-em-14122026) rejeitou uma geração diferente mesmo com assinatura válida. A aplicação selecionada ainda precisa autenticar o operador e consultar a revisão no banco 0019. Produção e envio continuam bloqueados.
 
 > **Story 1.1 em 14/12/2026 — envio bloqueado.** No [par de teste sob systemd](qa/story-1-1-activated-e2-pair-20261214.json), a aplicação recebeu a recusa do coordenador. Quando a autoridade de teste saiu, o coordenador encerrou e a aplicação manteve o bloqueio. Ainda faltam consulta, revisão e aprovação com sessão real na composição operacional, qualificação da origem e aceite do corte. A [consulta AWS autorizada](qa/post-p1-readonly-preflight-attempt-20261214.md) parou na autenticação.

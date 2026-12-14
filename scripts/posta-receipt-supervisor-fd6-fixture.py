@@ -449,6 +449,15 @@ def selected_identity(profile, *, after_exec):
     context = dict(pairSha256=digest, invocation=invocation, generation=pair["generation"],
                    manifestSha256=manifest, nodePid=pid, nodeStart=profile["nodeStart"],
                    supervisorPid=os.getpid(), supervisorStart=BRIDGE.process_start(os.getpid()))
+    if "inspection" in pair:
+        read = pair["inspection"]
+        if (set(read) != {"actor", "tenantId", "ownerEmail", "sha256", "head"}
+                or read["head"] != profile["compoundPredecessor"]
+                or not AUTHORITY.matches(AUTHORITY.HEX64, read["sha256"])
+                or (read["actor"], read["tenantId"], read["ownerEmail"]) !=
+                ("actor", "tenant", "owner@example.invalid")):
+            raise AUTHORITY.unavailable()
+        context["inspection"] = read
     if after_exec:
         artifacts = json.loads(metadata)["artifacts"]
         files = ("bin/node", "app/intake-coordinator-context.mjs", "app/intake-loader.mjs", "app/intake-bootstrap.mjs")
@@ -467,6 +476,35 @@ def selected_identity(profile, *, after_exec):
 
 def selected_mac(key, direction, payload):
     return hmac.digest(key, direction + b"\0" + AUTHORITY.canonical(payload), "sha256").hex()
+
+
+def selected_observation(request, identity, profile, reader, observer, authority_cred, reprove):
+    key, session, sequence = reader
+    if (set(request) != {"protocol", "op", "challenge", "sessionId", "sequence", "digest", "mac"}
+            or request["protocol"] != "POSTA_SELECTED_INSPECTION_FD6_V1" or request["op"] != "observeHead"
+            or type(request["sequence"]) is not int or request["sequence"] != sequence + 1
+            or request["sessionId"] != session or not AUTHORITY.matches(AUTHORITY.HEX32, request["challenge"])
+            or not AUTHORITY.matches(AUTHORITY.HEX64, request["digest"])
+            or not AUTHORITY.matches(AUTHORITY.HEX64, request["mac"])):
+        raise AUTHORITY.unavailable()
+    payload = {k: v for k, v in request.items() if k != "mac"}
+    if (not hmac.compare_digest(selected_mac(key, b"QI", payload), request["mac"])
+            or selected_identity(profile, after_exec=True) != identity):
+        raise AUTHORITY.unavailable()
+    reprove()
+    query = dict(protocol=AUTHORITY.PROTOCOL, op="observeBinding", scope=profile["scope"],
+                 challenge=secrets.token_hex(16))
+    outgoing = AUTHORITY.canonical(query)
+    if observer.send(outgoing) != len(outgoing):
+        raise AUTHORITY.unavailable()
+    reply = AUTHORITY.credentialled_packet(observer, authority_cred)
+    if (reply != dict(**query, transport="RESPONSE_RECEIVED", state="ELECTED", winner=profile["compoundBinding"])
+            or selected_identity(profile, after_exec=True) != identity):
+        raise AUTHORITY.unavailable()
+    reprove()
+    result = dict(**payload, head=profile["compoundPredecessor"], scopeAvailable=False)
+    result["mac"] = selected_mac(key, b"RI", result)
+    return AUTHORITY.canonical(result)
 
 
 def accept_selected(request, selection, key):
@@ -527,6 +565,7 @@ def serve(observe_fd, ready_fd, signal_fd=None, review_write=False, approval_wri
         node_cred = (profile["nodePid"], os.getuid(), os.getgid())
         authority_cred = (profile["authorityPid"], os.getuid(), os.getgid())
         completed = False
+        reader = None
         issued_review = None
         confirmed_review = None
         approval_prepared = False
@@ -576,6 +615,14 @@ def serve(observe_fd, ready_fd, signal_fd=None, review_write=False, approval_wri
                 return
             request = AUTHORITY.parse_frame(frame)
             if completed:
+                if reader is not None:
+                    response = selected_observation(request, identity, profile, reader, observer, authority_cred, reprove)
+                    if len(response) > AUTHORITY.LIMIT:
+                        raise AUTHORITY.unavailable()
+                    reader[2] += 1
+                    fd6.sendall(response)
+                    print("POSTA_SELECTED_INSPECTION_OBSERVED", file=sys.stderr, flush=True)
+                    continue
                 if not review_write or issued_review is None:
                     raise AUTHORITY.unavailable()
 
@@ -674,6 +721,8 @@ def serve(observe_fd, ready_fd, signal_fd=None, review_write=False, approval_wri
                     raise AUTHORITY.unavailable()
                 reprove()
                 payload["mac"] = selected_mac(secret, b"R1", payload)
+                if "inspection" in identity:
+                    reader = [bytes.fromhex(selected_mac(secret, b"INSPECT", request)), request["sessionId"], 0]
                 secret[:] = bytes(len(secret))
             response = AUTHORITY.canonical(payload)
             if len(response) > AUTHORITY.LIMIT:

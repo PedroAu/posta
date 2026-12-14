@@ -1682,6 +1682,8 @@ def main():
         _outer(application=True, closed_application=True, activated_pair="authority-exit")
     elif sys.argv[1:] == ["--activated-e2-stale-generation"]:
         _outer(application=True, closed_application=True, activated_pair="stale-generation")
+    elif sys.argv[1:] == ["--activated-e2-inspection"]:
+        _outer(application=True, closed_application=True, activated_pair="inspection")
     elif sys.argv[1:] == ["--closed-e2-live-pair"]:
         _outer(application=True, closed_application=True, live_pair_closed_e2=True)
     elif sys.argv[1:] == ["--closed-e2-live-pair-extra-fd"]:

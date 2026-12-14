@@ -220,6 +220,11 @@ def main():
                 data, target, snapshot, base, stack, pair_sha, invocation, ensure_peer)
             public['manifestSha256'] = bound['manifestSha256']
             public['selection'].update(generation=pair['generation'], manifestSha256=bound['manifestSha256'])
+            if 'inspection' in pair:
+                require(pair['inspection']['tenantId'] == snapshot['target']['identity']['tenantId'] and
+                        pair['inspection']['head'] == snapshot['target']['head'] and
+                        pair['inspection']['sha256'] == snapshot['target']['file']['sha256'])
+                public['selection']['inspection'] = pair['inspection']
             env['POSTA_NATIVE_RECEIPT_TEST'] = json.dumps(public, separators=(',', ':'))
             fds.update({4:4, 9:9, 23:handoff, 24:24})
             fds.update({slot: handle.fileno() for slot, handle in zip((3,6,8,10), streams)})
@@ -243,6 +248,8 @@ def main():
             base.check_writable_resources(keep, stdout)
         runtime = '/proc/self/fd/19'
         access = ('/proc/self/stat', *('/proc/self/fdinfo/' + str(fd) for fd in (3, 4, 6, 7, 9, 23, 24))) if coordinator else ()
+        if coordinator and 'inspection' in pair:
+            access += ('/proc/self/fd/4',)
         os.execve(runtime, (runtime, '--no-addons','--permission','--allow-worker',
                            '--disable-warning=ExperimentalWarning','--allow-fs-read=/proc/self/fd/20',
                            '--allow-fs-read=/proc/self/fd/22', *('--allow-fs-read='+path for path in access),

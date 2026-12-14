@@ -140,7 +140,11 @@ export async function adoptSnapshot(data,check){
     checked(check);
     if(performance.now()>=end)throw unavailable();
     const mark=Object.freeze(Object.create(null));
-    marks.set(mark,{check,end});
+    const reader=data.selection.inspection?{
+      sessionId:request.sessionId,head:data.selection.inspection.head,
+      key:Buffer.from(digest(secret,'INSPECT\0',request),'hex'),
+    }:null;
+    marks.set(mark,{check,end,reader});
     return mark;
   }catch{
     closeChannel();
@@ -157,9 +161,38 @@ export function consumeSnapshot(mark){
     idle();
     checked(entry.check);
     if(performance.now()>=entry.end)throw unavailable();
-    return true;
+    return entry.reader?inspectionObserver(entry.reader):true;
   }catch{
     closeChannel();
     throw unavailable();
   }
+}
+
+function inspectionObserver({sessionId,key,head}){
+  let sequence=0,busy=false;
+  const close=()=>{key.fill(0);closeChannel();};
+  return Object.freeze({close,async observe(digestHex,check){
+    try{
+      if(closed||busy||!/^[a-f0-9]{64}$/.test(digestHex))throw unavailable();
+      busy=true;
+      const end=performance.now()+4000;
+      const query={protocol:'POSTA_SELECTED_INSPECTION_FD6_V1',op:'observeHead',
+        challenge:randomBytes(16).toString('hex'),sessionId,sequence:++sequence,digest:digestHex};
+      idle();
+      checked(check);
+      await sendFrame(canonical({...query,mac:digest(key,'QI\0',query)}),check,end);
+      checked(check);
+      const response=await receiveFrame(check,end);
+      checked(check);
+      const body={...query,head,scopeAvailable:false};
+      const expected=canonical({...body,mac:digest(key,'RI\0',body)});
+      if(response.length!==expected.length||!timingSafeEqual(response,expected)||performance.now()>=end)
+        throw unavailable();
+      idle();
+      busy=false;
+    }catch{
+      close();
+      throw unavailable();
+    }
+  }});
 }

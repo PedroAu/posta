@@ -1,6 +1,6 @@
 # Story 1.1 — contrato candidato de adoção FD6 após `exec`
 
-**Estado em 14/12/2026.** O perfil de teste selecionado sob systemd comprova uma confirmação de estado por FD6. O perfil CLOSED continua separado. A consulta 0019, autorização de escrita, seleção produtiva e envio permanecem bloqueados nesse par. A [Story 1.1](../stories/1.1.story.md) continua `InProgress`.
+**Estado em 14/12/2026.** Um novo perfil de inspeção permite consultar a revisão no banco 0019 imutável de teste sob systemd. Os perfis CLOSED e de confirmação isolada continuam separados. A escrita, a seleção produtiva e o envio permanecem bloqueados nesse par. A [Story 1.1](../stories/1.1.story.md) continua `InProgress`.
 
 ## Problema e fontes
 
@@ -136,11 +136,22 @@ No [ensaio de adoção](../qa/story-1-1-selected-snapshot-20261214.json), o supe
 
 O cenário `--activated-e2-stale-generation` altera apenas a geração fornecida pelo lançador descartável antes de empacotá-lo. A chave é válida. O teste exige a recusa explícita pelo supervisor após validar o MAC, saída da unidade sem confirmação positiva e originais intactos. Os [testes de protocolo](../../tests/posta_selected_snapshot_test.py) exercitam ainda perda de resposta, geração ou desafio divergente, troca de chave, ampliação de escopo e reutilização da marca.
 
+## Consulta de revisão no par selecionado em 14/12/2026
+
+O [ensaio de leitura](../qa/story-1-1-selected-inspection-20261214.json) usa `--activated-e2-inspection` com rede externa desabilitada. A origem sintética 0018 contém uma revisão aprovada e sessões de teste. A migração para 0019 preserva o identificador da revisão. O controlador escolhe entradas de aplicação e coordenador específicas, vinculadas aos manifestos e à política de inspeção na declaração protegida. A permissão de leitura da revisão não é ativada na implantação.
+
+1. O autenticador anterior à troca de programa verifica a gênese assinada, catálogo e journal. O [coordenador selecionado](../../scripts/posta-selected-inspection-coordinator.mjs) confere o hash integral do mesmo arquivo e o head fixado na ativação. O carregador desse perfil expõe uma fábrica restrita a FD4, com `readOnly:true` e extensões desativadas. O processo aplica `trusted_schema=OFF` e `query_only=ON`. O observador Linux verifica externamente o modo de abertura do original e da conexão SQLite.
+2. A [aplicação selecionada](../../scripts/posta-selected-inspection-application.mjs) e a [aplicação operacional](../../server/operational-application.mjs) usam a [mesma validação do GET](../../server/campaign-revision-http-inspection.mjs). A entrada de teste exige cookie sintético em formato hexadecimal. A entrada operacional conserva o tratamento das sessões anteriores. O coordenador identifica o proprietário no banco pela sessão, e-mail, tenant e ator fixados, sem aceitar identidade fornecida na URL.
+3. A primeira transação valida banco e proprietário. Fora da transação, o coordenador pede uma observação por FD6. A chave de leitura deriva da confirmação inicial, com finalidade distinta. A mensagem vincula sequência, sessão, desafio e resumo do pedido. O supervisor confere a seleção, o terminal de ativação e a trava, consulta o CAS sobre a eleição do mesmo banco e repete as verificações antes de assinar a resposta. A réplica deve conter o head exato e nenhuma permissão de escrita.
+4. Na segunda transação, o coordenador confere novamente o banco e o proprietário e usa a inspeção compartilhada para calcular o estado atual da aprovação. Antes de devolver o resultado confere o arquivo, a trava e os processos. A aplicação valida os campos públicos. Uma resposta incerta fecha o canal e impede nova leitura por essa sessão.
+
+**Limites da prova.** A observação confirma a eleição da gênese imutável no CAS volátil do ensaio. O verificador rejeita mudança de bytes e não acompanha um banco vivo que recebe novas gravações. Os cookies são semeados antes da migração de teste. A aplicação HTTP em loopback usa o tratamento compartilhado do GET e não executa todo o login da implantação. O processo de teste não agenda nem transmite mensagens.
+
 ## Decisões abertas antes de implementar autoridade
 
 - Repetir os controles do perfil de teste sob a política de produção, com autoridade independente, auditoria de Landlock e seleção da release sujeita a QA.
 - Validar barreiras contra descritor ou mapping gravável herdado, troca de descritor após execução e reinício sem proteção. O perfil de teste usa auxiliares e credenciais próprias do contêiner.
-- Antes de atender GET, separar a confirmação de estado da autorização de leitura, autenticar a sessão do operador e o tenant no coordenador, confrontar o head com a autoridade e repetir a auditoria antes de liberar a projeção. A resposta incerta exige reconciliação.
+- Qualificar login e expiração no ambiente de destino, acompanhar o head com a autoridade durável após novas gravações e reconciliar uma resposta incerta. As escritas exigem um perfil separado com comprovantes de revisão e aprovação e recuperação após interrupção.
 - QA da composição integral sob os dois processos selecionados, incluindo morte do preparador/bridge/CAS, reinício, competição de gerações e conservação de head, journal, originais E2 e sidecars. O CAS atual é de fixture e volátil; o host real e a origem V0 não foram qualificados.
 
 Nenhuma decisão do proprietário é necessária para desenhar ou testar essa fixture local. Para a fonte real, ainda são necessários o plano V0 e as decisões administrativas da [Story 1.1.2](../stories/1.1.2.story.md), o pacote P2/backup/corte aprovado e, antes de qualquer transmissão, a aprovação específica da campanha e do envio. A decisão já registrada de invalidar sessões V0 não autoriza esses passos.

@@ -71,7 +71,7 @@ def build_directory(role):
     return BUILD if role is None else BUILD.with_name("posta-closed-e2-paired-build-" + role)
 
 
-def build_candidate(role=None):
+def build_candidate(role=None, inspection=False):
     builder = installation(role).PACKAGER
     directory = build_directory(role)
 
@@ -79,14 +79,29 @@ def build_candidate(role=None):
         builder._require(builtins == ("node:crypto", "node:fs", "node:util"))
         return LOADER
 
-    if role != "application":
+    if inspection and role == "coordinator":
+        # The inspection bundle only receives a no-argument factory for the pinned read-only FD4.
+        default_loader = builder._loader_source
+
+        def inspection_loader(builtins):
+            builder._require("node:sqlite" in builtins)
+            source = default_loader(builtins)
+            start = source.index(b"if(url===SQLITE)")
+            end = source.index(b"\n", start)
+            wrapper = ("import{DatabaseSync}from'node:sqlite';"
+                       "export function openSelectedReadOnly(){return new DatabaseSync('/proc/self/fd/4',"
+                       "{readOnly:true,allowExtension:false})}")
+            return source[:start] + ("if(url===SQLITE)return{format:'module',shortCircuit:true,source:" +
+                                    json.dumps(wrapper) + "};").encode("ascii") + source[end:]
+        builder._loader_source = inspection_loader
+    elif role != "application":
         builder.ALLOWED_BUILTINS = frozenset(("node:fs", "node:crypto", "node:util"))
         builder._loader_source = closed_loader
     return builder.build_candidate_test_fixture(directory, directory / "node", directory / "entry.mjs",
                                                 directory / "node-trust.json", BUILDER)
 
 
-def stage(role=None, *, activated=False):
+def stage(role=None, *, activated=False, inspection=False):
     release_root = ROOT_RELEASE if role is None else ROOT_RELEASE.with_name("closed-e2-paired-" + role)
     launcher = TOOLS / (ENTRY if role is None else "paired-" + role + ".py")
     unit = UNIT if role is None else UNIT.with_name("posta-closed-e2-paired-" + role + ".service")
@@ -102,13 +117,16 @@ def stage(role=None, *, activated=False):
         selection_path = AUTHORITY / ("activated-" + role + "-selection.json")
         if role == "coordinator":
             entry = "posta-activated-e2-coordinator-fixture.mjs"
+        if inspection:
+            entry = "posta-selected-inspection-" + role + ".mjs"
     directory = build_directory(role)
     directory.mkdir(mode=0o700)
     os.chown(directory, BUILDER, BUILDER)
     trust = Path("/etc/posta/intake/posta-node22-runtime-trust.json")
     for name, original, mode in (
         ("entry.mjs", ROOT / "scripts" / entry, 0o444),
-        *([("posta-activated-e2-adoption.mjs", ROOT / "scripts/posta-activated-e2-adoption.mjs", 0o444)]
+        *([(name, ROOT / "scripts" / name, 0o444) for name in
+           ("posta-activated-e2-adoption.mjs", "posta-activated-e2-boundary.mjs")]
           if activated and role == "coordinator" else []),
         ("posta-closed-e2-paired-observation.mjs", ROOT / "scripts/posta-closed-e2-paired-observation.mjs", 0o444),
         ("posta-closed-e2-topology.mjs", ROOT / "scripts/posta-closed-e2-topology.mjs", 0o444),
@@ -120,7 +138,8 @@ def stage(role=None, *, activated=False):
         os.chown(target, BUILDER, BUILDER)
         target.chmod(mode)
     built = subprocess.run(["/usr/bin/setpriv", f"--reuid={BUILDER}", f"--regid={BUILDER}", "--clear-groups",
-                            "--no-new-privs", "/usr/bin/python3", "-I", "-B", __file__, "--build", *([role] if role else [])],
+                            "--no-new-privs", "/usr/bin/python3", "-I", "-B", __file__,
+                            "--build-inspection" if inspection else "--build", *([role] if role else [])],
                            env={"PATH": "/usr/bin:/bin", "LC_ALL": "C", "NODE_ENV": "test", "POSTA_TEST_SLICE": "1"},
                            capture_output=True, text=True, timeout=20)
     if built.returncode:
@@ -146,10 +165,10 @@ if __name__ == "__main__":
     role = arguments[-1] if arguments and arguments[-1] in ("application", "coordinator") else None
     if role:
         arguments.pop()
-    if arguments == ["--build"] and os.geteuid() == BUILDER:
-        print(json.dumps(build_candidate(role), sort_keys=True))
-    elif arguments in ([], ["--activated"]) and os.geteuid() == 0 and Path("/.dockerenv").exists():
-        result = stage(role, activated=bool(arguments))
+    if arguments in (["--build"], ["--build-inspection"]) and os.geteuid() == BUILDER:
+        print(json.dumps(build_candidate(role, arguments == ["--build-inspection"]), sort_keys=True))
+    elif arguments in ([], ["--activated"], ["--inspection"]) and os.geteuid() == 0 and Path("/.dockerenv").exists():
+        result = stage(role, activated=bool(arguments), inspection=arguments == ["--inspection"])
         print(json.dumps({"selection": result["selection"].decode("ascii"),
                           "manifestSha256": result["manifestSha256"]}, sort_keys=True))
     else:

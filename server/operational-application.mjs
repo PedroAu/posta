@@ -1,7 +1,8 @@
 import {campaignRevisionOperationIdValid, campaignRevisionWriteOperation, captureCampaignRevisionWritePayload, decodeCampaignRevisionWriteReply} from './campaign-revision-write-contract.mjs';
 import {campaignRevisionFixtureEnabled} from './intake/operational-campaign-revision-fixture.mjs';
 import {revisionJson} from './campaign-revision-http.mjs';
-import {campaignRevisionInspectOperation, readCampaignRevisionInspection, validCampaignRevisionInspectId} from './campaign-approval-inspection-contract.mjs';
+import {validCampaignRevisionInspectId} from './campaign-approval-inspection-contract.mjs';
+import {readOperationalSessionCookie, inspectCampaignRevisionHttp} from './campaign-revision-http-inspection.mjs';
 import {InvalidIntakeRequest,validateManualConfirmation,validateOneClick} from './intake/protocol.mjs';
 // Dedicated application adapter. No database, authority or scope handles are
 // imported here; the authenticated FD7 owner decides every domain operation.
@@ -73,10 +74,9 @@ export function createOperationalApplication({ channel, appUrl }) {
     return work.finally(()=>{queued-=1;});
   };
   const sessionCookie = (req) => {
-    const cookies = (req.headers.cookie ?? '').split(';').map(value => value.trim()).filter(value => value.startsWith('posta_session='));
-    if (cookies.length > 1) throw new Error('Sessão ambígua.');
-    const [cookie] = cookies;
-    return cookie?decodeURIComponent(cookie.slice('posta_session='.length)):'';
+    const value=readOperationalSessionCookie(req.headers.cookie);
+    if(value===null)throw new Error('Sessão inválida.');
+    return value;
   };
   const authLimiter=rateLimit({windowMs:900000,limit:30,standardHeaders:'draft-8',legacyHeaders:false,message:{error:'Muitas tentativas. Tente novamente mais tarde.'}});
   const authRoute=(operation)=>async(req,res)=>{
@@ -141,25 +141,10 @@ export function createOperationalApplication({ channel, appUrl }) {
   });
   if (revisionFixture) {
     app.get('/api/campaigns/:campaign/revisions/:revision', async (req, res) => {
-      const unavailable = {error: 'Operação indisponível.'};
-      if (queued >= 32) return res.status(503).json(unavailable);
       const {campaign, revision} = req.params;
-      if (!validCampaignRevisionInspectId(campaign) || !validCampaignRevisionInspectId(revision)) {
-        return res.status(400).json({error: 'Operação inválida.'});
-      }
-      let session;
-      try { session = sessionCookie(req); }
-      catch { return res.status(400).json({error: 'Sessão inválida.'}); }
-      if (!session || Buffer.byteLength(session) > 4096) return res.status(401).json({error: 'Sessão indisponível.'});
-      try {
-        const response = await enqueueDomain({operation: campaignRevisionInspectOperation, operationId: randomUUID(), session, payload: {campaign, revision}});
-        if (response.status !== 200) {
-          return res.status([400, 401, 403, 404].includes(response.status) ? response.status : 503).json(unavailable);
-        }
-        return res.json(readCampaignRevisionInspection(response.result, revision));
-      } catch {
-        return res.status(503).json(unavailable);
-      }
+      const result=await inspectCampaignRevisionHttp({campaign,revision,
+        session:readOperationalSessionCookie(req.headers.cookie),queued,requestDomain:enqueueDomain});
+      return res.status(result.status).json(result.body);
     });
     app.post(revisionWrites, async (req, res) => {
       const unavailable = {error: 'Operação indisponível.'};

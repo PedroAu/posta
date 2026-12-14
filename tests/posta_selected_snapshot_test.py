@@ -24,6 +24,19 @@ def sign(secret, value, prefix=b"Q1\0"):
 
 
 class SelectedIdentityTest(unittest.TestCase):
+    def test_observation_rejects_replay_and_non_read_modes_before_cas(self):
+        key = secrets.token_bytes(32)
+        reader = [key, "a" * 32, 1]
+        request = dict(protocol="POSTA_SELECTED_INSPECTION_FD6_V1", op="observeHead",
+                       sessionId=reader[1], sequence=2, digest="b" * 64, challenge="c" * 32)
+        for fields in (dict(sequence=1), dict(sequence=3), dict(sequence=True), dict(sessionId="d" * 32),
+                       dict(op="beginReview"), dict(op="beginApprovalWrite"), dict(grant=True), dict(digest="")):
+            with self.subTest(fields=fields), self.assertRaises(RuntimeError):
+                frame = sign(key, dict(request, **fields), b"QI\0")
+                supervisor.selected_observation(frame, {}, {}, reader, None, None, self.fail)
+        with self.assertRaises(RuntimeError):
+            supervisor.selected_observation(sign(key, request, b"RI\0"), {}, {}, reader, None, None, self.fail)
+
     def test_exact_signed_request_only(self):
         key = secrets.token_bytes(32)
         expected = dict(pairSha256="a" * 64, invocation="1" * 32, generation="c" * 64, nodePid=42,
@@ -50,7 +63,16 @@ import {adoptSnapshot,consumeSnapshot} from './scripts/posta-activated-e2-adopti
 const mode=process.argv[1];
 const data={scope:{epochId:'one'},selection:{generation:'live'},winner:{mainDev:'2'},instance:'test'};
 const healthy=()=>true;
-if(mode==='consume'||mode==='copy'||mode==='revoke'){
+if(mode.startsWith('read-')){
+  data.selection.inspection={head:{version:'42'}};
+  const observer=consumeSnapshot(await adoptSnapshot(data,healthy));
+  const read=()=>observer.observe('e'.repeat(64),healthy);
+  if(mode==='read-live'){
+    await read();
+    observer.close();
+  }else await assert.rejects(read);
+  await assert.rejects(read);
+}else if(mode==='consume'||mode==='copy'||mode==='revoke'){
   let live=true;
   const mark=await adoptSnapshot(data,()=>live);
   assert.throws(()=>fstatSync(23),{code:'EBADF'});
@@ -115,6 +137,26 @@ class SelectedNodeTest(unittest.TestCase):
                     server.sendall(data + data)
                 else:
                     server.sendall(data)
+                if mode.startswith("read-"):
+                    reader = hmac.digest(secret, b"INSPECT\0" + wire(request).encode(), "sha256")
+                    query = json.loads(stream.readline(8193))
+                    query_mac = query.pop("mac")
+                    self.assertEqual(query_mac, sign(reader, query, b"QI\0")["mac"])
+                    self.assertEqual(query["sequence"], 1)
+                    self.assertEqual(query["digest"], "e" * 64)
+                    self.assertEqual(query["sessionId"], request["sessionId"])
+                    reply = dict(query, head={"version": "42"}, scopeAvailable=False)
+                    if mode == "read-drift":
+                        reply["head"]["version"] = "43"
+                    if mode == "read-grant":
+                        reply["scopeAvailable"] = True
+                    if mode == "read-swapped":
+                        reply["digest"] = "f" * 64
+                    if mode == "read-lost":
+                        server.shutdown(socket.SHUT_WR)
+                    else:
+                        key = secret if mode == "read-bad-key" else reader
+                        server.sendall(wire(sign(key, reply, b"RI\0")).encode())
             self.assertTrue(select.select([output], [], [], 7)[0])
             self.assertEqual(output.readline(64), b"checked\n")
             self.assertEqual(os.waitpid(pid, 0)[1], 0)
@@ -122,6 +164,11 @@ class SelectedNodeTest(unittest.TestCase):
 
     def test_one_shot_adoption_and_revocation(self):
         for mode in ("consume", "copy", "revoke"):
+            with self.subTest(mode=mode):
+                self.exercise(mode)
+
+    def test_inspection_requires_live_exact_read_only_reply(self):
+        for mode in ("read-live", "read-drift", "read-grant", "read-swapped", "read-lost", "read-bad-key"):
             with self.subTest(mode=mode):
                 self.exercise(mode)
 

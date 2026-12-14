@@ -806,7 +806,7 @@ async function verifyReceiptMigrationFixture(t,approvalScenario,sameGenerationSc
       }
       session.run('expired-owner','actor',1);
       session.run('short-owner','actor',shortOwnerExpiry);
-      if(fd7){
+      if(fd7||process.env.POSTA_TEST_ROOT_0018_FD!==undefined&&process.env.POSTA_TEST_SELECTED_INSPECTION==='1'){
         user.run('case-peer','tenant','oWNER@example.invalid','Case Peer','synthetic');
         session.run('a'.repeat(64),'actor',shortOwnerExpiry);
         session.run('b'.repeat(64),'foreign-owner',shortOwnerExpiry);
@@ -840,9 +840,14 @@ async function verifyReceiptMigrationFixture(t,approvalScenario,sameGenerationSc
     epochId:'receipt-epoch',policyVersion:source.policyVersion,maxRows:source.maxRows,maxBytes:source.maxBytes,integrityKey:targetKey};
   const plan=describeMainReceiptMigrationPlan({sourceSchemaVersion:'0018',targetSchemaVersion:'0019'});
   const oldDb=new DatabaseSync(`file:${sourcePin.path}?mode=ro&immutable=1`,{readOnly:true});
-  let oldHead,evidence;
+  let oldHead,evidence,inspectionRevision;
   try{
     oldHead={...oldDb.prepare(headQuery).get()};
+    if(sameGenerationScenario==='native-f1a-systemd'&&process.env.POSTA_TEST_SELECTED_INSPECTION==='1'){
+      const rows=oldDb.prepare("SELECT id FROM campaign_revisions WHERE tenant='tenant' AND campaign='campaign'").all();
+      assert.equal(rows.length,1);
+      inspectionRevision=rows[0].id;
+    }
     if(confirmedDonorHead)assert.deepEqual(oldHead,confirmedDonorHead,'independently confirmed 0018 head mismatch');
     evidence=await proveMainReceiptMigrationCandidate({source:{...source,db:oldDb,assertFence:()=>true},target,expectedHead:oldHead,plan});
   }finally{oldDb.close();}
@@ -1223,7 +1228,7 @@ async function verifyReceiptMigrationFixture(t,approvalScenario,sameGenerationSc
         closeCompoundReceiptActivationFixture(preview);
         assertClosed(leaseFd);
         assert.equal(existsSync(intentPath)||existsSync(terminalPath),false);
-        publishFixtureAndWait(fd,{...projection,operation,intentSha256,backup:bundle.backupPin,
+        publishFixtureAndWait(fd,{...projection,operation,intentSha256,backup:bundle.backupPin,inspectionRevision,
           publicKey:artifacts.administrativePublicKeyPem,limits:{maxRows,maxBytes,maxJournalEntries}});
         keepServiceOriginals=true;
         return;

@@ -178,15 +178,26 @@ def role_observation(role, declaration, pair_sha, projection, events, ready):
     release(role, binding, state, proc)
     require(stat.S_ISSOCK((proc / "fd/7").stat().st_mode), "FD7 socket missing")
     if role == "coordinator":
-        wait_event(events, role, lambda item: item == dict(protocol="POSTA_CLOSED_E2_LOADER_DENIAL_V1",
-                   pid=pid, sqliteRefused=True), "selected loader denial")
+        if "inspection" in declaration:
+            wait_event(events, role, lambda item: item == dict(protocol="POSTA_SELECTED_READ_ONLY_V1",
+                       pid=pid, sqliteQueryOnly=True), "read-only database")
+            # Check both the original and the SQLite connection independently of Node's PRAGMAs.
+            main = projection["target"]["file"]["path"]
+            handles = [int(entry.name) for entry in (proc / "fd").iterdir() if os.path.samefile(entry, main)]
+            require(4 in handles and len(handles) >= 2 and
+                    all(fd_flags(proc, number)[0] & (os.O_ACCMODE | os.O_PATH) == os.O_RDONLY
+                        for number in handles), "MAIN is not exclusively read-only")
+        else:
+            wait_event(events, role, lambda item: item == dict(protocol="POSTA_CLOSED_E2_LOADER_DENIAL_V1",
+                       pid=pid, sqliteRefused=True), "selected loader denial")
         fd_file(proc, 4, projection["target"]["file"], active=True)
         fd_file(proc, 9, projection["source"]["file"])
         require(stat.S_ISSOCK((proc / "fd/6").stat().st_mode) and
                 os.readlink(proc / "fd/6") != os.readlink(proc / "fd/7"), "FD6 socket missing or aliases FD7")
         lease_inode = lease_held(proc, Path(projection["target"]["file"]["path"]))
     else:
-        require(ready["pid"] == pid and ready.get("route") == "review-only" and
+        expected_route = "inspection-only" if "inspection" in declaration else "review-only"
+        require(ready["pid"] == pid and ready.get("route") == expected_route and
                 ready.get("send") is False, "application HTTP readiness mismatch")
         lease_inode = None
     return {"pid": pid, "uid": UIDS[role], "invocation": state["InvocationID"],
@@ -266,7 +277,7 @@ def revoke_fixture(coordinator, pair_sha, events):
                          pairSha256=pair_sha, scopeAvailable=False, send=False), "unbound revocation")
 
 
-def verify(declaration, pair_sha, projection, events, *, revoke=False):
+def verify(declaration, pair_sha, projection, events, *, revoke=False, inspection=False):
     """Observe an activated pair after readiness; return redacted fixture evidence."""
     require(os.geteuid() == 0 and callable(events) and
             declaration.get("protocol") == "POSTA_ACTIVATED_E2_PAIR_V1" and
@@ -307,6 +318,12 @@ def verify(declaration, pair_sha, projection, events, *, revoke=False):
     for own, peer in ((coordinator, application), (application, coordinator)):
         require(socket_peer(own["pid"], 7) == (peer["pid"], peer["uid"], peer["uid"]),
                 "FD7 kernel peer mismatch")
+    if inspection:
+        require("inspection" in declaration and not revoke, "wrong inspection selection")
+        return dict(pid=application_pid, origin=ready["origin"], coordinator=coordinator,
+                    selectedSnapshot=True, handoffClosed=True,
+                    fd7KernelPeers=True, supervisorIdentityVerified=True, mainReadOnly=True, sqliteReadOnly=True, fixtureOnly=True,
+                    scopeAvailable=False, send=False)
     operation_id = str(uuid4())
     if revoke:
         revoke_fixture(coordinator, pair_sha, events)
