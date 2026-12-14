@@ -1,10 +1,15 @@
-import {campaignRevisionInspectOperation, campaignRevisionInspectionTooLarge} from '../campaign-approval-inspection-contract.mjs';
+import {campaignRevisionInspectOperation, campaignRevisionInspectionMaximum, campaignRevisionInspectionTooLarge} from '../campaign-approval-inspection-contract.mjs';
+import { createHash } from "node:crypto";
 import { closeSync, fstatSync, readSync, writeSync } from "node:fs";
 import { capturePlainData } from "../plain-data.mjs";
 import { parseStrictJson } from "./strict-json.mjs";
 
 const responseMaximum = 4096;
 const protocol = "POSTA_DOMAIN_OPERATION_V1";
+const partProtocol = "POSTA_REVISION_INSPECTION_PART_V1";
+const partSize = 2048;
+const responseTimeout = 35000;
+const digest = bytes => createHash("sha256").update(bytes).digest("hex");
 const channels = new WeakMap();
 const loaded = new Set();
 const unavailable = () => new Error("operational domain channel unavailable");
@@ -35,40 +40,48 @@ function exact(value, fields) {
 }
 function socket(fd) {
 	let closed = false;
+	let pending = Buffer.alloc(0);
 	const close = () => {
 		if (!closed) {
 			closed = true;
+			pending.fill(0);
 			closeSync(fd);
 		}
 	};
 	return {
 		close,
-		async read(maximum, idle = false) {
-			let bytes = Buffer.alloc(0);
-			let deadline = idle ? Infinity : performance.now() + 35000;
+		async read(maximum, idle = false, deadline = idle ? Infinity : performance.now() + responseTimeout, inspection = false) {
+			let bytes = pending;
+			pending = Buffer.alloc(0);
 			while (!closed && performance.now() < deadline) {
+				const newline = bytes.indexOf(10);
+				if (newline !== -1) {
+					const frame = decodeOperationalDomainFrame(bytes.subarray(0, newline + 1), maximum);
+					// A Unix stream can yield several consecutive parts in one read.
+					// Only a non-final inspection part permits additional bytes.
+					if (newline + 1 < bytes.length) {
+						if (!inspection || frame.protocol !== partProtocol || !(frame.index + 1 < frame.total)) throw unavailable();
+						pending = bytes.subarray(newline + 1);
+					}
+					return frame;
+				}
+				if (bytes.length >= maximum) throw unavailable();
 				try {
 					const chunk = Buffer.alloc(maximum + 1);
 					const count = readSync(fd, chunk, 0, chunk.length, null);
 					if (count <= 0) throw unavailable();
-					if (!bytes.length) deadline = performance.now() + 35000;
+					if (idle && !bytes.length) deadline = performance.now() + responseTimeout;
 					bytes = Buffer.concat([bytes, chunk.subarray(0, count)]);
-					if (bytes.length > maximum) throw unavailable();
-					const newline = bytes.indexOf(10);
-					if (newline !== -1) {
-						if (newline !== bytes.length - 1) throw unavailable();
-						return decodeOperationalDomainFrame(bytes, maximum);
-					}
 				} catch (error) {
 					if (!["EAGAIN", "EWOULDBLOCK"].includes(error.code)) throw error;
+					await delay();
 				}
-				await delay();
 			}
 			throw unavailable();
 		},
-		async write(value, maximum) {
+		async write(value, maximum, end = Infinity) {
 			const bytes = encodeOperationalDomainFrame(value, maximum);
-			const deadline = performance.now() + 5000;
+			const deadline = Math.min(end, performance.now() + 5000);
 			let offset = 0;
 			while (!closed && offset < bytes.length && performance.now() < deadline) {
 				try {
@@ -124,6 +137,61 @@ export function closeOperationalDomainChannel(channel) {
 		state.transport.close();
 	}
 }
+// All parts belong to one authorized, immutable read. Keep the channel busy
+// until the whole response is transferred, without a second domain request.
+async function writeInspection(transport, response) {
+	const { inspection } = exact(response.result, ["inspection"]);
+	if (typeof inspection !== "string" || !inspection.isWellFormed()) throw unavailable();
+	const length = Buffer.byteLength(inspection);
+	if (length > campaignRevisionInspectionMaximum) {
+		return transport.write({...response, result: {inspection: campaignRevisionInspectionTooLarge}}, responseMaximum);
+	}
+	if (length <= responseMaximum && Buffer.byteLength(JSON.stringify(response)) + 1 <= responseMaximum) {
+		return transport.write(response, responseMaximum);
+	}
+	const end = performance.now() + responseTimeout;
+	const bytes = Buffer.from(inspection);
+	const header = {
+		protocol: partProtocol, operationId: response.operationId, sequence: response.sequence,
+		length, total: Math.ceil(length / partSize), digest: digest(bytes),
+	};
+	try {
+		for (let index = 0; index < header.total; index++) {
+			if (performance.now() >= end) throw unavailable();
+			const chunk = bytes.toString("base64", index * partSize, (index + 1) * partSize);
+			await transport.write({...header, index, chunk}, responseMaximum, end);
+		}
+	} finally {
+		bytes.fill(0);
+	}
+}
+
+async function readInspection(transport, first, sequence, operationId, end) {
+	const {length, total, digest: expected} = first;
+	if (!Number.isSafeInteger(length) || length < 1 || length > campaignRevisionInspectionMaximum ||
+		total !== Math.ceil(length / partSize) || typeof expected !== "string" || !/^[a-f0-9]{64}$/.test(expected)) throw unavailable();
+	const bytes = Buffer.alloc(length);
+	try {
+		for (let index = 0; index < total; index++) {
+			const frame = exact(index === 0 ? first : await transport.read(responseMaximum, false, end, true),
+				["protocol", "operationId", "sequence", "length", "total", "digest", "index", "chunk"]);
+			if (performance.now() >= end || frame.protocol !== partProtocol ||
+				frame.operationId !== operationId || frame.sequence !== sequence || frame.index !== index ||
+				frame.length !== length || frame.total !== total || frame.digest !== expected ||
+				typeof frame.chunk !== "string") throw unavailable();
+			const offset = index * partSize;
+			const count = Math.min(partSize, length - offset);
+			if (bytes.write(frame.chunk, offset, count, "base64") !== count ||
+				bytes.toString("base64", offset, offset + count) !== frame.chunk) throw unavailable();
+		}
+		if (digest(bytes) !== expected) throw unavailable();
+		const inspection = new TextDecoder("utf-8", {fatal: true, ignoreBOM: true}).decode(bytes);
+		return Object.freeze({status: 200, result: {inspection}});
+	} finally {
+		bytes.fill(0);
+	}
+}
+
 export async function runOperationalDomainRequestLoop(channel, handle) {
 	const state = channels.get(channel);
 	if (
@@ -175,13 +243,8 @@ export async function runOperationalDomainRequestLoop(channel, handle) {
 				result,
 			};
 			if (request.operation === campaignRevisionInspectOperation && status === 200) {
-				// Budget the actual envelope, including the escaped JSON text,
-				// correlation fields and newline. A large revision is retryable.
-				try {
-					encodeOperationalDomainFrame(response, responseMaximum).fill(0);
-				} catch {
-					response.result = {inspection: campaignRevisionInspectionTooLarge};
-				}
+				await writeInspection(state.transport, response);
+				continue;
 			}
 			await state.transport.write(response, responseMaximum);
 			if (status === 503) throw unavailable();
@@ -242,7 +305,13 @@ export async function requestOperationalDomainOperation(channel, input) {
 	try {
 		const sequence = ++state.sequence;
 		await state.transport.write({ protocol, sequence, ...request }, 16384);
-		const response = exact(await state.transport.read(responseMaximum), [
+		const inspection = request.operation === campaignRevisionInspectOperation;
+		const end = performance.now() + responseTimeout;
+		const first = await state.transport.read(responseMaximum, false, end, inspection);
+		if (inspection && first.protocol === partProtocol) {
+			return await readInspection(state.transport, first, sequence, request.operationId, end);
+		}
+		const response = exact(first, [
 			"protocol",
 			"sequence",
 			"operationId",

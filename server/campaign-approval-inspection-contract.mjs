@@ -5,6 +5,9 @@ import {parseStrictJson} from './intake/strict-json.mjs';
 
 export const campaignRevisionInspectOperation = 'campaign.revision.inspect';
 export const campaignRevisionInspectionTooLarge = 'inspection_too_large';
+// 80 blocks × (10,000 content + 2,000 URL + 100 ID) × up to six
+// bytes per escaped JSON character, plus the remaining public fields.
+export const campaignRevisionInspectionMaximum = 6 * 1024 * 1024;
 export const validCampaignRevisionInspectId = value =>
   typeof value === 'string' && /^[A-Za-z0-9._:-]{1,128}$/.test(value);
 
@@ -64,6 +67,6 @@ export function validateCampaignRevisionInspection(input, revision) {
 export function readCampaignRevisionInspection(result, revision) {
   const {inspection} = exact(result, ['inspection']);
   if (!isString(inspection) || inspection === campaignRevisionInspectionTooLarge) throw unavailable();
-  const data = parseStrictJson(Buffer.from(inspection), {maxBytes: 4096, maxDepth: 5});
+  const data = parseStrictJson(Buffer.from(inspection), {maxBytes: campaignRevisionInspectionMaximum, maxDepth: 5});
   return validateCampaignRevisionInspection(data, revision);
 }

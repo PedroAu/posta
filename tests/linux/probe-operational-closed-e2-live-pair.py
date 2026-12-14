@@ -329,7 +329,62 @@ def proc_role(role, event, declaration, projection, pair_sha, ready=None):
             "invocation": event["invocation"], "starttime": int(LAUNCH.starttime(pid))}
 
 
-def positive(declaration, projection, pair_sha, *, request=False):
+def invalid_http(application_pid, origin):
+    # This launch consumes its one attempt on the malformed payload.
+    # Run from the application's isolated network namespace, without a proxy.
+    script = """
+from http.client import HTTPConnection
+from datetime import datetime, timedelta, timezone
+from uuid import uuid4
+import json, sys
+
+origin = sys.argv[1]
+assert origin.startswith('http://127.0.0.1:')
+now = datetime.now(timezone.utc)
+body = dict(action='review', purpose='closed invalid fixture',
+            windowStart=(now + timedelta(minutes=2)).isoformat(timespec='milliseconds'),
+            windowEnd=(now + timedelta(hours=1)).isoformat(timespec='milliseconds'))
+cookie = 'posta_session=' + 'a' * 64
+cases = [
+    ('http://example.invalid', cookie, body, False),
+    (origin, None, body, True),
+    (origin, 'posta_session=invalid', body, True),
+    (origin, cookie + '; posta_session=' + 'b' * 64, body, True),
+    (origin, cookie, dict(body, tenant='foreign'), True),
+]
+for source, session, payload, correlated in cases:
+    operation = str(uuid4())
+    headers = {'Content-Type': 'application/json', 'Origin': source}
+    if session is not None:
+        headers['Cookie'] = session
+    client = HTTPConnection('127.0.0.1', int(origin.rsplit(':', 1)[1]), timeout=3)
+    try:
+        client.request('POST', '/api/campaigns/campaign/revision-operations/' + operation,
+                       json.dumps(payload), headers)
+        reply = client.getresponse()
+        assert reply.status == 503 and reply.getheader('Cache-Control') == 'no-store'
+        assert reply.getheader('X-Posta-Operation-Id') == (operation if correlated else None)
+        assert json.load(reply) == {'error': 'Operação indisponível.'}
+        if correlated:
+            print(operation)
+    finally:
+        client.close()
+"""
+    probe = run("/usr/bin/nsenter", "--target", str(application_pid), "--net",
+                "/usr/bin/python3", "-I", "-B", "-c", script, origin)
+    expected = probe.stdout.splitlines()
+    require(len(expected) == len(set(expected)) == 4, "missing invalid request controls")
+    wait_event("application", lambda item: item.get("operationId") == expected[-1] and
+               item.get("protocol") == "POSTA_CLOSED_E2_HTTP_DENIAL_V1")
+    observed = [item["operationId"] for item in events("application")
+                if item.get("protocol") == "POSTA_CLOSED_E2_HTTP_DENIAL_V1" and
+                item["status"] == 503 and item["pid"] == application_pid]
+    require(observed == expected and not any(
+        item.get("protocol") == "POSTA_CLOSED_E2_FD7_DENIAL_V1"
+        for role in LAUNCH.UIDS for item in events(role)), "invalid HTTP reached FD7")
+
+
+def positive(declaration, projection, pair_sha, *, request=False, invalid=False):
     with units(*LAUNCH.UIDS):
         for role in LAUNCH.UIDS:
             start(role)
@@ -355,6 +410,9 @@ def positive(declaration, projection, pair_sha, *, request=False):
                     (peer["pid"], peer["starttime"], peer["invocation"]), "paired runtime and native peer pins differ")
         require(any(line.get("sqliteRefused") is True and line.get("pid") == roles["coordinator"]["pid"]
                     for line in events("coordinator")), "selected coordinator did not prove loader SQLite denial")
+        if invalid:
+            invalid_http(application_pid, ready["origin"])
+            return roles
         if not request:
             outside_same_uid_refused(coordinator_pid)
             child_pidfd = os.pidfd_open(child)
@@ -477,6 +535,7 @@ def verify(records, projection):
     initial = positive(declaration, projection, pair_sha)
     negative_inputs(declaration)
     impostor()
+    positive(declaration, projection, pair_sha, invalid=True)
     final = positive(declaration, projection, pair_sha, request=True)
     require(originals(projection) == before and
             (PROBE.STAGE.GATE._stamp(LAUNCH.LANDLOCK_SYNTHETIC.stat()),
@@ -485,6 +544,7 @@ def verify(records, projection):
             "paired restart or original seal invariant failed")
     print(json.dumps({"fixtureOnly": True, "pairSha256": pair_sha, "roles": final,
                       "networkOffline": True, "domainRequests": 1, "send": False,
+                      "invalidHttpDeniedBeforeFD7": 5,
                       "distinctSelectedReleases": True, "noOriginalOrSidecarChange": True,
                       "swappedReleaseAndOldPinAndIndependentGenerationRefused": True,
                       "connectedSameUidImpostorRefused": True, "coordinatorSqliteDenied": True}, sort_keys=True))

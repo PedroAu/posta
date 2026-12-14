@@ -95,7 +95,7 @@ function domainRows(path) {
   return readDb(path, db => watchedTables.map(table => db.prepare(`SELECT * FROM ${table}`).all()));
 }
 
-test('MAIN inspection preserves CLI parity and scope, with a recoverable 4 KiB limit', linux, async t => {
+test('MAIN inspection preserves CLI parity and scope across 4 KiB frames', linux, async t => {
   const {main, context, supervisor, cases} = await fixture(t, {extra: true});
   const {base, request} = await serve(t, pair => runOperationalDomainRequests(pair.coordinator, context, supervisor));
   const before = domainRows(main.mainPath);
@@ -129,8 +129,10 @@ test('MAIN inspection preserves CLI parity and scope, with a recoverable 4 KiB l
     [revisionPath('campaign', 'missing'), session, 404],
     [revisionPath('campaign', 'r'.repeat(129)), session, 400],
     [revisionPath('!', cases.active), session, 400],
-    [revisionPath('oversize', cases.oversize), session, 503],
+    [revisionPath('oversize', cases.oversize), foreign, 403],
   ]) assert.equal((await request(target, token)).status, status, target);
+  const large = await cli(['inspect', base, 'oversize', cases.oversize], {session});
+  assert.deepEqual(large, JSON.parse(JSON.stringify(local('oversize', cases.oversize))));
   assert.deepEqual(await request(path), {status: 200, body: inspected});
   for (const mutationPath of ['/api/campaigns/campaign/revisions', `${path}/approve`, '/api/campaigns/campaign/send', '/api/campaigns/campaign/send-test']) {
     assert.deepEqual(await request(mutationPath, session, 'POST'), {status: 503, body: genericError});

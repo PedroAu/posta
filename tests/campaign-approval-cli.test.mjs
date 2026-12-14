@@ -3,14 +3,25 @@ import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { createServer as createNetServer } from 'node:net';
 import { run } from '../scripts/campaign-approval-cli.mjs';
+import {campaignRevisionInspectionMaximum} from '../server/campaign-approval-inspection-contract.mjs';
 import { createApp } from './helpers/app-fixture.mjs';
 import { APPROVAL_SCHEMA_SQL } from '../server/migrations/0002-campaign-approval.mjs';
+
+const inspection = (id = 'revision') => ({
+  id, versionHash: 'b'.repeat(64), audienceHash: 'c'.repeat(64),
+  window: {purpose: 'Curso', windowStart: '2026-11-03T00:00:00.000Z', windowEnd: '2026-11-04T00:00:00.000Z'},
+  content: {name: 'Campanha', subject: 'Assunto', preheader: '', senderName: 'Operador',
+    senderEmail: '', replyTo: '', audienceMode: 'segment', audienceName: '', segment: '', blocks: []},
+  footer: {company: 'Empresa', address: 'Endereço'}, checks: [],
+  counts: {requested: 1, eligible: 1, excluded: 0}, invalidatedAt: null,
+  invalidationReason: null, approval: null, current: true, windowState: 'active',
+});
 
 test('CLI encaminha sessão e contrato para API sem aceitar tenant como autoridade', async () => {
   const calls = [];
   const fakeFetch = async (url, options) => {
     calls.push({ url: url.href, ...options });
-    return { ok: true, json: async () => ({ ok: true }) };
+    return Response.json(options.method === 'GET' ? inspection() : { ok: true });
   };
   const session = 'a'.repeat(64);
   await run(['review', 'http://127.0.0.1:1234', 'campaign/1'], { session, tenant: 'forged', purpose: 'Curso', windowStart: '2026-11-03T00:00:00Z', windowEnd: '2026-11-04T00:00:00Z' }, fakeFetch);
@@ -67,16 +78,59 @@ test('CLI fala com servidor local e não segue redirecionamento', async () => {
     }
     assert.equal(request.headers.cookie, `posta_session=${session}`);
     assert.equal(request.headers.origin, `http://127.0.0.1:${server.address().port}`);
-    response.writeHead(200, { 'content-type': 'application/json' }).end('{"ok":true}');
+    response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(inspection()));
   });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const origin = `http://127.0.0.1:${server.address().port}`;
   try {
-    assert.deepEqual(await run(['inspect', origin, 'campaign', 'revision'], { session }), { ok: true });
+    assert.deepEqual(await run(['inspect', origin, 'campaign', 'revision'], { session }), inspection());
     await assert.rejects(run(['inspect', origin, 'redirect', 'revision'], { session }));
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }
+});
+
+test('CLI inspect valida a projeção da API, revisão e status antes de exibir JSON', async () => {
+  const args = ['inspect', 'https://example.invalid', 'campaign', 'revision'];
+  const input = {session: 'a'.repeat(64)};
+  const response = (body, status = 200) => async () => Response.json(body, {status});
+  assert.deepEqual(await run(args, input, response(inspection())), inspection());
+  await assert.rejects(run(args, input, response({...inspection(), audience: {requested: ['private@example.invalid']}})));
+  await assert.rejects(run(args, input, response(inspection('other-revision'))));
+  await assert.rejects(run(args, input, response(inspection(), 201)), /Resposta de inspeção inválida/);
+  await assert.rejects(run(args, input, async () => new Response('{"id":"other",' + JSON.stringify(inspection()).slice(1))), /invalid JSON/);
+});
+
+test('CLI inspect cancela o stream acima do teto mesmo sem Content-Length', async () => {
+  let cancelled = false;
+  const body = new ReadableStream({
+    start(controller) {
+      controller.enqueue(Buffer.alloc(campaignRevisionInspectionMaximum, 32));
+      controller.enqueue(Buffer.from("x"));
+    },
+    cancel() { cancelled = true; },
+  });
+  await assert.rejects(run(['inspect', 'https://example.invalid', 'campaign', 'revision'],
+    {session: 'a'.repeat(64)}, async () => new Response(body)), /muito grande/);
+  assert.equal(cancelled, true);
+});
+
+test('CLI inspect revoga sessão temporária se a projeção recebida é inválida', async () => {
+  const session = 'd'.repeat(64);
+  const calls = [];
+  const fetcher = async (url, options) => {
+    calls.push({path: url.pathname, method: options.method, cookie: options.headers.cookie});
+    if (url.pathname === '/api/auth/login') return {ok: true, headers: {getSetCookie: () => [`posta_session=${session}; HttpOnly`]}};
+    if (url.pathname === '/api/auth/logout') return {ok: true};
+    return Response.json({...inspection(), content: {...inspection().content,
+      audienceEmails: ['private@example.invalid']}});
+  };
+  await assert.rejects(run(['inspect', 'https://example.invalid', 'campaign', 'revision'],
+    {email: 'owner@example.invalid', password: 'synthetic'}, fetcher));
+  assert.deepEqual(calls.map(call => call.path), [
+    '/api/auth/login', '/api/campaigns/campaign/revisions/revision', '/api/auth/logout',
+  ]);
+  assert.equal(calls[2].cookie, `posta_session=${session}`);
 });
 
 test('CLI operacional repete somente quando solicitado e mantém caminho, UUID e pedido canônico', async () => {

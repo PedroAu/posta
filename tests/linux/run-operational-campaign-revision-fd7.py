@@ -81,14 +81,12 @@ def main_inspect():
         assert isinstance(observed['content']['blocks'], list)
         oversize = Request(f"{origin}/api/campaigns/oversize/revisions/{info['oversizeRevision']}",
                            headers={'Cookie': 'posta_session=' + 'a' * 64})
-        try:
-            with urlopen(oversize, timeout=20):
-                raise AssertionError('oversized inspection unexpectedly fit')
-        except HTTPError as error:
-            with error:
-                assert error.code == 503
-                assert error.headers['Cache-Control'] == 'no-store'
-                assert json.load(error) == {'error': 'Operação indisponível.'}
+        with urlopen(oversize, timeout=20) as response:
+            assert response.status == 200 and response.headers['Cache-Control'] == 'no-store'
+            large = json.load(response)
+            assert large['id'] == info['oversizeRevision'] and large['current']
+            assert large['content']['blocks'][0]['content'] == 'á"📬' * 2400
+            assert 'audienceEmails' not in large['content']
         assert inspect() == observed
         closed = post(origin, f'/api/campaigns/campaign/revision-operations/{uuid4()}',
                       {'action': 'approve', 'revision': expected['id']})
@@ -98,7 +96,7 @@ def main_inspect():
         assert coordinator.returncode == application.returncode == 0
         print(json.dumps({'authenticatedCli': True, 'separateProcesses': True,
                           'socketDescriptor': 7, 'matchesLocalInspection': True,
-                          'oversizeReturns503AndKeepsChannelOpen': True,
+                          'largeInspectionReassembledAndChannelReusable': True,
                           'approvalAndJobRowsUnchanged': True}), flush=True)
     finally:
         left.close()
@@ -275,13 +273,10 @@ def main_v4(escaped=False, drop_approval_ack=False):
         after_review = sqlite_snapshot()
         assert int(after_review[0][0]) == int(before[0][0]) + 1
         assert after_review[2] == [('review', review_id, after_review[1][-1][1], 201, revision, None)]
-        if not escaped:
-            inspected = json.loads(cli('inspect', refreshed, revision).stdout)
-            assert inspected['id'] == revision and inspected['approval'] is None
-        else:
-            oversized = cli('inspect', refreshed, revision, check=False)
-            assert oversized.returncode == 1
-            assert inspect_http(revision, refreshed)[0] == 503
+        inspected = json.loads(cli('inspect', refreshed, revision).stdout)
+        assert inspected['id'] == revision and inspected['approval'] is None
+        assert inspected['window']['purpose'] == purpose
+        assert sqlite_snapshot() == after_review
         assert post(origin, review_path, {**review, 'purpose': 'Outro pedido'}, refreshed) == (409, mismatch)
         assert post(origin, review_path, {**review, 'purpose': 'Outro pedido'}, foreign)[0] == 403
         approval = {'action': 'approve', 'revision': revision}
@@ -307,11 +302,11 @@ def main_v4(escaped=False, drop_approval_ack=False):
         assert after_approval[1][-1][2] == after_review[0][2]
         assert after_approval[2] == after_review[2] + [('approve', approve_id, after_approval[1][-1][1], 200, revision, approved['id'])]
         assert after_approval[3] == before[3] == 0
-        if not escaped:
-            inspection = json.loads(cli('inspect', owner, revision).stdout)
-            assert inspection['approval']['id'] == approved['id']
-            assert inspect_http(revision, foreign)[0] == 403
-            assert inspect_http(revision, expired)[0] == 401
+        inspection = json.loads(cli('inspect', owner, revision).stdout)
+        assert inspection['approval']['id'] == approved['id']
+        assert inspection['window']['purpose'] == purpose
+        assert inspect_http(revision, foreign)[0] == 403
+        assert inspect_http(revision, expired)[0] == 401
         assert post(origin, approve_path, approval, expired)[0] == 401
         assert json.loads(cli('approve', owner, revision, '--operation', approve_id).stdout) == approved
         assert post(origin, review_path, review, refreshed) == (201, reviewed)

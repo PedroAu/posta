@@ -1,5 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import {createHash} from "node:crypto";
+import {
+	campaignRevisionInspectOperation,
+	campaignRevisionInspectionMaximum,
+	campaignRevisionInspectionTooLarge,
+} from "../server/campaign-approval-inspection-contract.mjs";
 import {
 	createOperationalDomainChannelFixture,
 	decodeOperationalDomainFrame,
@@ -115,4 +121,108 @@ test("domain application refuses a mismatched response and closes the channel", 
 test("fixed FD7 loaders refuse unsupervised local execution", () => {
 	assert.throws(() => loadOperationalDomainCoordinatorChannel(), /unavailable/);
 	assert.throws(() => loadOperationalDomainApplicationChannel(), /unavailable/);
+});
+
+const inspect = {
+	operation: campaignRevisionInspectOperation,
+	operationId: "11111111-1111-4111-8111-111111111111",
+	session: "private",
+	payload: {campaign: "campaign", revision: "revision"},
+};
+
+async function inspectionFrames(t, ...values) {
+	const previous = process.env.POSTA_TEST_SLICE;
+	process.env.POSTA_TEST_SLICE = "1";
+	t.after(() => {
+		if (previous === undefined) delete process.env.POSTA_TEST_SLICE;
+		else process.env.POSTA_TEST_SLICE = previous;
+	});
+	const frames = [];
+	let calls = 0;
+	const channel = createOperationalDomainChannelFixture({
+		role: "coordinator",
+		read() {
+			if (calls === values.length) throw new Error("fixture EOF");
+			return {...inspect, protocol: "POSTA_DOMAIN_OPERATION_V1", sequence: calls + 1};
+		},
+		write(frame, maximum) {
+			assert.equal(maximum, 4096);
+			const bytes = encodeOperationalDomainFrame(frame, maximum);
+			frames.push(decodeOperationalDomainFrame(bytes, maximum));
+		},
+		close() {},
+	});
+	await assert.rejects(runOperationalDomainRequestLoop(channel, () => ({
+		inspection: values[calls++],
+	})), /fixture EOF/);
+	assert.equal(calls, values.length);
+	return frames;
+}
+
+function reader(frames) {
+	let closed = 0;
+	let offset = 0;
+	const channel = createOperationalDomainChannelFixture({
+		role: "application",
+		read() {
+			if (offset === frames.length) throw new Error("fixture EOF");
+			return frames[offset++];
+		},
+		write() {},
+		close() { closed++; },
+	});
+	return {
+		request: (input = inspect) => requestOperationalDomainOperation(channel, input),
+		closed: () => closed,
+	};
+}
+
+test("inspection reassembles UTF-8 split inside a character and refuses replay on the next request", async t => {
+	const value = "x".repeat(2047) + "📬".repeat(1400);
+	const frames = await inspectionFrames(t, value);
+	assert.ok(frames.length > 2);
+	const client = reader([...frames, ...frames]);
+	assert.equal((await client.request()).result.inspection, value);
+	await assert.rejects(client.request(), /unavailable/);
+	assert.equal(client.closed(), 1);
+});
+
+test("inspection rejects incomplete, mixed, noncanonical and corrupt parts without reuse", async t => {
+	const frames = await inspectionFrames(t, "a".repeat(6200));
+	const [first, second, ...rest] = frames;
+	const change = patch => [first, {...second, ...patch}, ...rest];
+	const invalid = Buffer.from([255]);
+	for (const fixture of [
+		frames.slice(1), frames.slice(0, -1), [first, first, ...frames.slice(1)],
+		[first, ...rest, second], change({sequence: 2}), change({operationId: "another"}),
+		change({protocol: first.protocol + "_OTHER"}), change({index: 5}),
+		change({length: first.length - 1}), change({total: first.total + 1}),
+		change({digest: "0".repeat(64)}), change({unexpected: true}),
+		change({chunk: second.chunk + "="}), change({chunk: second.chunk.slice(4)}),
+		change({chunk: Buffer.alloc(2048).toString("base64")}),
+		frames.map(frame => ({...frame, digest: "0".repeat(64)})),
+		[{...first, length: campaignRevisionInspectionMaximum + 1, total: 3073}],
+		[{...first, length: 1, total: 1, digest: createHash("sha256").update(invalid).digest("hex"),
+			chunk: invalid.toString("base64")}],
+	]) {
+		const client = reader(fixture);
+		await assert.rejects(client.request(), /unavailable/);
+		await assert.rejects(client.request(), /unavailable/);
+		assert.equal(client.closed(), 1);
+	}
+	const other = reader(frames);
+	await assert.rejects(other.request({...inspect, operation: "consent.inspect"}), /unavailable/);
+	assert.equal(other.closed(), 1);
+});
+
+test("inspection cap uses bytes, preserves channel on overflow and keeps small replies inline", async t => {
+	const large = "á".repeat(campaignRevisionInspectionMaximum / 2);
+	const frames = await inspectionFrames(t, large + "x", "small", large);
+	assert.equal(frames[0].result.inspection, campaignRevisionInspectionTooLarge);
+	assert.equal(frames[1].result.inspection, "small");
+	const client = reader(frames);
+	assert.equal((await client.request()).result.inspection, campaignRevisionInspectionTooLarge);
+	assert.equal((await client.request()).result.inspection, "small");
+	assert.ok((await client.request()).result.inspection === large);
+	assert.equal(client.closed(), 0);
 });

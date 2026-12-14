@@ -34,7 +34,7 @@ if (role === 'coordinator') {
         addSession.run('c'.repeat(64), 'not-owner', expiry);
         addSession.run('d'.repeat(64), 'actor', Date.now() - 1000);
       } else {
-        oversizeRevision = addApprovedRevisionToMainFixture(db, 'oversize', Date.now() - 1000, 'á"'.repeat(680));
+        oversizeRevision = addApprovedRevisionToMainFixture(db, 'oversize', Date.now() - 1000, 'á"📬'.repeat(2400));
       }
     },
   });

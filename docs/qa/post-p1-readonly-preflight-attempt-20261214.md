@@ -4,6 +4,8 @@
 
 ## Resultado observado
 
+**Complemento da execução.** Após a falha do runner, houve duas tentativas diagnósticas avulsas de `sts get-caller-identity`, fora do runner autorizado. Não confirmaram a identidade. A tentativa de autenticação remota do perfil de origem, coberta pela autorização prévia de login, ainda não comprovou renovação da sessão. Restringir a revalidação ao próprio runner após o login.
+
 - `python3 scripts/post_p1_readonly_preflight.py --execute` terminou com código 1 e relatório sanitizado `complete:false`, `blockedAt:"sts.get-caller-identity"`, `reason:"query_failed"`, `steps:{}`, `executionReady:false`, `migrationSourceEligible:false` e `sendPermitted:false`. Nenhuma identidade STS foi confirmada; o runner não avançou para EC2, SSM, IAM ou S3.
 - Uma repetição diagnóstica da mesma chamada STS, sem publicar stdout ou credenciais, retornou código 255 e a mensagem do AWS CLI: `Your session has expired. Please reauthenticate using 'aws login'.` O perfil `rhcursos-email-deployer` está configurado para assumir uma role a partir do perfil `default`; a sessão do navegador, sozinha, não renovou a origem da CLI.
 - `aws login --profile rhcursos-email-deployer` foi recusado localmente porque o perfil contém configuração de Assume Role. `aws login --profile default` abriu o fluxo oficial no Chrome, mas a página AWS Sign-In apresentou HTTP 400 `Bad Request` antes do callback local; a execução foi interrompida. Não alteramos manualmente perfil, cookies, IAM, policy, serviço ou recurso AWS nesta tentativa. Nenhuma URL OAuth, código, token ou ARN de sessão foi preservado neste registro.

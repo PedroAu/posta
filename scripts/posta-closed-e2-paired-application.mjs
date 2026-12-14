@@ -30,7 +30,9 @@ const server = createServer(async (request, response) => {
     deny(503);
     return;
   }
-  const cookie = /(?:^|;\s*)posta_session=([a-f0-9]{64})(?:;|$)/.exec(request.headers.cookie ?? '');
+  const sessions = (request.headers.cookie ?? '').split(';').map(value => value.trim())
+    .filter(value => value.startsWith('posta_session='));
+  const cookie = sessions.length === 1 && /^posta_session=([a-f0-9]{64})$/.exec(sessions[0]);
   if (!cookie) {
     deny(503, operationId);
     return;
