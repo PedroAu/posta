@@ -532,13 +532,19 @@ export async function launchCompoundReceiptReviewApprovalActivationFixture(previ
   return launchCompoundReceiptFixture(preview,bootstrapFd,'review',true);
 }
 
-async function launchCompoundReceiptFixture(preview,bootstrapFd,writeAction,prepareApproval=false){
+export function launchWitnessedReceiptReviewApprovalFixture(preview,bootstrapFd,confirmationFd){
+  if(!Number.isSafeInteger(confirmationFd)||confirmationFd<3||confirmationFd===bootstrapFd)fail();
+  return launchCompoundReceiptFixture(preview,bootstrapFd,'review',true,confirmationFd);
+}
+
+async function launchCompoundReceiptFixture(preview,bootstrapFd,writeAction,prepareApproval=false,confirmationFd){
   inspectCompoundReceiptActivationFixture(preview);
   const entry=compoundPreviews.get(preview);
-  if(entry.launching)fail();
+  if(entry.launching||(confirmationFd!==undefined&&
+    (entry.lease.profile!==readOnlyLease||!fstatSync(confirmationFd).isSocket())))fail();
   entry.launching=true;
   const permit=Object.freeze({});
-  compoundLaunchPermits.set(permit,{preview,entry,writeAction,prepareApproval});
+  compoundLaunchPermits.set(permit,{preview,entry,writeAction,prepareApproval,confirmationFd});
   try{return await startMainReceiptCompoundBindingPeerFixture(permit,bootstrapFd);}
   catch(error){closeCompoundReceiptActivationFixture(preview);throw error;}
   finally{compoundLaunchPermits.delete(permit);}
@@ -554,7 +560,7 @@ export function claimCompoundReceiptPeerLaunchFixture(permit){
   const {lease,summary,expected}=entry;
   lease.check();
   return Object.freeze({
-    scope:summary.scope,expected:Object.freeze({...expected,writeAction,prepareApproval}),
+    scope:summary.scope,expected:Object.freeze({...expected,writeAction,prepareApproval,confirmationFd:launch.confirmationFd}),
     supervisorPin:Object.freeze({activationDirectoryFd:lease.dirFd,leaseFd:lease.fd,profileSha256:summary.profileSha256,
       ...(lease.profile===readOnlyLease?{leaseProfile:readOnlyReceiptLeaseProfile}:{})}),
     installed(peer,complete){
@@ -663,30 +669,37 @@ function existsActivationArtifact(lease,name){
 
 const existsTerminal=lease=>existsActivationArtifact(lease,terminalName);
 
+function verifyStoredActivation(candidate,lease,bindingInstance){
+  const intent=readArtifact(lease,intentName,lease.profile.intentProtocol,candidate.target);
+  const terminal=readArtifact(lease,terminalName,lease.profile.terminalProtocol,candidate.target);
+  const {genesisPin,backupPin}=intent.body;
+  const mainPath=join(candidate.outputDirectory,'candidate-main.sqlite');
+  if(genesisPin.path!==mainPath||!equal(intent.body.lease,lease.pin,Object.keys(lease.pin))||
+     Object.keys(intent.body.lease).length!==Object.keys(lease.pin).length||
+     terminal.body.intentSha256!==intent.sha256)fail();
+  const sourcePin=Object.freeze({...candidate.sourcePin});
+  const verified=verifyMainReceiptMigrationHistoricalMaterials({...candidate,sourcePin,assertFence:lease.check},genesisPin);
+  const history=Object.freeze({verified,sourcePin});
+  const profile=expectedProfile(candidate,verified),profileSha256=sha(canonical(profile));
+  const handover=assertOperationalAuthorityHandoverClosed(candidate.verifiedHandover);
+  if(!equal(intent.body.genesis,verified.genesis,headFields)||
+     !equal(intent.body.externalPin,externalPinFrom(verified),['completeSha256','anchorSha256'])||
+     [intent.body,terminal.body].some(body=>body.profileSha256!==profileSha256||
+       body.e2MaterialsSha256!==profile.e2MaterialsSha256||body.handoverSha256!==handover.digest||
+       body.bindingInstance!==bindingInstance))fail();
+  validateBackup(backupPin,genesisPin,candidate,lease);
+  return {intent,terminal,genesisPin,backupPin,mainPath,verified,history,profile,profileSha256};
+}
+
 export async function reopenMainReceiptActivationFixture({candidate,leaseFd,authority}){
   requireFixture();
   const lease=acquireLease(candidate,leaseFd);
   let mainFd,db,journalConfig,transferred=false;
   try{
-    const intent=readArtifact(lease,intentName,intentProtocol,candidate.target);
-    const terminal=readArtifact(lease,terminalName,terminalProtocol,candidate.target);
-    const {genesisPin,backupPin}=intent.body;
-    const mainPath=join(candidate.outputDirectory,'candidate-main.sqlite');
-    if(genesisPin.path!==mainPath||!equal(intent.body.lease,lease.pin,['path',...pinFields])||
-       terminal.body.intentSha256!==intent.sha256)fail();
-    const sourcePin=Object.freeze({...candidate.sourcePin});
-    const verified=verifyMainReceiptMigrationHistoricalMaterials({...candidate,sourcePin,assertFence:lease.check},genesisPin);
-    const history=Object.freeze({verified,sourcePin});
-    journalConfig=pinJournalConfig(candidate);
-    const profile=expectedProfile(candidate,verified),profileSha256=sha(canonical(profile));
-    const handover=assertOperationalAuthorityHandoverClosed(candidate.verifiedHandover);
     const bindingAuthority=activationAuthority(authority,candidate);
-    if(!equal(intent.body.genesis,verified.genesis,headFields)||
-       !equal(intent.body.externalPin,externalPinFrom(verified),['completeSha256','anchorSha256'])||
-       [intent.body,terminal.body].some(body=>body.profileSha256!==profileSha256||
-         body.e2MaterialsSha256!==profile.e2MaterialsSha256||body.handoverSha256!==handover.digest||
-         body.bindingInstance!==bindingAuthority.bindingInstance))fail();
-    validateBackup(backupPin,genesisPin,candidate,lease);
+    const {intent,terminal,genesisPin,backupPin,mainPath,verified,history,profile}=
+      verifyStoredActivation(candidate,lease,bindingAuthority.bindingInstance);
+    journalConfig=pinJournalConfig(candidate);
     mainFd=openSync(mainPath,constants.O_RDWR|noFollow);
     if(!equal(pinStat(mainFd,mainPath,0o600n),terminal.body.main,pinFields))fail();
     db=openQueryOnly(mainFd,mainPath,genesisPin);
@@ -703,6 +716,90 @@ export async function reopenMainReceiptActivationFixture({candidate,leaseFd,auth
     transferred=true;
     return result;
   }finally{if(!transferred){journalConfig?.integrityKey.fill(0);cleanup(lease,mainFd,db);}}
+}
+
+// The offline controller pins the CAS packet before the lost reply. Recovery
+// can only inspect that exact historical result, never recreate a live peer.
+function confirmedApprovalPacket(fd,digest){
+  const path=readlinkSync(`/proc/self/fd/${fd}`);
+  const version=pinStat(fd,path,0o400n);
+  if(fdAccess(fd).mode!==constants.O_RDONLY||BigInt(version.size)>4096n)fail();
+  const raw=Buffer.alloc(Number(version.size));
+  if(readSync(fd,raw,0,raw.length,0)!==raw.length||sha(raw)!==digest||
+     !equal(version,pinStat(fd,path,0o400n),stableFields))fail();
+  const packet=parseStrictJson(raw,{maxBytes:4096,maxDepth:4});
+  for(const [record,fields] of [
+    [packet,['protocol','instance','scope','binding','profileSha256','predecessor','seed','successor','receipt']],
+    [packet.binding,bindingValueFields],[packet.scope,bindingScopeFields],
+    [packet.predecessor,headFields],[packet.successor,headFields],
+    [packet.seed,['operationId','action','revision','authorityId','requestDigest']],
+    [packet.receipt,['status','revision','approvalId','rejectCode']],
+  ]){
+    if(Object.keys(capturePlainData(record,fields)).length!==fields.length)fail();
+  }
+  if(packet.protocol!=='POSTA_RECEIPT_CONFIRMED_APPROVAL_FIXTURE_V1'||
+     ![200,409].includes(packet.receipt.status)||packet.seed.action!=='approve'||
+     packet.predecessor.position!=='1'||packet.successor.position!=='2'||
+     !canonical(packet).equals(raw))fail();
+  return packet;
+}
+
+export function auditConfirmedApprovalAfterRestartFixture({candidate,leaseFd,evidenceFd,digest,request}){
+  requireFixture();
+  const lease=acquireLease(candidate,leaseFd,readOnlyLease);
+  let mainFd,db,journalConfig;
+  try{
+    const proof=confirmedApprovalPacket(evidenceFd,digest);
+    const {intent,terminal,genesisPin,backupPin,mainPath,verified,history,profile,profileSha256}=
+      verifyStoredActivation(candidate,lease,proof.instance);
+    const binding={...profile,bindingSha256:terminal.sha256,handoverSha256:intent.body.handoverSha256};
+    if(profileSha256!==proof.profileSha256||!equal(profile,proof.scope,bindingScopeFields)||
+       !equal(binding,proof.binding,bindingValueFields))fail();
+    const captured=captureOperationalCampaignRevisionFixtureRequest(request);
+    if(captured.operationId!==proof.seed.operationId||captured.payload.action!=='approve'||
+       captured.payload.revision!==proof.seed.revision)fail();
+    rejectSidecars(mainPath);
+    mainFd=openSync(mainPath,constants.O_RDONLY|noFollow);
+    const image=pinStat(mainFd,mainPath,0o600n);
+    if(!equal(image,terminal.body.main,pinFields)||!equal(image,genesisPin,['dev','ino','uid','gid','nlink']))fail();
+    db=new DatabaseSync(`/proc/self/fd/${mainFd}`,{readOnly:true});
+    db.exec('PRAGMA trusted_schema=OFF; PRAGMA query_only=ON');
+    if(db.prepare('PRAGMA database_list').get()?.file!==mainPath||
+       db.prepare('PRAGMA journal_mode').get()?.journal_mode!=='delete')fail();
+    journalConfig=pinJournalConfig(candidate);
+    const result=authenticateMainReceiptFixtureHead(db,journalConfig,verified.genesis,lease,head=>{
+      if(!equal(head,proof.successor,headFields)||
+         db.prepare('SELECT operation_id FROM posta_freshness_log WHERE position=?').get('2')?.operation_id!==proof.seed.authorityId||
+         !equal(db.prepare('SELECT position,version,commitment,snapshot FROM posta_freshness_log WHERE position=?')
+           .get('1'),proof.predecessor,headFields))fail();
+      const row=db.prepare('SELECT value FROM meta WHERE key=?').get('posta_fixture_c3a_review_seed');
+      const seed=capturePlainData(parseStrictJson(Buffer.from(row.value),{maxBytes:4096,maxDepth:4}),reviewSeedFields);
+      const anchor={...profile,ownerEmail:seed.ownerEmail};
+      const input=authorizeOperationalCampaignRevisionFixture(db,anchor,captured,Date.now());
+      if(input.actor!==seed.actor||input.campaign!==seed.campaign||
+         !equal(describeCampaignRevisionReceiptRequest(input),proof.seed,['authorityId','requestDigest','action']))fail();
+      const {result}=inspectCampaignRevisionReceiptInTransaction(seededReviewStore(db,lease.check),input);
+      const receipt=proof.receipt;
+      if(result?.status!==receipt.status)fail();
+      if(result.status===200){
+        if(receipt.rejectCode!==null||result.body.id!==receipt.approvalId||
+           result.body.revision!==receipt.revision)fail();
+      }else{
+        const rejection=campaignRevisionRejections[receipt.rejectCode];
+        if(receipt.approvalId!==null||receipt.revision!==null||rejection?.status!==409||
+           result.body.error!==rejection.error)fail();
+      }
+      return result;
+    });
+    checkHistoricalMaterials(history,lease);
+    assertActivationArtifacts(lease,intent.sha256,terminal.sha256);
+    validateBackup(backupPin,genesisPin,candidate,lease);
+    confirmedApprovalPacket(evidenceFd,digest);
+    rejectSidecars(mainPath);
+    if(!equal(image,pinStat(mainFd,mainPath,0o600n),stableFields))fail();
+    lease.check();
+    return Object.freeze({...flags,historicalOnly:true,result});
+  }finally{journalConfig?.integrityKey.fill(0);cleanup(lease,mainFd,db);}
 }
 
 // F1b can consume this branded pre-write observation. A later commit changes

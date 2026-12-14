@@ -4,6 +4,7 @@
 import argparse
 import fcntl
 import hashlib
+import hmac
 from contextlib import ExitStack
 import json
 import os
@@ -27,6 +28,8 @@ OPERATION_BOOTSTRAP = "POSTA_MAIN_RECEIPT_FIXTURE_OPERATION_BOOTSTRAP_V1"
 REVIEW_WRITE_BOOTSTRAP = "POSTA_MAIN_RECEIPT_FIXTURE_REVIEW_WRITE_BOOTSTRAP_V2"
 APPROVAL_WRITE_BOOTSTRAP = "POSTA_MAIN_RECEIPT_FIXTURE_APPROVAL_WRITE_BOOTSTRAP_V3"
 REVIEW_APPROVAL_BOOTSTRAP = "POSTA_MAIN_RECEIPT_FIXTURE_REVIEW_APPROVAL_BOOTSTRAP_V4"
+CONFIRMED_APPROVAL = "POSTA_RECEIPT_CONFIRMED_APPROVAL_FIXTURE_V1"
+CONFIRMATION_LEASE_PROFILE = "POSTA_CLOSED_E2_CUSTODY_RO_V1"
 REVISION_ID = re.compile(r"[A-Za-z0-9._:-]{1,128}")
 REVIEW_WRITE_PROTOCOL = "POSTA_MAIN_RECEIPT_FIXTURE_REVIEW_WRITE_AUTHORITY_V1"
 REVIEW_APPROVAL_PROTOCOL = "POSTA_MAIN_RECEIPT_FIXTURE_REVIEW_APPROVAL_AUTHORITY_V4"
@@ -137,6 +140,22 @@ def private_endpoint(fd, owned):
     connection.setsockopt(socket.SOL_SOCKET, socket.SO_PASSCRED, 1)
     connection.settimeout(2)
     return connection
+
+
+def confirmed_approval_sink(connection, expected_peer, packet):
+    raw = canonical(packet)
+    if (not isinstance(packet, dict) or set(packet) != {"protocol", *OPERATION_CONTEXT_FIELDS,
+            "predecessor", "seed", "successor", "receipt"}
+            or packet["protocol"] != CONFIRMED_APPROVAL or len(raw) > LIMIT
+            or connection.send(raw) != len(raw)):
+        raise unavailable()
+    ack, ancillary, flags, _ = connection.recvmsg(
+        65, socket.CMSG_SPACE(CREDENTIAL.size) + socket.CMSG_SPACE(FD_SIZE), socket.MSG_CMSG_CLOEXEC)
+    close_rights(ancillary)
+    if (flags & (socket.MSG_TRUNC | socket.MSG_CTRUNC)
+            or ancillary != [(socket.SOL_SOCKET, socket.SCM_CREDENTIALS, CREDENTIAL.pack(*expected_peer))]
+            or len(ack) != 64 or not hmac.compare_digest(ack, hashlib.sha256(raw).hexdigest().encode("ascii"))):
+        raise unavailable()
 
 
 def process_identity(pid):
@@ -292,7 +311,7 @@ class OperationAuthority:
 class ReviewApprovalPreparation:
     """Two typed slots in the original CAS, with separate confirmation proofs."""
 
-    def __init__(self, profile):
+    def __init__(self, profile, confirmation_sink=None):
         self.context = {field: profile[field] for field in OPERATION_CONTEXT_FIELDS}
         self.review = OperationAuthority(profile)
         self.intent = profile["approvalIntent"]
@@ -300,6 +319,7 @@ class ReviewApprovalPreparation:
         self.approval = None
         self.approval_grant = None
         self.approval_proof = None
+        self.confirmation_sink = confirmation_sink
 
     def reply(self, request, may_elect, elected):
         op = request["op"]
@@ -399,6 +419,12 @@ class ReviewApprovalPreparation:
             if self.approval_proof != proof:
                 raise unavailable()
         elif op == "confirmApproval":
+            if self.confirmation_sink is not None:
+                packet = {"protocol": CONFIRMED_APPROVAL,
+                          **{field: request[field] for field in OPERATION_CONTEXT_FIELDS},
+                          "predecessor": predecessor, "seed": request["seed"],
+                          "successor": successor, "receipt": proof["receipt"]}
+                self.confirmation_sink(packet)
             self.approval_proof = proof
             self.approval["state"] = "CONFIRMED"
         else:
@@ -458,14 +484,17 @@ class ActivationAttestation:
 class BindingAuthority:
     """One CAS store shared by both roles. The observer can never elect a binding."""
 
-    def __init__(self, scope, operation_bootstrap=None, operation_attestation=False, review_write=False):
+    def __init__(self, scope, operation_bootstrap=None, operation_attestation=False, review_write=False,
+                 confirmation_sink=None):
         self.scope = scope_key(scope)
         self.winner = None
         self.seen = set()
         self.expected_binding = operation_bootstrap["binding"] if operation_bootstrap is not None else None
         review_approval = (operation_bootstrap is not None
                            and operation_bootstrap.get("protocol") == REVIEW_APPROVAL_BOOTSTRAP)
-        self.review_approval = ReviewApprovalPreparation(operation_bootstrap) if review_approval else None
+        if confirmation_sink is not None and not review_approval:
+            raise unavailable()
+        self.review_approval = ReviewApprovalPreparation(operation_bootstrap, confirmation_sink) if review_approval else None
         self.operation = OperationAuthority(operation_bootstrap) if operation_bootstrap and not review_approval else None
         self.attestation = ActivationAttestation(operation_bootstrap) if operation_attestation else None
         self.review_write = review_write
@@ -570,7 +599,7 @@ class BindingAuthority:
 
 def serve(elect_fd, observe_fd, ready_fd, elect_pid, observe_pid, scope,
           operation_bootstrap_fd=None, expected_bootstrap_digest=None, operation_attestation=False,
-          review_write=False, approval_write=False, review_approval=False):
+          review_write=False, approval_write=False, review_approval=False, confirmation_sink_fd=None):
     fixture_required()
     if (min(elect_fd, observe_fd, ready_fd) < 3 or len({elect_fd, observe_fd, ready_fd}) != 3
             or min(elect_pid, observe_pid) <= 1 or elect_pid == observe_pid
@@ -581,7 +610,9 @@ def serve(elect_fd, observe_fd, ready_fd, elect_pid, observe_pid, scope,
     if ((operation_bootstrap_fd is None) != (expected_bootstrap_digest is None)
             or (operation_attestation and operation_bootstrap_fd is None)
             or (review_write and not operation_attestation) or (approval_write and not review_write)
-            or (review_approval and (not operation_attestation or review_write or approval_write))):
+            or (review_approval and (not operation_attestation or review_write or approval_write))
+            or (confirmation_sink_fd is not None and (not review_approval or confirmation_sink_fd != 10
+                or confirmation_sink_fd in (elect_fd, observe_fd, ready_fd, operation_bootstrap_fd)))):
         raise unavailable()
     if operation_bootstrap_fd is not None:
         if (operation_bootstrap_fd in (elect_fd, observe_fd, ready_fd) or elect_pid != os.getppid()
@@ -595,8 +626,19 @@ def serve(elect_fd, observe_fd, ready_fd, elect_pid, observe_pid, scope,
                 raise unavailable()
         finally:
             os.close(operation_bootstrap_fd)
-    authority = BindingAuthority(scope, operation_bootstrap, operation_attestation, review_write)
     with ExitStack() as owned:
+        confirmation_sink = None
+        if confirmation_sink_fd is not None:
+            endpoint = private_endpoint(confirmation_sink_fd, owned)
+            node_pid = process_identity(elect_pid)[0]
+            independent_pid = process_identity(node_pid)[0]
+            expected_sink_peer = (independent_pid, os.getuid(), os.getgid())
+            if (independent_pid <= 1 or CREDENTIAL.unpack(endpoint.getsockopt(
+                    socket.SOL_SOCKET, socket.SO_PEERCRED, CREDENTIAL.size)) != expected_sink_peer):
+                raise unavailable()
+            confirmation_sink = lambda packet: confirmed_approval_sink(endpoint, expected_sink_peer, packet)
+        authority = BindingAuthority(scope, operation_bootstrap, operation_attestation,
+                                     review_write, confirmation_sink)
         selector = owned.enter_context(selectors.DefaultSelector())
         peer_fds = []
         for fd, pid, may_elect in ((elect_fd, elect_pid, True), (observe_fd, observe_pid, False)):
@@ -643,6 +685,7 @@ def main():
     parser.add_argument("--review-write", action="store_true")
     parser.add_argument("--approval-write", action="store_true")
     parser.add_argument("--review-approval", action="store_true")
+    parser.add_argument("--confirmation-sink-fd", type=int)
     for field in SCOPE_FIELDS:
         parser.add_argument(f"--{field}", required=True)
     args = parser.parse_args()
@@ -650,7 +693,7 @@ def main():
         serve(args.elect_fd, args.observe_fd, args.ready_fd, args.elect_pid, args.observe_pid,
               {field: getattr(args, field) for field in SCOPE_FIELDS},
               args.operation_bootstrap_fd, args.operation_bootstrap_sha256, args.operation_attestation,
-              args.review_write, args.approval_write, args.review_approval)
+              args.review_write, args.approval_write, args.review_approval, args.confirmation_sink_fd)
     except (OSError, ValueError, RuntimeError, RecursionError):
         return 1
     return 1

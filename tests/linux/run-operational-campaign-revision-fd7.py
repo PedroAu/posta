@@ -2,11 +2,16 @@
 import json
 import hashlib
 from contextlib import closing
+from concurrent.futures import ThreadPoolExecutor
+import fcntl
 import os
 from pathlib import Path
 import select
 import socket
+import signal
+import struct
 import sqlite3
+import tempfile
 import sys
 import subprocess
 from time import monotonic
@@ -21,7 +26,7 @@ RECEIPT_TEST = ROOT / 'tests/main-checkpoint-receipt-migration-materializer.test
 ENV = {**os.environ, 'NODE_ENV': 'test', 'POSTA_TEST_SLICE': '1'}
 
 
-def child(endpoint, role, scenario='inspect', drop_id='', v4=None):
+def child(endpoint, role, scenario='inspect', drop_id='', v4=None, witness=None, scratch=None):
     endpoint.setblocking(False)
     descriptor = endpoint.fileno()
     # Map FD7 in the selected process. The harness may already be using
@@ -30,10 +35,13 @@ def child(endpoint, role, scenario='inspect', drop_id='', v4=None):
 import os
 import sys
 
-source = int(sys.argv[1])
-if source != 7:
-    os.dup2(source, 7, inheritable=True)
-    os.close(source)
+import fcntl
+sources = [int(fd) for fd in sys.argv[1].split(',')]
+copies = [fcntl.fcntl(fd, fcntl.F_DUPFD_CLOEXEC, 64) for fd in sources]
+for fd in sources:
+    os.close(fd)
+for fd, target in zip(copies, (7, 10)):
+    os.dup2(fd, target, inheritable=True)
 os.execvpe('node', sys.argv[2:], os.environ)
 '''
     args = ['node', str(CHILD), role, scenario, drop_id]
@@ -42,8 +50,12 @@ os.execvpe('node', sys.argv[2:], os.environ)
         args = ['node', '--test', '--test-isolation=none',
                 '--test-name-pattern=^same-generation E2 review and approval over literal FD7$', str(RECEIPT_TEST)]
         env = {**ENV, 'POSTA_FD7_V4_TEST': json.dumps(v4)}
-    return subprocess.Popen(['python3', '-c', launch, str(descriptor), *args],
-                            env=env, pass_fds=(descriptor,), stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+    fds = (descriptor,)
+    if witness is not None:
+        fds += (witness.fileno(),)
+        env = {**env, 'TMPDIR': str(scratch)}
+    return subprocess.Popen(['python3', '-c', launch, ','.join(map(str, fds)), *args],
+                            env=env, pass_fds=fds, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
 
 
 def line(process, startup_seconds=60):
@@ -213,7 +225,80 @@ def main_write():
                 process.communicate(timeout=10)
 
 
-def main_v4(escaped=False, drop_approval_ack=False, read_only_lease=False):
+def persist_confirmation(receiver, prepared, scratch, authority_pidfd, drop_ack):
+    # Only the elected CAS may commit this witness. Keep its digest outside
+    # the coordinator tree and acknowledge only after both fsyncs.
+    raw, ancillary, flags, _ = receiver.recvmsg(4097, socket.CMSG_SPACE(12))
+    assert not flags & (socket.MSG_TRUNC | socket.MSG_CTRUNC)
+    expected = struct.pack('3i', prepared['authorityPid'], os.getuid(), os.getgid())
+    assert ancillary == [(socket.SOL_SOCKET, socket.SCM_CREDENTIALS, expected)]
+    assert not select.select([authority_pidfd], [], [], 0)[0]
+    assert 0 < len(raw) <= 4096 and raw.endswith(b'\n')
+    record = json.loads(raw)
+    assert record['protocol'] == 'POSTA_RECEIPT_CONFIRMED_APPROVAL_FIXTURE_V1'
+    assert all(record[key] == prepared[key] for key in ('instance', 'scope', 'binding', 'profileSha256'))
+    path = scratch / 'confirmation'
+    with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o400), 'wb') as stream:
+        stream.write(raw)
+        stream.flush()
+        os.fsync(stream.fileno())
+    directory = os.open(scratch, os.O_DIRECTORY | os.O_RDONLY)
+    try:
+        os.fsync(directory)
+    finally:
+        os.close(directory)
+    digest = hashlib.sha256(raw).hexdigest()
+    # The persisted witness is the historical commit point. If the reply
+    # disappears, the original CAS must not report success to a live caller.
+    if drop_ack:
+        receiver.shutdown(socket.SHUT_RDWR)
+    else:
+        receiver.sendall(digest.encode('ascii'))
+    return digest
+
+
+def restart_audit(database, scratch, prepared, digest, operation_id, revision):
+    assert database.is_relative_to(scratch) and database.resolve() == database
+    lease = Path(str(database.parent) + '.activation') / 'lease'
+    proof = scratch / 'confirmation'
+    request = {'session': 'e'*64, 'operationId': operation_id, 'campaign': 'campaign',
+               'payload': {'action': 'approve', 'revision': revision}}
+    def audit(expected=None, *, packet=proof, pin=digest, locked=True, **changes):
+        with lease.open('rb') as lock, packet.open('rb') as evidence:
+            if locked:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            inputs = dict(prepared=prepared, directory=str(database.parent), digest=pin,
+                          request={**request, **changes}, expected=expected,
+                          leaseFd=lock.fileno(), evidenceFd=evidence.fileno())
+            worker = ROOT / 'tests/helpers/receipt-restart-audit.mjs'
+            result = subprocess.run(['node', worker], input=json.dumps(inputs), text=True, env=ENV,
+                                    pass_fds=(lock.fileno(), evidence.fileno()), stdout=subprocess.PIPE,
+                                    check=True, timeout=65)
+            if expected is not None:
+                assert result.stdout == ''
+            else:
+                return json.loads(result.stdout)
+
+    audit('closed', locked=False)
+    audit('closed', pin='0'*64)
+    audit('closed', operationId=str(uuid4()))
+    audit('closed', payload={'action': 'approve', 'revision': 'different'})
+    audit(401, session='d'*64)
+    audit(403, session='b'*64)
+    audit('closed', session='c'*64)
+    # Even a separately pinned record must agree with the authenticated MAIN.
+    for field, key in [('successor', 'commitment'), ('predecessor', 'snapshot'), ('receipt', 'approvalId')]:
+        wrong = json.loads(proof.read_bytes())
+        wrong[field][key] = str(uuid4()) if field == 'receipt' else '0'*64
+        raw = (json.dumps(wrong, sort_keys=True, separators=(',', ':')) + '\n').encode('ascii')
+        other = scratch / field
+        other.write_bytes(raw)
+        other.chmod(0o400)
+        audit('closed', packet=other, pin=hashlib.sha256(raw).hexdigest())
+    return audit()
+
+
+def main_v4(escaped=False, drop_approval_ack=False, read_only_lease=False, scratch=None, expire=False):
     left, right = socket.socketpair()
     children = []
     review_id, approve_id = str(uuid4()), str(uuid4())
@@ -221,15 +306,23 @@ def main_v4(escaped=False, drop_approval_ack=False, read_only_lease=False):
     purpose = ('"' + chr(92)) * 500 if escaped else 'Capacitação da equipe'
     review = {'action': 'review', 'purpose': purpose,
               'windowStart': (now + timedelta(minutes=2)).isoformat(timespec='milliseconds'),
-              'windowEnd': (now + timedelta(hours=1)).isoformat(timespec='milliseconds')}
+              'windowEnd': (now + timedelta(minutes=10 if expire else 60)).isoformat(timespec='milliseconds')}
+    recover = scratch is not None
     plan = {'reviewId': review_id, 'approveId': approve_id, 'review': review, 'dropApprovalAck': drop_approval_ack,
-            'readOnlyLease': read_only_lease}
+            'readOnlyLease': read_only_lease, 'recover': recover, 'expire': expire, 'dropWitnessAck': expire}
+    receiver = sender = authority_pidfd = None
     owner, foreign, alternate, expired, refreshed = (value * 64 for value in 'abcde')
     base = '/api/campaigns/campaign'
     review_path = f'{base}/revision-operations/{review_id}'
     approve_path = f'{base}/revision-operations/{approve_id}'
     try:
-        coordinator = child(left, 'coordinator', 'v4', review_id, plan)
+        if recover:
+            receiver, sender = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+            receiver.setsockopt(socket.SOL_SOCKET, socket.SO_PASSCRED, 1)
+            receiver.settimeout(50)
+        coordinator = child(left, 'coordinator', 'v4', review_id, plan, sender, scratch)
+        if sender:
+            sender.close()
         children.append(coordinator)
         application = child(right, 'application', 'v4', review_id, plan)
         children.append(application)
@@ -240,6 +333,9 @@ def main_v4(escaped=False, drop_approval_ack=False, read_only_lease=False):
         prepared = json.loads(ready.removeprefix('FD7-V4-READY '))
         assert prepared['activation'] == ('V3' if read_only_lease else 'V2')
         database = Path(prepared['path'])
+        if recover:
+            context = prepared['recovery']
+            authority_pidfd = os.pidfd_open(context['authorityPid'])
         origin = line(application)
 
         def cli(command, session, *arguments, payload=None, check=True):
@@ -301,13 +397,44 @@ def main_v4(escaped=False, drop_approval_ack=False, read_only_lease=False):
         assert post(origin, approve_path, approval, alternate)[0] == 403
         assert post(origin, approve_path, {**approval, 'revision': 'caller-selected'}, refreshed) == (409, mismatch)
         assert sqlite_snapshot() == after_review
-        status, approved = post(origin, approve_path, approval, refreshed)
+        if recover:
+            with closing(sqlite3.connect(database.as_uri() + '?mode=ro', uri=True)) as db:
+                prior_approvals = db.execute('SELECT * FROM campaign_approvals ORDER BY id').fetchall()
+                assert not db.execute('SELECT 1 FROM campaign_approvals WHERE revision=?', (revision,)).fetchall()
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                witness = pool.submit(persist_confirmation, receiver, context, scratch, authority_pidfd, expire)
+                status, approved = post(origin, approve_path, approval, refreshed)
+                digest = witness.result()
+        else:
+            status, approved = post(origin, approve_path, approval, refreshed)
         if drop_approval_ack:
             assert (status, approved) == (503, {'error': 'Operação indisponível.'})
             assert post(origin, approve_path, approval, owner) == (503, approved)
             assert post(origin, f'{base}/revision-operations/{uuid4()}', approval, owner) == (503, approved)
             application.communicate(timeout=15)
             coordinator_stdout, _ = coordinator.communicate(timeout=15)
+            if recover:
+                assert application.returncode == 0 and coordinator.returncode == -signal.SIGKILL
+                assert select.select([authority_pidfd], [], [], 5)[0]
+                committed = sqlite_snapshot()
+                assert len(committed[2]) == 2 and committed[3] == 0
+                result = restart_audit(database, scratch, context, digest, approve_id, revision)
+                if expire:
+                    assert result == {'status': 409, 'body': {'error': 'Aprovação expirada ou relógio inválido.'}}
+                    assert committed[2][-1][3:] == (409, None, None)
+                    with closing(sqlite3.connect(database.as_uri() + '?mode=ro', uri=True)) as db:
+                        assert db.execute('SELECT * FROM campaign_approvals ORDER BY id').fetchall() == prior_approvals
+                else:
+                    assert result['status'] == 200 and result['body']['id'] == committed[2][-1][-1]
+                    assert result['body']['revision'] == revision
+                    with closing(sqlite3.connect(database.as_uri() + '?mode=ro', uri=True)) as db:
+                        assert db.execute('SELECT id FROM campaign_approvals WHERE revision=?',
+                                          (revision,)).fetchall() == [(result['body']['id'],)]
+                assert sqlite_snapshot() == committed
+                print(json.dumps({'scenario': 'v4-ro-restart-expired' if expire else 'v4-ro-restart',
+                                  'authorityExited': True, 'historicalStatus': result['status'],
+                                  'unchangedDatabase': True, 'zeroJobs': True}))
+                return
             assert application.returncode == coordinator.returncode == 0, coordinator_stdout
             assert 'FD7-V4-ACK-LOSS head2 persisted, lane closed' in coordinator_stdout
             print(json.dumps({'scenario': 'v4-ro-lease-ack-loss' if read_only_lease else 'v4-ack-loss',
@@ -342,6 +469,11 @@ def main_v4(escaped=False, drop_approval_ack=False, read_only_lease=False):
     finally:
         left.close()
         right.close()
+        if authority_pidfd is not None:
+            os.close(authority_pidfd)
+        for endpoint in (sender, receiver):
+            if endpoint:
+                endpoint.close()
         for process in children:
             if process.poll() is None:
                 process.kill()
@@ -349,7 +481,11 @@ def main_v4(escaped=False, drop_approval_ack=False, read_only_lease=False):
 
 
 if __name__ == '__main__':
-    if sys.argv[1:] == ['inspect-1000']:
+    if sys.argv[1:] in (['v4-ro-restart'], ['v4-ro-restart-expired']):
+        with tempfile.TemporaryDirectory() as directory:
+            main_v4(drop_approval_ack=True, read_only_lease=True, scratch=Path(directory),
+                    expire=sys.argv[1] == 'v4-ro-restart-expired')
+    elif sys.argv[1:] == ['inspect-1000']:
         main_inspect(scaled=True)
     elif sys.argv[1:] in (['v4'], ['v4-escaped'], ['v4-ack-loss'], ['v4-ro-lease'], ['v4-ro-lease-ack-loss']):
         main_v4(escaped=sys.argv[1] == 'v4-escaped', drop_approval_ack=sys.argv[1].endswith('-ack-loss'),

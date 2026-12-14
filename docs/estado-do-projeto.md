@@ -1,5 +1,7 @@
 # Estado consolidado da Posta
 
+> **Story 1.1 em 14/12/2026 — consulta após reinício.** O [leitor isolado](architecture/story-1-1-fd6-post-exec-adoption-candidate-20261214.md#auditoria-histórica-após-interrupção-do-coordenador) recuperou o ID de uma aprovação e, em outro ensaio, a recusa por janela expirada. O controlador de teste conservou a evidência durante a interrupção. A recuperação no serviço real continua pendente, assim como a [leitura AWS pós-P1](qa/post-p1-readonly-preflight-attempt-20261214.md). Produção e envio seguem bloqueados.
+
 > **Story 1.1 em 14/12/2026 — confirmação de aprovação perdida.** No [ensaio Linux da versão V3](architecture/story-1-1-fd6-post-exec-adoption-candidate-20261214.md#ativação-com-trava-de-leitura-em-sessão-viva), o Posta preservou uma única aprovação e bloqueou novas tentativas após perder a resposta. A fila permaneceu vazia. Ainda faltam recuperação após reinício, integração ao serviço selecionado e [revalidação AWS](qa/post-p1-readonly-preflight-attempt-20261214.md). Primeiro envio bloqueado.
 
 > **Story 1.1 em 14/12/2026 — bloqueio exclusivo no ensaio Linux.** O [teste de continuidade](architecture/story-1-1-fd6-post-exec-adoption-candidate-20261214.md#continuidade-do-bloqueio-exclusivo-em-linux--14122026) confirmou a mesma abertura do arquivo de controle durante o início do Node. Ao perder o bloqueio, o coordenador encerrou o canal mesmo sem pedidos. O arquivo pertence ao ensaio. A integração com a ativação do banco e a verificação AWS continuam pendentes.

@@ -20,6 +20,7 @@ import {
   activateCompoundReceiptFixture, closeCompoundReceiptActivationFixture, inspectCompoundReceiptActivationFixture,
   launchCompoundReceiptActivationFixture, launchCompoundReceiptWriteActivationFixture,
   launchCompoundReceiptApprovalActivationFixture, launchCompoundReceiptReviewApprovalActivationFixture,
+  launchWitnessedReceiptReviewApprovalFixture,
   prepareCompoundReceiptActivationFixture, prepareReadOnlyLeaseCompoundReceiptActivationFixture,
   closeSeededMainReceiptReviewFixture, executeSeededMainReceiptReviewFixture, issueSeededMainReceiptReviewFixture,
   electMainReceiptActivationBindingFixture, inspectMainReceiptActivationFixture,
@@ -1140,7 +1141,7 @@ async function verifyReceiptMigrationFixture(t,approvalScenario,sameGenerationSc
         source:{...source,db:compoundSource,assertFence:()=>true},target:compoundTarget,expectedHead:oldHead,plan,
       });
     }finally{compoundSource.close();}
-    const {verifiedHandover}=await signFixtureHandover(compoundEvidence.target.projectedRoot,compoundTarget);
+    const {verifiedHandover,artifacts}=await signFixtureHandover(compoundEvidence.target.projectedRoot,compoundTarget);
     const bundle=await setup(label,{
       ...input,target:compoundTarget,evidence:compoundEvidence,verifiedHandover,
     });
@@ -1200,7 +1201,13 @@ async function verifyReceiptMigrationFixture(t,approvalScenario,sameGenerationSc
           return emit.call(this,event,...args);
         });
       }
-      try{peer=await launch(preview,bootstrapFd);}
+      try{
+        if(fd7?.recover){
+          assert.ok(custody&&fd7.dropApprovalAck&&sameGeneration);
+          try{peer=await launchWitnessedReceiptReviewApprovalFixture(preview,bootstrapFd,10);}
+          finally{closeSync(10);}
+        }else peer=await launch(preview,bootstrapFd);
+      }
       finally{readReady?.mock.restore();closeSync(bootstrapFd);}
       const identity=inspectMainReceiptBindingPeerFixture(peer);
       assert.equal(identity.instance,instance);
@@ -1306,10 +1313,16 @@ async function verifyReceiptMigrationFixture(t,approvalScenario,sameGenerationSc
             }
             return statement;
           });
-          let dropped=false;
+          let dropped=false,expiredGrant=false;
           const emit=Socket.prototype.emit;
           const loss=fd7.dropApprovalAck?fixtureTest.mock.method(Socket.prototype,'emit',function(event,...args){
             const [chunk]=args;
+            if(fd7.expire&&event==='data'&&Buffer.isBuffer(chunk)&&chunk.includes('"op":"beginPreparedApprovalWrite"')){
+              const reply=JSON.parse(chunk);
+              reply.wallUnixNs=String(BigInt(reply.wallUnixNs)+900_000_000_000n);
+              args[0]=Buffer.from(canonical(reply));
+              expiredGrant=true;
+            }
             if(event==='data'&&Buffer.isBuffer(chunk)&&chunk.includes('"op":"confirmCommittedApproval"')&&
                chunk.includes('"state":"CONFIRMED"')){
               dropped=true;
@@ -1319,21 +1332,30 @@ async function verifyReceiptMigrationFixture(t,approvalScenario,sameGenerationSc
             return emit.call(this,event,...args);
           }):null;
           const loop=runMainReceiptCampaignIngressFixture(channel,supervisorSession,coordinator,ownedPin);
-          process.stdout.write(`FD7-V4-READY ${JSON.stringify({path,activation:version})}\n`);
+          const recovery=fd7?.recover?{
+            authorityPid:identity.authorityPid,instance,scope,binding,profileSha256,
+            publicKey:artifacts.administrativePublicKeyPem,sourcePin,
+            source:{...source,integrityKey:undefined},target:{...compoundTarget,integrityKey:undefined},
+          }:undefined;
+          process.stdout.write(`FD7-V4-READY ${JSON.stringify({path,activation:version,recovery})}\n`);
           // The FD7 fixture stream closes with an error on peer EOF.
           try{await assert.rejects(loop,/operational domain channel unavailable/);}
           finally{loss?.mock.restore();observe.mock.restore();}
           assert.deepEqual([...writeCookies],['a'.repeat(64),'e'.repeat(64)]);
           if(loss){
-            assert.equal(dropped,true);
+            assert.equal(dropped,!fd7.dropWitnessAck);
+            assert.equal(expiredGrant,fd7.expire===true);
             const db=new DatabaseSync(path,{readOnly:true});
             try{
               assert.equal(db.prepare(headQuery).get().position,'2');
               assert.deepEqual(db.prepare('SELECT action,status FROM campaign_revision_receipts ORDER BY action DESC')
-                .all().map(row=>({...row})),[{action:'review',status:201},{action:'approve',status:200}]);
+                .all().map(row=>({...row})),[{action:'review',status:201},{action:'approve',status:fd7.expire?409:200}]);
               assert.equal(db.prepare('SELECT count(*) n FROM posta_freshness_log').get().n,2);
               assert.equal(db.prepare('SELECT count(*) n FROM jobs').get().n,0);
             }finally{db.close();}
+            // Simulate a coordinator crash before graceful teardown can remove
+            // the files. The outer harness owns the isolated temporary tree.
+            if(fd7.recover)process.kill(process.pid,'SIGKILL');
             process.stdout.write('FD7-V4-ACK-LOSS head2 persisted, lane closed\n');
           }
           assert.deepEqual(f.calls,authorityCalls);

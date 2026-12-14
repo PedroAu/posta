@@ -23,6 +23,7 @@ FD6 = 6
 ACTIVATION_DIRECTORY = 7
 OPERATION_BOOTSTRAP = 8
 ACTIVATION_COMPLETE = 9
+CONFIRMATION_SINK = 10
 SUPERVISOR = Path(__file__).with_name("posta-receipt-supervisor-fd6-fixture.py")
 
 
@@ -67,7 +68,7 @@ def stop(process):
 
 
 def launch(scope, supervisor_pin, operation_enabled, compound=False, review_write=False, approval_write=False,
-           review_approval=False):
+           review_approval=False, recovery=False):
     PROTOCOL.fixture_required()
     PROTOCOL.scope_key(scope)
     parent = os.getppid()
@@ -80,6 +81,19 @@ def launch(scope, supervisor_pin, operation_enabled, compound=False, review_writ
                      or not stat.S_ISDIR(os.fstat(ACTIVATION_DIRECTORY).st_mode)
                      or not stat.S_ISSOCK(os.fstat(ACTIVATION_COMPLETE).st_mode)):
         raise PROTOCOL.unavailable()
+    if recovery:
+        if (not compound or not review_approval or not isinstance(supervisor_pin, dict)
+                or supervisor_pin.get("leaseProfile") != PROTOCOL.CONFIRMATION_LEASE_PROFILE):
+            raise PROTOCOL.unavailable()
+        independent = PROTOCOL.process_identity(parent)[0]
+        with socket.fromfd(CONFIRMATION_SINK, socket.AF_UNIX, socket.SOCK_SEQPACKET) as sink:
+            if (independent <= 1 or sink.family != socket.AF_UNIX
+                    or sink.getsockopt(socket.SOL_SOCKET, socket.SO_TYPE) != socket.SOCK_SEQPACKET
+                    or sink.getsockname() or sink.getpeername()
+                    or PROTOCOL.CREDENTIAL.unpack(sink.getsockopt(
+                        socket.SOL_SOCKET, socket.SO_PEERCRED, PROTOCOL.CREDENTIAL.size)) !=
+                    (independent, os.getuid(), os.getgid())):
+                raise PROTOCOL.unavailable()
     operation_profile = (PROTOCOL.read_operation_bootstrap(OPERATION_BOOTSTRAP, scope, parent,
                                                            review_write and not review_approval, approval_write,
                                                            review_approval)
@@ -153,6 +167,9 @@ def launch(scope, supervisor_pin, operation_enabled, compound=False, review_writ
                 operation_args.append("--review-write")
             if approval_write:
                 operation_args.append("--approval-write")
+        if recovery:
+            service_fds += (CONFIRMATION_SINK,)
+            operation_args += ["--confirmation-sink-fd", str(CONFIRMATION_SINK)]
         service = owned.enter_context(subprocess.Popen(
             [sys.executable, "-I", "-B", str(SOURCE), "--elect-fd", str(elect_service.fileno()),
              "--observe-fd", str(observe_service.fileno()), "--ready-fd", str(sender.fileno()),
@@ -163,6 +180,8 @@ def launch(scope, supervisor_pin, operation_enabled, compound=False, review_writ
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
         ))
         owned.callback(stop, service)
+        if recovery:
+            os.close(CONFIRMATION_SINK)
         if operation_profile is not None:
             os.close(OPERATION_BOOTSTRAP)
         # The service alone keeps the writing end for the rest of its life.
@@ -237,17 +256,19 @@ def main():
     try:
         args = sys.argv[1:]
         writer_modes = ("--compound-review-write-bootstrap", "--compound-approval-write-bootstrap",
-                        "--compound-review-approval-bootstrap")
+                        "--compound-review-approval-bootstrap", "--compound-review-approval-recovery-bootstrap")
         compound = len(args) == 3 and args[2] in ("--compound-bootstrap", *writer_modes)
         review_write = compound and args[2] in writer_modes
         approval_write = compound and args[2] == "--compound-approval-write-bootstrap"
-        review_approval = compound and args[2] == "--compound-review-approval-bootstrap"
+        review_approval = compound and args[2] in ("--compound-review-approval-bootstrap",
+                                                   "--compound-review-approval-recovery-bootstrap")
+        recovery = compound and args[2] == "--compound-review-approval-recovery-bootstrap"
         if len(args) not in (1, 2) and not compound:
             raise PROTOCOL.unavailable()
         scope = PROTOCOL.parse_frame(args[0].encode("ascii"))
         operation_enabled = compound or (len(args) == 2 and args[1] == "--operation-bootstrap")
         pin = PROTOCOL.parse_frame(args[1].encode("ascii")) if compound or (len(args) == 2 and not operation_enabled) else None
-        launch(scope, pin, operation_enabled, compound, review_write, approval_write, review_approval)
+        launch(scope, pin, operation_enabled, compound, review_write, approval_write, review_approval, recovery)
     except (IndexError, OSError, ValueError, RuntimeError, RecursionError):
         return 1
     return 0

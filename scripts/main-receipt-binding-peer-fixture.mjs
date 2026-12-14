@@ -117,7 +117,13 @@ async function startFixturePeer(scope,supervisorInput,operationBootstrapFd,compo
     if(compound){
       stdio[8]=operationBootstrapFd;
       stdio[9]='pipe';
-      const launchFlag=compound.prepareApproval?'--compound-review-approval-bootstrap':
+      const witnessed=compound.confirmationFd!==undefined;
+      if(witnessed){
+        if(!compound.prepareApproval||pin.leaseProfile!==readOnlyReceiptLeaseProfile)throw fail();
+        stdio[10]=compound.confirmationFd;
+      }
+      const launchFlag=witnessed?'--compound-review-approval-recovery-bootstrap':
+        compound.prepareApproval?'--compound-review-approval-bootstrap':
         compound.writeAction==='approve'?'--compound-approval-write-bootstrap':
         compound.writeAction==='review'?'--compound-review-write-bootstrap':'--compound-bootstrap';
       args.push(launchFlag);
