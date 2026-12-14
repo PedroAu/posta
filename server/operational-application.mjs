@@ -1,5 +1,6 @@
 import {campaignRevisionOperationIdValid, campaignRevisionWriteOperation, captureCampaignRevisionWritePayload, decodeCampaignRevisionWriteReply} from './campaign-revision-write-contract.mjs';
 import {campaignRevisionFixtureEnabled} from './intake/operational-campaign-revision-fixture.mjs';
+import {revisionJson} from './campaign-revision-http.mjs';
 import {campaignRevisionInspectOperation, readCampaignRevisionInspection, validCampaignRevisionInspectId} from './campaign-approval-inspection-contract.mjs';
 import {InvalidIntakeRequest,validateManualConfirmation,validateOneClick} from './intake/protocol.mjs';
 // Dedicated application adapter. No database, authority or scope handles are
@@ -59,6 +60,9 @@ export function createOperationalApplication({ channel, appUrl }) {
 			return res.status(403).json({ error: "Origem inválida." });
 		next();
 	});
+  const revisionWrites = '/api/campaigns/:campaign/revision-operations/:operationId';
+  const revisionFixture = campaignRevisionFixtureEnabled();
+  if (revisionFixture) app.post(revisionWrites, revisionJson(8192));
 	app.use(express.json({ limit: "8kb", strict: true }));
 	let queued = 0;
 	let tail = Promise.resolve();
@@ -69,7 +73,9 @@ export function createOperationalApplication({ channel, appUrl }) {
     return work.finally(()=>{queued-=1;});
   };
   const sessionCookie = (req) => {
-    const cookie=req.headers.cookie?.split(';').map(value=>value.trim()).find(value=>value.startsWith('posta_session='));
+    const cookies = (req.headers.cookie ?? '').split(';').map(value => value.trim()).filter(value => value.startsWith('posta_session='));
+    if (cookies.length > 1) throw new Error('Sessão ambígua.');
+    const [cookie] = cookies;
     return cookie?decodeURIComponent(cookie.slice('posta_session='.length)):'';
   };
   const authLimiter=rateLimit({windowMs:900000,limit:30,standardHeaders:'draft-8',legacyHeaders:false,message:{error:'Muitas tentativas. Tente novamente mais tarde.'}});
@@ -133,7 +139,7 @@ export function createOperationalApplication({ channel, appUrl }) {
       return res.json(JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes)));
     }catch{return res.status(503).json({error:'Resultado da fila indisponível. Consulte com a mesma intenção.'});}
   });
-  if (campaignRevisionFixtureEnabled()) {
+  if (revisionFixture) {
     app.get('/api/campaigns/:campaign/revisions/:revision', async (req, res) => {
       const unavailable = {error: 'Operação indisponível.'};
       if (queued >= 32) return res.status(503).json(unavailable);
@@ -155,7 +161,7 @@ export function createOperationalApplication({ channel, appUrl }) {
         return res.status(503).json(unavailable);
       }
     });
-    app.post('/api/campaigns/:campaign/revision-operations/:operationId', async (req, res) => {
+    app.post(revisionWrites, async (req, res) => {
       const unavailable = {error: 'Operação indisponível.'};
       if (queued >= 32) return res.status(503).json(unavailable);
       const {campaign, operationId} = req.params;

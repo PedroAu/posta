@@ -123,7 +123,7 @@ def post(origin, path, payload, session='a' * 64):
     if session is not None:
         headers['Cookie'] = 'posta_session=' + session
     request = Request(f'{origin}{path}', method='POST', headers=headers,
-                      data=json.dumps(payload, ensure_ascii=False).encode())
+                      data=payload if isinstance(payload, bytes) else json.dumps(payload, ensure_ascii=False).encode())
     try:
         with urlopen(request, timeout=45) as response:
             assert response.headers['Cache-Control'] == 'no-store'
@@ -272,6 +272,9 @@ def main_v4(escaped=False, drop_approval_ack=False):
         assert foreign_reply[0] == 403, foreign_reply
         assert post(origin, review_path, review, alternate)[0] == 403
         assert post(origin, review_path, {**review, 'tenant': 'foreign'}, owner)[0] == 400
+        duplicate = b'{"purpose":"outra",' + json.dumps(review, ensure_ascii=False).encode()[1:]
+        assert post(origin, review_path, duplicate, owner)[0] == 400
+        assert post(origin, review_path, review, owner + '; posta_session=' + foreign)[0] == 400
         assert post(origin, approve_path, {'action': 'approve', 'revision': 'premature'}, owner)[0] == 400
         mismatch = {'error': 'Chave vinculada a outro pedido.', 'reason': 'request_conflict'}
         assert post(origin, review_path, {**review, 'purpose': 'Outro pedido'}, owner) == (409, mismatch)
@@ -307,7 +310,8 @@ def main_v4(escaped=False, drop_approval_ack=False):
             print(json.dumps({'scenario': 'v4-ack-loss', 'indeterminate503': True,
                               'head2Persisted': True, 'closedLane': True, 'zeroJobs': True}), flush=True)
             return
-        assert status == 200 and approved['revision'] == revision and approved['idempotent'] is False
+        assert status == 200, ('approval HTTP status', status)
+        assert approved['revision'] == revision and approved['idempotent'] is False
         after_approval = sqlite_snapshot()
         assert int(after_approval[0][0]) == int(after_review[0][0]) + 1
         assert after_approval[1][-1][2] == after_review[0][2]

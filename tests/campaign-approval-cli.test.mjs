@@ -17,11 +17,17 @@ const inspection = (id = 'revision') => ({
   invalidationReason: null, approval: null, current: true, windowState: 'active',
 });
 
+const approval = {id: 'approval', revision: 'revision', actor: 'owner', approvedAt: '2026-11-03T00:00:00.000Z', idempotent: false};
+
 test('CLI encaminha sessão e contrato para API sem aceitar tenant como autoridade', async () => {
   const calls = [];
   const fakeFetch = async (url, options) => {
     calls.push({ url: url.href, ...options });
-    return Response.json(options.method === 'GET' ? inspection() : { ok: true });
+    if (options.method === 'GET') return Response.json(inspection());
+    if (url.pathname.endsWith('/approve')) return Response.json(approval);
+    const {versionHash, audienceHash, window, checks, counts} = inspection();
+    return Response.json({id: '12345678-4321-4321-8321-123456789abc', createdAt: approval.approvedAt,
+      versionHash, audienceHash, window, checks, counts}, {status: 201});
   };
   const session = 'a'.repeat(64);
   await run(['review', 'http://127.0.0.1:1234', 'campaign/1'], { session, tenant: 'forged', purpose: 'Curso', windowStart: '2026-11-03T00:00:00Z', windowEnd: '2026-11-04T00:00:00Z' }, fakeFetch);
@@ -150,7 +156,7 @@ test('CLI operacional repete somente quando solicitado e mantém caminho, UUID e
   const fetcher = async (url, options) => {
     calls.push({path: url.pathname, body: JSON.parse(options.body), redirect: options.redirect});
     if (calls.length === 1) throw new TypeError('lost response');
-    return {ok: true, status: 201, json: async () => result};
+    return Response.json(result, {status: 201, headers: {'X-Posta-Operation-Id': operationId}});
   };
   await assert.rejects(run(args, input, fetcher), {uncertain: true});
   assert.equal(calls.length, 1);
@@ -179,7 +185,7 @@ test('CLI operacional diferencia 503 incerto de 409 com conflito ou cancelamento
     const fetcher = async (url, options) => {
       calls.push(url.pathname);
       assert.deepEqual(JSON.parse(options.body), {action: 'approve', revision: 'revision'});
-      return {ok: false, status, json: async () => body};
+      return Response.json(body, {status, headers: {'X-Posta-Operation-Id': operationId}});
     };
     await assert.rejects(run(args, input, fetcher), expected);
     assert.deepEqual(calls, [`/api/campaigns/campaign/revision-operations/${operationId}`]);
@@ -187,4 +193,51 @@ test('CLI operacional diferencia 503 incerto de 409 com conflito ou cancelamento
   const invalid = async () => assert.fail('invalid CLI input must not reach HTTP');
   await assert.rejects(run([...args.slice(0, -1), 'not-a-uuid'], input, invalid), /UUID v4/);
   await assert.rejects(run(['inspect', ...args.slice(1)], input, invalid), /UUID v4/);
+});
+
+test('CLI exige o UUID exato em sucessos e recusas finais, mas permite recusa antes da operação', async () => {
+  const id = '12345678-1234-4234-8234-123456789abc';
+  const args = ['approve', 'https://example.invalid', 'campaign', 'revision', '--operation', id];
+  const input = {session: 'a'.repeat(64)};
+  for (const [status, body] of [[200, approval], [404, {error: 'Revisão não encontrada.'}],
+    [409, {error: 'Chave vinculada a outro pedido.', reason: 'request_conflict'}]]) {
+    for (const echoed of [null, id.toUpperCase(), id.slice(0, -1) + '1', id + ', ' + id]) {
+      const headers = echoed === null ? {} : {'X-Posta-Operation-Id': echoed};
+      const response = Response.json(body, {status, headers});
+      await assert.rejects(run(args, input, async () => response), {uncertain: true});
+      assert.equal(response.bodyUsed, true);
+    }
+  }
+  await assert.rejects(run(args, input, async () => new Response(null, {status: 401})), {httpStatus: 401});
+  assert.deepEqual(await run(args, input, async () => Response.json(approval, {
+    headers: {'X-Posta-Operation-Id': id},
+  })), approval);
+});
+
+test('CLI recusa confirmação indevida, campos extras, JSON ambíguo e excesso de bytes e revoga a sessão', async () => {
+  const id = '12345678-1234-4234-8234-123456789abc';
+  const args = ['approve', 'https://example.invalid', 'campaign', 'revision'];
+  const input = {email: 'owner@example.invalid', password: 'synthetic'};
+  for (const operational of [false, true]) {
+    const headers = operational ? {'X-Posta-Operation-Id': id} : {};
+    for (const response of [
+      Response.json({...approval, revision: 'other'}, {headers}),
+      Response.json({...approval, private: 'private@example.invalid'}, {headers}),
+      Response.json(approval, {status: 201, headers}),
+      new Response('{"actor":"other",' + JSON.stringify(approval).slice(1), {headers}),
+      new Response(' '.repeat(16384) + JSON.stringify(approval), {headers}),
+    ]) {
+      const calls = [];
+      const fetcher = async url => {
+        calls.push(url.pathname);
+        if (url.pathname === '/api/auth/login') return new Response(null, {headers: {'set-cookie': 'posta_session=' + 'a'.repeat(64)}});
+        if (url.pathname === '/api/auth/logout') return new Response(null);
+        return response;
+      };
+      await assert.rejects(run(operational ? [...args, '--operation', id] : args, input, fetcher),
+        error => Boolean(error.uncertain) === operational && !error.message.includes('private@'));
+      assert.deepEqual(calls, ['/api/auth/login', operational ? '/api/campaigns/campaign/revision-operations/' + id :
+        '/api/campaigns/campaign/revisions/revision/approve', '/api/auth/logout']);
+    }
+  }
 });

@@ -6,23 +6,18 @@ import {campaignRevisionOperationIdValid, captureCampaignRevisionWritePayload, e
 import {campaignRevisionInspectionMaximum, validCampaignRevisionInspectId, validateCampaignRevisionInspection} from '../server/campaign-approval-inspection-contract.mjs';
 import {parseStrictJson} from '../server/intake/strict-json.mjs';
 
-async function readInspection(response, revision) {
-  if (response.status !== 200 || !response.body) {
-    await response.body?.cancel();
-    if (!response.ok) throw new Error(`API recusou a operação (HTTP ${response.status})`);
-    throw new Error('Resposta de inspeção inválida.');
-  }
+async function readJson(response, maximum) {
+  if (!response.body) throw new Error('Resposta vazia.');
   // Count decoded bytes even for compressed or chunked HTTP responses.
-  const bytes = Buffer.alloc(campaignRevisionInspectionMaximum);
+  const bytes = Buffer.alloc(maximum);
   let length = 0;
   try {
     for await (const chunk of response.body) {
-      if (chunk.byteLength > bytes.length - length) throw new Error('Resposta de inspeção muito grande.');
+      if (chunk.byteLength > bytes.length - length) throw new Error('Resposta muito grande.');
       bytes.set(chunk, length);
       length += chunk.byteLength;
     }
-    const data = parseStrictJson(bytes.subarray(0, length), {maxBytes: bytes.length, maxDepth: 5});
-    return {...validateCampaignRevisionInspection(data, revision)};
+    return parseStrictJson(bytes.subarray(0, length), {maxBytes: bytes.length, maxDepth: 5});
   } finally {
     bytes.fill(0, 0, length);
   }
@@ -39,6 +34,40 @@ const operationError = (status, body) => {
   return Object.assign(new Error(`${detail} (HTTP ${status})`), {httpStatus: status, reason});
 };
 
+async function readReply(response, revision, request, operationId) {
+  const {status} = response;
+  const operational = operationId !== undefined;
+  const rejection = status === 404 || status === 409;
+  const expected = request?.action === 'review' ? 201 : 200;
+  try {
+    if (operational) {
+      const echoed = response.headers.get('X-Posta-Operation-Id');
+      if (echoed !== null && echoed !== operationId) throw uncertain();
+      // Input and authentication can fail before the adapter assigns the ID.
+      if ([400, 401, 403, 413].includes(status)) throw operationError(status);
+      if (echoed !== operationId || (status !== expected && !rejection)) throw uncertain();
+    } else if (!response.ok) {
+      throw new Error(`API recusou a operação (HTTP ${status})`);
+    } else if (status !== expected) {
+      throw new Error(request ? 'Resposta de escrita inválida.' : 'Resposta de inspeção inválida.');
+    }
+    if (!request) {
+      const data = await readJson(response, campaignRevisionInspectionMaximum);
+      return {...validateCampaignRevisionInspection(data, revision)};
+    }
+    // Includes the original purpose restored by the HTTP adapter after FD7.
+    const body = await readJson(response, 16 * 1024);
+    if (rejection) {
+      validateCampaignRevisionWriteRejection(body, status);
+      throw operationError(status, body);
+    }
+    encodeCampaignRevisionWriteReply({status, body}, request);
+    return body;
+  } finally {
+    if (!response.bodyUsed) await response.body?.cancel().catch(() => {});
+  }
+}
+
 // A sessão é fornecida somente por stdin; tenant e ator vêm da sessão na API.
 export async function run(argv, input, fetcher = fetch) {
   const flag = argv.indexOf('--operation');
@@ -51,14 +80,16 @@ export async function run(argv, input, fetcher = fetch) {
   if (!['review', 'inspect', 'approve'].includes(command) || !base || !campaign || extra.length || (command === 'review' ? revision !== undefined : !revision)) {
     throw new Error('Uso: review <url> <campanha> ou inspect|approve <url> <campanha> <revisão>; escritas operacionais usam --operation <UUID>; JSON via stdin');
   }
+  if ([campaign, revision].some(id => id === '.' || id === '..')) throw new Error('Identificador inválido.');
   const url = new URL(base);
   if (url.username || url.password || url.search || url.hash || url.pathname !== '/' || !(url.protocol === 'https:' || (url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)))) {
     throw new Error('URL deve ser uma origem HTTPS ou HTTP de loopback');
   }
   const legacyBody = command === 'review' ? {purpose: input?.purpose, windowStart: input?.windowStart, windowEnd: input?.windowEnd} : {};
-  const operationalBody = operationId === undefined ? undefined : captureCampaignRevisionWritePayload(
+  const request = command === 'inspect' ? undefined : captureCampaignRevisionWritePayload(
     command === 'review' ? {action: command, ...legacyBody} : {action: command, revision},
   );
+  const operationalBody = operationId === undefined ? undefined : request;
   let session = input?.session;
   let ephemeral = false;
   if (!session && typeof input?.email === 'string' && typeof input?.password === 'string') {
@@ -88,21 +119,9 @@ export async function run(argv, input, fetcher = fetch) {
       redirect: 'error',
       headers: {cookie: `posta_session=${session}`, origin: url.origin, ...(command === 'inspect' ? {} : {'content-type': 'application/json'})},
       ...(command === 'inspect' ? {} : {body: JSON.stringify(operationalBody ?? legacyBody)}),
-      ...(operationalBody || command === 'inspect' ? {signal: AbortSignal.timeout(40000)} : {}),
+      signal: AbortSignal.timeout(40000),
     });
-    if (operationalBody && response.status >= 500) throw uncertain();
-    result = command === 'inspect' ? await readInspection(response, revision) : await response.json();
-    if (!response.ok) {
-      if (operationalBody) {
-        if ([404, 409].includes(response.status)) validateCampaignRevisionWriteRejection(result, response.status);
-        throw operationError(response.status, result);
-      }
-      throw new Error(`API recusou a operação (HTTP ${response.status})`);
-    }
-    if (operationalBody) {
-      if (response.status !== (command === 'review' ? 201 : 200)) throw uncertain();
-      encodeCampaignRevisionWriteReply({status: response.status, body: result}, operationalBody);
-    }
+    result = await readReply(response, revision, request, operationId);
   } catch (error) {
     failed = operationalBody && !error?.httpStatus && !error?.uncertain ? uncertain() : error;
   }
@@ -122,7 +141,7 @@ export async function run(argv, input, fetcher = fetch) {
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {
-    const result = await run(process.argv.slice(2), JSON.parse(readFileSync(0, 'utf8')));
+    const result = await run(process.argv.slice(2), parseStrictJson(readFileSync(0)));
     process.stdout.write(`${JSON.stringify(result)}\n`);
   } catch (error) {
     const message = error?.uncertain || error?.httpStatus ? error.message : 'Operação recusada. Confira argumentos, sessão e permissões.';

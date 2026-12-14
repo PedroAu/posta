@@ -1,5 +1,7 @@
 # Estado consolidado da Posta
 
+> **Story 1.1 em 14/12/2026.** O teste local da [CLI e API](cli-aprovacao-campanhas.md) percorreu revisão, consulta, aprovação, invalidação e histórico com duas empresas. A aplicação selecionada sob systemd recusou as cinco rotas de campanha verificadas mesmo após login válido. O [preflight AWS autorizado](qa/post-p1-readonly-preflight-attempt-20261214.md) parou em STS por sessão expirada. O primeiro teste interno ainda depende da integração operacional, validação do ambiente e aprovação da mensagem e destinatário pelo proprietário.
+
 > **Story 1.1, nova medição de 14/12/2026.** Após a otimização das duas auditorias de leitura, a [fixture de 1.000 contatos](qa/story-1.1-escala-inspecao-20261214.md) respondeu em 13,6 s no teste em memória. Em processos Linux separados as três leituras no mesmo FD7 levaram de 9,5 a 10,3 s. A versão com 15.000 contatos excede os limites de preparação da base de teste. A leitura positiva no par selecionado com autoridade real ainda não foi comprovada. Produção e envio continuam bloqueados.
 
 > **Escala da inspeção em 14/12/2026.** Em [ensaio local da Story 1.1](stories/1.1.story.md#dev-agent-record--consulta-de-campanhas-grandes-e-recusas-de-entrada--14122026), a consulta de 100 contatos levou 4,0 s. Com 1.000 houve um HTTP 503 e um sucesso em 32,2 s. Com 15.000 a base sintética excede o orçamento de linhas da fixture antes do GET. A capacidade para uma campanha real permanece sem validação.

@@ -48,7 +48,7 @@ def pin(raw):
     return encode({"protocol": "POSTA_CLOSED_E2_LIVE_PAIR_PIN_V1", "pairSha256": LAUNCH.sha(raw)})
 
 
-def stage(records, projection):
+def stage(records, projection, *, extra_fd=False):
     launcher_source = (ROOT / "scripts/posta-closed-e2-pair-openat-fixture.py").read_bytes()
     LAUNCH.DOMAIN.mkdir(mode=0o750)
     os.chown(LAUNCH.DOMAIN, LAUNCH.UIDS["coordinator"], LAUNCH.GROUP)
@@ -69,6 +69,17 @@ def stage(records, projection):
         unit_name = LAUNCH.unit(role)
         unit_raw = (ROOT / "tests/fixtures/systemd" / unit_name).read_bytes()
         role_launcher = launcher_source + ("\n# Selected fixture role: " + role + "\n").encode("ascii")
+        if extra_fd and role == "coordinator":
+            # Pin a distinct test launcher. Leave its actual O_RDWR trial FD
+            # inheritable across exec, without touching the descriptor guard.
+            close = b"    os.close(trial)\n"
+            require(role_launcher.count(close) == 1, "writable trial hook drifted")
+            role_launcher = role_launcher.replace(close, b"""    os.set_inheritable(trial, True)
+    require(trial not in expected and os.get_inheritable(trial) and
+            fcntl.fcntl(trial, fcntl.F_GETFL) & os.O_ACCMODE == os.O_RDWR and
+            os.path.samestat(os.fstat(trial), LANDLOCK_SYNTHETIC.stat()), "extra FD fixture unavailable")
+    print(json.dumps({"extraWritableFd": True, "pid": os.getpid()}), flush=True)
+""")
         PROBE.protected_file(path, role_launcher, mode=0o555)
         PROBE.protected_file(LAUNCH.UNIT_ROOT / unit_name, unit_raw, mode=0o644)
         result = run(PROBE.PYTHON, "-I", "-B", str(ROOT / "tests/linux/package-closed-e2-node-fixture.py"), role,
@@ -524,6 +535,30 @@ def originals(projection):
                 not any(os.path.lexists(str(path) + suffix) for suffix in ("-wal", "-shm", "-journal")),
                 "paired test changed an E2 original or added a sidecar")
     return result
+
+
+def verify_extra_fd(records, projection):
+    declaration, pair_sha = stage(records, projection, extra_fd=True)
+    role = "coordinator"
+    require(declaration["roles"][role]["launcherSha256"] == LAUNCH.sha(LAUNCH.launcher(role).read_bytes()),
+            "fault launcher selection drifted")
+    before = originals(projection)
+    synthetic = LAUNCH.LANDLOCK_SYNTHETIC.read_bytes()
+    with units(*LAUNCH.UIDS):
+        for name in LAUNCH.UIDS:
+            start(name)
+        result = wait_event(role, lambda item: "refused" in item)
+        history = events(role)
+        require(len(history) == 3 and history[0].get("listening") is True and
+                history[1].get("extraWritableFd") is True and
+                history[0].get("pid", 0) == history[1].get("pid", 0) > 1 and
+                history[2] == result and result["refused"] == "unexpected pre-exec descriptor",
+                "writable extra FD reached the wrong boundary: " + repr(history))
+    require(originals(projection) == before and LAUNCH.LANDLOCK_SYNTHETIC.read_bytes() == synthetic,
+            "pre-exec refusal changed the sealed originals or synthetic file")
+    print(json.dumps({"fixtureOnly": True, "pairSha256": pair_sha, "instrumentedCoordinator": True,
+                      "extraWritableFdRejectedBeforeExec": True, "noOriginalOrSidecarChange": True,
+                      "send": False, "networkOffline": True}, sort_keys=True))
 
 
 def verify(records, projection):

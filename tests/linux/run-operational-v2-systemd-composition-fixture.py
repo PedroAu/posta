@@ -1174,11 +1174,26 @@ if retry[0]!=200 or retry[2].split(';')[0]!=session:raise RuntimeError('auth log
 if request('/api/auth/login',{**payload,'password':'errada'})[0]!=401:raise RuntimeError('auth password fixture failed')
 current=request('/api/session',cookie=session)
 if current[0]!=200 or current[1]['user']['email']!=payload['email']:raise RuntimeError('auth session fixture failed')
+campaign='/api/campaigns/campaign'
+review={'purpose':'Curso','windowStart':'2026-11-03T00:00:00Z','windowEnd':'2099-01-01T00:00:00Z'}
+operation='33333333-3333-4333-8333-333333333333'
+closed={}
+for route, path, data in [
+    ('inspect','/revisions/revision',None),
+    ('review','/revisions',review),
+    ('approve','/revisions/revision/approve',{}),
+    ('revisionOperation','/revision-operations/'+operation,{'action':'review', **review}),
+    ('testSend','/send-test',{}),
+]:
+    status,body,new_cookie=request(campaign+path,data,session,operation)
+    if status!=503 or body!={'error':'Operação indisponível.'} or new_cookie is not None:
+        raise RuntimeError('authenticated campaign gate changed: '+route)
+    closed[route]=status
 logout=request('/api/auth/logout',{},session,logout_id)
 if logout[0]!=200 or 'Expires=Thu, 01 Jan 1970' not in logout[2]:raise RuntimeError('auth logout fixture failed')
 if request('/api/auth/logout',{},session,logout_id)[0]!=200 or request('/api/session',cookie=session)[1]['user'] is not None:raise RuntimeError('auth revocation fixture failed')
 if request('/api/auth/login',payload)[0]!=409:raise RuntimeError('auth resurrection fixture failed')
-print(json.dumps({'login':200,'loginRetrySameSession':True,'wrongPassword':401,'session':200,'logout':200,'logoutRetry':200,'revokedSessionAbsent':True,'oldLoginReplay':409,'cookieAttributesVerified':True,'secretsPrinted':False}))
+print(json.dumps({'login':200,'loginRetrySameSession':True,'wrongPassword':401,'session':200,'logout':200,'logoutRetry':200,'revokedSessionAbsent':True,'oldLoginReplay':409,'cookieAttributesVerified':True,'secretsPrinted':False,'closedCampaignRoutes':closed}))
 """],check=False,capture_output=True,text=True,timeout=75)
     if value.returncode:
         sys.stderr.write(value.stderr)
@@ -1186,7 +1201,7 @@ print(json.dumps({'login':200,'loginRetrySameSession':True,'wrongPassword':401,'
     return json.loads(value.stdout)
 
 
-def _outer(domain=False, recovery=False, refuse_mutation=False, application=False, refuse_application=False, diagnostics=False, diagnostics_positive=False, diagnostics_loss=False, checkpoint_v3=False, checkpoint_refuse=False, checkpoint_v4=False, auth_only=False, ingress=False, certificate=False, certificate_tls=False, closed_application=False, projection_pin=None, native_closed_e2=False, service_closed_e2=False, node_closed_e2=False, live_pair_closed_e2=False):
+def _outer(domain=False, recovery=False, refuse_mutation=False, application=False, refuse_application=False, diagnostics=False, diagnostics_positive=False, diagnostics_loss=False, checkpoint_v3=False, checkpoint_refuse=False, checkpoint_v4=False, auth_only=False, ingress=False, certificate=False, certificate_tls=False, closed_application=False, projection_pin=None, native_closed_e2=False, service_closed_e2=False, node_closed_e2=False, live_pair_closed_e2=False, extra_fd=False):
     if sys.platform != "darwin" or os.geteuid() == 0:
         raise RuntimeError("operational V2 systemd composition unavailable")
     selected = _selected()
@@ -1195,8 +1210,9 @@ def _outer(domain=False, recovery=False, refuse_mutation=False, application=Fals
     extra_units = (('posta-application.service',) if application else ()) + (('posta-provider-diagnostics.service',) if diagnostics else ()) + (('posta-receiver.service',) if ingress else ()) + (('posta-sns-certificate.service',) if certificate else ())
     with tempfile.TemporaryDirectory(prefix="posta-v2-systemd-composition-") as temporary:
         dependencies = Path(temporary)
-        esbuild, esbuild_sha256 = selected._prepare_esbuild(dependencies, architecture, offline=closed_application)
-        node = selected._prepare_node(dependencies, offline=closed_application)
+        offline = closed_application or os.environ.get('POSTA_SYSTEMD_OFFLINE') == '1'
+        esbuild, esbuild_sha256 = selected._prepare_esbuild(dependencies, architecture, offline=offline)
+        node = selected._prepare_node(dependencies, offline=offline)
         modules = ROOT / "node_modules"
         container_modules = modules.resolve(strict=True) if modules.is_symlink() else Path("/workspace/node_modules")
         module_mount = ["--mount", f"type=bind,src={modules.resolve()},dst={container_modules},readonly"] if modules.is_symlink() else []
@@ -1213,7 +1229,7 @@ def _outer(domain=False, recovery=False, refuse_mutation=False, application=Fals
         command = [
             "run",
             "-d",
-            *(["--pull=never"] if closed_application else []),
+            *(["--pull=never"] if offline else []),
             "--name",
             name,
             "--network",
@@ -1291,7 +1307,7 @@ def _outer(domain=False, recovery=False, refuse_mutation=False, application=Fals
             if service_closed_e2 or node_closed_e2 or live_pair_closed_e2:
                 proof = _docker(["exec", name, "/usr/bin/python3", "-I", "-B",
                                  "/workspace/tests/linux/probe-operational-closed-e2-service-preopen.py",
-                                 *(["--live-pair"] if live_pair_closed_e2 else ["--node"] if node_closed_e2 else [])],
+                                 *(["--live-pair-extra-fd"] if extra_fd else ["--live-pair"] if live_pair_closed_e2 else ["--node"] if node_closed_e2 else [])],
                                 check=True, stdout=subprocess.PIPE, text=True, timeout=105 if live_pair_closed_e2 else 75)
                 print(proof.stdout.strip())
                 return
@@ -1637,6 +1653,8 @@ def main():
         _outer(application=True, closed_application=True, node_closed_e2=True)
     elif sys.argv[1:] == ["--closed-e2-live-pair"]:
         _outer(application=True, closed_application=True, live_pair_closed_e2=True)
+    elif sys.argv[1:] == ["--closed-e2-live-pair-extra-fd"]:
+        _outer(application=True, closed_application=True, live_pair_closed_e2=True, extra_fd=True)
     else:
         raise RuntimeError("operational V2 systemd composition unavailable")
 

@@ -26,6 +26,7 @@ import { capturePlainData } from "./plain-data.mjs";
 import { InvalidIntakeRequest, validateManualConfirmation, validateOneClick } from "./intake/protocol.mjs";
 import { requireSynchronousGuard } from "./intake/guard-result.mjs";
 import { parseStrictJson } from "./intake/strict-json.mjs";
+import { revisionJson } from "./campaign-revision-http.mjs";
 import { SNS_HTTP_ENVELOPE_BYTES } from "./intake/sns-size-limits.mjs";
 import { findSessionUser, publicSessionUser } from "./session-identity.mjs";
 import {
@@ -107,6 +108,7 @@ export function createAppCore(options = {}, internal = {}) {
   app.post("/u/:token", express.raw({ type: () => true, limit: "16kb", inflate: false }), (_req, _res, next) => next());
   app.use("/u/:token/one-click", express.raw({ type: () => true, limit: "16kb", inflate: false }));
   app.use("/webhooks/ses", rateLimit({ windowMs: 60000, limit: 300 }), express.raw({ type: ["application/json", "text/plain"], limit: SNS_HTTP_ENVELOPE_BYTES, inflate: false }));
+  app.post(["/api/campaigns/:id/revisions", "/api/campaigns/:id/revisions/:revision/approve"], revisionJson(2 * 1024 * 1024));
   app.use(express.json({ limit: "2mb" }));
   const v2HttpWork = new WeakMap();
   if (operationRuntime) app.use((req, res, next) => {
@@ -199,12 +201,13 @@ export function createAppCore(options = {}, internal = {}) {
     }
     next();
   });
-  const tokenFrom = (req) =>
-    (req.headers.cookie || "")
+  const tokenFrom = (req) => {
+    const cookies = (req.headers.cookie || "")
       .split(";")
       .map((s) => s.trim())
-      .find((s) => s.startsWith("posta_session="))
-      ?.split("=")[1];
+      .filter((s) => s.startsWith("posta_session="));
+    return cookies.length === 1 ? cookies[0].slice("posta_session=".length) : undefined;
+  };
   const current = (req) => findSessionUser(db, tokenFrom(req), Date.now());
   const publicUser = publicSessionUser;
   function createSession(res, id) {

@@ -400,9 +400,10 @@ def negatives(records, projection):
 
 
 def main():
-    require(sys.argv[1:] in ([], ["--node"], ["--live-pair"]), "unknown service probe mode")
+    require(sys.argv[1:] in ([], ["--node"], ["--live-pair"], ["--live-pair-extra-fd"]), "unknown service probe mode")
     node = sys.argv[1:] == ["--node"]
-    live_pair = sys.argv[1:] == ["--live-pair"]
+    extra_fd = sys.argv[1:] == ["--live-pair-extra-fd"]
+    live_pair = extra_fd or sys.argv[1:] == ["--live-pair"]
     setup(node=node)
     with ExitStack() as stack:
         root, upstream, admin_output = stack.enter_context(produce())
@@ -436,7 +437,10 @@ def main():
                     "probe-operational-closed-e2-live-pair.py"))
                 proof = importlib.util.module_from_spec(spec)
                 spec.loader.exec_module(proof)
-                proof.verify(records, projection)
+                if extra_fd:
+                    proof.verify_extra_fd(records, projection)
+                else:
+                    proof.verify(records, projection)
                 return
             if node:
                 result = verify_node(node_report(), projection)
