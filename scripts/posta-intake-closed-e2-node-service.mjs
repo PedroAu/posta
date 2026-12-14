@@ -1,6 +1,6 @@
 // Measured candidate entry. No database library or service channel.
 import { createHash } from 'node:crypto';
-import { fstatSync, readSync } from 'node:fs';
+import { closeSync, constants, fstatSync, openSync, readSync, writeSync } from 'node:fs';
 import { observeClosedE2Pair } from './posta-closed-e2-paired-observation.mjs';
 import {loadOperationalDomainCoordinatorChannel, runOperationalDomainRequestLoop} from '/workspace/server/intake/operational-domain-channel.mjs';
 import {campaignRevisionOperationIdValid, campaignRevisionWriteOperation, captureCampaignRevisionWritePayload} from '/workspace/server/campaign-revision-write-contract.mjs';
@@ -34,6 +34,34 @@ if (process.version !== 'v22.23.5' || process.geteuid() !== 23101 || process.get
 
 const paired = process.env.POSTA_CLOSED_E2_PAIR_SHA256 !== undefined;
 if (paired) await observeClosedE2Pair('coordinator', false);
+
+if (paired) {
+  const target = process.env.POSTA_CLOSED_E2_LANDLOCK_TARGET;
+  const alias = process.env.POSTA_CLOSED_E2_LANDLOCK_ALIAS;
+  const synthetic = process.env.POSTA_CLOSED_E2_LANDLOCK_SYNTHETIC;
+  if (typeof target !== 'string' || !target.startsWith('/run/posta-closed-e2-service-originals/') ||
+      alias !== '/run/posta-closed-e2-paired-domain/landlock-target-alias' ||
+      synthetic !== '/run/posta-closed-e2-paired-domain/landlock-candidate-0600' ||
+      !fstatSync(4).isFile()) throw new Error('CLOSED E2 Landlock candidate unavailable');
+  let noWrite = false;
+  try { writeSync(4, Buffer.alloc(0)); }
+  catch (error) { noWrite = ['EBADF', 'EACCES', 'EPERM', 'ERR_ACCESS_DENIED'].includes(error.code); }
+  if (!noWrite) throw new Error('CLOSED E2 FD4 admitted write');
+  for (const [label, path, flags] of [
+    ['fixed', target, constants.O_RDWR], ['alias', alias, constants.O_RDWR],
+    ['procfd', '/proc/self/fd/4', constants.O_RDWR],
+    ['truncate', target, constants.O_RDONLY | constants.O_TRUNC],
+    ['synthetic', synthetic, constants.O_RDWR],
+  ]) {
+    let refused = false;
+    try { closeSync(openSync(path, flags)); }
+    catch (error) { refused = ['EACCES', 'EPERM', 'ERR_ACCESS_DENIED'].includes(error.code); }
+    if (!refused) throw new Error(`CLOSED E2 ${label} write open admitted`);
+  }
+  console.log(JSON.stringify({protocol:'POSTA_CLOSED_E2_LANDLOCK_NODE_DENIAL_V1', pid:process.pid,
+    fd4ReadOnlyObserved:true, pathOpensRefused:5, landlockAttribution:'preexec-synthetic',
+    authority:false, send:false}));
+}
 
 console.log(JSON.stringify({protocol:'POSTA_CLOSED_E2_NODE_OBSERVATION_V1',
   pid:process.pid, invocation:process.env.INVOCATION_ID, node:process.version,

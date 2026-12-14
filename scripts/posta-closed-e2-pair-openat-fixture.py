@@ -2,6 +2,7 @@
 """Native launch for the two isolated CLOSED E2 fixture releases."""
 
 from contextlib import ExitStack
+import ctypes
 import errno
 import fcntl
 import hashlib
@@ -21,6 +22,10 @@ import types
 
 TOOLS = Path("/run/posta-closed-e2-service-tools")
 DOMAIN = Path("/run/posta-closed-e2-paired-domain")
+LANDLOCK_SYNTHETIC = DOMAIN / "landlock-candidate-0600"
+LANDLOCK_ALIAS = DOMAIN / "landlock-target-alias"
+LANDLOCK_SYNTHETIC_BYTES = b"POSTA_CLOSED_E2_LANDLOCK_CANDIDATE_ONLY\n"
+LANDLOCK_WRITE_RIGHTS = sum(1 << bit for bit in (1, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14))
 RELEASES = Path("/opt/posta/releases")
 UNIT_ROOT = Path("/etc/systemd/system")
 UIDS = {"coordinator": 23101, "application": 23106}
@@ -35,6 +40,10 @@ ARTIFACTS = {19: "bin/node", 20: "app/intake-coordinator-context.mjs",
 FD6_TOPOLOGY = {"protocol": "POSTA_CLOSED_E2_RESERVED_FD6_TOPOLOGY_V1", "coordinatorFd": 6,
                 "domainFd": 7, "targetFd": 4, "sourceFd": 9, "childSlots": [3, 6, 7, 8, 9],
                 "hello": False, "authority": False, "lease": False}
+LANDLOCK_CANDIDATE = {"protocol": "POSTA_CLOSED_E2_LANDLOCK_CANDIDATE_V1", "minAbi": 3,
+                      "handledWriteRights": LANDLOCK_WRITE_RIGHTS, "writeRules": 0,
+                      "synthetic": str(LANDLOCK_SYNTHETIC), "alias": str(LANDLOCK_ALIAS),
+                      "syntheticSha256": hashlib.sha256(LANDLOCK_SYNTHETIC_BYTES).hexdigest()}
 DIR = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 FILE = os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK
 STAMP = ("st_dev", "st_ino", "st_uid", "st_gid", "st_mode", "st_nlink", "st_size", "st_mtime_ns", "st_ctime_ns")
@@ -103,9 +112,10 @@ def pair_record(credential, owner):
     raw = raw_file(credential, "closed-e2-pair", owner, 0o400, 16384)
     require(sha(raw) == pin["pairSha256"], "independent paired pin mismatch")
     pair = canonical(raw)
-    require(pair.keys() == {"protocol", "generation", "projectionSha256", "projectionIdentitySha256", "controls", "modules", "roles", "fd6Topology"} and
+    require(pair.keys() == {"protocol", "generation", "projectionSha256", "projectionIdentitySha256", "controls", "modules", "roles", "fd6Topology", "landlockCandidate"} and
             pair["protocol"] == "POSTA_CLOSED_E2_LIVE_PAIR_V1" and digest(pair["generation"]) and
             pair["fd6Topology"] == FD6_TOPOLOGY and
+            pair["landlockCandidate"] == LANDLOCK_CANDIDATE and
             digest(pair["projectionSha256"]) and digest(pair["projectionIdentitySha256"]) and digest_record(pair["modules"], MODULES) and
             digest_record(pair["controls"], CONTROLS) and pair["projectionSha256"] == pair["controls"]["projection"] and
             type(pair["roles"]) is dict and
@@ -321,6 +331,70 @@ def reserved_fd6(pair, pair_sha, invocation, stack, end):
     return stream, child, child_start, pidfd
 
 
+def check_writable_resources(expected, expected_stdout=None):
+    found = {int(name) for name in os.listdir("/proc/self/fd")
+             if os.path.lexists("/proc/self/fd/" + name)}
+    require(found == expected, "unexpected pre-exec descriptor")
+    if expected_stdout is not None:
+        require(os.readlink("/proc/self/fd/1") == expected_stdout and
+                stat.S_ISREG(os.fstat(1).st_mode), "untrusted writable standard output")
+    require(all("posta-closed-e2-service-originals" not in os.readlink(f"/proc/self/fd/{number}")
+                for number in (0, 1, 2)), "standard stream aliases an E2 original")
+    for number in found - {0, 1, 2}:
+        image = os.fstat(number)
+        if stat.S_ISREG(image.st_mode) or stat.S_ISDIR(image.st_mode):
+            require(fcntl.fcntl(number, fcntl.F_GETFL) & os.O_ACCMODE == os.O_RDONLY,
+                    "writable file descriptor before Landlock")
+    for line in Path("/proc/self/maps").read_text().splitlines():
+        permissions = line.split()[1]
+        require(not (permissions[1] == "w" and permissions[3] == "s"),
+                "writable shared mapping before Landlock")
+
+
+def landlock_candidate(target_path, expected):
+    require(os.readlink(LANDLOCK_ALIAS) == target_path and
+            stat.S_ISLNK(LANDLOCK_ALIAS.lstat().st_mode), "Landlock alias drift")
+    directory = os.open(DOMAIN, DIR)
+    try:
+        require(raw_file(directory, LANDLOCK_SYNTHETIC.name, UIDS["coordinator"], 0o600, 128) ==
+                LANDLOCK_SYNTHETIC_BYTES, "Landlock synthetic file drift")
+    finally:
+        os.close(directory)
+    trial = os.open(LANDLOCK_SYNTHETIC, os.O_RDWR | os.O_NOFOLLOW | os.O_CLOEXEC)
+    os.close(trial)
+    check_writable_resources(expected,
+        "/run/posta-closed-e2-service-authority/paired-coordinator-result.jsonl")
+    libc = ctypes.CDLL(None, use_errno=True)
+    abi = libc.syscall(444, 0, 0, 1)  # landlock_create_ruleset VERSION
+    require(abi >= 3, "Landlock ABI below truncate support")
+
+    class Ruleset(ctypes.Structure):
+        _fields_ = [("handled_access_fs", ctypes.c_uint64)]
+
+    attributes = Ruleset(LANDLOCK_WRITE_RIGHTS)
+    ruleset = libc.syscall(444, ctypes.byref(attributes), ctypes.sizeof(attributes), 0)
+    require(ruleset >= 0, "Landlock ruleset unavailable")
+    try:
+        require(libc.syscall(446, ruleset, 0) == 0, "Landlock restriction unavailable")
+    finally:
+        os.close(ruleset)
+    for path, flags in ((LANDLOCK_SYNTHETIC, os.O_RDWR),
+                        (LANDLOCK_SYNTHETIC, os.O_RDONLY | os.O_TRUNC),
+                        (LANDLOCK_ALIAS, os.O_RDWR), (target_path, os.O_RDWR),
+                        ("/proc/self/fd/4", os.O_RDWR)):
+        try:
+            descriptor = os.open(path, flags | os.O_CLOEXEC)
+        except OSError as error:
+            require(error.errno in (errno.EACCES, errno.EPERM), "Landlock denial had wrong cause")
+        else:
+            os.close(descriptor)
+            raise ValueError("Landlock admitted a protected open")
+    print(json.dumps({"protocol": "POSTA_CLOSED_E2_LANDLOCK_CANDIDATE_V1", "pid": os.getpid(),
+                      "abi": abi, "syntheticPreopen": True, "writeRules": 0,
+                      "handledWriteRights": LANDLOCK_WRITE_RIGHTS, "denials": 5,
+                      "authority": False, "fixtureOnly": True}), flush=True)
+
+
 def role_identity():
     role = next((name for name, uid in UIDS.items() if uid == os.geteuid()), None)
     require(role is not None and sys.platform == "linux" and sys.argv[1:] == [] and
@@ -485,6 +559,8 @@ def main():
                         raise
         require({int(name) for name in os.listdir("/proc/self/fd")
                  if os.path.lexists("/proc/self/fd/" + name)} == allowed, "unexpected paired exec descriptors")
+        if role == "coordinator":
+            landlock_candidate(projection["target"]["file"]["path"], allowed)
         runtime = "/proc/self/fd/19"
         os.execve(runtime, (runtime, "--no-addons", "--permission", "--allow-worker",
                             "--disable-warning=ExperimentalWarning", "--allow-fs-read=/proc/self/fd/20",
@@ -497,7 +573,11 @@ def main():
                    "POSTA_CLOSED_E2_PEER_STARTTIME": peer_start, "POSTA_CLOSED_E2_PEER_INVOCATION": peer_pin[3],
                    **({"POSTA_CLOSED_E2_FD6_PEER_PID": str(fd6_child),
                        "POSTA_CLOSED_E2_FD6_PEER_STARTTIME": fd6_start,
-                       "POSTA_CLOSED_E2_FD6_GENERATION": pair["generation"]} if role == "coordinator" else {})})
+                       "POSTA_CLOSED_E2_FD6_GENERATION": pair["generation"],
+                       "POSTA_CLOSED_E2_LANDLOCK_TARGET": projection["target"]["file"]["path"],
+                       "POSTA_CLOSED_E2_LANDLOCK_ALIAS": str(LANDLOCK_ALIAS),
+                       "POSTA_CLOSED_E2_LANDLOCK_SYNTHETIC": str(LANDLOCK_SYNTHETIC)}
+                      if role == "coordinator" else {})})
 
 
 if __name__ == "__main__":

@@ -53,6 +53,9 @@ def stage(records, projection):
     LAUNCH.DOMAIN.mkdir(mode=0o750)
     os.chown(LAUNCH.DOMAIN, LAUNCH.UIDS["coordinator"], LAUNCH.GROUP)
     LAUNCH.DOMAIN.chmod(0o2750)
+    PROBE.protected_file(LAUNCH.LANDLOCK_SYNTHETIC, LAUNCH.LANDLOCK_SYNTHETIC_BYTES, mode=0o600)
+    os.chown(LAUNCH.LANDLOCK_SYNTHETIC, LAUNCH.UIDS["coordinator"], LAUNCH.UIDS["coordinator"])
+    LAUNCH.LANDLOCK_ALIAS.symlink_to(projection["target"]["file"]["path"])
     for name in LAUNCH.MODULES:
         if not (LAUNCH.TOOLS / name).exists():
             PROBE.protected_file(LAUNCH.TOOLS / name, (ROOT / "scripts" / name).read_bytes())
@@ -83,6 +86,7 @@ def stage(records, projection):
                    "projectionSha256": LAUNCH.sha(records["projection"]),
                    "projectionIdentitySha256": LAUNCH.sha(identity), "roles": roles,
                    "fd6Topology": LAUNCH.FD6_TOPOLOGY,
+                   "landlockCandidate": LAUNCH.LANDLOCK_CANDIDATE,
                    "controls": {name: LAUNCH.sha(raw) for name, raw in records.items()},
                    "modules": {name: LAUNCH.sha((LAUNCH.TOOLS / name).read_bytes()) for name in LAUNCH.MODULES}}
     pair_raw = encode(declaration)
@@ -195,6 +199,21 @@ def outside_same_uid_refused(coordinator):
         outsider.wait(timeout=3)
 
 
+def writable_fd_preopen_refused():
+    script = ("import importlib.util,os,sys; p='/workspace/scripts/posta-closed-e2-pair-openat-fixture.py'; "
+              "s=importlib.util.spec_from_file_location('landlock_candidate_negative',p); "
+              "m=importlib.util.module_from_spec(s); s.loader.exec_module(m); "
+              "fd=os.open(m.LANDLOCK_SYNTHETIC,os.O_RDWR); "
+              "\ntry: m.check_writable_resources({0,1,2,fd})\n"
+              "except ValueError as e:\n"
+              " assert str(e)=='writable file descriptor before Landlock'; print('preopen-refused')\n"
+              "else: sys.exit(2)")
+    result = run("/usr/bin/setpriv", "--reuid=23101", "--regid=23101", "--clear-groups",
+                 "/usr/bin/python3", "-I", "-B", "-c", script, check=False)
+    require(result.returncode == 0 and result.stdout.strip() == "preopen-refused",
+            "real writable FD preopen was not refused: " + result.stderr)
+
+
 def proc_role(role, event, declaration, projection, pair_sha, ready=None):
     name = LAUNCH.unit(role)
     pid = event["pid"]
@@ -260,6 +279,17 @@ def proc_role(role, event, declaration, projection, pair_sha, ready=None):
                 listening.add("socket:[" + fields[9] + "]")
         require(len(listening) == 1, "paired application listener missing")
     if role == "coordinator":
+        landlock = next((item for item in events(role)
+                         if item.get("protocol") == "POSTA_CLOSED_E2_LANDLOCK_CANDIDATE_V1"), None)
+        node_deny = next((item for item in events(role)
+                          if item.get("protocol") == "POSTA_CLOSED_E2_LANDLOCK_NODE_DENIAL_V1"), None)
+        require(landlock is not None and node_deny is not None and landlock["pid"] == node_deny["pid"] == pid and
+                landlock["abi"] >= 3 and landlock["syntheticPreopen"] is True and
+                landlock["handledWriteRights"] == LAUNCH.LANDLOCK_WRITE_RIGHTS and
+                landlock["writeRules"] == 0 and landlock["denials"] == 5 and
+                node_deny["fd4ReadOnlyObserved"] is True and node_deny["pathOpensRefused"] == 5 and
+                declaration["landlockCandidate"] == LAUNCH.LANDLOCK_CANDIDATE,
+                "selected Landlock candidate proof missing")
         child = event["fd6PeerPid"]
         child_proc = Path(f"/proc/{child}")
         require(event["fd6Reserved"] is True and event["fd6Generation"] == declaration["generation"] and
@@ -440,12 +470,17 @@ def originals(projection):
 
 def verify(records, projection):
     declaration, pair_sha = stage(records, projection)
+    writable_fd_preopen_refused()
     before = originals(projection)
+    synthetic_before = (PROBE.STAGE.GATE._stamp(LAUNCH.LANDLOCK_SYNTHETIC.stat()),
+                        LAUNCH.sha(LAUNCH.LANDLOCK_SYNTHETIC.read_bytes()))
     initial = positive(declaration, projection, pair_sha)
     negative_inputs(declaration)
     impostor()
     final = positive(declaration, projection, pair_sha, request=True)
     require(originals(projection) == before and
+            (PROBE.STAGE.GATE._stamp(LAUNCH.LANDLOCK_SYNTHETIC.stat()),
+             LAUNCH.sha(LAUNCH.LANDLOCK_SYNTHETIC.read_bytes())) == synthetic_before and
             all(initial[role]["invocation"] != final[role]["invocation"] for role in initial),
             "paired restart or original seal invariant failed")
     print(json.dumps({"fixtureOnly": True, "pairSha256": pair_sha, "roles": final,
