@@ -1,0 +1,187 @@
+{
+  "story": "1.1",
+  "date": "2026-12-14",
+  "base": "cd56bb2",
+  "branch": "codex/posta-resume-20261210",
+  "scope": "Local, dados e autoridade sintéticos",
+  "local": {
+    "npm run lint": {
+      "exit": 0,
+      "files": 993,
+      "infos": 6
+    },
+    "npm run typecheck": {
+      "exit": 0
+    },
+    "npm run build": {
+      "exit": 0
+    },
+    "node --test tests/campaign-audience.test.mjs tests/platform.test.mjs": {
+      "tests": 39,
+      "pass": 39,
+      "fail": 0,
+      "cancelled": 0,
+      "skipped": 0
+    },
+    "npm test": {
+      "tests": 2468,
+      "pass": 2243,
+      "fail": 0,
+      "cancelled": 0,
+      "skipped": 225
+    },
+    "npm run test:python": {
+      "tests": 984,
+      "passed": 771,
+      "skipped": 213,
+      "failed": 0
+    }
+  },
+  "linux": {
+    "image": "node:26.14.0-bookworm",
+    "externalNetwork": false,
+    "tests": {
+      "node --test tests/campaign-approvals.test.mjs tests/campaign-approval-{api,cli,contract,inspection,queue,rollback-concurrency}.test.mjs tests/approval-audit-forward-versions.test.mjs tests/forward-recovery-drill.test.mjs tests/maintenance-fence-runtime.test.mjs": {
+        "tests": 46,
+        "pass": 46,
+        "fail": 0,
+        "cancelled": 0,
+        "skipped": 0
+      },
+      "node --test tests/approval-audit-readonly.test.mjs tests/migrations.test.mjs tests/migration-approval-schema-safety.test.mjs tests/consent-queue-integration.test.mjs tests/campaign-entity-collision.test.mjs": {
+        "tests": 44,
+        "pass": 44,
+        "fail": 0,
+        "cancelled": 0,
+        "skipped": 0
+      }
+    },
+    "parallel": {
+      "python3 tests/linux/run-operational-campaign-revision-fd7.py v4-escaped": {
+        "scenario": "v4-escaped",
+        "activation": "V2",
+        "twoReceipts": true,
+        "originalFD7": true,
+        "currentCookieWrites": true,
+        "readOnlyReplays": true,
+        "zeroJobs": true
+      },
+      "python3 tests/linux/run-operational-campaign-revision-fd7.py v4-ack-loss": {
+        "scenario": "v4-ack-loss",
+        "activation": "V2",
+        "indeterminate503": true,
+        "head2Persisted": true,
+        "closedLane": true,
+        "zeroJobs": true
+      }
+    }
+  },
+  "systemd": {
+    "command": "POSTA_SYSTEMD_OFFLINE=1 python3 tests/linux/run-operational-v2-systemd-composition-fixture.py --selected-application-revision",
+    "historicalReadBefore": "Falha na asserção do GET da revisão substituída em cd56bb2.",
+    "after": {
+      "fixtureOnly": true,
+      "selectedApplication": true,
+      "coordinator": "V4 test harness",
+      "peerCredentials": true,
+      "http": {
+        "reviewStatus": 201,
+        "approvalStatus": 200,
+        "reviewReplay": true,
+        "concurrentApprovalClients": 2,
+        "sameApprovalReceipt": true,
+        "historyCliMatchesHttp": true,
+        "priorInvalidationReason": "new_revision",
+        "priorApprovalRefused": 409,
+        "historyScopeChecked": true,
+        "originRefused": true,
+        "duplicateCookieRefused": true,
+        "duplicateFieldRefused": true,
+        "tenantOverrideRefused": true,
+        "approvalReplay": true,
+        "inspectionBeforeApproval": true,
+        "inspectionAfterApproval": true,
+        "uuidConflictStatus": 409,
+        "prematureApprovalStatus": 400,
+        "missingSessionStatus": 401,
+        "foreignStatus": 403,
+        "otherActorStatus": 403,
+        "expiredStatus": 401,
+        "sendStatus": 503,
+        "projectionStableAfterSend": true,
+        "cacheNoStore": true,
+        "send": false
+      },
+      "sqlite": {
+        "fixtureOnly": true,
+        "sameMainInode": true,
+        "integrityCheck": true,
+        "foreignKeysValid": true,
+        "twoReceipts": true,
+        "twoJournalEntries": true,
+        "oneNewRevision": true,
+        "oneNewApproval": true,
+        "exactOperationIds": true,
+        "journalHeadChained": true,
+        "zeroJobs": true,
+        "sidecarsAbsent": true,
+        "priorHistoryPreserved": true,
+        "send": false
+      },
+      "awsUsed": false,
+      "sendPermitted": false
+    }
+  },
+  "review": {
+    "architecture": "GO local condicionado aos gates finais",
+    "qa": "PASS local após rechecagem independente da recuperação",
+    "recovery": {
+      "tests": 2,
+      "pass": 2,
+      "fail": 0,
+      "cancelled": 0,
+      "skipped": 0
+    }
+  },
+  "operational": {
+    "productionReady": false,
+    "sendPermitted": false,
+    "awsPreflight": "incomplete",
+    "sessionRenewalConfirmed": false
+  },
+  "sha256": {
+    "scripts/approval-audit-readonly.mjs": "30a5d40ca8b65a915430aea5a725efaa020631a91e7a30e1beec800503c5cf08",
+    "scripts/campaign-approval-cli.mjs": "10fd0ab320b23d8110c545c14cbc20e18569342ffb5ec00aa788d77a943264cc",
+    "scripts/main-checkpoint-receipt-fixture-activation.mjs": "c6b62bd3fef280cbbcbf0c4d144375452c7904c7aee9091951ad80cf14f91bff",
+    "scripts/posta-selected-revision-application.mjs": "ac9bfc2ded6ce3e72a56740db1b5153a3a60e51432d5468d7bed9687b01f0cd0",
+    "server/app-core.mjs": "fffe0161b5b6afb9e5d4831f38b6e02500863d4d05f96e4193ab1422dbdce1aa",
+    "server/campaign-approvals-engine.mjs": "9c1439c7d2224613d7e69861f1e504d0fdeef5c47dc6796bf3f50c1ff0ef103b",
+    "server/campaign-revision-receipts.mjs": "9a2cecca10996f6073d6b1013b5f3f98031f5655fca03b0dbc2ce9acc51d5931",
+    "server/intake/operational-main-receipt-supervisor-fixture.mjs": "7ecca4fe8a20b486a270393b732489334edad2df827a0fe3f78804b9c1d3a592",
+    "server/maintenance.mjs": "133274a6e25c7de9bdbfae8a0aa3b233781dd37b20fef9c20d92109338455d7c",
+    "server/migrations/0002-campaign-approval.mjs": "2088ec2df16c73d4b51ff7afed61efae82b8c90dec0f4debdada9f057c14084f",
+    "server/migrations/runner.mjs": "2be918ed2c8fff89b63df5b77494909907263453f4c91252a693fe0964c8e833",
+    "server/operational-application.mjs": "c46fd72c8596eddc323a8bb7de87db266eb533931810301076686e8042ee90cf",
+    "tests/approval-audit-forward-versions.test.mjs": "06b5949c6e4eac802c13e077cbeb38fa7e25eb3360e5cd74a0f527c8d262c2a9",
+    "tests/approval-audit-readonly.test.mjs": "f2a54392f6ae8107b6d843bbfb5745b904a23ef84e9a81485158a3a18f7a2f2e",
+    "tests/campaign-approval-api.test.mjs": "387cd6abec59f42ed08668db3f0a4ebc0ea8d1f2f5a2a0d5becf92f6410cdfa6",
+    "tests/campaign-approval-cli.test.mjs": "265375f3c21e927fd7adbfe2d59a50d67ec60fe3dc821f4830c2d93e85687884",
+    "tests/campaign-approval-contract.test.mjs": "8569535e0b1420e488bb011cdf688c0be27e92c65eb5bc8e72eb0422adb692c1",
+    "tests/campaign-approval-inspection.test.mjs": "07122f7f536d54e590f265a129f39a29cf1c69744b8c0a1cf0ead414f93337bf",
+    "tests/campaign-approval-queue.test.mjs": "9a9e6645cbe6dc47627172ad42c8d39a5dc63a5d208f84f61d36a2e3dc99de40",
+    "tests/campaign-approval-rollback-concurrency.test.mjs": "7189069a2236e681892b6a8381d728913506c84a0ae2f6a3f97afc3e550503af",
+    "tests/campaign-approvals.test.mjs": "24d87130d250aa20d75d8045cc628ce4258b1d76664c9e852c06ba86c7be6f7c",
+    "tests/campaign-audience.test.mjs": "b273949d8c012ec37db3ae56ad6b6b45cb4b3e72c70c3be51b922e5fb4f4030d",
+    "tests/campaign-entity-collision.test.mjs": "2c920872c31e05e86de9fb86303fe0bf0f81030314cedd087467b17add78083e",
+    "tests/consent-queue-integration.test.mjs": "7ee96e8e867f5960f9d6bc8d547c80e16698a9aacc4d56ea387e97807b6abf13",
+    "tests/forward-recovery-drill.test.mjs": "97a66bfa7f4c54f82bc639f0249a21acb07221a3a8e2c534209f36106a2a730c",
+    "tests/linux/probe-selected-revision.py": "cf6f504e398c72638aefce8519880cab29271e50c97abf0e92aa92867420d492",
+    "tests/linux/run-operational-campaign-revision-fd7.py": "c467cdc9f693787f50fa7608db2ee8712c0d24dd0ffd073547da2c45928f87bb",
+    "tests/linux/run-operational-v2-systemd-composition-fixture.py": "7656932eb6c06f605cb16e65795223950a88aa430ff1dcf41eb14687928eab94",
+    "tests/linux/verify-selected-revision.py": "01a16c6e2668c3111c4e937814d76fa66f5efaddb422313b3958da9a0385e80c",
+    "tests/maintenance-fence-runtime.test.mjs": "02575989f08daa71a61e1c745442fe4e93fb065e6d85b2b5ace053974660a44c",
+    "tests/migration-approval-schema-safety.test.mjs": "af805ec478b26f2f7b913ddd272471526d8332e4b603c94ee30b3e473cd96762",
+    "tests/migrations.test.mjs": "a4c7893c14892868d539bdc812b1f5e40ffcbdb99f9f1f7754e6ec3f5dc9a796",
+    "tests/platform.test.mjs": "f43b77514c20a9c0c071d2ef0c49e1fb59ac6d76d5d8f2f4b025d183f285c4cc"
+  }
+}

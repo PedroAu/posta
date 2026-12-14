@@ -601,7 +601,9 @@ export async function runMainReceiptCampaignIngressFixture(channel,supervisor,co
       if(owner.actor!==approvalIntent.actor||owner.tenant!==approvalIntent.tenant)throw consentDomainFailure(403);
       if(campaign!==approvalIntent.campaign)throw consentDomainFailure(404);
       if(revision!==undefined){
-        if(!active||revision!==reviewRevision)throw consentDomainFailure(404);
+        // The committed receipt anchors the current head. The requested ID
+        // may be historical. Only the approval path selects reviewRevision.
+        if(!active)throw consentDomainFailure(404);
         if(approvalGrant)await replayPreparedApproval(approvalGrant,session);
         else await exchangeCommittedReview(active.entry,active.committed,true,session);
         return active.committed.ingress(session,{campaign,revision});

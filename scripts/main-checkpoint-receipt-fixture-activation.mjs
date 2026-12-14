@@ -1126,7 +1126,10 @@ function commitOwnedCompoundReview(state,pinFd,input,seed,guard,clock){
           if(approvalResult)fail();
           if(ingress){
             if(!ingress.campaign)return actor;
-            if(ingress.campaign!==authorized.campaign||ingress.revision!==receipt.body.id)throw consentDomainFailure(404);
+            if(ingress.campaign!==authorized.campaign)throw consentDomainFailure(404);
+            if(receipt.status!==201||actor.tenant!==authorized.tenant||actor.actor!==authorized.actor)fail();
+            // The scoped query and strict snapshot check run inside this
+            // authenticated read transaction, including for obsolete IDs.
             return inspectOperationalCampaignRevisionFixture(store,{...actor,campaign:authorized.campaign},ingress.revision,now);
           }
           let projection;

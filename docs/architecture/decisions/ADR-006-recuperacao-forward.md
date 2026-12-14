@@ -28,6 +28,8 @@ Não existe transação única envolvendo banco, sistema de arquivos e processos
 
 ## Critérios e evidência para Story 1.1
 
+**Rechecagem local de 14/12/2026.** A tabela abaixo registra a avaliação original. O [novo ensaio de recuperação](../../qa/story-1-1-local-acceptance-20261214.md#recuperação-por-correção-forward) usa os bytes de `0002` identificados nesta ADR pelo SHA-256 iniciado em `2088ec2d`. Na cópia restaurada, a falha parcial, a correção versionada e a reabertura conservaram o vínculo do job com a aprovação. A auditoria autenticada e a aplicação em manutenção foram verificadas depois do reinício. A [evidência atual](../../qa/story-1-1-local-acceptance-20261214.json) distingue os testes do requisito de contenção de processos e restauração no host real, que permanece aberto.
+
 | Critério | Evidência exigida | Estado conhecido |
 | --- | --- | --- |
 | Backup e manifesto | Backup `0002` consistente, SHA, integridade, ledger e contagens; restauração em cópia com comparação integral de dados e histórico | Ensaio sintético integrado relatado em `story-1.1-rollback-integrated-20261103.md`; seu hash da migration `0002` difere dos bytes atuais. Reexecutar nos bytes finais. |

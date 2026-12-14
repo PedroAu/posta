@@ -85,7 +85,7 @@ def main():
         database = path
         require(os.path.samefile(database, proc / 'root' / path.relative_to('/')), 'unexpected MAIN mount')
         before = checks.capture(database)
-        result = checks.verify(app['pid'], ready['origin'], plan)
+        result = checks.verify(app['pid'], ready['origin'], plan, before)
         audit = checks.audit(database, before, plan, result)
         require(observer.state_for(coordinator)[2] == pid and
                 observer.role_observation('application', declaration, sha, None, pair.events, ready) == app,

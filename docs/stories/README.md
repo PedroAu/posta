@@ -20,7 +20,7 @@ Em 05/11/2026, a continuação local incluiu a correção de formatos do one-cli
 | --- | --- | --- | --- | --- |
 | 1 | [0.0](0.0.story.md) | Gates locais separados de lint, typecheck, testes e build | — | Done |
 | 2 | [0.1](0.1.story.md) | Migrations e preflight CLI | 0.0 | Done — QA CONCERNS |
-| 3 | [1.1](1.1.story.md) | Versão/revisão/aprovação vinculada | 0.1 | InProgress |
+| 3 | [1.1](1.1.story.md) | Versão/revisão/aprovação vinculada | 0.1 | InReview |
 | 3.1 | [1.1.1](1.1.1.story.md) | Piloto local de continuidade do witness spool; prova operacional separada | Contrato local ca73ff9, GO PO 9/10 e [QA do recorte 6a](../qa/story-1-1-1-slice6a-qa-review-20261204.md) somente para integração local | InProgress por @dev; AC3/6, custódia externa e produção bloqueados |
 | 3.2 | [1.1.2](1.1.2.story.md) | Plano local V0→0018 e protocolo administrativo sem histórico autenticado | 1.1/1.2, P1 diagnóstico; [manifesto/oráculos V0 sintéticos](../qa/story-1-1-2-v0-manifest-oracles-qa-review-20261204.md) integrados | Draft — política, plano selado, conversor e P1 elegível pendentes; sem operação externa |
 | 3a | [0.3](0.3.story.md) | Ensaio isolado de spool e replay sintéticos | 0.1; independente do runtime da 1.1 | Done — QA CONCERNS, somente sintético |
@@ -69,7 +69,7 @@ No ingresso, a [guarda do coordenador](../qa/story-0.2-async-coordinator-guard-i
 | 0.3 | Harness sintético separado para ensaiar spool e replay entre bancos | **QA CONCERNS**, critérios da fatia sintética cobertos; isolamento sujeito à fronteira documentada | **Done**; não altera nem aprova os requisitos da 0.2 |
 | 0.4 | Índice de tokens, geração e publicação com chaves efêmeras e dados sintéticos | **QA Gate CONCERNS** para o escopo sintético concluído | **Done — CONCERNS**; não constitui receptor, segredo operacional ou aprovação da 0.2 |
 | 0.5 | Biblioteca privada local de spool e replay, derivada da ADR-010 | **QA Gate CONCERNS** para a biblioteca e seus limites documentados | **Done — CONCERNS**; não promove 0.2 e não habilita receptor ou envio |
-| 1.1 | Contratos de revisão, aprovação, audiência, concorrência, compatibilidade e janela refinados conforme ADR-002 | **GO formal — 9,2/10** de draft; desenvolvimento e recuperação forward em andamento | **InProgress**; QA final pendente, sem operação externa |
+| 1.1 | Contratos de revisão, aprovação, audiência, concorrência, compatibilidade e janela refinados conforme ADR-002 | [Implementação e recuperação locais verificadas](../qa/story-1-1-local-acceptance-20261214.md) | **InReview** para o escopo local. Produção e envio bloqueados. |
 | 1.2 | Auditoria dos controles e baseline verificável de não bloqueio | **GO local de conteúdo — 8,5/10**; NO-GO anterior superado | Draft; após 0.1 e 1.1 concluídas; lifecycle formal bloqueado |
 | 1.3 | Catálogo de decisões, consistência temporal, privacidade e retenção | **GO local de conteúdo — 8,5/10**; NO-GO anterior superado | Draft; após 0.1–1.2 concluídas; lifecycle formal bloqueado |
 | 1.4 | FR-018 parcial, indisponibilidade, confiabilidade/ruído e proprietário autenticado | **GO local de conteúdo — 8,5/10**; NO-GO anterior superado | Draft; após 1.1–1.3 concluídas; lifecycle formal bloqueado |

@@ -1,6 +1,6 @@
 # CLI de aprovação de campanhas
 
-A CLI local usa a API autenticada. O servidor identifica o proprietário e a empresa pela sessão. A Story 1.1 continua em desenvolvimento. Nenhum desses comandos cria uma fila ou envia email.
+A CLI local usa a API autenticada. O servidor identifica o proprietário e a empresa pela sessão. Nenhum desses comandos cria uma fila ou envia email. A integração de produção permanece fechada.
 
 Execute `node scripts/campaign-approval-cli.mjs review ORIGEM CAMPANHA` e forneça pela entrada padrão um objeto JSON com `email`, `password`, `purpose`, `windowStart` e `windowEnd`. Para `inspect` ou `approve`, acrescente o ID da revisão e forneça `email` e `password` via entrada padrão. Não informe senha em argumentos, variáveis de ambiente, logs ou arquivos. Em terminal compartilhado, use um leitor de entrada sem eco; a CLI não fornece prompt interativo seguro.
 
@@ -23,6 +23,10 @@ Informe uma finalidade de até 1.000 caracteres e horários com `Z` ou offset nu
 A inspeção omite a lista nominal. Para conferir um grupo na API local autenticada, use `GET /api/campaigns/CAMPANHA/revisions/REVISAO/audience?group=eligible&offset=0&limit=50`. Os grupos aceitos são `requested`, `eligible` e `excluded`. Mantenha o conteúdo e os dados dos destinatários fora dos logs.
 
 ## Ensaios isolados pelo canal FD7
+
+Para comparar duas versões, guarde o ID da primeira revisão. Depois de criar a segunda, consulte a primeira com `inspect ORIGEM CAMPANHA REVISAO_ANTERIOR`. A resposta traz `current: false`, a data em `invalidatedAt` e o motivo `new_revision` em `invalidationReason`. A aprovação anterior conserva o ID, o autor e a data original. Os campos `approval.invalidated_at` e `approval.invalidation_reason` indicam quando e por que ela perdeu a validade.
+
+No [ensaio V4](qa/story-1-1-local-acceptance-20261214.md), a consulta histórica exige a sessão do proprietário e uma revisão confirmada nessa execução. Tentar aprovar a versão anterior com o UUID reservado para a nova retorna 409. Confira o ID e examine a versão atual antes de decidir.
 
 Somente na aplicação de teste Linux preparada para recibos, acrescente `--operation UUID` ao fim de `review` ou `approve`. Escolha um UUID v4 em letras minúsculas por decisão e guarde-o antes do pedido. O destino passa a ser `POST /api/campaigns/CAMPANHA/revision-operations/UUID`. A CLI envia `action` junto à janela e à finalidade ou ao identificador da revisão. A consulta `inspect` mantém a rota de leitura. A aplicação operacional selecionada continua com essas rotas fechadas.
 
