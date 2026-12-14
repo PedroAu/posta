@@ -1,0 +1,31 @@
+[Unit]
+Description=Posta isolated CLOSED E2 paired coordinator
+ConditionPathExists=/.dockerenv
+
+[Service]
+Type=simple
+User=posta-intake-coordinator
+Group=posta-intake-coordinator
+SupplementaryGroups=posta-domain
+ExecStart=/usr/bin/python3 -I -B /run/posta-closed-e2-service-tools/paired-coordinator.py
+LoadCredential=closed-e2-pair-pin:/run/posta-closed-e2-service-authority/paired-coordinator-pin.json
+LoadCredential=closed-e2-pair:/run/posta-closed-e2-service-authority/paired-coordinator.json
+LoadCredential=posta-intake-coordinator-release-selection:/run/posta-closed-e2-service-authority/paired-coordinator-selection.json
+LoadCredential=closed-e2-projection-identity:/run/posta-closed-e2-service-authority/paired-coordinator-projection.json
+StandardInput=null
+StandardOutput=truncate:/run/posta-closed-e2-service-authority/paired-coordinator-result.jsonl
+StandardError=journal
+ProtectSystem=strict
+ProtectHome=yes
+ReadOnlyPaths=/run/posta-closed-e2-service-tools /opt/posta/releases/closed-e2-paired-coordinator /run/posta-closed-e2-service-originals /run/posta-closed-e2-service-controls
+ReadWritePaths=/run/posta-closed-e2-paired-domain
+InaccessiblePaths=/run/posta-closed-e2-service-authority /var/lib/posta-intake-coordinator
+PrivateNetwork=yes
+PrivateDevices=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+UMask=0077
+Restart=no
+TimeoutStartSec=15s

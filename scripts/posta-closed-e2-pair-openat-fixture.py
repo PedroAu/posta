@@ -1,0 +1,402 @@
+#!/usr/bin/python3
+"""Native launch for the two isolated CLOSED E2 fixture releases."""
+
+from contextlib import ExitStack
+import errno
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import socket
+import stat
+import subprocess
+import sys
+import time
+import types
+
+
+TOOLS = Path("/run/posta-closed-e2-service-tools")
+DOMAIN = Path("/run/posta-closed-e2-paired-domain")
+RELEASES = Path("/opt/posta/releases")
+UNIT_ROOT = Path("/etc/systemd/system")
+UIDS = {"coordinator": 23101, "application": 23106}
+GROUP = 23107
+CONTROLS = ("declaration_pin", "projection_pin", "application_selection", "application_manifest",
+            "coordinator_selection", "coordinator_manifest", "role_policy", "integrity_manifest",
+            "declaration", "projection")
+MODULES = ("posta_main_receipt_closed_pair_fixture.py", "posta_main_receipt_closed_e2_openat_fixture.py",
+           "posta_intake_coordinator_openat.py", "posta-intake-peer.py")
+ARTIFACTS = {19: "bin/node", 20: "app/intake-coordinator-context.mjs",
+             21: "app/intake-loader.mjs", 22: "app/intake-bootstrap.mjs"}
+DIR = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+FILE = os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK
+STAMP = ("st_dev", "st_ino", "st_uid", "st_gid", "st_mode", "st_nlink", "st_size", "st_mtime_ns", "st_ctime_ns")
+
+
+def require(ok, reason):
+    if not ok:
+        raise ValueError(reason)
+
+
+def unit(role):
+    return "posta-closed-e2-paired-" + role + ".service"
+
+
+def launcher(role):
+    return TOOLS / ("paired-" + role + ".py")
+
+
+def release_root(role):
+    return RELEASES / ("closed-e2-paired-" + role)
+
+
+def selection_name(role):
+    return "posta-" + ("intake-coordinator" if role == "coordinator" else role) + "-release-selection"
+
+
+def sha(raw):
+    return hashlib.sha256(raw).hexdigest()
+
+
+def digest(value):
+    return type(value) is str and re.fullmatch(r"[a-f0-9]{64}", value) is not None
+
+
+def stamp(info):
+    return tuple(getattr(info, field) for field in STAMP)
+
+
+def raw_file(directory, name, owner, mode, limit):
+    with os.fdopen(os.open(name, FILE, dir_fd=directory), "rb") as stream:
+        first = os.fstat(stream.fileno())
+        require(first.st_uid == owner and stat.S_ISREG(first.st_mode) and stat.S_IMODE(first.st_mode) == mode
+                and first.st_nlink == 1 and 0 < first.st_size <= limit, "unprotected paired input")
+        raw = stream.read(limit + 1)
+        require(len(raw) == first.st_size and stamp(first) == stamp(os.fstat(stream.fileno())) ==
+                stamp(os.stat(name, dir_fd=directory, follow_symlinks=False)), "paired input drift")
+        return raw
+
+
+def canonical(raw):
+    data = json.loads(raw.decode("ascii"))
+    require(type(data) is dict and
+            raw == (json.dumps(data, separators=(",", ":"), sort_keys=True) + "\n").encode("ascii"),
+            "noncanonical paired material")
+    return data
+
+
+def digest_record(value, keys):
+    return type(value) is dict and value.keys() == set(keys) and all(map(digest, value.values()))
+
+
+def pair_record(credential, owner):
+    pin = canonical(raw_file(credential, "closed-e2-pair-pin", owner, 0o400, 4096))
+    require(pin.keys() == {"protocol", "pairSha256"} and pin["protocol"] == "POSTA_CLOSED_E2_LIVE_PAIR_PIN_V1"
+            and digest(pin["pairSha256"]), "wrong independent paired pin protocol")
+    raw = raw_file(credential, "closed-e2-pair", owner, 0o400, 16384)
+    require(sha(raw) == pin["pairSha256"], "independent paired pin mismatch")
+    pair = canonical(raw)
+    require(pair.keys() == {"protocol", "generation", "projectionSha256", "projectionIdentitySha256", "controls", "modules", "roles"} and
+            pair["protocol"] == "POSTA_CLOSED_E2_LIVE_PAIR_V1" and digest(pair["generation"]) and
+            digest(pair["projectionSha256"]) and digest(pair["projectionIdentitySha256"]) and digest_record(pair["modules"], MODULES) and
+            digest_record(pair["controls"], CONTROLS) and pair["projectionSha256"] == pair["controls"]["projection"] and
+            type(pair["roles"]) is dict and
+            pair["roles"].keys() == UIDS.keys(), "invalid paired declaration")
+    for role, binding in pair["roles"].items():
+        require(type(binding) is dict and binding.keys() ==
+                {"unit", "launcher", "unitSha256", "launcherSha256", "selectionSha256", "manifestSha256"} and
+                binding["unit"] == unit(role) and binding["launcher"] == str(launcher(role)) and
+                all(digest(binding[name]) for name in binding if name.endswith("Sha256")), "invalid paired role binding")
+    require(all(pair["roles"]["application"][name] != pair["roles"]["coordinator"][name]
+                for name in ("selectionSha256", "manifestSha256")), "paired release role collision")
+    return pair, pin["pairSha256"]
+
+
+def projection_identity(credentials, owner, pair):
+    raw = raw_file(credentials, "closed-e2-projection-identity", owner, 0o400, 4096)
+    identity = canonical(raw)
+    require(sha(raw) == pair["projectionIdentitySha256"] and
+            identity.keys() == {"protocol", "projectionSha256", "targetGeneration"} and
+            identity["protocol"] == "POSTA_CLOSED_E2_LIVE_PROJECTION_IDENTITY_V1" and
+            identity["projectionSha256"] == pair["projectionSha256"] and
+            type(identity["targetGeneration"]) is str and
+            re.fullmatch(r"[A-Za-z0-9._:-]{1,128}", identity["targetGeneration"]), "paired projection credential mismatch")
+    return identity
+
+
+def modules(pair, role):
+    directory = os.open(TOOLS, DIR)
+    try:
+        info = os.fstat(directory)
+        require((info.st_uid, info.st_gid, stat.S_IMODE(info.st_mode)) == (0, 0, 0o555),
+                "unprotected paired module directory")
+        captured = {name: raw_file(directory, name, 0, 0o444, 262144) for name in MODULES}
+        require(all(sha(raw) == pair["modules"][name] for name, raw in captured.items()),
+                "paired module hash mismatch")
+    finally:
+        os.close(directory)
+    loaded = [types.ModuleType("posta_verified_" + str(index)) for index in range(len(MODULES))]
+    loaded[1]._VERIFIED_PAIR_CONTRACT = loaded[0]
+    module_list = zip(MODULES, loaded) if role == "coordinator" else zip(MODULES[2:], loaded[2:])
+    for name, module in module_list:
+        module.__file__ = str(TOOLS / name)
+        exec(compile(captured[name], module.__file__, "exec"), module.__dict__)
+    return loaded[1:]
+
+
+def starttime(pid):
+    return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[19]
+
+
+def service_identity(name, pid, end):
+    require(name in {unit(role) for role in UIDS}, "unexpected paired unit")
+    left = end - time.monotonic()
+    require(left > 0, "paired peer deadline expired")
+    result = subprocess.run(["/usr/bin/systemctl", "show", "--property=ActiveState,MainPID,InvocationID,ControlGroup,"
+                             "Restart,FragmentPath,DropInPaths", name], check=True, capture_output=True, text=True,
+                            env={"PATH": "/usr/bin:/bin", "LC_ALL": "C"}, timeout=min(3, left))
+    state = dict(line.split("=", 1) for line in result.stdout.splitlines())
+    group = "/system.slice/" + name
+    require(state.get("ActiveState") in ("active", "activating") and state.get("MainPID") == str(pid) and
+            state.get("ControlGroup") == group and state.get("Restart") == "no" and
+            state.get("FragmentPath") == str(UNIT_ROOT / name) and state.get("DropInPaths") == "" and
+            re.fullmatch(r"[a-f0-9]{32}", state.get("InvocationID", "")) and
+            Path(f"/proc/{pid}/cgroup").read_text().splitlines() == ["0::" + group],
+            "paired peer is not the selected systemd invocation")
+    return state["InvocationID"]
+
+
+def domain_directory():
+    info = DOMAIN.lstat()
+    require(stat.S_ISDIR(info.st_mode) and (info.st_uid, info.st_gid, stat.S_IMODE(info.st_mode)) ==
+            (UIDS["coordinator"], GROUP, 0o2750), "unexpected paired socket directory")
+    return (info.st_dev, info.st_ino)
+
+
+def connect(role, pair_sha, peer, stack, end):
+    parent = domain_directory()
+    path = DOMAIN / "peer.sock"
+    peer.service_identity = service_identity
+    other = "application" if role == "coordinator" else "coordinator"
+    with ExitStack() as listener_lifetime:
+        sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_PASSCRED, 1)
+        if role == "coordinator":
+            listener_lifetime.enter_context(sock)
+            original_mask = os.umask(0o117)
+            try:
+                sock.bind(str(path))
+            finally:
+                os.umask(original_mask)
+            socket_info = path.lstat()
+            socket_id = (socket_info.st_dev, socket_info.st_ino)
+            def unlink_socket():
+                current = path.lstat()
+                require((current.st_dev, current.st_ino) == socket_id, "paired socket was replaced")
+                path.unlink()
+            listener_lifetime.callback(unlink_socket)
+            require(stat.S_ISSOCK(socket_info.st_mode) and
+                    (socket_info.st_uid, socket_info.st_gid, stat.S_IMODE(socket_info.st_mode)) ==
+                    (UIDS[role], GROUP, 0o660), "unexpected paired socket ownership")
+            sock.listen(1)
+            print(json.dumps({"listening": True, "pid": os.getpid()}), flush=True)
+            sock.settimeout(peer.remaining(end))
+            stream, _ = sock.accept()
+            stack.enter_context(stream)
+        else:
+            stack.enter_context(sock)
+            while True:
+                try:
+                    peer.check_path(path, 0o660, UIDS["coordinator"], GROUP, stat.S_ISSOCK)
+                    sock.settimeout(peer.remaining(end))
+                    sock.connect(str(path))
+                    break
+                except OSError as error:
+                    if error.errno not in (errno.ENOENT, errno.ECONNREFUSED):
+                        raise
+                    time.sleep(min(.05, peer.remaining(end)))
+            stream = sock
+        stream.setsockopt(socket.SOL_SOCKET, socket.SO_PASSCRED, 1)
+        pid, _, _ = peer.CRED.unpack(stream.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, peer.CRED.size))
+        before = starttime(pid)
+        try:
+            pin = peer.pin_authenticated_peer(stream, unit(other), UIDS[other], UIDS[other], end,
+                                                b"posta-closed-e2-live-pair/v1\0" + bytes.fromhex(pair_sha))
+        except (RuntimeError, OSError) as error:
+            raise ValueError("paired peer refused: " + str(error)) from error
+        stack.callback(os.close, pin[0])
+        require(starttime(pid) == before and domain_directory() == parent, "paired peer or socket directory drift")
+        stream.setblocking(False)
+        return stream, pin, before
+
+
+def role_identity():
+    role = next((name for name, uid in UIDS.items() if uid == os.geteuid()), None)
+    require(role is not None and sys.platform == "linux" and sys.argv[1:] == [] and
+            Path("/.dockerenv").is_file() and Path(__file__) == launcher(role) and
+            os.getresuid() == os.getresgid() == (UIDS[role],) * 3 and
+            set(os.getgroups()) == {UIDS[role], GROUP}, "unexpected paired execution identity")
+    directory = "/run/credentials/" + unit(role)
+    require(os.environ.get("CREDENTIALS_DIRECTORY") == directory and
+            os.environ.get("SYSTEMD_EXEC_PID") == str(os.getpid()), "unexpected paired credential path")
+    status = dict(line.split(":", 1) for line in Path("/proc/self/status").read_text().splitlines() if ":" in line)
+    require(status["Uid"].split() == status["Gid"].split() == [str(UIDS[role])] * 4 and
+            all(int(status[name], 16) == 0 for name in ("CapInh", "CapPrm", "CapEff", "CapBnd", "CapAmb")) and
+            status["NoNewPrivs"].strip() == "1", "paired process is elevated")
+    return role, directory
+
+
+def main():
+    role, credentials_path = role_identity()
+    owner = UIDS[role]
+    invocation = os.environ.get("INVOCATION_ID")
+    own_start = starttime(os.getpid())
+    deadline = time.monotonic() + 12
+    require(service_identity(unit(role), os.getpid(), deadline) == invocation, "own paired invocation mismatch")
+    with ExitStack() as stack:
+        def opened(path, flags):
+            fd = os.open(path, flags)
+            stack.callback(os.close, fd)
+            return fd
+
+        credentials = opened(credentials_path, DIR)
+        data = os.fstat(credentials)
+        require(data.st_uid in (0, owner) and data.st_gid in (0, owner) and
+                stat.S_IMODE(data.st_mode) in (0o500, 0o700), "unprotected paired credential directory")
+        pair, pair_sha = pair_record(credentials, owner)
+        identity = projection_identity(credentials, owner, pair)
+        binding = pair["roles"][role]
+        unit_path = UNIT_ROOT / unit(role)
+        tools = opened(TOOLS, DIR)
+        units = opened(UNIT_ROOT, DIR)
+        require(sha(raw_file(tools, launcher(role).name, 0, 0o555, 262144)) == binding["launcherSha256"] and
+                sha(raw_file(units, unit(role), 0, 0o644, 65536)) == binding["unitSha256"], "paired launcher or unit mismatch")
+        gate, release, peer = modules(pair, role)
+        release.SELECTION = selection_name(role)
+        if role == "application":
+            release.FIXTURE_RELEASE_PROTOCOL = "POSTA_APPLICATION_RELEASE_FIXTURE_V1"
+            release.FIXTURE_SELECTION_PROTOCOL = "POSTA_APPLICATION_RELEASE_SELECTION_FIXTURE_V1"
+        selection = raw_file(credentials, release.SELECTION, owner, 0o400, 4096)
+        require(sha(selection) == binding["selectionSha256"] and
+                canonical(selection)["manifestSha256"] == binding["manifestSha256"], "paired release selection mismatch")
+
+        root = release_root(role)
+        releases = release._open_absolute_directory(str(root), (0,), (0o555,))
+        stack.callback(os.close, releases)
+        overrides = tuple("/etc/systemd/system/" + name for name in
+                          ("service.d", "posta-.service.d", "posta-closed-.service.d", "posta-closed-e2-.service.d",
+                           "posta-closed-e2-paired-.service.d", unit(role) + ".d"))
+        contract = release.prepare_release_contract(
+            credentials, releases, opened(launcher(role), FILE), opened("/proc/self/exe", os.O_RDONLY | os.O_CLOEXEC),
+            opened(unit_path, FILE), releases_root=str(root), fixture_only=True, launcher_path=str(launcher(role)),
+            python_path="/proc/self/exe", unit_path=str(unit_path), override_paths=overrides,
+        )
+        stack.callback(release.close_release_contract, contract)
+        require(os.pread(contract["selection_fd"], 4097, 0) == selection and
+                contract["release_name"] == "sha256-" + binding["manifestSha256"], "retained paired selection changed")
+        selected = root / contract["release_name"]
+        named = {root: stamp(os.fstat(releases)), selected: stamp(os.fstat(contract["release_fd"])),
+                 launcher(role): stamp(os.fstat(contract["launcher_fd"])),
+                 unit_path: stamp(os.fstat(contract["unit_fd"])),
+                 selected / "release-manifest.json": stamp(os.fstat(contract["manifest_fd"])),
+                 **{selected / name: stamp(os.fstat(fd)) for name, fd in contract["directory_fds"].items()},
+                 **{selected / name: stamp(os.fstat(fd)) for name, fd in contract["artifact_fds"].items()}}
+
+        if role == "coordinator":
+            with ExitStack() as controls:
+                projection, _, _ = gate._authenticated(controls, gate._SERVICE_LAYOUT, pair["controls"])
+            require(projection["target"]["identity"]["generationId"] == identity["targetGeneration"],
+                    "paired generation differs from original projection")
+
+        stream, peer_pin, peer_start = connect(role, pair_sha, peer, stack, deadline)
+        peer_cred = stream.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, peer.CRED.size)
+        peer_socket = stamp(os.fstat(stream.fileno()))
+        sources = {7: stream.fileno(), **{fd: contract["artifact_fds"][name] for fd, name in ARTIFACTS.items()}}
+        loader = release._loader_data_url(contract)
+        copies = {}
+        with ExitStack() as mapping:
+            def capture(inputs):
+                for fixed, fd in inputs.items():
+                    copies[fixed] = fcntl.fcntl(fd, fcntl.F_DUPFD_CLOEXEC, 64)
+                    mapping.callback(os.close, copies[fixed])
+            if role == "coordinator":
+                with gate.closed_e2_service_originals_fixture(pair["controls"]) as (originals, control):
+                    capture({**sources, 4: originals["target"], 9: originals["source"]})
+            else:
+                capture(sources)
+
+            def final_check():
+                require(pair_record(credentials, owner) == (pair, pair_sha) and
+                        projection_identity(credentials, owner, pair) == identity, "paired credential drift")
+                release.revalidate_release_contract(contract, credentials, releases)
+                require(all(stamp(path.lstat()) == expected for path, expected in named.items()),
+                        "paired release named edge drift")
+                peer.check_pinned_peer(peer_pin, deadline)
+                require(starttime(peer_pin[1]) == peer_start and starttime(os.getpid()) == own_start and
+                        service_identity(unit(role), os.getpid(), deadline) == invocation,
+                        "paired process generation drift")
+
+            final_check()
+
+            # All source descriptors are safely duplicated above the fixed map.
+            # Close retained verification resources before any dup2 can replace them.
+            last_peer_fd = fcntl.fcntl(peer_pin[0], fcntl.F_DUPFD_CLOEXEC, 64)
+            last_peer_pin = (last_peer_fd, *peer_pin[1:])
+            stack.close()
+            stack.callback(os.close, last_peer_fd)
+            for fixed, fd in copies.items():
+                os.dup2(fd, fixed, inheritable=True)
+
+        if role == "coordinator":
+            with gate.closed_e2_service_originals_fixture(pair["controls"], expected_control=control):
+                pass
+
+        require(all(stamp(path.lstat()) == expected for path, expected in named.items()) and
+                all(stamp(os.fstat(fd)) == named[selected / name] for fd, name in ARTIFACTS.items()),
+                "paired release drift after FD remap")
+        peer.check_pinned_peer(last_peer_pin, deadline)
+        require(starttime(peer_pin[1]) == peer_start and stamp(os.fstat(7)) == peer_socket,
+                "paired peer generation drift after FD remap")
+        with socket.fromfd(7, socket.AF_UNIX, socket.SOCK_STREAM) as endpoint:
+            require(endpoint.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, peer.CRED.size) == peer_cred,
+                    "paired FD7 kernel credentials drifted")
+
+        stack.close()
+        allowed = {0, 1, 2, *copies}
+        for name in os.listdir("/proc/self/fd"):
+            fd = int(name)
+            if fd not in allowed:
+                try:
+                    os.close(fd)
+                except OSError as error:
+                    if error.errno != errno.EBADF:
+                        raise
+        require({int(name) for name in os.listdir("/proc/self/fd")
+                 if os.path.lexists("/proc/self/fd/" + name)} == allowed, "unexpected paired exec descriptors")
+        runtime = "/proc/self/fd/19"
+        os.execve(runtime, (runtime, "--no-addons", "--permission", "--allow-worker",
+                            "--disable-warning=ExperimentalWarning", "--allow-fs-read=/proc/self/fd/20",
+                            "--allow-fs-read=/proc/self/fd/22", "--experimental-loader=" + loader,
+                            "--import=posta:intake-bootstrap", "--input-type=module",
+                            "--eval=import 'posta:intake-entry';"),
+                  {"PATH": "/usr/bin:/bin", "LC_ALL": "C", "NODE_ENV": "production", "INVOCATION_ID": invocation,
+                   "POSTA_INTAKE_ROLE": role, "SYSTEMD_EXEC_PID": str(os.getpid()),
+                   "POSTA_CLOSED_E2_PAIR_SHA256": pair_sha, "POSTA_CLOSED_E2_PEER_PID": str(peer_pin[1]),
+                   "POSTA_CLOSED_E2_PEER_STARTTIME": peer_start, "POSTA_CLOSED_E2_PEER_INVOCATION": peer_pin[3]})
+
+
+if __name__ == "__main__":
+    original_opens = []
+
+    def audit(event, args):
+        if event == "open" and isinstance(args[0], str) and (".sqlite" in args[0] or "spool" in args[0]):
+            original_opens.append(args[0])
+
+    sys.addaudithook(audit)
+    try:
+        main()
+    except (ValueError, RuntimeError, OSError, subprocess.SubprocessError, KeyError, TypeError) as error:
+        print(json.dumps({"refused": str(error), "originalOpens": len(original_opens)}, sort_keys=True), flush=True)
+        sys.exit(1)

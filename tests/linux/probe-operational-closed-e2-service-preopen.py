@@ -400,8 +400,9 @@ def negatives(records, projection):
 
 
 def main():
-    require(sys.argv[1:] in ([], ["--node"]), "unknown service probe mode")
-    node = bool(sys.argv[1:])
+    require(sys.argv[1:] in ([], ["--node"], ["--live-pair"]), "unknown service probe mode")
+    node = sys.argv[1:] == ["--node"]
+    live_pair = sys.argv[1:] == ["--live-pair"]
     setup(node=node)
     with ExitStack() as stack:
         root, upstream, admin_output = stack.enter_context(produce())
@@ -430,6 +431,13 @@ def main():
                       "posta-authority-v2-dispatch.service", "posta-witness-observe.service")
             require(all(run("systemctl", "show", "--property=MainPID", "--value", unit).stdout.strip() == "0"
                         for unit in legacy), "ordinary coordinator composition started")
+            if live_pair:
+                spec = importlib.util.spec_from_file_location("posta_live_pair_proof", Path(__file__).with_name(
+                    "probe-operational-closed-e2-live-pair.py"))
+                proof = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(proof)
+                proof.verify(records, projection)
+                return
             if node:
                 result = verify_node(node_report(), projection)
                 run("systemctl", "stop", NODE_UNIT)

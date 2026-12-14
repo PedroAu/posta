@@ -57,52 +57,68 @@ export function load(url,context,next){
 """
 
 
-def installation():
+def installation(role=None):
+    installer = ("install-operational-application-release.py" if role == "application"
+                 else "install-intake-coordinator-release.py")
     spec = importlib.util.spec_from_file_location(
-        "posta_candidate_fixture_install", ROOT / "scripts/install-intake-coordinator-release.py")
+        "posta_candidate_fixture_install", ROOT / "scripts" / installer)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    return module
+    return module.INSTALL if role == "application" else module
 
 
-def build_candidate():
-    builder = installation().PACKAGER
-    builder.ALLOWED_BUILTINS = frozenset(("node:fs", "node:crypto"))
+def build_directory(role):
+    return BUILD if role is None else BUILD.with_name("posta-closed-e2-paired-build-" + role)
+
+
+def build_candidate(role=None):
+    builder = installation(role).PACKAGER
+    directory = build_directory(role)
 
     def closed_loader(builtins):
         builder._require(builtins == ("node:crypto", "node:fs"))
         return LOADER
 
-    builder._loader_source = closed_loader
-    return builder.build_candidate_test_fixture(BUILD, BUILD / "node", BUILD / "entry.mjs",
-                                                BUILD / "node-trust.json", BUILDER)
+    if role != "application":
+        builder.ALLOWED_BUILTINS = frozenset(("node:fs", "node:crypto"))
+        builder._loader_source = closed_loader
+    return builder.build_candidate_test_fixture(directory, directory / "node", directory / "entry.mjs",
+                                                directory / "node-trust.json", BUILDER)
 
 
-def stage():
-    BUILD.mkdir(mode=0o700)
-    os.chown(BUILD, BUILDER, BUILDER)
+def stage(role=None):
+    release_root = ROOT_RELEASE if role is None else ROOT_RELEASE.with_name("closed-e2-paired-" + role)
+    launcher = TOOLS / (ENTRY if role is None else "paired-" + role + ".py")
+    unit = UNIT if role is None else UNIT.with_name("posta-closed-e2-paired-" + role + ".service")
+    entry = ("posta-closed-e2-paired-application.mjs" if role == "application"
+             else "posta-intake-closed-e2-node-service.mjs")
+    selection_path = AUTHORITY / ("node-selection.json" if role is None else "paired-" + role + "-selection.json")
+    directory = build_directory(role)
+    directory.mkdir(mode=0o700)
+    os.chown(directory, BUILDER, BUILDER)
     trust = Path("/etc/posta/intake/posta-node22-runtime-trust.json")
     for name, original, mode in (
-        ("entry.mjs", ROOT / "scripts/posta-intake-closed-e2-node-service.mjs", 0o444),
+        ("entry.mjs", ROOT / "scripts" / entry, 0o444),
+        ("posta-closed-e2-paired-observation.mjs", ROOT / "scripts/posta-closed-e2-paired-observation.mjs", 0o444),
         ("node", Path("/fixture-deps/node"), 0o555),
         ("node-trust.json", trust, 0o444),
     ):
-        target = BUILD / name
+        target = directory / name
         shutil.copyfile(original, target)
         os.chown(target, BUILDER, BUILDER)
         target.chmod(mode)
     built = subprocess.run(["/usr/bin/setpriv", f"--reuid={BUILDER}", f"--regid={BUILDER}", "--clear-groups",
-                            "--no-new-privs", "/usr/bin/python3", "-I", "-B", __file__, "--build"],
+                            "--no-new-privs", "/usr/bin/python3", "-I", "-B", __file__, "--build", *([role] if role else [])],
                            env={"PATH": "/usr/bin:/bin", "LC_ALL": "C", "NODE_ENV": "test", "POSTA_TEST_SLICE": "1"},
                            capture_output=True, text=True, timeout=20)
     if built.returncode:
         raise RuntimeError(built.stderr)
     fact = json.loads(built.stdout)
-    ROOT_RELEASE.mkdir(mode=0o755)
-    install = installation()
-    layout = {"releases_root": ROOT_RELEASE, "launcher": TOOLS / ENTRY, "unit": UNIT,
-              "python": Path("/usr/bin/python3").resolve(), "selection": AUTHORITY / "node-selection.json"}
-    installed = install._install(Path(fact["releaseDir"]), TOOLS / ENTRY, UNIT, layout, 0, True,
+    release_root.mkdir(mode=0o755)
+    install = installation(role)
+    layout = {"releases_root": release_root, "launcher": launcher, "unit": unit,
+              "python": Path("/usr/bin/python3").resolve(), "selection": selection_path}
+    installed = install._install(Path(fact["releaseDir"]), launcher, unit, layout, 0, True,
                                  {"uid": BUILDER, "gid": BUILDER})
     selection = layout["selection"].read_bytes()
     manifest = json.loads((Path(installed["releaseDir"]) / "release-manifest.json").read_bytes())
@@ -114,10 +130,14 @@ def stage():
 
 
 if __name__ == "__main__":
-    if sys.argv[1:] == ["--build"] and os.geteuid() == BUILDER:
-        print(json.dumps(build_candidate(), sort_keys=True))
-    elif sys.argv[1:] == [] and os.geteuid() == 0 and Path("/.dockerenv").exists():
-        result = stage()
+    arguments = sys.argv[1:]
+    role = arguments[-1] if arguments and arguments[-1] in ("application", "coordinator") else None
+    if role:
+        arguments.pop()
+    if arguments == ["--build"] and os.geteuid() == BUILDER:
+        print(json.dumps(build_candidate(role), sort_keys=True))
+    elif arguments == [] and os.geteuid() == 0 and Path("/.dockerenv").exists():
+        result = stage(role)
         print(json.dumps({"selection": result["selection"].decode("ascii"),
                           "manifestSha256": result["manifestSha256"]}, sort_keys=True))
     else:

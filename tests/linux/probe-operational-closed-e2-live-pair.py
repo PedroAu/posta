@@ -1,0 +1,304 @@
+"""Measure both post-exec endpoints of the isolated CLOSED E2 pair."""
+
+from contextlib import contextmanager
+import base64
+import importlib.util
+import json
+import os
+from pathlib import Path
+import secrets
+import stat
+import time
+
+
+def load(name, path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+ROOT = Path("/workspace")
+PROBE = load("closed_e2_service_probe", ROOT / "tests/linux/probe-operational-closed-e2-service-preopen.py")
+LAUNCH = load("closed_e2_live_pair_launcher", ROOT / "scripts/posta-closed-e2-pair-openat-fixture.py")
+CLOSED = load("closed_pair_socket_observer", ROOT / "tests/linux/probe-operational-v2-closed-selection.py")
+AUTH, run, encode, require = PROBE.AUTH, PROBE.run, PROBE.encode, PROBE.require
+
+
+def control_path(role, record):
+    suffix = "" if record == "declaration" else "-" + record
+    return AUTH / ("paired-" + role + suffix + ".json")
+
+
+def set_record(role, name, raw):
+    file = control_path(role, name)
+    file.unlink(missing_ok=True)
+    PROBE.protected_file(file, raw, mode=0o400)
+
+
+def pin(raw):
+    return encode({"protocol": "POSTA_CLOSED_E2_LIVE_PAIR_PIN_V1", "pairSha256": LAUNCH.sha(raw)})
+
+
+def stage(records, projection):
+    launcher_source = (ROOT / "scripts/posta-closed-e2-pair-openat-fixture.py").read_bytes()
+    LAUNCH.DOMAIN.mkdir(mode=0o750)
+    os.chown(LAUNCH.DOMAIN, LAUNCH.UIDS["coordinator"], LAUNCH.GROUP)
+    LAUNCH.DOMAIN.chmod(0o2750)
+    for name in LAUNCH.MODULES:
+        if not (LAUNCH.TOOLS / name).exists():
+            PROBE.protected_file(LAUNCH.TOOLS / name, (ROOT / "scripts" / name).read_bytes())
+
+    identity = encode({"protocol": "POSTA_CLOSED_E2_LIVE_PROJECTION_IDENTITY_V1",
+                       "projectionSha256": LAUNCH.sha(records["projection"]),
+                       "targetGeneration": projection["target"]["identity"]["generationId"]})
+    roles = {}
+    for role in LAUNCH.UIDS:
+        path = LAUNCH.launcher(role)
+        unit_name = LAUNCH.unit(role)
+        unit_raw = (ROOT / "tests/fixtures/systemd" / unit_name).read_bytes()
+        role_launcher = launcher_source + ("\n# Selected fixture role: " + role + "\n").encode("ascii")
+        PROBE.protected_file(path, role_launcher, mode=0o555)
+        PROBE.protected_file(LAUNCH.UNIT_ROOT / unit_name, unit_raw, mode=0o644)
+        result = run(PROBE.PYTHON, "-I", "-B", str(ROOT / "tests/linux/package-closed-e2-node-fixture.py"), role,
+                     check=False)
+        require(result.returncode == 0, "paired package failure: " + result.stderr)
+        selected = json.loads(result.stdout)
+        selection = selected["selection"].encode("ascii")
+        require(control_path(role, "selection").read_bytes() == selection, "installed paired selection drift")
+        roles[role] = {"unit": unit_name, "launcher": str(path), "unitSha256": LAUNCH.sha(unit_raw),
+                       "launcherSha256": LAUNCH.sha(role_launcher), "selectionSha256": LAUNCH.sha(selection),
+                       "manifestSha256": selected["manifestSha256"]}
+        set_record(role, "projection", identity)
+
+    declaration = {"protocol": "POSTA_CLOSED_E2_LIVE_PAIR_V1", "generation": secrets.token_hex(32),
+                   "projectionSha256": LAUNCH.sha(records["projection"]),
+                   "projectionIdentitySha256": LAUNCH.sha(identity), "roles": roles,
+                   "controls": {name: LAUNCH.sha(raw) for name, raw in records.items()},
+                   "modules": {name: LAUNCH.sha((LAUNCH.TOOLS / name).read_bytes()) for name in LAUNCH.MODULES}}
+    pair_raw = encode(declaration)
+    for role in LAUNCH.UIDS:
+        set_record(role, "declaration", pair_raw)
+        set_record(role, "pin", pin(pair_raw))
+    run("systemctl", "daemon-reload")
+    return declaration, LAUNCH.sha(pair_raw)
+
+
+def report_path(role):
+    return AUTH / ("paired-" + role + "-result.jsonl")
+
+
+def events(role):
+    path = report_path(role)
+    raw = path.read_bytes() if path.exists() else b""
+    return [json.loads(line) for line in raw[:raw.rfind(b"\n") + 1].splitlines()]
+
+
+def wait_event(role, predicate):
+    end = time.monotonic() + 10
+    while time.monotonic() < end:
+        history = events(role)
+        for event in history:
+            if predicate(event):
+                return event
+        if any("refused" in event for event in history):
+            raise RuntimeError("paired service refused: " + repr(history))
+        time.sleep(.03)
+    log = run("journalctl", "--no-pager", "-n", "15", "-u", LAUNCH.unit(role)).stdout
+    raise RuntimeError("paired observation missing: " + repr(events(role)) + "\n" + log[-3000:])
+
+
+def wait_refusal(role, reason):
+    result = wait_event(role, lambda item: "refused" in item)
+    require(reason in result["refused"] and result["originalOpens"] == 0 and
+            not any("protocol" in record for record in events(role)), f"unexpected paired refusal: {events(role)}")
+
+
+@contextmanager
+def units(*roles):
+    for role in roles:
+        report_path(role).unlink(missing_ok=True)
+        run("systemctl", "reset-failed", LAUNCH.unit(role), check=False)
+    try:
+        yield
+    finally:
+        run("systemctl", "stop", *(LAUNCH.unit(role) for role in roles), check=False)
+
+
+def start(role):
+    run("systemctl", "start", "--no-block", LAUNCH.unit(role))
+
+
+def proc_role(role, event, declaration, projection, pair_sha):
+    name = LAUNCH.unit(role)
+    pid = event["pid"]
+    proc = Path(f"/proc/{pid}")
+    state = dict(line.split("=", 1) for line in run("systemctl", "show",
+        "--property=MainPID,ActiveState,InvocationID,ControlGroup,ProtectSystem,PrivateNetwork,FragmentPath,DropInPaths,"
+        "InaccessiblePaths,ReadOnlyPaths",
+        name).stdout.splitlines())
+    identity = str(LAUNCH.UIDS[role])
+    require(state["ActiveState"] == "active" and state["MainPID"] == str(pid) and
+            state["InvocationID"] == event["invocation"] and state["ControlGroup"] == "/system.slice/" + name and
+            (proc / "cgroup").read_text().splitlines() == ["0::" + state["ControlGroup"]] and
+            state["FragmentPath"] == str(LAUNCH.UNIT_ROOT / name) and state["DropInPaths"] == "" and
+            state["ProtectSystem"] == "strict" and state["PrivateNetwork"] == "yes", "wrong paired live unit")
+    scope = {str(PROBE.BASE), str(PROBE.CONTROL)}
+    unreachable = set(state["InaccessiblePaths"].split())
+    require({str(AUTH), "/var/lib/posta-intake-coordinator"} <= unreachable and
+            scope <= (unreachable if role == "application" else set(state["ReadOnlyPaths"].split())),
+            "wrong paired original/control mount policy")
+    status = dict(line.split(":", 1) for line in (proc / "status").read_text().splitlines() if ":" in line)
+    require(status["Uid"].split() == status["Gid"].split() == [identity] * 4 and
+            status["NoNewPrivs"].strip() == "1" and
+            all(int(status[field], 16) == 0 for field in ("CapInh", "CapPrm", "CapEff", "CapBnd", "CapAmb")),
+            "wrong paired live identity")
+    environments = (proc / "environ").read_bytes().split(b"\0")
+    require(b"INVOCATION_ID=" + state["InvocationID"].encode() in environments and
+            f"SYSTEMD_EXEC_PID={pid}".encode() in environments and event["role"] == role and
+            event["pairSha256"] == pair_sha and event["fd"] == 7 and event["domainRequests"] is False,
+            "wrong paired runtime observation")
+    binding = declaration["roles"][role]
+    selection_raw = control_path(role, "selection").read_bytes()
+    selection = json.loads(selection_raw)
+    selected = Path(selection["releaseDir"])
+    manifest_raw = (selected / "release-manifest.json").read_bytes()
+    require(LAUNCH.sha(selection_raw) == binding["selectionSha256"] and
+            LAUNCH.sha(manifest_raw) == binding["manifestSha256"] == selection["manifestSha256"] and
+            LAUNCH.sha(LAUNCH.launcher(role).read_bytes()) == binding["launcherSha256"] == selection["launcherSha256"] and
+            LAUNCH.sha(Path(state["FragmentPath"]).read_bytes()) == binding["unitSha256"] == selection["unitSha256"],
+            "wrong paired selection or launch bytes")
+    artifacts = json.loads(manifest_raw)["artifacts"]
+    for fd, name in LAUNCH.ARTIFACTS.items():
+        descriptor = proc / "fd" / str(fd)
+        require(os.path.samefile(descriptor, selected / name) and LAUNCH.sha(descriptor.read_bytes()) == artifacts[name]["sha256"],
+                f"wrong paired selected runtime FD{fd}")
+    require(os.path.samefile(proc / "exe", proc / "fd/19"), "paired Node executable differs from selected FD19")
+    selected_loader = b"data:text/javascript;base64," + base64.b64encode((proc / "fd/21").read_bytes())
+    require((proc / "cmdline").read_bytes().split(b"\0")[:-1] ==
+            [b"/proc/self/fd/19", b"--no-addons", b"--permission", b"--allow-worker",
+             b"--disable-warning=ExperimentalWarning", b"--allow-fs-read=/proc/self/fd/20",
+             b"--allow-fs-read=/proc/self/fd/22", b"--experimental-loader=" + selected_loader,
+             b"--import=posta:intake-bootstrap", b"--input-type=module", b"--eval=import 'posta:intake-entry';"],
+            "paired runtime command line differs from selected loader and exact permission list")
+    fds = {int(fd.name): os.readlink(fd) for fd in (proc / "fd").iterdir()}
+    if role == "coordinator":
+        for key, number in (("source", 9), ("target", 4)):
+            file = projection[key]["file"]
+            fd = proc / "fd" / str(number)
+            flags = next(line.split()[1] for line in (proc / "fdinfo" / str(number)).read_text().splitlines()
+                         if line.startswith("flags:"))
+            require(os.path.samefile(fd, file["path"]) and
+                    PROBE.STAGE.GATE._stamp(fd.stat()) == {k: file[k] for k in PROBE.STAGE.GATE._STAMP} and
+                    int(flags, 8) & os.O_ACCMODE == os.O_RDONLY and LAUNCH.sha(fd.read_bytes()) == file["sha256"],
+                    "paired coordinator lost an original FD")
+    original_numbers = {4, 9} if role == "coordinator" else set()
+    require(all(target == "/dev/null" or target.startswith(("anon_inode:", "pipe:["))
+                for fd, target in fds.items() if fd not in {0, 1, 2, 7, *LAUNCH.ARTIFACTS, *original_numbers}),
+            "paired Node inherited an unexpected additional descriptor")
+    require(stat.S_ISSOCK((proc / "fd/7").stat().st_mode), "paired selected FD7 is not a socket")
+    return {"pid": pid, "uid": int(identity), "gid": int(identity), "fd7": fds[7][8:-1],
+            "invocation": event["invocation"], "starttime": int(LAUNCH.starttime(pid))}
+
+
+def positive(declaration, projection, pair_sha):
+    with units(*LAUNCH.UIDS):
+        for role in LAUNCH.UIDS:
+            start(role)
+        observations, roles = {}, {}
+        for role in LAUNCH.UIDS:
+            event = wait_event(role, lambda item: item.get("protocol") == "POSTA_CLOSED_E2_PAIRED_OBSERVATION_V1")
+            observations[role] = event
+            roles[role] = proc_role(role, event, declaration, projection, pair_sha)
+        CLOSED.connected_pair(roles["coordinator"], roles["application"])
+        require(roles["coordinator"]["fd7"] != roles["application"]["fd7"], "duplicate paired endpoint identity")
+        for own, other in (("coordinator", "application"), ("application", "coordinator")):
+            evidence, peer = observations[own], roles[other]
+            require((evidence["peerPid"], evidence["peerStarttime"], evidence["peerInvocation"]) ==
+                    (peer["pid"], peer["starttime"], peer["invocation"]), "paired runtime and native peer pins differ")
+        require(any(line.get("sqliteRefused") is True and line.get("pid") == roles["coordinator"]["pid"]
+                    for line in events("coordinator")), "selected coordinator did not prove loader SQLite denial")
+        return roles
+
+
+def negative_inputs(declaration):
+    selection = {role: control_path(role, "selection").read_bytes() for role in LAUNCH.UIDS}
+    for role, other in (("coordinator", "application"), ("application", "coordinator")):
+        with units(role):
+            set_record(role, "selection", selection[other])
+            start(role)
+            wait_refusal(role, "paired release selection mismatch")
+        set_record(role, "selection", selection[role])
+
+    role = "application"
+    correct = encode(declaration)
+    for replacement, reason in (
+        (encode({"protocol": "POSTA_CLOSED_E2_SERVICE_NODE_BOOT_PIN_V1", "version": 1,
+                 "capsuleSha256": LAUNCH.sha(correct)}), "wrong independent paired pin protocol"),
+        (pin(encode({**declaration, "generation": "a" * 64})), "independent paired pin mismatch"),
+    ):
+        with units(role):
+            set_record(role, "pin", replacement)
+            start(role)
+            wait_refusal(role, reason)
+    set_record(role, "pin", pin(correct))
+
+    identity = control_path(role, "projection").read_bytes()
+    with units(role):
+        set_record(role, "projection", encode({**json.loads(identity), "targetGeneration": "different-fixture"}))
+        start(role)
+        wait_refusal(role, "paired projection credential mismatch")
+    set_record(role, "projection", identity)
+
+    alternate = encode({**declaration, "generation": "b" * 64})
+    with units(*LAUNCH.UIDS):
+        set_record(role, "declaration", alternate)
+        set_record(role, "pin", pin(alternate))
+        for name in LAUNCH.UIDS:
+            start(name)
+        for name in LAUNCH.UIDS:
+            wait_refusal(name, "paired peer refused")
+    set_record(role, "declaration", correct)
+    set_record(role, "pin", pin(correct))
+
+
+def impostor():
+    with units("coordinator"):
+        start("coordinator")
+        wait_event("coordinator", lambda item: item.get("listening") is True)
+        attempt = run("/usr/bin/setpriv", "--reuid=23106", "--regid=23106", "--groups=23106,23107",
+                      "/usr/bin/python3", "-I", "-c",
+                      "import socket,sys; s=socket.socket(socket.AF_UNIX); s.connect(sys.argv[1]); "
+                      "print('connected',flush=True); s.settimeout(5); s.recv(1)",
+                      str(LAUNCH.DOMAIN / "peer.sock"), check=False)
+        require(attempt.returncode == 0 and attempt.stdout == "connected\n", "same-role impostor never connected")
+        wait_refusal("coordinator", "paired peer is not the selected systemd invocation")
+
+
+def originals(projection):
+    result = {}
+    for role in ("source", "target"):
+        file = projection[role]["file"]
+        path = Path(file["path"])
+        result[role] = (PROBE.STAGE.GATE._stamp(path.stat()), LAUNCH.sha(path.read_bytes()))
+        require(result[role] == ({key: file[key] for key in PROBE.STAGE.GATE._STAMP}, file["sha256"]) and
+                not any(os.path.lexists(str(path) + suffix) for suffix in ("-wal", "-shm", "-journal")),
+                "paired test changed an E2 original or added a sidecar")
+    return result
+
+
+def verify(records, projection):
+    declaration, pair_sha = stage(records, projection)
+    before = originals(projection)
+    initial = positive(declaration, projection, pair_sha)
+    negative_inputs(declaration)
+    impostor()
+    final = positive(declaration, projection, pair_sha)
+    require(originals(projection) == before and
+            all(initial[role]["invocation"] != final[role]["invocation"] for role in initial),
+            "paired restart or original seal invariant failed")
+    print(json.dumps({"fixtureOnly": True, "pairSha256": pair_sha, "roles": final,
+                      "networkOffline": True, "domainRequests": False, "send": False,
+                      "distinctSelectedReleases": True, "noOriginalOrSidecarChange": True,
+                      "swappedReleaseAndOldPinAndIndependentGenerationRefused": True,
+                      "connectedSameUidImpostorRefused": True, "coordinatorSqliteDenied": True}, sort_keys=True))

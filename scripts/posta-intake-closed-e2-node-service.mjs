@@ -1,6 +1,7 @@
 // Measured candidate entry. No database library or service channel.
 import { createHash } from 'node:crypto';
 import { fstatSync, readSync } from 'node:fs';
+import { observeClosedE2Pair } from './posta-closed-e2-paired-observation.mjs';
 
 function original(fd) {
   const first = fstatSync(fd, { bigint: true });
@@ -35,4 +36,8 @@ console.log(JSON.stringify({protocol:'POSTA_CLOSED_E2_NODE_OBSERVATION_V1',
   scopeAvailable:false, authorityCurrent:false, sqliteOpened:false, send:false}));
 
 // Keep the exact systemd PID observable without creating a listening channel.
-await new Promise(resolve=>setTimeout(resolve,5000));
+if (process.env.POSTA_CLOSED_E2_PAIR_SHA256 === undefined) {
+  await new Promise(resolve=>setTimeout(resolve,5000));
+} else {
+  await observeClosedE2Pair('coordinator');
+}
