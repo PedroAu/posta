@@ -19,7 +19,7 @@ const channel = loadOperationalDomainSocketFixture(role);
 if (role === 'coordinator') {
   let oversizeRevision;
   const main = await createMainV3Fixture({
-    staging: true, compact: true, runtimeStatus: true, contacts: 2,
+    staging: true, compact: true, runtimeStatus: true, contacts: scenario === 'inspect-1000' ? 1000 : 2,
     ...(writing ? {reviewedBatchSchema: true, queueControls: true, revisionIdentity: true, revisionReceipts: true} : {}),
     beforeSeal(db) {
       const addSession = db.prepare('INSERT INTO sessions VALUES(?,?,?)');

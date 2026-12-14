@@ -48,7 +48,64 @@ function checked(key, namespace) {
   if (!(key instanceof Uint8Array) || key.byteLength !== 32 || typeof namespace !== "string" || !namespace || Buffer.byteLength(namespace) > 1024) fail();
   return { key: Buffer.from(key), namespace };
 }
-export function createRowMultisetV2({ integrityKey, namespace, rows, assertFence, maxRows = 100000, maxBytes = 16777216, maxNodes = 1000000 }) {
+export function createRowMultisetV2(options) { return build(options, true); }
+// Full audits need every primary row but never ask for sibling proofs. Do not
+// retain a proof capability or a Map of all 256 prefixes per distinct row.
+export function summarizeRowMultisetV2(options) { return build(options, false); }
+
+function summaryRoot(state, emptyAt, fence, maxNodes) {
+  const paths = Array.from(state.leaves.keys(), key => ({key, path: bits(key)}));
+  if (!paths.length) return emptyAt(0);
+  paths.sort((a, b) => a.key < b.key ? -1 : a.key > b.key ? 1 : 0);
+
+  // Same length-prefixed bytes as branch(). Only the domain and namespace
+  // can be non-ASCII. Prefix, lowercase hex hashes and counts are ASCII.
+  const header = frameV2(["posta/main-v2/branch", state.namespace]);
+  const scratch = Buffer.alloc(header.length + 5 * 4 + 256 + 2 * (64 + 16));
+  header.copy(scratch);
+  function combine(prefix, left, right) {
+    const count = left.count + right.count;
+    if (!Number.isSafeInteger(count)) fail();
+    let offset = header.length;
+    for (const field of [prefix, left.hash, String(left.count), right.hash, String(right.count)]) {
+      offset = scratch.writeUInt32BE(field.length, offset);
+      if (scratch.write(field, offset, "ascii") !== field.length) fail();
+      offset += field.length;
+    }
+    return {count, hash: createHmac("sha256", state.key).update(scratch.subarray(0, offset)).digest("hex")};
+  }
+
+  // Sorted keys sharing a prefix form one contiguous range. Split at its
+  // first differing bit, then fold the unary path back to the parent.
+  let nodes = 0;
+  function fold(start, end, depth) {
+    const {key, path} = paths[start];
+    const last = paths[end - 1].path;
+    let split = depth;
+    while (split < 256 && path[split] === last[split]) split++;
+    nodes += split - depth + 1;
+    if (nodes > maxNodes) fail();
+    let node;
+    if (split === 256) {
+      fence();
+      const value = state.leaves.get(key);
+      node = leaf(state, key, value.row, value.count);
+    } else {
+      let mid = start + 1;
+      while (paths[mid].path[split] === "0") mid++;
+      node = combine(path.slice(0, split), fold(start, mid, split + 1), fold(mid, end, split + 1));
+    }
+    for (let i = split - 1; i >= depth; i--) {
+      const sibling = emptyAt(i + 1), prefix = path.slice(0, i);
+      node = path[i] === "0" ? combine(prefix, node, sibling) : combine(prefix, sibling, node);
+    }
+    return node;
+  }
+  try { return fold(0, paths.length, 0); }
+  finally { scratch.fill(0); }
+}
+
+function build({ integrityKey, namespace, rows, assertFence, maxRows = 100000, maxBytes = 16777216, maxNodes = 1000000 }, proofs) {
   const state = { ...checked(integrityKey, namespace), leaves: new Map(), nodes: new Map(), closed: false };
   if (!rows || typeof rows[Symbol.iterator] !== "function" || typeof assertFence !== "function" ||
     ![maxRows, maxBytes, maxNodes].every(value => Number.isSafeInteger(value) && value >= 0)) { state.key.fill(0); fail(); }
@@ -71,10 +128,19 @@ export function createRowMultisetV2({ integrityKey, namespace, rows, assertFence
       if (++usedRows > maxRows || (usedBytes += input.byteLength) > maxBytes) fail();
       const row = Buffer.from(input), key = macV2(state.key, "posta/main-v2/row-key", namespace, row);
       const prior = state.leaves.get(key);
-      if (prior && !prior.row.equals(row)) fail();
-      const count = (prior?.count ?? 0) + 1;
-      if (!Number.isSafeInteger(count)) fail();
-      state.leaves.set(key, { row, count });
+      if (prior) {
+        const same = prior.row.equals(row);
+        row.fill(0);
+        if (!same || !Number.isSafeInteger(prior.count + 1)) fail();
+        prior.count++;
+      } else {
+        state.leaves.set(key, {row, count: 1});
+      }
+    }
+    if (!proofs) {
+      const root = summaryRoot(state, emptyAt, fence, maxNodes);
+      fence();
+      return Object.freeze({version: 2, root: root.hash, count: root.count, distinct: state.leaves.size});
     }
     for (const [key, value] of state.leaves) {
       fence();
@@ -92,6 +158,12 @@ export function createRowMultisetV2({ integrityKey, namespace, rows, assertFence
     const capability = Object.freeze({ version: 2, root: root.hash, count: root.count, distinct: state.leaves.size });
     states.set(capability, state); return capability;
   } catch { state.key.fill(0); fail(); }
+  finally {
+    if (!proofs) {
+      state.key.fill(0);
+      for (const value of state.leaves.values()) value.row.fill(0);
+    }
+  }
 }
 export function proveRowMultisetV2(capability, canonicalRow) {
   const state = states.get(capability);

@@ -160,6 +160,52 @@ export function auditOrderedIndexV2(capability, expected) {
   if (keys.length !== seen.size || keys.some(row => !seen.has(row.entry_key)) || seen.size !== expected.count) fail();
   return true;
 }
+// Reconstruct the expected treap solely from the business rows. The input order
+// and rotation rule match insert(), including its intermediate depth limit.
+// Audit the installed nodes against that independent root before returning.
+export function auditOrderedIndexEntriesV2(capability, entries) {
+  const state = stateFor(capability);
+  let tree = null;
+  const copies = [];
+  function add(node, item, depth) {
+    if (depth > state.maxDepth) fail();
+    if (!node) return item;
+    if (item.key === node.key) fail();
+    const side = item.key < node.key ? "left" : "right";
+    const other = side === "left" ? "right" : "left";
+    const child = add(node[side], item, depth + 1);
+    if (child.priority < node.priority || (child.priority === node.priority && child.key < node.key)) {
+      node[side] = child[other];
+      child[other] = node;
+      return child;
+    }
+    node[side] = child;
+    return node;
+  }
+  function fold(node, depth) {
+    if (!node) return null;
+    check(state);
+    if (depth > state.maxDepth) fail();
+    return summarize(state, node.key, node.primaryKey, node.row, fold(node.left, depth + 1), fold(node.right, depth + 1));
+  }
+  try {
+    for (const {kind, key, primaryKey, row} of entries) {
+      check(state);
+      if (kind !== "insert" || copies.length >= state.maxEntries || !validKey(key, state.maxKeyBytes) ||
+        typeof primaryKey !== "string" || !hash.test(primaryKey) || !(row instanceof Uint8Array) || row.byteLength > state.maxRowBytes) fail();
+      const image = Buffer.from(row);
+      copies.push(image);
+      tree = add(tree, {key, primaryKey, row: image, priority: priority(state, key), left: null, right: null}, 0);
+    }
+    const ref = fold(tree, 0);
+    const expected = Object.freeze({root: digestRoot(state, ref), count: copies.length});
+    auditOrderedIndexV2(capability, expected);
+    check(state);
+    return expected;
+  } finally {
+    for (const image of copies) image.fill(0);
+  }
+}
 export function encodeOrderedTextTupleV2(components) {
   if (!Array.isArray(components) || !components.length) fail();
   const bytes = [];

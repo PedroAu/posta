@@ -2,7 +2,7 @@
 // anchor explicitly; importing this module does not admit a live generation.
 import { canonicalRowV2, macV2 } from "./authenticated-row-multiset-v2.mjs";
 import { closeMainCheckpointV2, deriveMainCheckpointV2Key, inspectMainCheckpointV2Catalogue, mainCheckpointV2Identity, mainCheckpointV2RootHash,
-  rebuildMainCheckpointV2, rebuildInstalledMainCheckpointV2, scanMainCheckpointV2Table } from "./main-checkpoint-v2.mjs";
+  auditInstalledMainCheckpointV2, rebuildMainCheckpointV2, rebuildInstalledMainCheckpointV2, scanMainCheckpointV2Table } from "./main-checkpoint-v2.mjs";
 import { installMainChangeCaptureV2, openMainChangeCaptureV2 } from "./main-checkpoint-v2-change-capture.mjs";
 import { installPersistentRowMultisetSchemaV2, openPersistentRowMultisetV2, initializePersistentRowMultisetV2,
   applyPersistentRowChangesV2, applyPersistentRowNetChangesV2, auditPersistentRowMultisetV2, verifyPersistentRowMultisetRowsV2, closePersistentRowMultisetV2 } from "./persistent-row-multiset-v2.mjs";
@@ -374,11 +374,9 @@ export function describeMainCheckpointV2ReadRoots(capability, receipt) {
 // remains pending). Writers still use incremental persisted path updates.
 export function verifyMainCheckpointV2GatewayReadSet(capability) {
   const state = stateFor(capability), current = computeMainCheckpointV2Gateway(capability);
-  const rebuilt = rebuildInstalledMainCheckpointV2(state.options);
-  try {
-    if (rebuilt.root !== current.commitment) fail();
-    stateFor(capability); return current;
-  } finally { closeMainCheckpointV2(rebuilt); }
+  const rebuilt = auditInstalledMainCheckpointV2(state.options);
+  if (rebuilt.root !== current.commitment) fail();
+  stateFor(capability); return current;
 }
 export function beginMainCheckpointV2Mutation(capability, expectedRoot) {
  if(stateFor(capability).compact)fail();

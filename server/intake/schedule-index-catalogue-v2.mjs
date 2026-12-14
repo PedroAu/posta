@@ -1,7 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 import { canonicalRowV2, frameV2, macV2 } from "./authenticated-row-multiset-v2.mjs";
 import { installOrderedIndexSchemaV2, openOrderedIndexV2, initializeOrderedIndexV2, applyOrderedIndexChangesV2,
-  auditOrderedIndexV2, snapshotOrderedIndexV2, closeOrderedIndexV2, encodeOrderedTextTupleV2 } from "./ordered-index-v2.mjs";
+  auditOrderedIndexEntriesV2, auditOrderedIndexV2, snapshotOrderedIndexV2, closeOrderedIndexV2, encodeOrderedTextTupleV2 } from "./ordered-index-v2.mjs";
 import { requireSynchronousGuard } from "./guard-result.mjs";
 import { inspectReadSetIndexDefinitionsV2, readSetPrefixV2, encodeTypedIndexTupleV2 } from "./readset-index-catalogue-v2.mjs";
 
@@ -72,17 +72,34 @@ export function* scanScheduleIndexRowsV2(db, definition) {
   for (const row of db.prepare(`SELECT ${projection} FROM main.${quote(definition.table)} NOT INDEXED`).iterate())
     yield canonicalRowV2(definition.columns.map((_, i) => ({ type: row[`t${i}`], value: row[`v${i}`] })));
 }
+function* entriesFor(sourceDb, definition, key, scope, assertFence) {
+  const seen = new Map();
+  for (const row of scanScheduleIndexRowsV2(sourceDb, definition)) {
+    requireSynchronousGuard(assertFence(), "Catálogo de índices de agenda indisponível.");
+    const entry = scheduleIndexEntryV2({ key, scope, definition, row });
+    if (definition.distinctRows && seen.has(entry.key)) { if (!seen.get(entry.key).equals(row)) fail(); continue; }
+    if (definition.distinctRows) seen.set(entry.key, row);
+    yield entry;
+  }
+}
+export function auditInstalledScheduleIndexesV2({ sourceDb, key, scope, assertFence, maxRows, maxBytes }) {
+  const definitions = inspectScheduleIndexDefinitionsV2(sourceDb), catalogHash = scheduleIndexCatalogHashV2(key, scope, definitions), indexes = [];
+  for (const definition of definitions) {
+    const index = openScheduleIndexV2({ db: sourceDb, key, scope, definition, catalogHash, assertFence, maxRows, maxBytes });
+    try {
+      const root = auditOrderedIndexEntriesV2(index, entriesFor(sourceDb, definition, key, scope, assertFence));
+      indexes.push({ id: definition.id, ...root });
+    } finally { closeOrderedIndexV2(index); }
+  }
+  return {catalogHash, indexes};
+}
 export function buildScheduleIndexesV2({ sourceDb, storeDb, key, scope, assertFence, maxRows, maxBytes }) {
   const definitions = inspectScheduleIndexDefinitionsV2(sourceDb), catalogHash = scheduleIndexCatalogHashV2(key, scope, definitions), indexes = [];
   for (const definition of definitions) {
     const index = openScheduleIndexV2({ db: storeDb, key, scope, definition, catalogHash, assertFence, maxRows, maxBytes });
     try {
-      let root = initializeOrderedIndexV2(index); const seen = new Map();
-      for (const row of scanScheduleIndexRowsV2(sourceDb, definition)) {
-        requireSynchronousGuard(assertFence(), "Catálogo de índices de agenda indisponível.");
-        const entry = scheduleIndexEntryV2({ key, scope, definition, row });
-        if (definition.distinctRows && seen.has(entry.key)) { if (!seen.get(entry.key).equals(row)) fail(); continue; }
-        if (definition.distinctRows) seen.set(entry.key, row);
+      let root = initializeOrderedIndexV2(index);
+      for (const entry of entriesFor(sourceDb, definition, key, scope, assertFence)) {
         root = applyOrderedIndexChangesV2(index, root, [entry]);
       }
       auditOrderedIndexV2(index, root); indexes.push({ id: definition.id, ...root });

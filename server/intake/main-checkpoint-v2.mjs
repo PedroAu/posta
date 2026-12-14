@@ -4,11 +4,11 @@ import { computeMainCommitment } from "./main-checkpoint.mjs";
 import { hkdfSync } from "node:crypto";
 import { requireSynchronousGuard } from "./guard-result.mjs";
 import { canonicalRowV2, closeRowMultisetV2, createRowMultisetV2, frameV2, macV2,
-  proveRowMultisetV2, verifyRowMultisetV2 } from "./authenticated-row-multiset-v2.mjs";
+  proveRowMultisetV2, summarizeRowMultisetV2, verifyRowMultisetV2 } from "./authenticated-row-multiset-v2.mjs";
 import { ROW_MULTISET_V2_SQL, assertPersistentRowMultisetSchemaV2 } from "./persistent-row-multiset-v2.mjs";
 import { MAIN_CAPTURE_TABLES_V2, assertMainCaptureSchemaV2 } from "./main-checkpoint-v2-change-capture.mjs";
 import { ORDERED_INDEX_V2_SQL, assertOrderedIndexSchemaV2 } from "./ordered-index-v2.mjs";
-import { inspectScheduleIndexDefinitionsV2, rebuildScheduleIndexesV2 } from "./schedule-index-catalogue-v2.mjs";
+import { auditInstalledScheduleIndexesV2, inspectScheduleIndexDefinitionsV2, rebuildScheduleIndexesV2 } from "./schedule-index-catalogue-v2.mjs";
 import { auditCampaignQueueCounters } from "../campaign-queue-counters.mjs";
 import { auditCampaignRevisionIdentities } from "../campaign-revision-identity-audit.mjs";
 
@@ -77,7 +77,8 @@ export function* scanMainCheckpointV2Table(db, table) {
 }
 export function rebuildMainCheckpointV2(options) { return rebuild(options, false); }
 export function rebuildInstalledMainCheckpointV2(options) { return rebuild(options, true); }
-function rebuild(options, installed) {
+export function auditInstalledMainCheckpointV2(options) { return rebuild(options, true, false); }
+function rebuild(options, installed, proofs = true) {
   const { db, integrityKey, assertFence, maxRows, maxBytes, maxNodes = 1000000 } = options;
   let key;
   const trees = new Map();
@@ -130,17 +131,20 @@ function rebuild(options, installed) {
         }
       }
       const namespace = macV2(key, "posta/main-v2/table-context", scope, name);
-      const tree = createRowMultisetV2({ integrityKey: key, namespace, rows: rows(), assertFence: fence, maxRows, maxBytes, maxNodes });
-      trees.set(name, { tree, namespace, columns: columns.length });
+      const build = proofs ? createRowMultisetV2 : summarizeRowMultisetV2;
+      const tree = build({ integrityKey: key, namespace, rows: rows(), assertFence: fence, maxRows, maxBytes, maxNodes });
+      if (proofs) trees.set(name, { tree, namespace, columns: columns.length });
       tables.push(Object.freeze({ name, root: tree.root, count: tree.count, distinct: tree.distinct }));
     }
     fence();
     const schema = catalogue.schema;
-    const indexState = installed ? rebuildScheduleIndexesV2({ sourceDb: db, key, scope, assertFence: fence, maxRows, maxBytes }) : undefined;
+    const buildIndexes = proofs ? rebuildScheduleIndexesV2 : auditInstalledScheduleIndexesV2;
+    const indexState = installed ? buildIndexes({ sourceDb: db, key, scope, assertFence: fence, maxRows, maxBytes }) : undefined;
     const root = mainCheckpointV2RootHash(key, scope, schema, tables, indexState);
     const result = Object.freeze({ version: 2, format: "posta-main-row-multiset-sparse-v2", root, schema,
       ...(v1 ? { v1Commitment: v1.commitment } : {}), ...(indexState ? { indexState } : {}), rowCount, tableCount: tables.length, tables: Object.freeze(tables), clean: false });
-    states.set(result, { trees, closed: false }); return result;
+    if (proofs) states.set(result, { trees, closed: false });
+    return result;
   } catch { for (const { tree } of trees.values()) closeRowMultisetV2(tree); fail(); }
   finally { key?.fill(0); }
 }

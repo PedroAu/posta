@@ -14,7 +14,7 @@ const modules={
  'server/intake/freshness-journal-verifier.mjs':['inspectFreshnessJournal','inspectMainCheckpointV2IndexedHead'],
  'server/intake/schedule-materialization-v2.mjs':['prepareScheduleMaterializationV2','applyScheduleMaterializationV2','readScheduleMaterializationBatchV2'],
  'server/intake/main-checkpoint-v2-gateway.mjs':['snapshot','withMainReadBatch','captureMainCheckpointV2ReadRoots','verifyMainCheckpointV2GatewayReadSet','proveMainCompactWriteReadSet','beginMutation','finishMutation','pageMainCheckpointV2ReadSet','pageScheduleIndex'],
- 'server/intake/main-checkpoint-v2.mjs':['rebuildInstalledMainCheckpointV2'],
+ 'server/intake/main-checkpoint-v2.mjs':['rebuildInstalledMainCheckpointV2','auditInstalledMainCheckpointV2'],
  'server/intake/persistent-row-multiset-v2.mjs':['applyPersistentRowNetChangesV2','verifyPersistentRowMultisetRowsV2','auditPersistentRowMultisetV2'],
  'server/intake/ordered-index-v2.mjs':['applyOrderedIndexChangesV2','auditOrderedIndexV2','pageOrderedIndexV2','verifyOrderedIndexPageV2'],
  'server/campaign-schedule-staging.mjs':['stageValidatedScheduleBatch','publishValidatedScheduleStage'],

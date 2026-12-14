@@ -6,8 +6,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { computeMainCommitment } from "../server/intake/main-checkpoint.mjs";
-import { rebuildInstalledMainCheckpointV2, closeMainCheckpointV2 } from "../server/intake/main-checkpoint-v2.mjs";
-import { prepareMainCheckpointV2Migration, openMainCheckpointV2Gateway, closeMainCheckpointV2Gateway,
+import { auditInstalledMainCheckpointV2, rebuildInstalledMainCheckpointV2, closeMainCheckpointV2 } from "../server/intake/main-checkpoint-v2.mjs";
+import { prepareMainCheckpointV2Migration, openMainCheckpointV2Gateway, closeMainCheckpointV2Gateway, verifyMainCheckpointV2GatewayReadSet,
   beginMainCheckpointV2Mutation, finishMainCheckpointV2Mutation, computeMainCheckpointV2Gateway } from "../server/intake/main-checkpoint-v2-gateway.mjs";
 import { createAsyncCommitExecutor, FRESHNESS_JOURNAL_SCHEMA } from "../server/intake/async-commit-executor.mjs";
 
@@ -37,6 +37,23 @@ function oracle(f) {
   try { assert.equal(rebuilt.root, computeMainCheckpointV2Gateway(f.gateway).commitment); return rebuilt.root; }
   finally { closeMainCheckpointV2(rebuilt); }
 }
+test("full read audit matches proof reconstruction and rejects drift even with unchanged root records", () => {
+  const f = fixture();
+  try {
+    f.db.exec("BEGIN");
+    const rebuilt = rebuildInstalledMainCheckpointV2(f.target);
+    try { assert.deepEqual(auditInstalledMainCheckpointV2(f.target), rebuilt); }
+    finally { closeMainCheckpointV2(rebuilt); }
+    const before = verifyMainCheckpointV2GatewayReadSet(f.gateway);
+    const trigger = f.db.prepare("SELECT sql FROM sqlite_schema WHERE name='posta_v2_capture_update_contacts'").get().sql;
+    f.db.exec("DROP TRIGGER posta_v2_capture_update_contacts; UPDATE contacts SET value=x'0100' WHERE rowid=1");
+    f.db.exec(trigger);
+    assert.equal(computeMainCheckpointV2Gateway(f.gateway).commitment, before.commitment);
+    assert.throws(() => verifyMainCheckpointV2GatewayReadSet(f.gateway));
+    f.db.exec("ROLLBACK; BEGIN");
+    assert.deepEqual(verifyMainCheckpointV2GatewayReadSet(f.gateway), before);
+  } finally { closeMainCheckpointV2Gateway(f.gateway); f.db.close(); }
+});
 test("V1 migration preserves NULL duplicates and executor commits V2 tree, effect and journal together", async () => {
   const f = fixture(); let executor;
   try {

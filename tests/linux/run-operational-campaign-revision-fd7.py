@@ -9,6 +9,7 @@ import socket
 import sqlite3
 import sys
 import subprocess
+from time import monotonic
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 from urllib.error import HTTPError
@@ -45,8 +46,8 @@ os.execvpe('node', sys.argv[2:], os.environ)
                             env=env, pass_fds=(descriptor,), stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
 
 
-def line(process):
-    if not select.select([process.stdout], [], [], 60)[0]:
+def line(process, startup_seconds=60):
+    if not select.select([process.stdout], [], [], startup_seconds)[0]:
         raise RuntimeError('FD7 fixture startup timed out')
     result = process.stdout.readline().strip()
     if not result:
@@ -54,17 +55,19 @@ def line(process):
     return result
 
 
-def main_inspect():
+def main_inspect(*, scaled=False):
     left, right = socket.socketpair()
     children = []
     try:
-        coordinator = child(left, 'coordinator')
+        coordinator = child(left, 'coordinator', 'inspect-1000' if scaled else 'inspect')
         children.append(coordinator)
         application = child(right, 'application')
         children.append(application)
         left.close()
         right.close()
-        info = json.loads(line(coordinator))
+        # Only the offline SQLite seed and V2 migration need extra setup time.
+        # All GETs keep the original 20-second bound.
+        info = json.loads(line(coordinator, 360 if scaled else 60))
         expected = info["inspection"]
         origin = line(application)
         command = ['node', ROOT / 'scripts/campaign-approval-cli.mjs', 'inspect',
@@ -74,20 +77,27 @@ def main_inspect():
                                     text=True, check=True, capture_output=True, timeout=20)
             return json.loads(result.stdout)
 
+        started = monotonic()
         observed = inspect()
+        first_ms = round((monotonic() - started) * 1000)
         assert observed == expected
         assert observed['current'] and observed['windowState'] == 'active'
         assert isinstance(observed['checks'], list)
         assert isinstance(observed['content']['blocks'], list)
         oversize = Request(f"{origin}/api/campaigns/oversize/revisions/{info['oversizeRevision']}",
                            headers={'Cookie': 'posta_session=' + 'a' * 64})
+        started = monotonic()
         with urlopen(oversize, timeout=20) as response:
             assert response.status == 200 and response.headers['Cache-Control'] == 'no-store'
             large = json.load(response)
             assert large['id'] == info['oversizeRevision'] and large['current']
             assert large['content']['blocks'][0]['content'] == 'á"📬' * 2400
             assert 'audienceEmails' not in large['content']
+            assert large['counts']['requested'] == large['counts']['eligible'] == (1000 if scaled else 2)
+        large_ms = round((monotonic() - started) * 1000)
+        started = monotonic()
         assert inspect() == observed
+        replay_ms = round((monotonic() - started) * 1000)
         closed = post(origin, f'/api/campaigns/campaign/revision-operations/{uuid4()}',
                       {'action': 'approve', 'revision': expected['id']})
         assert closed == (503, {'error': 'Operação indisponível.'})
@@ -95,6 +105,7 @@ def main_inspect():
         coordinator.communicate(timeout=10)
         assert coordinator.returncode == application.returncode == 0
         print(json.dumps({'authenticatedCli': True, 'separateProcesses': True,
+                          'contacts': large['counts']['requested'], 'getMs': [first_ms, large_ms, replay_ms],
                           'socketDescriptor': 7, 'matchesLocalInspection': True,
                           'largeInspectionReassembledAndChannelReusable': True,
                           'approvalAndJobRowsUnchanged': True}), flush=True)
@@ -329,7 +340,9 @@ def main_v4(escaped=False, drop_approval_ack=False):
 
 
 if __name__ == '__main__':
-    if sys.argv[1:] in (['v4'], ['v4-escaped'], ['v4-ack-loss']):
+    if sys.argv[1:] == ['inspect-1000']:
+        main_inspect(scaled=True)
+    elif sys.argv[1:] in (['v4'], ['v4-escaped'], ['v4-ack-loss']):
         main_v4(escaped=sys.argv[1] == 'v4-escaped', drop_approval_ack=sys.argv[1] == 'v4-ack-loss')
     else:
         main_inspect()

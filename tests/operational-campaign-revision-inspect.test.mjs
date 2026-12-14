@@ -21,11 +21,11 @@ const origin = 'http://127.0.0.1';
 const genericError = {error: 'Operação indisponível.'};
 const revisionPath = (campaign, revision) => `/api/campaigns/${encodeURIComponent(campaign)}/revisions/${encodeURIComponent(revision)}`;
 
-async function fixture(t, {beforeObserveHead, beforeSeal, mode, extra = false} = {}) {
+async function fixture(t, {beforeObserveHead, beforeSeal, mode, extra = false, contacts = 2} = {}) {
   const now = Date.now();
   const cases = {};
   const main = await createMainV3Fixture({
-    staging: true, compact: true, runtimeStatus: true, contacts: 2, beforeObserveHead,
+    staging: true, compact: true, runtimeStatus: true, contacts, beforeObserveHead,
     beforeSeal(db) {
       const insertSession = db.prepare('INSERT INTO sessions VALUES(?,?,?)');
       insertSession.run(session, 'actor', now + 86400000);
@@ -139,6 +139,30 @@ test('MAIN inspection preserves CLI parity and scope across 4 KiB frames', linux
   }
   assert.deepEqual(domainRows(main.mainPath), before);
   assert.deepEqual(main.confirmedOperationCounts(), {schedule: 0, other: 0, total: 0});
+});
+
+const measuredContacts = Number(process.env.POSTA_INSPECT_CONTACTS);
+test('MAIN inspection measures synthetic audience projection', {
+  skip: process.platform !== 'linux' || ![100, 1000].includes(measuredContacts),
+}, async t => {
+  const count = measuredContacts;
+  const text = 'á"📬'.repeat(2400);
+  let revision;
+  const {context, supervisor} = await fixture(t, {
+    contacts: count,
+    beforeSeal(db) { revision = addApprovedRevisionToMainFixture(db, 'large', Date.now() - 1000, text); },
+  });
+  const {base} = await serve(t, pair => runOperationalDomainRequests(pair.coordinator, context, supervisor));
+  const start = performance.now();
+  const inspected = await cli(['inspect', base, 'large', revision], {session});
+  const elapsedMs = Math.round(performance.now() - start);
+  const payload = JSON.stringify(inspected);
+  assert.equal(inspected.current, true);
+  assert.equal(inspected.counts.requested, count);
+  assert.equal(inspected.counts.eligible, count);
+  assert.equal(inspected.content.blocks[0].content, text);
+  assert.doesNotMatch(payload, /person\d*@example\.invalid|audienceEmails/);
+  t.diagnostic(`contacts=${count} requested=${inspected.counts.requested} eligible=${inspected.counts.eligible} bytes=${Buffer.byteLength(payload)} query_ms=${elapsedMs}`);
 });
 
 test('MAIN inspection distinguishes confirmed ineligibility from parser and configuration failures', linux, async t => {

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { macV2 } from "../server/intake/authenticated-row-multiset-v2.mjs";
-import { installOrderedIndexSchemaV2, openOrderedIndexV2, initializeOrderedIndexV2, applyOrderedIndexChangesV2, auditOrderedIndexV2,
+import { installOrderedIndexSchemaV2, openOrderedIndexV2, initializeOrderedIndexV2, applyOrderedIndexChangesV2, auditOrderedIndexV2, auditOrderedIndexEntriesV2,
   encodeOrderedTextTupleV2, pageOrderedIndexV2, verifyOrderedIndexPageV2, closeOrderedIndexV2 } from "../server/intake/ordered-index-v2.mjs";
 
 const config = { integrityKey: Buffer.alloc(32, 9), namespace: "ns", indexId: "revision_members_v1", assertFence: () => true, maxEntries: 2000 };
@@ -56,6 +56,8 @@ test("ordered roots are insertion-order independent, complete pages enumerate on
     a.root = applyOrderedIndexChangesV2(a.index, a.root, rows);
     b.root = applyOrderedIndexChangesV2(b.index, b.root, [...rows].reverse());
     assert.deepEqual(a.root, b.root); assert.equal(auditOrderedIndexV2(a.index, a.root), true);
+    assert.deepEqual(auditOrderedIndexEntriesV2(a.index, [...rows].reverse()), a.root);
+    assert.deepEqual(auditOrderedIndexEntriesV2(b.index, rows), b.root);
     const q = query(), found = []; let cursor;
     do {
       const request = { ...q, cursor }, page = pageOrderedIndexV2(a.index, a.root, request);
@@ -66,6 +68,41 @@ test("ordered roots are insertion-order independent, complete pages enumerate on
     const emptyQuery = query("missing"), empty = pageOrderedIndexV2(a.index, a.root, emptyQuery);
     assert.deepEqual(empty.entries, []); assert.equal(empty.next, null); assert.equal(verify(a.root, emptyQuery, empty), true);
   } finally { close(a); close(b); }
+});
+test("independent audit checks all business entries and persisted nodes without writing", () => {
+  const f = fixture();
+  try {
+    assert.deepEqual(auditOrderedIndexEntriesV2(f.index, []), f.root);
+    const rows = ["a", "a\0", "á", "📬"].map(id => entry(["r", id]));
+    f.root = applyOrderedIndexChangesV2(f.index, f.root, rows);
+    const changes = () => f.db.prepare("SELECT total_changes() n").get().n;
+    const before = changes();
+    assert.deepEqual(auditOrderedIndexEntriesV2(f.index, rows), f.root);
+    for (const invalid of [rows.slice(1), [...rows, rows[0]], [...rows, entry(["r", "extra"])],
+      [{...rows[0], row: Buffer.from("changed")}, ...rows.slice(1)],
+      [{...rows[0], kind: "delete"}, ...rows.slice(1)]]) {
+      assert.throws(() => auditOrderedIndexEntriesV2(f.index, invalid));
+    }
+    assert.equal(changes(), before);
+    assert.deepEqual(rows[0].row, Buffer.from("r|a"));
+    f.db.exec("UPDATE posta_main_v2_index_nodes SET row_image=x'00'");
+    assert.throws(() => auditOrderedIndexEntriesV2(f.index, rows));
+  } finally { close(f); }
+});
+test("audit rejects exhausted depth, entry limits and revocation during traversal", () => {
+  const f = fixture();
+  try {
+    const rows = Array.from({length: 8}, (_, i) => entry(["r", String(i)]));
+    f.root = applyOrderedIndexChangesV2(f.index, f.root, rows);
+    let checks = 0;
+    for (const patch of [{maxDepth: 1}, {maxEntries: 7}, {maxKeyBytes: 1}, {maxRowBytes: 1},
+      {assertFence: () => ++checks < 12}]) {
+      const index = openOrderedIndexV2({...config, db: f.db, ...patch});
+      try { assert.throws(() => auditOrderedIndexEntriesV2(index, rows)); }
+      finally { closeOrderedIndexV2(index); }
+    }
+    assert.deepEqual(auditOrderedIndexEntriesV2(f.index, rows), f.root);
+  } finally { close(f); }
 });
 test("page proofs reject omissions, duplicates, substituted leaves, dropped witnesses and cursor changes", () => {
   const f = fixture();
