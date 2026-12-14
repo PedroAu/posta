@@ -3,6 +3,8 @@
 from contextlib import contextmanager
 import base64
 import ctypes
+import errno
+import fcntl
 import importlib.util
 import json
 import os
@@ -45,7 +47,7 @@ def set_record(role, name, raw):
 
 
 def pin(raw):
-    return encode({"protocol": "POSTA_CLOSED_E2_LIVE_PAIR_PIN_V1", "pairSha256": LAUNCH.sha(raw)})
+    return encode({"protocol": "POSTA_CLOSED_E2_LIVE_PAIR_PIN_V2", "pairSha256": LAUNCH.sha(raw)})
 
 
 def stage(records, projection, *, extra_fd=False):
@@ -56,6 +58,10 @@ def stage(records, projection, *, extra_fd=False):
     PROBE.protected_file(LAUNCH.LANDLOCK_SYNTHETIC, LAUNCH.LANDLOCK_SYNTHETIC_BYTES, mode=0o600)
     os.chown(LAUNCH.LANDLOCK_SYNTHETIC, LAUNCH.UIDS["coordinator"], LAUNCH.UIDS["coordinator"])
     LAUNCH.LANDLOCK_ALIAS.symlink_to(projection["target"]["file"]["path"])
+    LAUNCH.LEASE_DIRECTORY.mkdir(mode=0o700)
+    os.chown(LAUNCH.LEASE_DIRECTORY, LAUNCH.UIDS["coordinator"], LAUNCH.UIDS["coordinator"])
+    PROBE.protected_file(LAUNCH.LEASE_PATH, b"", mode=0o600)
+    os.chown(LAUNCH.LEASE_PATH, LAUNCH.UIDS["coordinator"], LAUNCH.UIDS["coordinator"])
     for name in LAUNCH.MODULES:
         if not (LAUNCH.TOOLS / name).exists():
             PROBE.protected_file(LAUNCH.TOOLS / name, (ROOT / "scripts" / name).read_bytes())
@@ -131,6 +137,13 @@ def inject_topology_fault(pair):
             require(not os.read(6, 1), "premature hello answered")
         except ConnectionResetError:
             pass
+    elif fault == "unlock":
+        fcntl.flock(24, fcntl.LOCK_UN)
+    elif fault == "reopen":
+        replacement = os.open(LEASE_PATH, os.O_RDONLY | os.O_CLOEXEC)
+        os.dup2(replacement, 24, inheritable=True)
+        if replacement != 24:
+            os.close(replacement)
     else:
         raise ValueError("unknown topology fault")
     print(json.dumps({"fault": fault, "pid": os.getpid()}), flush=True)
@@ -152,10 +165,11 @@ def inject_topology_fault(pair):
                        "manifestSha256": selected["manifestSha256"]}
         set_record(role, "projection", identity)
 
-    declaration = {"protocol": "POSTA_CLOSED_E2_LIVE_PAIR_V1", "generation": secrets.token_hex(32),
+    declaration = {"protocol": "POSTA_CLOSED_E2_LIVE_PAIR_V2", "generation": secrets.token_hex(32),
                    "projectionSha256": LAUNCH.sha(records["projection"]),
                    "projectionIdentitySha256": LAUNCH.sha(identity), "roles": roles,
                    "fd6Topology": LAUNCH.FD6_TOPOLOGY,
+                   "custody": LAUNCH.custody_pin(),
                    "landlockCandidate": LAUNCH.LANDLOCK_CANDIDATE,
                    "controls": {name: LAUNCH.sha(raw) for name, raw in records.items()},
                    "modules": {name: LAUNCH.sha((LAUNCH.TOOLS / name).read_bytes()) for name in LAUNCH.MODULES}}
@@ -198,30 +212,75 @@ def wait_refusal(role, reason):
 
 
 @contextmanager
-def units(*roles):
+def units(*roles, check_custody_release=False, observer_fds=None):
     for role in roles:
         report_path(role).unlink(missing_ok=True)
         run("systemctl", "reset-failed", LAUNCH.unit(role), check=False)
     try:
         yield
     finally:
-        run("systemctl", "stop", *(LAUNCH.unit(role) for role in roles), check=False)
+        try:
+            for descriptor in observer_fds or ():
+                os.close(descriptor)
+        finally:
+            run("systemctl", "stop", *(LAUNCH.unit(role) for role in roles), check=False)
+            if check_custody_release:
+                custody_lock_available()
 
 
 def start(role):
     run("systemctl", "start", "--no-block", LAUNCH.unit(role))
 
 
-def duplicate_socket(pid, number):
-    """Duplicate a post-exec endpoint through pidfd, without trusting a path."""
+def duplicate_fd(pid, number):
+    """Duplicate a selected descriptor through pidfd, without trusting a path."""
     pidfd = os.pidfd_open(pid)
     try:
         libc = ctypes.CDLL(None, use_errno=True)
         descriptor = libc.syscall(438, pidfd, number, 0)  # pidfd_getfd on fixture Linux
         require(descriptor >= 0, f"pidfd_getfd refused FD{number}: {ctypes.get_errno()}")
-        return socket.socket(fileno=descriptor)
+        return descriptor
     finally:
         os.close(pidfd)
+
+
+def duplicate_socket(pid, number):
+    return socket.socket(fileno=duplicate_fd(pid, number))
+
+
+def custody_lock_available():
+    descriptor = os.open(LAUNCH.LEASE_PATH, os.O_RDONLY | os.O_CLOEXEC)
+    try:
+        fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        fcntl.flock(descriptor, fcntl.LOCK_UN)
+    finally:
+        os.close(descriptor)
+
+
+def custody_lock_held():
+    descriptor = os.open(LAUNCH.LEASE_PATH, os.O_RDONLY | os.O_CLOEXEC)
+    try:
+        try:
+            fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as error:
+            require(error.errno in (errno.EAGAIN, errno.EWOULDBLOCK),
+                    "custody lease failed for an unrelated reason")
+        else:
+            fcntl.flock(descriptor, fcntl.LOCK_UN)
+            raise AssertionError("custody lease was available while selected coordinator ran")
+    finally:
+        os.close(descriptor)
+
+
+def same_open_description(before, after):
+    require(fcntl.fcntl(before, 1027, after) == 1,
+            "custody FD24 lost its pre-exec open description")
+    independent = os.open(LAUNCH.LEASE_PATH, os.O_RDONLY | os.O_CLOEXEC)
+    try:
+        require(fcntl.fcntl(independent, 1027, after) == 0,
+                "custody comparison accepted an independent open")
+    finally:
+        os.close(independent)
 
 
 def kernel_peer(pid, number):
@@ -349,6 +408,16 @@ def proc_role(role, event, declaration, projection, pair_sha, ready=None):
                 listening.add("socket:[" + fields[9] + "]")
         require(len(listening) == 1, "paired application listener missing")
     if role == "coordinator":
+        custody = proc / "fd/24"
+        custody_info = (proc / "fdinfo/24").read_text().splitlines()
+        custody_flags = next(line.split()[1] for line in custody_info if line.startswith("flags:"))
+        require(declaration["custody"] == LAUNCH.custody_pin() and
+                os.path.samefile(custody, LAUNCH.LEASE_PATH) and
+                list(map(str, LAUNCH.stamp(custody.stat()))) == declaration["custody"]["file"] and
+                int(custody_flags, 8) & os.O_ACCMODE == os.O_RDONLY and
+                any(line.startswith("lock:") and "FLOCK" in line and "WRITE" in line
+                    for line in custody_info),
+                "selected read-only custody lease or process pin missing")
         landlock = next((item for item in events(role)
                          if item.get("protocol") == "POSTA_CLOSED_E2_LANDLOCK_CANDIDATE_V1"), None)
         node_deny = next((item for item in events(role)
@@ -398,7 +467,7 @@ def proc_role(role, event, declaration, projection, pair_sha, ready=None):
                     PROBE.STAGE.GATE._stamp(fd.stat()) == {k: file[k] for k in PROBE.STAGE.GATE._STAMP} and
                     int(flags, 8) & os.O_ACCMODE == os.O_RDONLY and LAUNCH.sha(fd.read_bytes()) == file["sha256"],
                     "paired coordinator lost an original FD")
-    original_numbers = {4, 6, 9} if role == "coordinator" else set()
+    original_numbers = {4, 6, 9, 24} if role == "coordinator" else set()
     require(all(target in listening or target == "/dev/null" or target.startswith(("anon_inode:", "pipe:["))
                 for fd, target in fds.items() if fd not in {0, 1, 2, 7, *LAUNCH.ARTIFACTS, *original_numbers}),
             "paired Node inherited an unexpected additional descriptor")
@@ -463,10 +532,19 @@ for source, session, payload, correlated in cases:
         for role in LAUNCH.UIDS for item in events(role)), "invalid HTTP reached FD7")
 
 
-def positive(declaration, projection, pair_sha, *, request=False, invalid=False):
-    with units(*LAUNCH.UIDS):
-        for role in LAUNCH.UIDS:
-            start(role)
+def positive(declaration, projection, pair_sha, *, request=False, invalid=False, duplicate_lease=False,
+             lose_custody=False):
+    observer_fds = []
+    with units(*LAUNCH.UIDS, check_custody_release=True, observer_fds=observer_fds):
+        start("coordinator")
+        listening = wait_event("coordinator", lambda item: item.get("listening") is True and
+                               isinstance(item.get("custodyFd"), int))
+        pre_exec_lease = duplicate_fd(listening["pid"], listening["custodyFd"]) if duplicate_lease else None
+        if pre_exec_lease is not None:
+            observer_fds.append(pre_exec_lease)
+        if not duplicate_lease:
+            custody_lock_held()
+        start("application")
         observations, roles = {}, {}
         ready = wait_event("application", lambda item: item.get("protocol") == "POSTA_CLOSED_E2_HTTP_READY_V1")
         for role in LAUNCH.UIDS:
@@ -477,6 +555,18 @@ def positive(declaration, projection, pair_sha, *, request=False, invalid=False)
         CLOSED.connected_pair(roles["coordinator"], roles["application"])
         require(roles["coordinator"]["fd7"] != roles["application"]["fd7"], "duplicate paired endpoint identity")
         coordinator_pid = roles["coordinator"]["pid"]
+        require(listening["pid"] == coordinator_pid, "custody lease moved to another coordinator PID")
+        if duplicate_lease:
+            post_exec_lease = duplicate_fd(coordinator_pid, LAUNCH.LEASE_SLOT)
+            observer_fds.append(post_exec_lease)
+            try:
+                same_open_description(pre_exec_lease, post_exec_lease)
+            finally:
+                os.close(pre_exec_lease)
+                os.close(post_exec_lease)
+                observer_fds.clear()
+        else:
+            custody_lock_held()
         child = roles["coordinator"]["fd6PeerPid"]
         application_pid = roles["application"]["pid"]
         require(reserved_slot_layout(coordinator_pid, child, application_pid, (6, 7, 9)) and
@@ -489,6 +579,26 @@ def positive(declaration, projection, pair_sha, *, request=False, invalid=False)
                     (peer["pid"], peer["starttime"], peer["invocation"]), "paired runtime and native peer pins differ")
         require(any(line.get("sqliteRefused") is True and line.get("pid") == roles["coordinator"]["pid"]
                     for line in events("coordinator")), "selected coordinator did not prove loader SQLite denial")
+        if lose_custody:
+            # Unlock the original description only after the Node observation.
+            # No traffic on FD7 should be necessary to notice the loss.
+            selected = os.pidfd_open(coordinator_pid)
+            try:
+                lease = duplicate_fd(coordinator_pid, LAUNCH.LEASE_SLOT)
+                try:
+                    fcntl.flock(lease, fcntl.LOCK_UN)
+                finally:
+                    os.close(lease)
+                refusal = wait_event("coordinator", lambda event:
+                                     event.get("protocol") == "POSTA_CLOSED_E2_TOPOLOGY_REVOKED_V1")
+                require(refusal == {"protocol": "POSTA_CLOSED_E2_TOPOLOGY_REVOKED_V1",
+                                    "pid": coordinator_pid, "authority": False, "send": False} and
+                        select.select([selected], [], [], 3)[0] == [selected] and
+                        not any(item.get("protocol") == "POSTA_CLOSED_E2_FD7_DENIAL_V1"
+                                for item in events("coordinator")), "idle coordinator survived custody loss")
+            finally:
+                os.close(selected)
+            return roles
         if invalid:
             invalid_http(application_pid, ready["origin"])
             return roles
@@ -593,6 +703,19 @@ def impostor():
         wait_refusal("coordinator", "paired peer is not the selected systemd invocation")
 
 
+def busy_custody_refused():
+    with units("coordinator"):
+        holder = os.open(LAUNCH.LEASE_PATH, os.O_RDONLY | os.O_CLOEXEC)
+        try:
+            fcntl.flock(holder, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            start("coordinator")
+            wait_refusal("coordinator", "custody lease busy")
+        finally:
+            fcntl.flock(holder, fcntl.LOCK_UN)
+            os.close(holder)
+    custody_lock_available()
+
+
 def originals(projection):
     result = {}
     for role in ("source", "target"):
@@ -624,7 +747,7 @@ def verify_extra_fd(records, projection):
                 history[0].get("pid", 0) == history[1].get("pid", 0) > 1 and
                 history[2] == result and result["refused"] == "unexpected pre-exec descriptor",
                 "writable extra FD reached the wrong boundary: " + repr(history))
-    faults = ("consumed", "wrong-key", "generation", "peer", "dead", "hello")
+    faults = ("consumed", "wrong-key", "generation", "peer", "dead", "hello", "unlock", "reopen")
     for fault in faults:
         PROBE.replace(selector, fault.encode("ascii"))
         with units(*LAUNCH.UIDS):
@@ -645,6 +768,7 @@ def verify_extra_fd(records, projection):
     print(json.dumps({"fixtureOnly": True, "pairSha256": pair_sha, "instrumentedCoordinator": True,
                       "extraWritableFdRejectedBeforeExec": True, "noOriginalOrSidecarChange": True,
                       "topologyFaultsRejected": faults,
+                      "custodyUnlockAndReopenRejected": True,
                       "send": False, "networkOffline": True}, sort_keys=True))
 
 
@@ -654,9 +778,11 @@ def verify(records, projection):
     before = originals(projection)
     synthetic_before = (PROBE.STAGE.GATE._stamp(LAUNCH.LANDLOCK_SYNTHETIC.stat()),
                         LAUNCH.sha(LAUNCH.LANDLOCK_SYNTHETIC.read_bytes()))
-    initial = positive(declaration, projection, pair_sha)
+    initial = positive(declaration, projection, pair_sha, duplicate_lease=True)
     negative_inputs(declaration)
     impostor()
+    busy_custody_refused()
+    positive(declaration, projection, pair_sha, lose_custody=True)
     positive(declaration, projection, pair_sha, invalid=True)
     final = positive(declaration, projection, pair_sha, request=True)
     require(originals(projection) == before and
@@ -667,6 +793,10 @@ def verify(records, projection):
     print(json.dumps({"fixtureOnly": True, "pairSha256": pair_sha, "roles": final,
                       "networkOffline": True, "domainRequests": 1, "send": False,
                       "topologyProofVerified": True, "receiptSession": False,
+                      "custodyReadOnlyLockVerified": True, "custodyPrePostExecDescriptionVerified": True,
+                      "custodyIndependentOpenRefusedAndReleaseVerified": True,
+                      "custodyConcurrentLaunchRefused": True,
+                      "idleCustodyLossRevoked": True,
                       "invalidHttpDeniedBeforeFD7": 5,
                       "distinctSelectedReleases": True, "noOriginalOrSidecarChange": True,
                       "swappedReleaseAndOldPinAndIndependentGenerationRefused": True,

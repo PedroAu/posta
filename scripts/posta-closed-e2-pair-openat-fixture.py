@@ -23,6 +23,9 @@ import types
 
 
 TOOLS = Path("/run/posta-closed-e2-service-tools")
+LEASE_DIRECTORY = TOOLS / "custody.activation"
+LEASE_PATH = LEASE_DIRECTORY / "lease"
+LEASE_SLOT = 24
 DOMAIN = Path("/run/posta-closed-e2-paired-domain")
 LANDLOCK_SYNTHETIC = DOMAIN / "landlock-candidate-0600"
 LANDLOCK_ALIAS = DOMAIN / "landlock-target-alias"
@@ -84,6 +87,55 @@ def stamp(info):
     return tuple(getattr(info, field) for field in STAMP)
 
 
+def custody_pin():
+    """Read-only custody exercise, independent of the writable F1a lease."""
+    directory, file = LEASE_DIRECTORY.lstat(), LEASE_PATH.lstat()
+    owner = UIDS["coordinator"]
+    require(directory.st_mode == stat.S_IFDIR | 0o700 and file.st_mode == stat.S_IFREG | 0o600 and
+            directory.st_uid == directory.st_gid == file.st_uid == file.st_gid == owner and
+            file.st_nlink == 1 and file.st_size == 0, "invalid custody lease")
+    return {"protocol": "POSTA_CLOSED_E2_CUSTODY_RO_V1", "slot": LEASE_SLOT,
+            "directory": list(map(str, stamp(directory))), "file": list(map(str, stamp(file)))}
+
+
+def check_custody(pid, fd, pin):
+    # Reading fdinfo does not duplicate the description or keep the lock alive.
+    path = Path(f"/proc/{pid}/fd/{fd}")
+    info = path.stat()
+    require(custody_pin() == pin and os.readlink(path) == str(LEASE_PATH) and
+            list(map(str, stamp(info))) == pin["file"], "custody lease identity drift")
+    with open(f"/proc/{pid}/fdinfo/{fd}", encoding="ascii") as stream:
+        wire = stream.read(8193)
+    flags = re.findall(r"^flags:\s+([0-7]+)$", wire, re.M)
+    locks = [line for line in wire.splitlines() if line.startswith("lock:")]
+    require(len(wire) <= 8192 and len(flags) == len(locks) == 1 and
+            int(flags[0], 8) & (os.O_ACCMODE | os.O_PATH) == os.O_RDONLY, "custody mode or lock drift")
+    lock = re.fullmatch(r"lock:\s+\d+: FLOCK\s+ADVISORY\s+WRITE\s+(\d+)\s+([0-9a-f]+):([0-9a-f]+):(\d+) 0 EOF",
+                        locks[0])
+    require(lock and int(lock[1]) == pid and int(lock[2], 16) == os.major(info.st_dev) and
+            int(lock[3], 16) == os.minor(info.st_dev) and int(lock[4]) == info.st_ino and
+            stamp(info) == stamp(path.stat()) and custody_pin() == pin, "custody lock owner drift")
+    return info
+
+
+def acquire_custody(stack, pin):
+    require(custody_pin() == pin, "custody pin mismatch")
+    directory = os.open(LEASE_DIRECTORY, DIR)
+    try:
+        require(list(map(str, stamp(os.fstat(directory)))) == pin["directory"], "custody directory drift")
+        fd = os.open("lease", FILE, dir_fd=directory)
+        stack.callback(os.close, fd)
+    finally:
+        os.close(directory)
+    require(list(map(str, stamp(os.fstat(fd)))) == pin["file"], "custody lease drift")
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError as error:
+        raise ValueError("custody lease busy") from error
+    check_custody(os.getpid(), fd, pin)
+    return fd
+
+
 def raw_file(directory, name, owner, mode, limit):
     with os.fdopen(os.open(name, FILE, dir_fd=directory), "rb") as stream:
         first = os.fstat(stream.fileno())
@@ -109,13 +161,19 @@ def digest_record(value, keys):
 
 def pair_record(credential, owner):
     pin = canonical(raw_file(credential, "closed-e2-pair-pin", owner, 0o400, 4096))
-    require(pin.keys() == {"protocol", "pairSha256"} and pin["protocol"] == "POSTA_CLOSED_E2_LIVE_PAIR_PIN_V1"
+    require(pin.keys() == {"protocol", "pairSha256"} and pin["protocol"] == "POSTA_CLOSED_E2_LIVE_PAIR_PIN_V2"
             and digest(pin["pairSha256"]), "wrong independent paired pin protocol")
     raw = raw_file(credential, "closed-e2-pair", owner, 0o400, 16384)
     require(sha(raw) == pin["pairSha256"], "independent paired pin mismatch")
     pair = canonical(raw)
-    require(pair.keys() == {"protocol", "generation", "projectionSha256", "projectionIdentitySha256", "controls", "modules", "roles", "fd6Topology", "landlockCandidate"} and
-            pair["protocol"] == "POSTA_CLOSED_E2_LIVE_PAIR_V1" and digest(pair["generation"]) and
+    require(pair.keys() == {"protocol", "generation", "projectionSha256", "projectionIdentitySha256", "controls", "modules", "roles", "fd6Topology", "landlockCandidate", "custody"} and
+            pair["protocol"] == "POSTA_CLOSED_E2_LIVE_PAIR_V2" and digest(pair["generation"]) and
+            type(pair["custody"]) is dict and pair["custody"].keys() == {"protocol", "slot", "directory", "file"} and
+            pair["custody"]["protocol"] == "POSTA_CLOSED_E2_CUSTODY_RO_V1" and
+            type(pair["custody"]["slot"]) is int and pair["custody"]["slot"] == LEASE_SLOT and
+            all(isinstance(pair["custody"][key], list) and len(pair["custody"][key]) == len(STAMP) and
+                all(type(n) is str and re.fullmatch(r"[0-9]{1,20}", n) for n in pair["custody"][key])
+                for key in ("directory", "file")) and
             pair["fd6Topology"] == FD6_TOPOLOGY and
             pair["landlockCandidate"] == LANDLOCK_CANDIDATE and
             digest(pair["projectionSha256"]) and digest(pair["projectionIdentitySha256"]) and digest_record(pair["modules"], MODULES) and
@@ -193,7 +251,7 @@ def domain_directory():
     return (info.st_dev, info.st_ino)
 
 
-def connect(role, pair_sha, peer, stack, end):
+def connect(role, pair_sha, peer, stack, end, custody):
     parent = domain_directory()
     path = DOMAIN / "peer.sock"
     peer.service_identity = service_identity
@@ -219,7 +277,7 @@ def connect(role, pair_sha, peer, stack, end):
                     (socket_info.st_uid, socket_info.st_gid, stat.S_IMODE(socket_info.st_mode)) ==
                     (UIDS[role], GROUP, 0o660), "unexpected paired socket ownership")
             sock.listen(1)
-            print(json.dumps({"listening": True, "pid": os.getpid()}), flush=True)
+            print(json.dumps({"listening": True, "pid": os.getpid(), "custodyFd": custody}), flush=True)
             sock.settimeout(peer.remaining(end))
             stream, _ = sock.accept()
             stack.enter_context(stream)
@@ -251,7 +309,7 @@ def connect(role, pair_sha, peer, stack, end):
 
 
 def reserved_fd6_child(address, ready, parent, uid, gid, parent_start, pair_sha,
-                       generation, invocation, manifest, node_identity, key, end):
+                       generation, invocation, manifest, node_identity, key, end, custody):
     """Answer one disposable topology challenge; no receipt hello or authority."""
     try:
         for name in os.listdir("/proc/self/fd"):
@@ -326,9 +384,10 @@ def reserved_fd6_child(address, ready, parent, uid, gid, parent_start, pair_sha,
                 "reserved FD6 selected Node identity mismatch")
         parent_fd6 = os.stat(f"/proc/{parent}/fd/6")
         require(stat.S_ISSOCK(parent_fd6.st_mode), "reserved FD6 parent socket mismatch")
-        context = ":".join(("POSTA_CLOSED_E2_TOPOLOGY_V1", pair_sha, generation, invocation,
+        lease = check_custody(parent, LEASE_SLOT, custody)
+        context = ":".join(("POSTA_CLOSED_E2_TOPOLOGY_V2", pair_sha, generation, invocation,
                             manifest, str(parent), parent_start, str(os.getpid()), child_start,
-                            str(parent_fd6.st_ino))).encode("ascii")
+                            str(parent_fd6.st_ino), str(lease.st_dev), str(lease.st_ino))).encode("ascii")
         nonce = bytes(request[4:36])
         require(hmac.compare_digest(bytes(request[36:]), hmac.new(key, b"P6Q1" + context + nonce,
                                                                   hashlib.sha256).digest()),
@@ -340,10 +399,12 @@ def reserved_fd6_child(address, ready, parent, uid, gid, parent_start, pair_sha,
             require(os.getppid() == parent and time.monotonic() < end,
                     "reserved FD6 response deadline expired")
             if select.select([], [6], [], max(0, end - time.monotonic()))[1]:
+                check_custody(parent, LEASE_SLOT, custody)
                 sent += endpoint.send(reply[sent:])
         while os.getppid() == parent:
             if select.select([6], [], [], .2)[0]:
                 os._exit(3 if endpoint.recv(1) else 0)
+            check_custody(parent, LEASE_SLOT, custody)
         os._exit(0)
     except BaseException:
         os._exit(4)
@@ -366,7 +427,7 @@ def reserved_fd6(pair, pair_sha, invocation, manifest, parent_start, node_identi
     if child == 0:
         os.close(read_ready)
         reserved_fd6_child(address, write_ready, parent, uid, gid, parent_start, pair_sha,
-                           pair["generation"], invocation, manifest, node_identity, key, end)
+                           pair["generation"], invocation, manifest, node_identity, key, end, pair["custody"])
         os._exit(4)
     os.close(write_ready)
     try:
@@ -538,7 +599,8 @@ def main():
             require(projection["target"]["identity"]["generationId"] == identity["targetGeneration"],
                     "paired generation differs from original projection")
 
-        stream, peer_pin, peer_start = connect(role, pair_sha, peer, stack, deadline)
+        custody = acquire_custody(stack, pair["custody"]) if role == "coordinator" else None
+        stream, peer_pin, peer_start = connect(role, pair_sha, peer, stack, deadline, custody)
         peer_cred = stream.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, peer.CRED.size)
         peer_socket = stamp(os.fstat(stream.fileno()))
         fd6 = None
@@ -548,7 +610,7 @@ def main():
                 pair, pair_sha, invocation, binding["manifestSha256"], own_start,
                 (node_stat.st_dev, node_stat.st_ino), stack, deadline)
         sources = {7: stream.fileno(), **({6: fd6.fileno()} if fd6 is not None else {}),
-                   **({23: fd6_handoff} if fd6 is not None else {}),
+                   **({23: fd6_handoff, LEASE_SLOT: custody} if fd6 is not None else {}),
                    **{fd: contract["artifact_fds"][name] for fd, name in ARTIFACTS.items()}}
         loader = release._loader_data_url(contract)
         copies = {}
@@ -571,6 +633,7 @@ def main():
                         "paired release named edge drift")
                 peer.check_pinned_peer(peer_pin, deadline)
                 if fd6 is not None:
+                    check_custody(os.getpid(), custody, pair["custody"])
                     require(peer_credentials(fd6) == (fd6_child, owner, owner) and
                             starttime(fd6_child) == fd6_start and
                             not select.select([fd6_pidfd], [], [], 0)[0] and
@@ -630,6 +693,7 @@ def main():
                  if os.path.lexists("/proc/self/fd/" + name)} == allowed, "unexpected paired exec descriptors")
         if role == "coordinator":
             landlock_candidate(projection["target"]["file"]["path"], allowed)
+            check_custody(os.getpid(), LEASE_SLOT, pair["custody"])
         runtime = "/proc/self/fd/19"
         os.execve(runtime, (runtime, "--no-addons", "--permission", "--allow-worker",
                             "--disable-warning=ExperimentalWarning", "--allow-fs-read=/proc/self/fd/20",

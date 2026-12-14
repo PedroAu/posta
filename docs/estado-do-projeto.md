@@ -1,5 +1,7 @@
 # Estado consolidado da Posta
 
+> **Story 1.1 em 14/12/2026 — bloqueio exclusivo no ensaio Linux.** O [teste de continuidade](architecture/story-1-1-fd6-post-exec-adoption-candidate-20261214.md#continuidade-do-bloqueio-exclusivo-em-linux--14122026) confirmou a mesma abertura do arquivo de controle durante o início do Node. Ao perder o bloqueio, o coordenador encerrou o canal mesmo sem pedidos. O arquivo pertence ao ensaio. A integração com a ativação do banco e a verificação AWS continuam pendentes.
+
 > **Story 1.1 em 14/12/2026 — identidade dos processos.** O [par de teste isolado](architecture/story-1-1-fd6-post-exec-adoption-candidate-20261214.md) confirmou a identidade após a inicialização e recusou a troca por outro processo ativo. A consulta operacional da campanha ainda exige ativação, custódia contínua do banco e sessão autorizada. O envio permanece fechado.
 
 > **Story 1.1 em 14/12/2026.** O teste local da [CLI e API](cli-aprovacao-campanhas.md) percorreu revisão, consulta, aprovação, invalidação e histórico com duas empresas. A aplicação selecionada sob systemd recusou as cinco rotas de campanha verificadas mesmo após login válido. O [preflight AWS autorizado](qa/post-p1-readonly-preflight-attempt-20261214.md) parou em STS por sessão expirada. O primeiro teste interno ainda depende da integração operacional, validação do ambiente e aprovação da mensagem e destinatário pelo proprietário.

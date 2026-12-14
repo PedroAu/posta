@@ -46,6 +46,19 @@ O [observador independente](../../tests/linux/probe-operational-closed-e2-live-p
 
 Essa marca só comprova o teste de identidade entre o launcher e o filho da fixture. A ativação F1a continua exigindo prova independente do lease contínuo, do CAS, das permissões do inode 0019 e da revogação após perda de um peer. O FD6 continua sem sessão de recibos. A única operação de domínio admitida no ensaio pelo FD7 termina em recusa.
 
+### Continuidade do bloqueio exclusivo em Linux — 14/12/2026
+
+O [launcher selecionado](../../scripts/posta-closed-e2-pair-openat-fixture.py) e o [observador](../../tests/linux/probe-operational-closed-e2-live-pair.py) usam a declaração do par V2 com um perfil próprio `POSTA_CLOSED_E2_CUSTODY_RO_V1`. Esse perfil experimental identifica um arquivo de controle vazio, próprio da fixture, com modo 0600 em diretório 0700. A seleção fixa a identidade dos dois. O coordenador abre o arquivo em leitura e tenta `flock(LOCK_EX | LOCK_NB)` antes de aceitar o par. Conserva a descrição aberta no FD24 durante o `exec`. O desafio V2 associa também dispositivo e inode à seleção. O filho observa o modo, o caminho, a identidade e o bloqueio exclusivo do PID selecionado pelo kernel, antes de responder e enquanto o canal estiver ocioso.
+
+O ensaio separou duas perguntas para evitar que o próprio observador mantivesse o bloqueio indevidamente.
+
+1. Em uma execução, o observador obteve pelo `pidfd_getfd` uma cópia da descrição antes de o coordenador aceitar a aplicação e outra após iniciar o Node. `F_DUPFD_QUERY` retornou 1 para as duas cópias e 0 para uma abertura independente do mesmo inode. O observador fechou as cópias antes de testar liberação.
+2. Em execuções sem manter cópias, outro processo tentou adquirir o bloqueio antes e depois do `exec`. Recebeu `EAGAIN` ou `EWOULDBLOCK`. Após parar a unidade, conseguiu adquiri-lo. Com o arquivo previamente bloqueado pelo observador, a unidade recusou a inicialização.
+
+Em uma execução separada, depois de o Node confirmar a identidade, o observador liberou o bloqueio via uma duplicata da descrição aberta. Com FD7 ocioso, o filho encerrou FD6, o Node fechou o canal de domínio e o observador confirmou o término do coordenador pelo pidfd. A verificação é periódica. O ensaio não comprova revogação instantânea nem exclusão de escritores que ignorem o bloqueio cooperativo.
+
+**Limite da prova.** A [ativação F1a existente](../../scripts/main-checkpoint-receipt-fixture-activation.mjs) e o [supervisor de recibos](../../scripts/posta-receipt-supervisor-fd6-fixture.py) exigem um lease `O_RDWR`. Ambos permanecem intactos. A identidade descartável ainda informa `lease:false`, indicando ausência do lease F1a. Para combinar esse mecanismo com a ativação é preciso versionar os dois verificadores, demonstrar a equivalência dos artefatos assinados e provar perda de custódia nos limites de confirmação e consumo. O ensaio não seleciona uma origem real ou abre SQLite.
+
 ## Decisões abertas antes de implementar autoridade
 
 - Extrair ou portar a projeção F1a e o consumo do permit para o launcher selecionado, com equivalência canônica e teste de perda de resposta; provar a mesma descrição aberta do lease e `flock` contínuo através de `exec`.

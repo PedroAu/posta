@@ -18,14 +18,17 @@ function topologyContext() {
   const childStart = env.POSTA_CLOSED_E2_FD6_PEER_STARTTIME;
   const socket = fstatSync(6, {bigint: true});
   const domain = fstatSync(7, {bigint: true});
+  const custody = fstatSync(24, {bigint: true});
   if (env.POSTA_INTAKE_ROLE !== 'coordinator' || env.SYSTEMD_EXEC_PID !== String(process.pid) ||
       !/^[0-9a-f]{32}$/.test(env.INVOCATION_ID ?? '') || ![pair, generation, manifest].every(digest) ||
       ![parentStart, child, childStart].every(positive) || child === String(process.pid) ||
       !socket.isSocket() || !domain.isSocket() || socket.ino === domain.ino ||
       String(socket.ino) !== env.POSTA_CLOSED_E2_FD6_INO ||
+      !custody.isFile() || custody.mode !== 0o100600n || custody.nlink !== 1n || custody.size !== 0n ||
+      custody.uid !== BigInt(process.geteuid()) || custody.gid !== BigInt(process.getegid()) ||
       !fstatSync(4).isFile() || !fstatSync(9).isFile()) throw unavailable();
-  return ['POSTA_CLOSED_E2_TOPOLOGY_V1', pair, generation, env.INVOCATION_ID, manifest,
-    process.pid, parentStart, child, childStart, socket.ino].join(':');
+  return ['POSTA_CLOSED_E2_TOPOLOGY_V2', pair, generation, env.INVOCATION_ID, manifest,
+    process.pid, parentStart, child, childStart, socket.ino, custody.dev, custody.ino].join(':');
 }
 
 function idle() {
@@ -90,6 +93,10 @@ export async function adoptClosedTopology() {
 export function consumeClosedTopology(mark) {
   const context = marks.get(mark);
   if (!marks.delete(mark)) throw unavailable();
-  if (topologyContext() !== context) throw unavailable();
-  idle();
+  const check = () => {
+    if (topologyContext() !== context) throw unavailable();
+    idle();
+  };
+  check();
+  return check;
 }

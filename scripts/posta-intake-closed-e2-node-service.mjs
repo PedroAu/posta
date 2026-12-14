@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { closeSync, constants, fstatSync, openSync, readSync, writeSync } from 'node:fs';
 import { observeClosedE2Pair } from './posta-closed-e2-paired-observation.mjs';
 import {adoptClosedTopology, consumeClosedTopology} from './posta-closed-e2-topology.mjs';
-import {loadOperationalDomainCoordinatorChannel, runOperationalDomainRequestLoop} from '/workspace/server/intake/operational-domain-channel.mjs';
+import {closeOperationalDomainChannel, loadOperationalDomainCoordinatorChannel, runOperationalDomainRequestLoop} from '/workspace/server/intake/operational-domain-channel.mjs';
 import {campaignRevisionOperationIdValid, campaignRevisionWriteOperation, captureCampaignRevisionWritePayload} from '/workspace/server/campaign-revision-write-contract.mjs';
 
 function original(fd) {
@@ -34,6 +34,7 @@ if (process.version !== 'v22.23.5' || process.geteuid() !== 23101 || process.get
 }
 
 const paired = process.env.POSTA_CLOSED_E2_PAIR_SHA256 !== undefined;
+let checkTopology;
 if (paired) {
   const target = process.env.POSTA_CLOSED_E2_LANDLOCK_TARGET;
   const alias = process.env.POSTA_CLOSED_E2_LANDLOCK_ALIAS;
@@ -61,7 +62,7 @@ if (paired) {
     fd4ReadOnlyObserved:true, pathOpensRefused:5, landlockAttribution:'preexec-synthetic',
     authority:false, send:false}));
   try {
-    consumeClosedTopology(await adoptClosedTopology());
+    checkTopology = consumeClosedTopology(await adoptClosedTopology());
   } catch {
     console.log(JSON.stringify({protocol:'POSTA_CLOSED_E2_TOPOLOGY_REFUSED_V1',
       pid:process.pid, authority:false, send:false}));
@@ -86,8 +87,26 @@ if (!paired) {
 } else {
   const channel = loadOperationalDomainCoordinatorChannel();
   let denied = false;
+  // The child observes the kernel lock. Losing its stream must also close an
+  // idle FD7, even when no domain request arrives to trigger the next check.
+  let revoked = false;
+  const observe = () => {
+    if (revoked) return false;
+    try {
+      checkTopology();
+      return true;
+    } catch {
+      revoked = true;
+      closeOperationalDomainChannel(channel);
+      console.log(JSON.stringify({protocol:'POSTA_CLOSED_E2_TOPOLOGY_REVOKED_V1',
+        pid:process.pid, authority:false, send:false}));
+      return false;
+    }
+  };
+  const watch = setInterval(observe, 100);
   try {
     await runOperationalDomainRequestLoop(channel, request => {
+    if (!observe()) throw new Error('CLOSED E2 topology unavailable');
     const payload = request.payload;
     if (request.operation !== campaignRevisionWriteOperation ||
         !campaignRevisionOperationIdValid(request.operationId) ||
@@ -104,5 +123,7 @@ if (!paired) {
     });
   } catch (error) {
     if (!denied) throw error;
+  } finally {
+    clearInterval(watch);
   }
 }

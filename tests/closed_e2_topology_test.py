@@ -7,6 +7,7 @@ from pathlib import Path
 import socket
 import subprocess
 import sys
+import tempfile
 import time
 import unittest
 
@@ -32,12 +33,12 @@ console.log(mark ? 'consumed' : 'refused');
 """
 LAUNCH = """
 import fcntl,os,sys
-target = [4,6,7,9,23]
-sources = [fcntl.fcntl(int(fd),fcntl.F_DUPFD_CLOEXEC,64) for fd in sys.argv[1:6]]
+target = [4,6,7,9,23,24]
+sources = [fcntl.fcntl(int(fd),fcntl.F_DUPFD_CLOEXEC,64) for fd in sys.argv[1:7]]
 for source,fd in zip(sources,target):
     os.dup2(source,fd)
 os.environ['SYSTEMD_EXEC_PID']=str(os.getpid())
-os.execvp('node',['node','--input-type=module','-e',sys.argv[6]])
+os.execvp('node',['node','--input-type=module','-e',sys.argv[7]])
 """
 
 
@@ -53,13 +54,19 @@ class ClosedTopologyTest(unittest.TestCase):
             domain.setblocking(False)
             peer.settimeout(4)
             file = stack.enter_context(open(__file__, 'rb'))
+            directory = stack.enter_context(tempfile.TemporaryDirectory())
+            lease = Path(directory) / 'lease'
+            lease.touch(mode=0o600)
+            custody = stack.enter_context(lease.open('rb'))
             key = os.urandom(32)
             pipe, writer = os.pipe()
             stack.callback(os.close, pipe)
             with os.fdopen(writer, 'wb') as handoff:
                 handoff.write(key + (b'x' if scenario == 'excess' else b''))
             ino = str(os.fstat(node.fileno()).st_ino)
-            descriptors = [file.fileno(), node.fileno(), domain.fileno(), file.fileno(), pipe]
+            descriptors = [file.fileno(), node.fileno(), domain.fileno(), file.fileno(), pipe, custody.fileno()]
+            if scenario == 'wrong-file':
+                descriptors[-1] = file.fileno()
             if scenario == 'swap-domain':
                 descriptors[1], descriptors[2] = descriptors[2], descriptors[1]
             if scenario == 'swap-source':
@@ -77,17 +84,18 @@ class ClosedTopologyTest(unittest.TestCase):
                 cwd=ROOT, env=env, text=True))
             stack.callback(child.kill)
             node.close()
-            if scenario not in ('swap-domain', 'swap-source', 'dead', 'excess'):
+            if scenario not in ('swap-domain', 'swap-source', 'dead', 'excess', 'wrong-file'):
                 frame = peer.recv(68, socket.MSG_WAITALL)
                 self.assertEqual(frame[:4], b'P6Q1')
-                parts = ['POSTA_CLOSED_E2_TOPOLOGY_V1', 'a'*64, 'b'*64, 'c'*32, 'd'*64,
-                         str(child.pid), '50', str(os.getpid()), '51', ino]
+                parts = ['POSTA_CLOSED_E2_TOPOLOGY_V2', 'a'*64, 'b'*64, 'c'*32, 'd'*64,
+                         str(child.pid), '50', str(os.getpid()), '51', ino,
+                         str(lease.stat().st_dev), str(lease.stat().st_ino)]
                 def mac(prefix):
                     return hmac.new(key, prefix + ':'.join(parts).encode() + frame[4:36], hashlib.sha256).digest()
                 self.assertTrue(hmac.compare_digest(frame[36:], mac(b'P6Q1')))
-                if scenario in ('pair', 'generation', 'manifest', 'pid', 'peer'):
-                    index = {'pair': 1, 'generation': 2, 'manifest': 4, 'pid': 5, 'peer': 7}[scenario]
-                    parts[index] = (str(int(parts[index]) + 1) if index in (5, 7) else '0' * len(parts[index]))
+                if scenario in ('pair', 'generation', 'manifest', 'pid', 'peer', 'custody'):
+                    index = {'pair': 1, 'generation': 2, 'manifest': 4, 'pid': 5, 'peer': 7, 'custody': 11}[scenario]
+                    parts[index] = (str(int(parts[index]) + 1) if index in (5, 7, 11) else '0' * len(parts[index]))
                 response = b'P6R1' + mac(b'P6R1')
                 if scenario == 'late':
                     time.sleep(2.15)
@@ -110,6 +118,6 @@ class ClosedTopologyTest(unittest.TestCase):
 
     def test_one_shot_identity_and_refusals(self):
         for case in ('fragment', 'replay', 'pair', 'generation', 'manifest', 'pid', 'peer', 'copy', 'twice',
-                     'excess', 'swap-domain', 'swap-source', 'dead', 'late'):
+                     'excess', 'swap-domain', 'swap-source', 'dead', 'late', 'custody', 'wrong-file'):
             with self.subTest(case=case):
                 self.exercise(case)
