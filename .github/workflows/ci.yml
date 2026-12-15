@@ -160,6 +160,7 @@ jobs:
             tests/operational-unsubscribe-page129-fd7.test.mjs
             tests/operational-unsubscribe-readset.test.mjs
             tests/qa-unsubscribe-fd7-selector-review.test.mjs
+            tests/qa-unsubscribe-page129-cleanup.test.mjs
           )
           for file in "${administrative_tests[@]}" "${release_tests[@]}"; do
             test -f "$file"
