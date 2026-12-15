@@ -1,0 +1,25 @@
+{
+  "region": "us-east-2",
+  "documentSha256": "974173d4a828e8e79e8d88354b26033b3e0448dd61a802f4d0ae3ac238f67f8e",
+  "commandCount": 1,
+  "timestampsUTC": {
+    "granted": "2026-12-15T15:01:38Z",
+    "verified": "2026-12-15T15:01:52Z",
+    "command": "2026-12-15T15:01:56Z",
+    "terminal": "2026-12-15T15:01:57Z",
+    "document_removed": "2026-12-15T15:02:03Z",
+    "grant_removed": "2026-12-15T15:02:07Z"
+  },
+  "result": {
+    "probe": "syscall_verified",
+    "units": null,
+    "productionReady": false
+  },
+  "documentRemoved": true,
+  "priorRolePolicyNamesRestored": true,
+  "target": "isolated child socket",
+  "applicationRestartedByCheck": false,
+  "databaseAccessed": false,
+  "deploymentPerformed": false,
+  "emailRequested": false
+}

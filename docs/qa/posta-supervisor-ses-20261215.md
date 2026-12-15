@@ -93,3 +93,15 @@ As [duas execuções finais em Linux sem rede externa](posta-supervisor-pos-ec2-
 Nas duas execuções, login, consulta de sessão e saída retornaram 200. Senha incorreta retornou 401 e repetição de login revogado, 409. O teste sem remetente autorizado retornou 403 e as rotas de campanha permaneceram em 503. O encerramento intencional da aplicação terminou os processos do grupo e preservou o marcador de recuperação. Os 240 testes Linux relacionados ao supervisor passaram. Na máquina de desenvolvimento, o subconjunto de 184 testes teve 170 aprovações e 14 omissões.
 
 A verificação autorizada na EC2 terminou antes desta correção. A próxima validação no servidor deve usar a versão corrigida com o perfil de serviço efetivo e verificar a operação com as permissões desse perfil. Repetir o documento anterior resultaria na mesma limitação da biblioteca. O serviço antigo deve continuar preservado até a validação da instalação e do procedimento de migração.
+
+## Verificação de compatibilidade na EC2 às 12h01
+
+A [verificação complementar](posta-ec2-compat-20261215.json) executou uma vez o [documento fixo](../../scripts/prepare-supervisor-compat-probe.py) no servidor do Posta em Ohio. O serviço temporário operou com rede privada e sockets Unix, usando apenas o processo filho criado pela prova. A mesma função de duplicação usada pelo supervisor obteve uma cópia do socket esperado pela chamada nativa do sistema. O retorno foi `syscall_verified`. A observação anterior de que a biblioteca não expõe a função continua válida.
+
+A AWS confirmou o término às 12h01min57s de Brasília. O documento foi removido às 12h02min03s e a permissão temporária às 12h02min07s. A lista de políticas da função voltou ao estado anterior. A verificação não consultou a base nem reiniciou a aplicação. A identidade do par nomeado, a inicialização dos serviços, as credenciais do remetente, a gravação dos eventos e a recuperação ainda precisam de comprovação conjunta. O retorno incluiu `productionReady: false`.
+
+## Validação integrada antes da publicação
+
+- Na máquina de desenvolvimento, lint com seis avisos informativos, tipos e build passaram. Node passou em 2.280 testes, com 251 omitidos. Python passou em 811, com 213 omitidos. As duas suítes Python alteradas pela integração foram novamente verificadas com 42 aprovações e cinco omissões.
+- Linux Node 26.14.0 sem rede externa passou em 36/36 testes de login, credenciais e tentativa do proprietário. O caso de descadastro durante o desafio bloqueou a chamada ao provedor simulado. A seleção da instalação de produção permanece fechada.
+- A divisão dos testes Node do GitHub contempla os 384 arquivos locais uma vez cada. Os 17 novos arquivos que usam a preparação administrativa da base rodam em um grupo separado dentro de contêiner Linux isolado. A execução desse grupo no GitHub precisa ser conferida no commit publicado.

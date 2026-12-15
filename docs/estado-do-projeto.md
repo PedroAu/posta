@@ -1,6 +1,8 @@
 # Estado consolidado da Posta
 
-> **15/12/2026 às 11h11.** A [verificação autorizada da EC2](qa/posta-supervisor-ses-20261215.md#verificação-executada-na-ec2-às-11h11) encontrou `posta.service` ativo e os cinco novos serviços ausentes do systemd. A biblioteca não expõe pidfd_getfd. A [correção passou em Linux isolado](qa/posta-supervisor-pos-ec2-20261215.json) e aguarda validação no servidor. Documento e permissão temporária removidos. Primeiro envio bloqueado.
+> **15/12/2026 às 12h02.** [A EC2 confirmou a alternativa nativa do supervisor](qa/posta-ec2-compat-20261215.json) em um serviço temporário com um processo filho. A permissão e o documento foram removidos. A prova não iniciou o Posta. Permanecem pendentes os serviços da nova versão, o veto durável de descadastros, a migração e o teste interno. O proprietário decidiu exigir nova senha na migração.
+
+> **15/12/2026 às 11h11.** A [verificação autorizada da EC2](qa/posta-supervisor-ses-20261215.md#verificação-executada-na-ec2-às-11h11) encontrou `posta.service` ativo e os cinco novos serviços ausentes do systemd. A biblioteca não expõe pidfd_getfd. A [correção passou em Linux isolado](qa/posta-supervisor-pos-ec2-20261215.json) antes da verificação complementar das 12h02. Documento e permissão temporária removidos. Primeiro envio bloqueado.
 
 > **Story 1.1 em 15/12/2026.** O [supervisor e o canal de teste](qa/posta-supervisor-ses-20261215.md) passaram em Linux isolado. O remetente foi confirmado e a consulta individual ao SES em Ohio não encontrou supressão às 10h55. A permissão temporária foi removida. O perfil de autenticação recusa o envio com 403. Nenhuma mensagem transmitida.
 
