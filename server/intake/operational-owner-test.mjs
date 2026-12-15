@@ -19,6 +19,11 @@ const sql = Object.freeze({
   contact: 'SELECT * FROM contacts WHERE tenant=? AND email=? COLLATE NOCASE LIMIT 2',
   suppressed: 'SELECT 1 FROM suppressions WHERE tenant=? AND email=? COLLATE NOCASE',
   prior: "SELECT 1 FROM jobs WHERE tenant=? AND campaign=? AND mode='ses-test' LIMIT 1",
+  // This owner-only release is authorized for one attempt. The immutable
+  // operation remains authoritative across draft changes and process exits.
+  attempted: `SELECT 1 FROM maintenance_send_attempts a
+    JOIN maintenance_operations o ON o.operation_id=a.operation_id
+    WHERE a.channel='ses-test' AND a.tenant_id=? AND o.installation_id=? LIMIT 1`,
   operation: 'SELECT 1 FROM maintenance_operations WHERE operation_id=?',
   pending: "SELECT 1 FROM maintenance_send_attempts WHERE state IN ('prepared','uncertain') LIMIT 1",
   lease: "INSERT INTO meta(key,value) VALUES(?,'http')",
@@ -37,7 +42,7 @@ const sql = Object.freeze({
 });
 
 export const ownerTestStatements = Object.freeze([
-  ...[SESSION_USER_SQL, 'SELECT value FROM meta WHERE key=?', sql.suppressed, sql.prior, sql.operation, sql.pending,
+  ...[SESSION_USER_SQL, 'SELECT value FROM meta WHERE key=?', sql.suppressed, sql.prior, sql.attempted, sql.operation, sql.pending,
     CAMPAIGN_RUNTIME_SQL.available, CAMPAIGN_RUNTIME_SQL.read, CAMPAIGN_RUNTIME_SQL.published,
     "SELECT id,data,created FROM entities WHERE tenant=? AND kind='campaigns' AND id=?"].map(query => [query,'get',ownerTestKinds[0]]),
   ...[sql.contact,sql.approvals,sql.audience,campaignApprovalSql.suppressions].map(query => [query,'all',ownerTestKinds[0]]),
@@ -90,6 +95,7 @@ function inspect(db, anchor, request, config) {
 export function inspectNewOwnerTest(db, anchor, request, config) {
   const input = inspect(db,anchor,request,config);
   if (db.prepare(sql.prior).get(anchor.tenantId,request.payload.campaign) ||
+      db.prepare(sql.attempted).get(anchor.tenantId,anchor.installationId) ||
       db.prepare(sql.operation).get(request.operationId) || db.prepare(sql.pending).get()) throw failure(409);
   return input;
 }
