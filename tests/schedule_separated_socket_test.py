@@ -1,5 +1,6 @@
 """Linux-only synthetic AF_UNIX/FD7 integration smoke; no AWS or sender."""
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -16,6 +17,7 @@ class SeparatedSocketTest(unittest.TestCase):
         self.assertNotEqual(proc.returncode, 0)
         self.assertIn('source hash drift', proc.stderr)
 
+    @unittest.skipUnless(getattr(os, "geteuid", lambda: -1)() == 0, "sealed MAIN preparation requires Linux container UID 0")
     def test_separate_processes_and_closed_ingress(self):
         proc = subprocess.run([sys.executable, 'tests/bench/run-schedule-separated.py', '--reviewed-identity-0018', '3'], cwd=ROOT, capture_output=True, text=True, timeout=200)
         self.assertEqual(proc.returncode, 0, proc.stderr)
@@ -80,6 +82,7 @@ class SeparatedSocketTest(unittest.TestCase):
             wrong_digest = subprocess.run([sys.executable, 'tests/bench/qa-check-schedule-ac2-phases.py', str(path)], cwd=ROOT, capture_output=True, text=True)
             self.assertNotEqual(wrong_digest.returncode, 0)
 
+    @unittest.skipUnless(getattr(os, "geteuid", lambda: -1)() == 0, "sealed MAIN preparation requires Linux container UID 0")
     def test_diagnostic_callback_failure_invalidates_result(self):
         proc = subprocess.run([sys.executable, 'tests/bench/run-schedule-separated.py', '--reviewed-identity-0018', '--inject-fd7-callback-failure', '3'], cwd=ROOT, capture_output=True, text=True, timeout=200)
         self.assertNotEqual(proc.returncode, 0)

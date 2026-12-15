@@ -1146,7 +1146,10 @@ async function verifyReceiptMigrationFixture(t,approvalScenario,sameGenerationSc
     const approval=effect===approvalScenario?seededApproval:undefined;
     const sameGeneration=Boolean(sameGenerationScenario);
     const rawFacet=sameGenerationScenario==='raw-c2'||sameGenerationScenario==='grant-raw-c2';
-    const label=sameGeneration?`e2-review-approve-${sameGenerationScenario}`:
+    // Both lease-loss vectors also run with read-only custody in this process.
+    // Each fixture needs its own generation, keeping the one-launch guard intact.
+    const leaseVariant=readOnlyLease&&['lease-loss','write-lease-loss'].includes(sameGenerationScenario)?'ro-':'';
+    const label=sameGeneration?`e2-review-approve-${leaseVariant}${sameGenerationScenario}`:
       approval?`e2-approve-${effect}`:effect?`c3c2c2-${effect}`:write?'c3c2c1-write':helloFirst?'c3c2b-hello':'c3c2b-review';
     const compoundTarget={...target,generationId:label,epochId:label,integrityKey:Buffer.alloc(32,approval?70+approvalModes.indexOf(effect):write?58:helloFirst?57:56)};
     fixtureTest.after(()=>compoundTarget.integrityKey.fill(0));

@@ -2,8 +2,8 @@
 // production modules on disk and the FD7 protocol remain unchanged.
 import {createHash} from 'node:crypto';
 const pinnedSources=Object.freeze({
-  'operational-main-coordinator-context-engine.mjs':'a592f18a9fa1dadf3dc6e9822b7a2a34b887128fc2ffe188536482c343beeb2f',
-  'schedule-materialization-v2.mjs':'b74633792229805d9938ade2025494db55a856205ca9d9c2933e71c6a0c9396d',
+  'operational-main-coordinator-context-engine.mjs':'6f5e3fdb25240f34fcf0344abad9c859051e4d11671dc9dc79f3e6ae58ea753a',
+  'schedule-materialization-v2.mjs':'d999864166318e84ec3303d3db2b7242de6070c73a026cb39874c6d1b66ca4e0',
 });
 export async function load(url, context, nextLoad) {
   const result = await nextLoad(url, context);
@@ -19,7 +19,7 @@ export async function load(url, context, nextLoad) {
     if (source.split(startMarker).length !== 2 || source.split(endMarker).length !== 2) throw Error('schedule materialization diagnostic source drift');
     const start = source.indexOf(startMarker), end = source.indexOf(endMarker,start);
     let section = source.slice(start,end);
-    const returnMarker = ' return {read,intent,stage,cert,checked,roots,action,members,identity,compactValidation,counts,campaignCounts,quota,memberEpochs,stageScope,publishReady,publishScope,publishState,publishControlProfile,publishControl,initialReady,purposeMapping,identityParent};';
+    const returnMarker = ' return {read,intent,stage,cert,checked,roots,action,members,identity,compactValidation,counts,campaignCounts,quota,memberEpochs,stageScope,publishReady,publishScope,publishState,publishControlProfile,publishControl,initialReady,purposeMapping,identityParent,revisionIdentityProfile};';
     if (section.split(returnMarker).length !== 2) throw Error('schedule materialization diagnostic source drift');
     section = section.replace(startMarker,startMarker+'\n const materializationReadStart=performance.now();');
     section = section.replace(returnMarker,' globalThis.__ac9ScheduleTrace?.record("readset-materialization",materializationReadStart,{step:action,observedHead:null,headSource:"transaction-read"});\n'+returnMarker);

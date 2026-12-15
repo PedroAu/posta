@@ -155,8 +155,9 @@ class PreflightTest(unittest.TestCase):
         self.assertEqual(M.policy_chars('%7B%22Version%22%3A%222012-10-17%22%7D'),
                          len('{"Version":"2012-10-17"}'))
         with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / 'private'
-            with patch.object(M, 'PRIVATE_DIR', path):
+            home = Path(directory)
+            path = home / '.codex' / 'posta-operations' / 'private'
+            with patch.object(Path, 'home', return_value=home), patch.object(M, 'PRIVATE_DIR', path):
                 saved = M.write_private([{'key': 'backups/PRIVATE_EMAIL@example.com',
                                           'versionId': 'PRIVATE_VERSION_TOKEN'}])
             self.assertEqual(saved.stat().st_mode & 0o777, 0o600)

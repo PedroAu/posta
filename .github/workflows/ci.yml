@@ -252,6 +252,18 @@ jobs:
           node-version-file: .nvmrc
           cache: npm
       - run: npm ci
+      - name: Check sealed MAIN schedule diagnostics
+        # Only these two cases require administrative fixture preparation.
+        # Run before the ordinary suite with no writable checkout or network.
+        run: |
+          docker run --rm --network none --read-only --cap-drop ALL \
+            --security-opt no-new-privileges --user 0:0 \
+            --tmpfs /tmp:rw,mode=1777 --tmpfs /fixture:rw,exec,mode=0700 \
+            --mount "type=bind,src=$GITHUB_WORKSPACE,dst=/workspace,readonly" \
+            --workdir /workspace --env HOME=/tmp --env TMPDIR=/fixture \
+            "node:$NODE_FIXTURE_VERSION-bookworm" python3 -B -m unittest -v \
+            tests.schedule_separated_socket_test.SeparatedSocketTest.test_separate_processes_and_closed_ingress \
+            tests.schedule_separated_socket_test.SeparatedSocketTest.test_diagnostic_callback_failure_invalidates_result
       - name: Run Python tests
         # Packaging fixtures validate a real Node 22 executable and disallow
         # group- or world-writable ancestors for release paths. Some fixtures
