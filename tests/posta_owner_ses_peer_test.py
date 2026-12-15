@@ -2,6 +2,8 @@ import importlib.util
 import os
 from pathlib import Path
 import socket
+import sys
+import tempfile
 import types
 import unittest
 from unittest import mock
@@ -14,6 +16,42 @@ spec.loader.exec_module(owner)
 
 
 class OwnerPeerTest(unittest.TestCase):
+    @unittest.skipUnless(sys.platform == 'linux', 'requires Linux Unix socket credentials')
+    def test_accept_owns_only_its_socket_and_removes_it_on_timeout(self):
+        identity = types.SimpleNamespace(pw_uid=os.getuid(), pw_gid=os.getgid())
+        with tempfile.TemporaryDirectory() as directory:
+            peer_dir = Path(directory)
+            peer_dir.chmod(0o750)
+            path = peer_dir / 'owner.sock'
+            directory_fd = os.open(peer_dir, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                with mock.patch.multiple(owner, DIRECTORY=peer_dir, SOCKET_PATH=path):
+                    path.write_bytes(b'preexisting')
+                    with self.assertRaises(OSError):
+                        owner._accept(mock.Mock(), directory_fd, identity, identity.pw_gid, 0)
+                    self.assertEqual(path.read_bytes(), b'preexisting')
+                    path.unlink()
+                    peer = mock.Mock()
+                    peer.remaining.side_effect = TimeoutError
+                    with self.assertRaises(TimeoutError):
+                        owner._accept(peer, directory_fd, identity, identity.pw_gid, 0)
+                    self.assertEqual(list(peer_dir.iterdir()), [])
+
+                    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as replacement:
+                        def replace_socket(_end):
+                            path.rename(peer_dir / 'original.sock')
+                            replacement.bind(str(path))
+                            path.chmod(0o660)
+                            raise TimeoutError
+
+                        peer.remaining.side_effect = replace_socket
+                        with self.assertRaises(RuntimeError):
+                            owner._accept(peer, directory_fd, identity, identity.pw_gid, 0)
+                        self.assertTrue(path.is_socket())
+                        self.assertTrue((peer_dir / 'original.sock').is_socket())
+            finally:
+                os.close(directory_fd)
+
     def test_service_rejects_wrong_pid_restart_duplicate_fields_or_wrong_slice(self):
         unit = 'posta-owner-ses.service'
         base = ['MainPID=123', 'ActiveState=active', 'Restart=no',

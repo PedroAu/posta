@@ -277,6 +277,10 @@ jobs:
             "node:$NODE_FIXTURE_VERSION-bookworm" python3 -B -m unittest -v \
             tests.schedule_separated_socket_test.SeparatedSocketTest.test_separate_processes_and_closed_ingress \
             tests.schedule_separated_socket_test.SeparatedSocketTest.test_diagnostic_callback_failure_invalidates_result
+      - name: Verify isolated sender launcher and FD34 receipt
+        # Reuse the exact Node 22 image pulled above. Synthetic SDK and
+        # systemctl, no network, separate service identities, read-only mounts.
+        run: python3 -I -B tests/linux/run-owner-ses-launcher-channel.py
       - name: Run Python tests
         # Packaging fixtures validate a real Node 22 executable and disallow
         # group- or world-writable ancestors for release paths. Some fixtures

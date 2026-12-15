@@ -1,4 +1,5 @@
 """Offline FD34 proof with temporary test material. Requires a fresh Docker tmpfs."""
+from contextlib import ExitStack
 import hashlib
 import json
 import os
@@ -70,7 +71,7 @@ if os.environ['POSTA_INTAKE_ROLE'] == 'coordinator' and sys.argv[3] == 'split':
         raise RuntimeError('coordinator can open the sender credential')
 fd = int(sys.argv[1])
 if sys.argv[3] == 'split':
-    import importlib.util, json, socket, time, types
+    import importlib.util, json, types
     from unittest.mock import patch
     def load(name):
         spec = importlib.util.spec_from_file_location(name,'/posta/scripts/'+name+'.py')
@@ -91,27 +92,20 @@ if sys.argv[3] == 'split':
         pid, invocation, uid = records[unit]
         return types.SimpleNamespace(stdout='\\n'.join(['ActiveState=active','MainPID='+str(pid),
             'InvocationID='+invocation,'ControlGroup=/system.slice/system-posta.slice/'+unit,'Restart=no']))
-    with socket.socket(fileno=fd) as sync:
-        sock = socket.socket(socket.AF_UNIX,socket.SOCK_STREAM)
-        sock.setsockopt(socket.SOL_SOCKET,socket.SO_PASSCRED,1)
-        sock.settimeout(5)
-        sync.settimeout(5)
-        address = bytes([0])+records['posta-intake-coordinator.service'][1].encode()
-        if os.environ['POSTA_INTAKE_ROLE']=='coordinator':
-            with sock as listener:
-                listener.bind(address)
-                listener.listen(1)
-                sync.sendall(b'L')
-                sock, _ = listener.accept()
-                sock.setsockopt(socket.SOL_SOCKET,socket.SO_PASSCRED,1)
-        else:
-            if sync.recv(1)!=b'L':
-                raise RuntimeError('missing coordinator')
-            sock.connect(address)
-    with patch.object(owner.pwd,'getpwnam',side_effect=account), patch.object(owner.subprocess,'run',side_effect=service):
-        fd = owner.authenticate_connected(peer,sock).detach()
-os.dup2(fd,34,inheritable=True)
-if fd != 34:
+    def group(name):
+        if name != 'posta-owner-ses-peer':
+            raise KeyError(name)
+        return types.SimpleNamespace(gr_gid=24003)
+    with patch.object(owner.pwd,'getpwnam',side_effect=account), \
+            patch.object(owner.grp,'getgrnam',side_effect=group), \
+            patch.object(owner.subprocess,'run',side_effect=service):
+        endpoint = owner.open_authenticated_stream(peer)
+        assert not endpoint.getblocking() and not endpoint.get_inheritable()
+        fd = endpoint.detach()
+if fd == 34:
+    os.set_inheritable(34, True)
+else:
+    os.dup2(fd,34,inheritable=True)
     os.close(fd)
 os.environ['SYSTEMD_EXEC_PID'] = str(os.getpid())
 os.execvp('node', ['node', '--no-addons', '--permission', '--allow-fs-read=/proc/self/fdinfo/34',
@@ -122,14 +116,16 @@ os.execvp('node', ['node', '--no-addons', '--permission', '--allow-fs-read=/proc
 
 def main():
     root = Path('/run/credentials')
+    peer_dir = Path('/run/posta-owner-ses-peer')
+    mounts = [line.split()[1:3] for line in Path('/proc/mounts').read_text().splitlines()]
     flags = set(sys.argv[1:])
     split = '--split-users' in flags
     crash = '--crash-after-receipt' in flags
     if (flags - {'--split-users','--crash-after-receipt'} or len(flags) != len(sys.argv)-1
             or not Path('/.dockerenv').is_file()
             or split != (os.geteuid() == 0) or split != (os.getegid() == 0)
-            or not any(line.split()[1:3] == ['/run/credentials', 'tmpfs']
-                       for line in Path('/proc/mounts').read_text().splitlines())
+            or [str(root), 'tmpfs'] not in mounts
+            or (split and ([str(peer_dir), 'tmpfs'] not in mounts or any(peer_dir.iterdir())))
             or any(root.iterdir()) or any(
                 p.parent.name != 'lo' and int(p.read_text(),16) & 1
                 for p in Path('/sys/class/net').glob('*/flags'))
@@ -150,12 +146,20 @@ def main():
     children = []
     records = {}
     try:
-        left, right = socket.socketpair()
-        with left, right:
+        with ExitStack() as sockets:
+            if split:
+                os.chmod(peer_dir,0o750)
+                os.chown(peer_dir,24002,24002)
+                os.setgroups([24003])
+                left = right = None
+            else:
+                left, right = socket.socketpair()
+                sockets.enter_context(left)
+                sockets.enter_context(right)
             for role, name, sock in [('owner-ses','posta-owner-ses.service',left),
                                      ('coordinator','posta-intake-coordinator.service',right)]:
                 uid = 24001 if role == 'owner-ses' else 24002
-                identity = dict(user=uid, group=uid, extra_groups=[]) if split else {}
+                identity = dict(user=uid, group=uid, extra_groups=[24003]) if split else {}
                 directory = root / name
                 directory.mkdir(mode=0o700)
                 files = {'posta-owner-ses-config':raw,
@@ -170,14 +174,16 @@ def main():
                             os.fchown(out.fileno(),uid,uid)
                 if split:
                     os.chown(directory,uid,uid)
-                sock.setblocking(False)
+                if sock is not None:
+                    sock.setblocking(False)
+                fd = sock.fileno() if sock is not None else -1
                 env = dict(NODE_ENV='production', POSTA_INTAKE_ROLE=role, INVOCATION_ID=uuid.uuid4().hex,
                            PATH='/usr/local/bin:/usr/bin:/bin', CREDENTIALS_DIRECTORY=str(directory))
                 if role == 'coordinator' and crash:
                     env['CRASH_AFTER_RECEIPT'] = '1'
-                children.append(subprocess.Popen([sys.executable,'-I','-B','-c',EXEC,str(sock.fileno()),CHILD,
+                children.append(subprocess.Popen([sys.executable,'-I','-B','-c',EXEC,str(fd),CHILD,
                                                   'split' if split else 'single'],
-                                                 pass_fds=(sock.fileno(),),env=env,stdin=subprocess.PIPE if split else subprocess.DEVNULL,
+                                                 pass_fds=() if split else (fd,),env=env,stdin=subprocess.PIPE if split else subprocess.DEVNULL,
                                                  stdout=subprocess.PIPE,**identity))
                 records[name] = [children[-1].pid,env['INVOCATION_ID'],uid]
         if split:
@@ -203,7 +209,9 @@ def main():
             print('coordinator SIGKILL after receipt, sender alive after 1.25s, SIGTERM exit=0, parent observed one call')
         print('FD34 material and isolated runtime verified, simulated SES calls=1, external sends=0')
         if split:
-            print('distinct UID/GID, kernel peer credentials verified with synthetic systemd, coordinator denied access to sender material')
+            if any(peer_dir.iterdir()) or peer_dir.stat().st_gid != 24003:
+                raise RuntimeError('fixed socket was not removed or directory group changed')
+            print('fixed Unix socket removed, distinct UID/GID and kernel peer credentials verified with synthetic systemd, coordinator denied access to sender material')
     finally:
         for child in children:
             if child.poll() is None:

@@ -49,3 +49,13 @@ As stories 0.2 e 1.1.2 continuam em rascunho. @po revisa os contratos antes da i
 5. **Fechamento.** Informar revisão implantada, horários e evidências de cada etapa da entrega. Se houver bloqueio, indicar responsável, ação necessária e estado seguro para retomada.
 
 O objetivo exclui disparos para a base, agendamentos, automações, relatórios avançados e expansão SaaS.
+
+## Registro de execução em 15/12 · Horário de Brasília
+
+| Hora | Uso semanal | Resultado e condição de retomada |
+| --- | --- | --- |
+| 15h44 | 8% | Goal ativo sem teto de tokens. Parada em 27% do uso semanal total. |
+| 16h03 | 11% | [d43796b](https://github.com/PedroAu/posta/commit/d43796b7ed1f9160ac25b1477b3abb5a4ef8cdbf) publicado na branch privada. Node local com 2.284 aprovações e 255 omissões. Python com 811 aprovações e 213 omissões. |
+| 16h10 | 12% | [CI do primeiro lote](https://github.com/PedroAu/posta/actions/runs/49622372458) aprovou a etapa 0016 e os quatro grupos de recibos. O grupo de release falhou em sete cenários de consentimento por divergência do diretório temporário dos processos. |
+| 16h12 | 12% | @qa aceitou o escopo local da reativação, do veto após queda e do candidato isolado do remetente. @po manteve as stories 0.2 e 1.1.2 em rascunho. Liberou o plano de conversão da amostra exata e a prova local do início de transporte. |
+| 16h13 | 12% | Segundo lote local com 2.285 testes Node aprovados e 255 omitidos. Python com 814 aprovações e 215 omissões. Após a correção de TMPDIR, os 19 casos focais do Linux passaram sem omissões. A unidade do remetente iniciou sob systemd com coordenador sintético. Sem deploy ou envio. |

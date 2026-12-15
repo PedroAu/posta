@@ -1,7 +1,8 @@
 // Story 0.2.1, AC4–6. Local contention only. No host fence, issuer or ACK.
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
-import {lstatSync} from 'node:fs';
+import {chmodSync,lstatSync,mkdtempSync,readdirSync,realpathSync,rmSync,writeSync} from 'node:fs';
+import {tmpdir} from 'node:os';
 import {dirname,join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {DatabaseSync} from 'node:sqlite';
@@ -44,7 +45,7 @@ export function submitEvent(f,kind) {
 function contender(existing,mode,kind) {
   const child = spawnSync(process.execPath,[
     fileURLToPath(new URL('./ingress-consent-fence-child.mjs',import.meta.url)),mode,kind,JSON.stringify(existing),
-  ],{env:{NODE_ENV:'test'},encoding:'utf8',timeout:15000});
+  ],{env:{NODE_ENV:'test',TMPDIR:realpathSync(tmpdir())},encoding:'utf8',timeout:15000});
   assert.ifError(child.error);
   if (mode === 'busy') assert.equal(child.status,0,child.stderr);
   else assert.equal(child.signal,'SIGKILL',child.stderr);
@@ -58,7 +59,12 @@ async function installation(t) {
   const directory = dirname(seed.spoolPath);
   const existing = initializeSupervisor({dir:directory,genesis:seed.genesis});
 
-  function attach({beforeStart,afterStart} = {}) {
+  return {seed,existing,attach:bindInstallation(existing)};
+}
+
+function bindInstallation(existing) {
+  const directory = existing.dir;
+  return function attach({beforeStart,afterStart} = {}) {
     let active;
     const lock = createExperimentalCooperativeGlobalLock({directory});
     const f = openIngress(existing,lock.withGlobalLock);
@@ -95,8 +101,7 @@ async function installation(t) {
       };
     };
     return {ingressFence,checks,lock,f,async close() { await lock.close(); await f.close(); }};
-  }
-  return {seed,existing,attach};
+  };
 }
 
 async function denied(t,start,binding,beforeChallenge,expectedState = 'uncertain') {
@@ -223,7 +228,84 @@ async function deniedAfterRestart(t,start,attach) {
   } finally { await next.close(); }
 }
 
+// Kill the whole owner fixture, including its supervisor and flock holder.
+// FD3 reports only synthetic pins and the observed boundary to the parent.
+async function crashOwner(t,start,point) {
+  assert.equal(process.env.NODE_ENV,'test');
+  assert.match(realpathSync(tmpdir()),/^\/tmp\/posta-consent-crash-[a-zA-Z0-9]+$/);
+  const {existing,attach} = await installation(t);
+  function stop() {
+    const [attempt] = app.read().attempts;
+    assert.equal(attempt.state,'prepared');
+    assert.deepEqual(current.checks,[true,true,true]);
+    const proof = JSON.stringify({existing,id:attempt.attempt_id,count:app.commands.length});
+    assert.equal(writeSync(3,proof),Buffer.byteLength(proof));
+    process.kill(process.pid,'SIGKILL');
+    assert.fail('unreachable');
+  }
+  const current = attach({
+    beforeStart:point === 'armed' ? stop : undefined,
+    afterStart:point === 'started' ? stop : undefined,
+  });
+  const app = await start(t,{privateSender:true,ingressFence:current.ingressFence});
+  if (point === 'observed') {
+    // Interrupt the array append inside BEGIN IMMEDIATE, before marking started.
+    app.commands.push = function(entry) {
+      Array.prototype.push.call(this,entry);
+      stop();
+    };
+  }
+  await app.post();
+  assert.fail('owner returned before crash');
+}
+
+async function verifyOwnerCrash(t,start,point) {
+  const dir = mkdtempSync('/tmp/posta-consent-crash-');
+  t.after(() => {
+    // SIGKILL bypasses the original MAIN fixture's read-only migration cleanup.
+    for (const name of readdirSync(dir).filter(name => name.startsWith('posta-main-v3-'))) {
+      const migration = join(dir,name,'migration');
+      if (lstatSync(migration,{throwIfNoEntry:false})?.isDirectory()) chmodSync(migration,0o700);
+    }
+    rmSync(dir,{recursive:true,force:true});
+  });
+  const child = spawnSync(process.execPath,[
+    '--test-name-pattern=^serialized ingress',fileURLToPath(new URL('../operational-owner-test.test.mjs',import.meta.url)),
+  ],{env:{NODE_ENV:'test',POSTA_CONSENT_CRASH:point,TMPDIR:dir},
+    stdio:['ignore','pipe','pipe','pipe'],encoding:'utf8',timeout:90000});
+  assert.ifError(child.error);
+  assert.equal(child.signal,'SIGKILL',child.stderr+child.stdout);
+  const {existing,id,count} = JSON.parse(child.output[3]);
+  assert.equal(dirname(realpathSync(existing.dir)),dir);
+  assert.equal(count,point === 'armed' ? 0 : 1);
+  const mains = readdirSync(dir).filter(name => name.startsWith('posta-main-v3-'));
+  assert.equal(mains.length,1);
+  const original = () => {
+    const db = new DatabaseSync(join(dir,mains[0],'main.sqlite'),{readOnly:true});
+    try { return db.prepare('SELECT attempt_id,state,provider_id FROM maintenance_send_attempts').all().map(row => ({...row})); }
+    finally { db.close(); }
+  };
+  const row = inspect(existing);
+  assert.equal(row.generation,existing.generation);
+  assert.equal(row.attempt,id);
+  assert.equal(row.phase,point === 'started' ? 'started' : 'armed');
+  assert.equal(row.pending,0);
+  assert.deepEqual(original(),[{attempt_id:id,state:'prepared',provider_id:null}]);
+  // A fresh MAIN cannot be protected by the original MAIN's outstanding lease.
+  await deniedAfterRestart(t,start,bindInstallation(existing));
+  assert.deepEqual(inspect(existing),row);
+  assert.equal(lstatSync(join(existing.dir,'unavailable'),{throwIfNoEntry:false}),undefined);
+  assert.deepEqual(original(),[{attempt_id:id,state:'prepared',provider_id:null}]);
+}
+
 export async function exerciseSupervisorOrder(t,start) {
+  const point = process.env.POSTA_CONSENT_CRASH;
+  if (point) return crashOwner(t,start,point);
+  for (const boundary of ['armed','observed','started']) {
+    await t.test('owner SIGKILL at '+boundary+' preserves the veto without a notice',
+      t => verifyOwnerCrash(t,start,boundary));
+  }
+
   await t.test('notice wins after the private challenge and durable arm',async t => {
     const {existing,attach} = await installation(t);
     let contended = false;
