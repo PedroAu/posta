@@ -1,5 +1,7 @@
 # Quadro de implantação do Posta
 
+**15/12/2026 às 17h30.** A [inspeção única da EC2](qa/post-p1-host-observation-20261215.md) encontrou o aplicativo anterior e o Caddy ativos em Docker, o timer de backup aguardando e um processo com banco, WAL e SHM abertos. O supervisor novo não apareceu entre as unidades instaladas. A execução terminou sem abrir os arquivos ou alterar serviços. A visibilidade parcial impede concluir que todos os escritores foram identificados. A retirada da aplicação precisa preservar o proxy e ter destinos funcionais para login e eventos. Manter a instalação atual até comprovar esses destinos, a recuperação e a contenção.
+
 **15/12/2026 às 16h54.** Identidade AWS e função de implantação conferidas. EC2 ligada e SSM online. O [inventário proposto](qa/post-p1-host-metadata-package-20261215.md) depende de concessão temporária específica. Para a troca ainda faltam contenção dos escritores, cópia identificada com custódia e recuperação, operação conjunta do supervisor com aprovação e registro de eventos, revisão implantada e função SES específica. Uma [reversão sobre gravações novas](qa/story-1-1-2-v0-cut-reversal-20261215.md) poderia perder descadastros. Manter a instalação atual e a V0 preservadas. Sem disparo ou agendamento.
 
 **15/12/2026 às 12h02.** A [chamada nativa do supervisor](qa/posta-ec2-compat-20261215.json) funcionou com o socket de um filho do processo de prova. A permissão e o documento temporários foram removidos. Falta validar a instalação completa.

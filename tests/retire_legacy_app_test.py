@@ -108,3 +108,40 @@ class Retirement(unittest.TestCase):
         with patch.object(legacy, "run", change_proxy), self.assertRaises(legacy.Refused):
             legacy.retire(APP, PROXY)
         self.assertEqual([op for op, _ in self.events], ["update"])
+
+    def test_restarted_app_after_policy_change_does_not_receive_stop(self):
+        for started, pid in (("T2", "20"), ("T1", "21")):
+            with self.subTest(started=started, pid=pid):
+                self.policy = "unless-stopped"
+                self.state = "running"
+                self.events.clear()
+                def restarted(*args):
+                    result = self.command(*args)
+                    if "inspect" in args and args[-1] == APP and self.events:
+                        return result.replace(" T1 20 ", f" {started} {pid} ")
+                    return result
+                with patch.object(legacy, "run", restarted), self.assertRaises(legacy.Refused):
+                    legacy.retire(APP, PROXY)
+                self.assertEqual([op for op, _ in self.events], ["update"])
+
+    def test_restarted_then_exited_after_stop_requires_reconciliation(self):
+        def restarted(*args):
+            result = self.command(*args)
+            if "inspect" in args and args[-1] == APP and self.state == "exited":
+                return result.replace(" T1 0 ", " T2 0 ")
+            return result
+        with patch.object(legacy, "run", restarted), self.assertRaises(legacy.Refused):
+            legacy.retire(APP, PROXY)
+        self.assertEqual([op for op, _ in self.events], ["update", "stop"])
+
+    def test_invalid_app_state_and_pid_refuse_before_policy_change(self):
+        for state, pid in (("running", "0"), ("exited", "20")):
+            with self.subTest(state=state, pid=pid):
+                def invalid(*args):
+                    result = self.command(*args)
+                    if "inspect" in args and args[-1] == APP:
+                        return f"{APP} {state} unless-stopped T1 {pid} aws app {legacy.WORKDIR}"
+                    return result
+                with patch.object(legacy, "run", invalid), self.assertRaises(legacy.Refused):
+                    legacy.retire(APP, PROXY)
+                self.assertEqual(self.events, [])

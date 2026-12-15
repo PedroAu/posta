@@ -101,17 +101,24 @@ def retire(app_id, proxy_id):
         return app, proxy
 
     app, proxy = inspect_target()
-    if app["status"] not in ("running", "exited"):
+    # Docker can restart the process without changing the container ID.
+    # Never transfer a retirement decision to a different observed start.
+    initial = app
+    if not ((app["status"] == "running" and int(app["pid"]) > 0)
+            or (app["status"] == "exited" and app["pid"] == "0")):
         raise Refused("app state requires reconciliation")
     if app["restart"] != "no":
         run(*DOCKER, "update", "--restart=no", app_id)
     app, current_proxy = inspect_target()
+    if any(app[key] != initial[key] for key in ("started", "pid", "status")):
+        raise Refused("app process changed during retirement, reconcile before continuing")
     if app["restart"] != "no" or current_proxy != proxy:
         raise Refused("restart policy or proxy continuity unverifiable")
     if app["status"] == "running":
         run(*DOCKER, "stop", "-t", "30", app_id)
     app, current_proxy = inspect_target()
-    if (app["status"], app["restart"], app["pid"]) != ("exited", "no", "0") or current_proxy != proxy:
+    if (app["started"] != initial["started"] or current_proxy != proxy
+            or (app["status"], app["restart"], app["pid"]) != ("exited", "no", "0")):
         raise Refused("app exit or proxy continuity unverifiable")
     return {"app": app, "proxy": proxy, "result": "pinned_app_exited"}
 
