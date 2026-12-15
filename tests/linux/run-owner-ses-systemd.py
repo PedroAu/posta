@@ -178,6 +178,44 @@ def assert_running(name, unit, uid):
     return properties['InvocationID']
 
 
+def audit_sender():
+    FIXTURE.require(Path('/.dockerenv').is_file() and os.getuid() == 0
+                    and Path('/proc/1/comm').read_text().strip() == 'systemd'
+                    and pwd.getpwnam(SENDER_USER).pw_uid == FIXTURE.SENDER_UID
+                    and not Path('/proc/net/route').read_text().splitlines()[1:],
+                    'requires the disposable systemd namespace')
+    release = FIXTURE.module(FIXTURE.ROOT / 'scripts/posta_supervisor_release_v2.py')
+    entry = FIXTURE.module(FIXTURE.ROOT / 'scripts/posta-supervisor-operational-v2.py')
+    captured = {}
+    for name in ('posta-intake-coordinator-openat.py', 'posta-owner-ses-openat.py',
+                 'posta-intake-peer.py', 'posta_owner_ses_peer.py'):
+        source = 'posta_intake_coordinator_openat.py' if name == 'posta-intake-coordinator-openat.py' else name
+        captured[str(FIXTURE.LIBEXEC / name)] = (FIXTURE.ROOT / 'scripts' / source).read_bytes()
+    manifest = {'sources': {path: FIXTURE.digest(data) for path, data in captured.items()}}
+    verifier = release.OwnerSesReleaseVerifier(read_protected=entry.read_protected,
+                                               captured=captured, manifest=manifest)
+    try:
+        pid = int(run(['systemctl', 'show', '--value', '--property=MainPID', FIXTURE.SENDER],
+                      capture_output=True).stdout)
+        coordinator_pid = int(run(['systemctl', 'show', '--value', '--property=MainPID', FIXTURE.COORDINATOR],
+                                  capture_output=True).stdout)
+        FIXTURE.require(verifier.verify_sender_peer(pid, coordinator_pid),
+                        'live sender verification failed')
+        # Keep both sockets and their names unchanged. Only the expected
+        # peer UID differs from the kernel's record for this negative case.
+        peer = (coordinator_pid, FIXTURE.SENDER_UID, FIXTURE.COORDINATOR_UID)
+        try:
+            verifier._inspect_channel(pid, verifier._sender_socket(pid), peer)
+        except RuntimeError:
+            pass
+        else:
+            raise RuntimeError('sender accepted a mismatched peer UID')
+        FIXTURE.require(verifier.verify_sender_peer(pid, coordinator_pid),
+                        'sender changed during negative check')
+    finally:
+        verifier.close()
+
+
 def exercise(name):
     ready = lambda: docker(['exec', name, 'systemctl', 'is-system-running'], check=False).stdout.strip()
     wait_for(ready, lambda state: state in ('running', 'degraded'), 'PID 1 systemd did not become ready')
@@ -194,6 +232,10 @@ def exercise(name):
     coordinator_invocation = assert_running(name, FIXTURE.COORDINATOR, FIXTURE.COORDINATOR_UID)
     FIXTURE.require(sender_invocation != coordinator_invocation, 'units share an invocation')
     docker(['exec', name, 'test', '!', '-e', str(FIXTURE.PEER_DIR / 'owner.sock')])
+    audit = docker(['exec', name, '/usr/bin/python3', '-I', '-B',
+                    f'/posta/tests/linux/{HERE.name}', '--audit-sender'], check=False)
+    if audit.returncode:
+        raise RuntimeError(audit.stderr)
     docker(['exec', name, 'systemctl', 'stop', FIXTURE.SENDER])
     sender_log = wait_for(lambda: journal(name, FIXTURE.SENDER), lambda entries: 'send' in entries,
                           'missing sender SDK call marker')
@@ -217,7 +259,7 @@ def outer():
         node.chmod(0o555)
         try:
             docker(['run', '-d', '--pull=never', '--name', name, '--network', 'none',
-                    '--cgroupns', 'private', '--cap-add', 'SYS_ADMIN', '--security-opt', 'seccomp=unconfined',
+                    '--cgroupns', 'private', '--cap-add', 'SYS_ADMIN', '--cap-add', 'SYS_PTRACE', '--security-opt', 'seccomp=unconfined',
                     '--pids-limit', '256', '--stop-signal', 'SIGRTMIN+3',
                     '--tmpfs', '/run:rw,nosuid,nodev,mode=0755', '--tmpfs', '/run/lock:rw,nosuid,nodev,mode=0755',
                     '--tmpfs', '/tmp:rw,nosuid,nodev,mode=1777',
@@ -245,6 +287,8 @@ def outer():
 if __name__ == '__main__':
     if sys.argv[1:] == ['--coordinator']:
         coordinator()
+    elif sys.argv[1:] == ['--audit-sender']:
+        audit_sender()
     elif sys.argv[1:] == ['--prepare']:
         prepare()
     elif len(sys.argv) == 1:

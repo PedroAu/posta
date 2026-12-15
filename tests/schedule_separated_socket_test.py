@@ -19,7 +19,7 @@ class SeparatedSocketTest(unittest.TestCase):
 
     @unittest.skipUnless(getattr(os, "geteuid", lambda: -1)() == 0, "sealed MAIN preparation requires Linux container UID 0")
     def test_separate_processes_and_closed_ingress(self):
-        proc = subprocess.run([sys.executable, 'tests/bench/run-schedule-separated.py', '--reviewed-identity-0018', '3'], cwd=ROOT, capture_output=True, text=True, timeout=200)
+        proc = subprocess.run([sys.executable, 'tests/bench/run-schedule-separated.py', '--reviewed-identity-0018', '--fd7-two-rounds', '3'], cwd=ROOT, capture_output=True, text=True, timeout=200)
         self.assertEqual(proc.returncode, 0, proc.stderr)
         result = json.loads(proc.stdout)
         self.assertTrue(result['completed'])
@@ -35,6 +35,8 @@ class SeparatedSocketTest(unittest.TestCase):
         self.assertGreater(result['applicationMetrics']['heartbeatSamples'], 0)
         phases = result['fd7Phases']
         self.assertEqual(len(phases), 80)
+        self.assertEqual({row['round'] for row in result['samples']}, {0, 1})
+        self.assertTrue(all(probe['samples'] == 2 for probe in result['probes']))
         self.assertTrue(any(row['role'] == 'application' for row in phases))
         self.assertTrue(any(row['role'] == 'coordinator' for row in phases))
         for row in phases:
@@ -84,7 +86,7 @@ class SeparatedSocketTest(unittest.TestCase):
 
     @unittest.skipUnless(getattr(os, "geteuid", lambda: -1)() == 0, "sealed MAIN preparation requires Linux container UID 0")
     def test_diagnostic_callback_failure_invalidates_result(self):
-        proc = subprocess.run([sys.executable, 'tests/bench/run-schedule-separated.py', '--reviewed-identity-0018', '--inject-fd7-callback-failure', '3'], cwd=ROOT, capture_output=True, text=True, timeout=200)
+        proc = subprocess.run([sys.executable, 'tests/bench/run-schedule-separated.py', '--reviewed-identity-0018', '--fd7-two-rounds', '--inject-fd7-callback-failure', '3'], cwd=ROOT, capture_output=True, text=True, timeout=200)
         self.assertNotEqual(proc.returncode, 0)
         result = json.loads(proc.stdout)
         self.assertTrue(result['completed'])

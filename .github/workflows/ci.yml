@@ -136,7 +136,6 @@ jobs:
             tests/queue-result-operational-0018.test.mjs
             tests/schedule-benchmark-probes.test.mjs
             tests/schedule-certificate-fastpath-v2.test.mjs
-            tests/schedule-publish-0018-operational.test.mjs
             tests/schedule-publish-fastpath-v2.test.mjs
             tests/stage-initial-fastpath-v2.test.mjs
             tests/stage-revision-identity-fastpath-v2.test.mjs
@@ -162,8 +161,9 @@ jobs:
             tests/qa-unsubscribe-page129-cleanup.test.mjs
           )
           batch=tests/stage-batch-fastpath-v2.test.mjs
+          publication=tests/schedule-publish-0018-operational.test.mjs
           receipts=tests/main-checkpoint-receipt-migration-materializer.test.mjs
-          root_tests=("${administrative_tests[@]}" "${release_tests[@]}" "$batch" "$receipts")
+          root_tests=("${administrative_tests[@]}" "${release_tests[@]}" "$batch" "$publication" "$receipts")
           for file in "${root_tests[@]}"; do
             test -f "$file"
           done
@@ -200,7 +200,12 @@ jobs:
           case "$POSTA_NODE_TEST_GROUP" in
             ordinary) run_tests "$(id -u)" "$(id -g)" "${ordinary_tests[@]}" ;;
             administrative) run_tests 0 0 "${administrative_tests[@]}" ;;
-            stage-batch) run_tests 0 0 "$batch" ;;
+            stage-batch)
+              # Both 129-contact proofs use live, expiring observations.
+              # Run them serially on the same worker without competing suites.
+              run_tests 0 0 "$batch"
+              run_tests 0 0 "$publication"
+              ;;
             release) run_tests 0 0 "${release_tests[@]}" ;;
             receipt-baseline) run_tests 0 0 --test-skip-pattern="$approval|$preparation|$writes" "$receipts" ;;
             receipt-approval) run_tests 0 0 --test-name-pattern="$approval" "$receipts" ;;

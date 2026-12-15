@@ -17,6 +17,7 @@ import platform
 import re
 import socket
 import stat
+import struct
 import sys
 import time
 import types
@@ -875,6 +876,7 @@ class ApplicationReleaseVerifier(ReleaseVerifier):
     protocol_prefix = 'POSTA_APPLICATION'
     channel_fd = 7
     credentials_read = False
+    channel_read_flags = ()
 
     def __init__(self, *, read_protected, manifest, captured):
         base_path = '/opt/posta/libexec/posta-intake-coordinator-openat.py'
@@ -931,6 +933,7 @@ class ApplicationReleaseVerifier(ReleaseVerifier):
             _, raw = self._hashed_fd(pid, 21, loader['sha256'], loader['size'])
             expected = ['/proc/self/fd/19', '--no-addons', '--permission', '--allow-worker',
                         '--allow-fs-read=/proc/self/fd/20', '--allow-fs-read=/proc/self/fd/22',
+                        *self.channel_read_flags,
                         *(('--allow-fs-read=/run/credentials/' + self.role_name + '.service',) if self.credentials_read else ()),
                         '--experimental-loader=data:text/javascript;base64,' + base64.b64encode(raw).decode('ascii'),
                         '--import=posta:intake-bootstrap', '--input-type=module',
@@ -953,3 +956,137 @@ class ProviderDiagnosticsReleaseVerifier(ApplicationReleaseVerifier):
 
     def verify_diagnostics_process(self, pid, *, starting=False):
         return self.verify_application_process(pid, starting=starting)
+
+
+class OwnerSesReleaseVerifier(ApplicationReleaseVerifier):
+    """Check a selected sender process. No existing role profile selects it."""
+
+    role_name = 'posta-owner-ses'
+    launcher_name = 'posta-owner-ses-openat.py'
+    releases_name = 'operational-owner-ses'
+    protocol_prefix = 'POSTA_OWNER_SES'
+    channel_fd = 34
+    credentials_read = True
+    channel_read_flags = ('--allow-fs-read=/proc/self/fdinfo/34',)
+
+    def _load_helper_contracts(self):
+        pins = {}
+        for name in ('posta-intake-coordinator-openat.py', self.launcher_name,
+                     'posta-intake-peer.py', 'posta_owner_ses_peer.py'):
+            path = '/opt/posta/libexec/' + name
+            raw, identity = self._open_read(path, 1024 * 1024)
+            if (self.captured.get(path) != raw
+                    or self.manifest['sources'].get(path) != hashlib.sha256(raw).hexdigest()
+                    or stat.S_IMODE(identity[4]) != (0o555 if name.endswith('-openat.py') else 0o444)):
+                _fail()
+            pins[path] = identity
+        return pins
+
+    def _refresh_release(self):
+        super()._refresh_release()
+        if self._load_helper_contracts() != self._helpers:
+            _fail()
+
+    def _sender_socket(self, pid):
+        try:
+            info = os.stat(self._proc_path(pid, 'fd/34'))
+            raw = self._proc_bytes(pid, 'fdinfo/34', 4096)
+        except OSError:
+            _fail()
+        flags = re.findall(rb'^flags:\s+([0-7]+)$', raw, re.MULTILINE)
+        inodes = re.findall(rb'^ino:\s+([0-9]+)$', raw, re.MULTILINE)
+        if (not stat.S_ISSOCK(info.st_mode) or len(flags) != 1 or not int(flags[0], 8) & os.O_NONBLOCK
+                or inodes != [str(info.st_ino).encode('ascii')]):
+            _fail()
+        return info.st_dev, info.st_ino
+
+    def verify_sender_process(self, pid, *, starting=False):
+        pid = _pid(pid)
+        if type(starting) is not bool:
+            _fail()
+        if starting:
+            if hasattr(self, '_sender_pin'):
+                _fail()
+            return self.verify_application_process(pid, starting=True)
+        start = self._proc_stat(pid)[1]
+        channel = self._sender_socket(pid)
+        self.verify_application_process(pid)
+        if self._sender_socket(pid) != channel or self._proc_stat(pid)[1] != start:
+            _fail()
+        current = (pid, start, channel)
+        if getattr(self, '_sender_pin', current) != current:
+            _fail()
+        self._sender_pin = current
+        return True
+
+    @staticmethod
+    def _inspect_channel(pid, expected, remote):
+        # Never read, write or change the open file description. Unlike the
+        # transient helper probe, this channel is fixed to the owner's FD34.
+        handle = os.pidfd_open(pid)
+        try:
+            libc = ctypes.CDLL(None, use_errno=True)
+            wrapper = getattr(libc, 'pidfd_getfd', None)
+            if wrapper is not None:
+                duplicate = wrapper(handle, 34, 0)
+            elif (sys.platform == 'linux' and platform.machine() in ('x86_64', 'aarch64')
+                  and ctypes.sizeof(ctypes.c_long) == ctypes.sizeof(ctypes.c_void_p) == 8):
+                duplicate = libc.syscall(ctypes.c_long(438), ctypes.c_int(handle),
+                                         ctypes.c_int(34), ctypes.c_uint(0))
+            else:
+                _fail()
+            if duplicate < 0:
+                _fail()
+            try:
+                info = os.fstat(duplicate)
+                if not stat.S_ISSOCK(info.st_mode) or (info.st_dev, info.st_ino) != expected:
+                    _fail()
+                stream = socket.socket(fileno=duplicate)
+                duplicate = -1
+                with stream:
+                    credentials = struct.Struct('3i')
+                    if (stream.family != socket.AF_UNIX
+                            or stream.getsockopt(socket.SOL_SOCKET, socket.SO_TYPE) != socket.SOCK_STREAM
+                            or credentials.unpack(stream.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED,
+                                                                    credentials.size)) != remote):
+                        _fail()
+                    return stream.getsockname(), stream.getpeername()
+            finally:
+                if duplicate >= 0:
+                    os.close(duplicate)
+        finally:
+            os.close(handle)
+
+    def verify_sender_peer(self, sender_pid, coordinator_pid):
+        """Require pinned MainPIDs from the supervisor. Does not select a profile."""
+        sender, coordinator = _pid(sender_pid), _pid(coordinator_pid)
+        if sender == coordinator:
+            _fail()
+        name = '/run/posta-owner-ses-peer/owner.sock'
+        try:
+            account = pwd.getpwnam('posta-intake-coordinator')
+            owner = pwd.getpwnam(self.role_name)
+            a, b = (owner.pw_uid, owner.pw_gid), (account.pw_uid, account.pw_gid)
+            if min(*a, *b) <= 0 or a[0] == b[0] or a[1] == b[1]:
+                _fail()
+            def snapshot():
+                if self._proc_status_ids(sender) != a or self._proc_status_ids(coordinator) != b:
+                    _fail()
+                return tuple((pid, self._proc_stat(pid)[1], self._sender_socket(pid))
+                             for pid in (sender, coordinator))
+            before = snapshot()
+            if before[0][2] == before[1][2] or before != getattr(self, '_pair_pin', before):
+                _fail()
+            self.verify_sender_process(sender)
+            # SO_PASSCRED before connect gives the Linux client an abstract
+            # autobind address. Both views must identify the very same pair.
+            local, server = self._inspect_channel(sender, before[0][2], (coordinator, *b))
+            peer = self._inspect_channel(coordinator, before[1][2], (sender, *a))
+            if (server != name or not isinstance(local, bytes)
+                    or re.fullmatch(rb'\x00[0-9a-f]{5}', local) is None
+                    or peer != (name, local) or before != snapshot()):
+                _fail()
+            self._pair_pin = before
+            return True
+        except (OSError, KeyError, AttributeError, ValueError, struct.error):
+            _fail()

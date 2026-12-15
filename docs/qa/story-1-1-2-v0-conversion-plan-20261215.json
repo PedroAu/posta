@@ -1,0 +1,1288 @@
+{
+  "version": "POSTA_V0_TO_0018_SYNTHETIC_CONVERSION_V1",
+  "scope": "credential-fixture-only",
+  "conversionCompiler": "tests/helpers/legacy-v0-conversion-compiler.mjs",
+  "auditor": "tests/helpers/legacy-v0-conversion-audit.mjs",
+  "artifacts": {
+    "tests/fixtures/legacy-v0.sql": "7e931d95f31383a300d5d4034555366e385838a56b3e2e26ac4ab028d4e7ed82",
+    "docs/qa/story-1-1-2-v0-0018-inventory-20261204.json": "4b5ad23f381c4e6823c4e708c51346ba438b75cbfdfd7e1c663db9f0b41e9d38",
+    "docs/qa/story-1-1-2-v0-column-map-candidate-20261204.csv": "c2aafce64cbdb94016c965c89cec2d76c727ac2680c0c628475dd535e6eab10b",
+    "docs/qa/story-1-1-2-v0-recovery-20261215.md": "55933d14b7f7ef370f5f32a9d48333d26833daca257e6e42c82555c0cce06148",
+    "tests/legacy-v0-recovery.test.mjs": "019d29b6ca65eed1a1b9fc32f8cea6e69ea0bb93e3e6b757087bddaff3fc0b59",
+    "tests/helpers/legacy-v0-recovery-oracle.mjs": "f68bc4a4d96e9404c607f6b28618b0e8f9f3d1f647c98620ab2758d826ef41a5",
+    "tests/helpers/legacy-v0-synthetic-harness.mjs": "160f35e31fd754b27fa878b5a5ace52c15b0201210ef5eea004e815999ee86eb",
+    "tests/helpers/legacy-v0-vault-fixture.mjs": "e8a777ed8effe5f378b948e2ad1370cfc2224d8368eb88931ebd990943a794b0",
+    "server/migrations/runner.mjs": "2be918ed2c8fff89b63df5b77494909907263453f4c91252a693fe0964c8e833",
+    "server/password-credential.mjs": "5bedd98925660a1ad03a60a11d5c091a2f08a44c42ccaf86096be69362b92e6d",
+    "server/session-identity.mjs": "d869b324404a5736f3e5e8e9385fdefd154e647ec098f2fb512c27d9bcfbb753",
+    "server/intake/main-checkpoint-migration-catalogue.mjs": "79645baf24afb09849e571825edf9cd562e3f2fcb2fdd8d8724b1704722728c8",
+    "server/migrations/0001-current-schema.mjs": "0708ce94c1f7465d92bf16ee3642dd9e779a6df0b2fad492d4f03e4df7874c41",
+    "server/migrations/0002-campaign-approval.mjs": "2088ec2df16c73d4b51ff7afed61efae82b8c90dec0f4debdada9f057c14084f",
+    "server/migrations/0003-sns-event-identity.mjs": "539507301bbc2b3a7a50bcda540aaca8aee5d5538dca7e0c6e2ccf88508fb68a",
+    "server/migrations/0004-maintenance-attribution.mjs": "b51f4ba99afe976e5cb577497080b01f2483702531de28a3e73404d3ed36085a",
+    "server/migrations/0005-campaign-schedule-intents.mjs": "147574a7fda078bec3bcc6057540b79aca5975cc7fdef5bd192628f8a50b25ca",
+    "server/migrations/0006-schedule-operation-reconciliation.mjs": "91c6cc8a395be1d39e62028682f15024369473d100a7f2a99cbb1e2032f85efa",
+    "server/migrations/0007-queue-reconciliation.mjs": "4526984291a0dd4cbed56b9118cdf8cfd2ef31fb350a6f8d6e643aef03f6e1f7",
+    "server/migrations/0008-consent-ledger.mjs": "4b180b3d43ef1f12224efd112af40270ed84f0d8d30e6ea9cf556cccf0980d2f",
+    "server/migrations/0009-suppression-lookup.mjs": "d2ed7cbfb71feca094849b29f6b26263a5d78c31993c8578da2bab8f48e6be0b",
+    "server/migrations/0010-consent-suppression-guard.mjs": "531b3a7bd07a710eab98ba545194fa7a5cb3862bb718dbe2641716837bfd3475",
+    "server/migrations/0011-schedule-staging.mjs": "388e38bd0952bc2e6118654f6906f8bf36559de6915c41e9d21cc41420d46aa3",
+    "server/migrations/0012-schedule-authenticated-publication.mjs": "917353abadadde92b58c912635445cdb0a707e7ef8e278f10f66680aea0fb560",
+    "server/migrations/0013-compact-approval-validation.mjs": "ca46652873cea5e3a8f55bd44a6ed88879a80c933327a136dad05289e3963346",
+    "server/migrations/0014-operational-auth-sessions.mjs": "79d022281c0164218285a9f4c18a0f315e52f4761832862f9da89ac58f4585f8",
+    "server/migrations/0015-operational-auth-fingerprint-key.mjs": "3adf64c1e3c849e3a071f04b99b7c323528255ed82b1cc85463c900153f44709",
+    "server/migrations/0016-campaign-runtime-status.mjs": "a246138b43083166ae8202a015cc8af95479e7fdc44d174e7fda36627740d4c4",
+    "server/migrations/0017-campaign-queue-controls.mjs": "091ebbe1605c7761809275587a1254be0a0f2f5228303a769ef551c75bf86223",
+    "server/migrations/0018-campaign-revision-identity.mjs": "a2edb3389c2aeca4c609d3b87fe1e8045906e9dce3e24db080ca20167286fc34",
+    "docs/qa/story-1-1-2-v0-fixture-plan-20261215.json": "8432270099478691c666937c85f15ed33237d99180d5dc56a030edfac2718181",
+    "tests/helpers/legacy-v0-conversion-compiler.mjs": "17022f93d5152edc6b8b7682b44d94bfc49fec3777bef13a904c8e31730af396",
+    "tests/helpers/legacy-v0-conversion-audit.mjs": "1ab25603915c912c263c2670698fc95b08bbf203d5ba81ff5d77d75518cfcdef",
+    "scripts/backup-sqlite.py": "0c3eae3502eabf4f868aa9a7c64a8671348ab3c8d78b14f66adb906deea788d9",
+    "server/auth-session-schema.mjs": "c5a6bcd8b7f70464987246671794b51c27fd6c9e2132bcb91811ec596257b3e4",
+    "server/campaign-queue-controls-schema.mjs": "ffddc41a119fa4d5101637bda37d8e66f2029e3ac927607482d345de6c87da9d",
+    "server/campaign-queue-counters.mjs": "84379e89d3a6a81e104fe1ccdba37631ca5b057381d23b386aab5a7b8a639965",
+    "server/campaign-revision-compact-schema.mjs": "25d600c3ebf0a3d85e782a5d8c4511180818b3be2166743cdbf01f5908f7d2bc",
+    "server/campaign-revision-identity-audit.mjs": "fecec13b48b987afc910c5830335d43c8771dbaf55ce569d175e609bebbc16c8",
+    "server/campaign-revision-identity-schema-compiled.mjs": "8923e8ef0c0642c0cf9a27dc7db12f371428f8eeb94322f9f5025c4081458b99",
+    "server/campaign-revision-identity-schema.mjs": "a2a1bb4ff41f8759049cb3742de3dad4f7e8579e949b35f784b39aa1d95dd9fb",
+    "server/campaign-runtime-status-schema.mjs": "8b6a2b00d87ca096d15245f182eb89b8c896b5615a1b18c378d16a9eabbd0d68",
+    "server/campaign-runtime-status.mjs": "dfcc7ea41093f404dcc9aa051fea4877e6e5cc7334a54846c2e112ab48bbc14a",
+    "server/campaign-schedule-publication-schema.mjs": "ced1247a7b8fa9289a3a17984acb224ab63a695039a58780b78bc06ddd15c75e",
+    "server/campaign-schedule-staging-schema.mjs": "936fa496de6f9c92b75d31eb27e38eaf260e2fa8d274b0a0df5766ae773ec627",
+    "server/campaign-schedule-validation-schema.mjs": "43ef75a665a1546ccc35838e70d97323f2df1a0ca6fb03132192bae52ec56c63",
+    "server/consent-ledger.mjs": "78351e659a4148fab8d65b289756507662c29cea224ee93c93e218e46f101f5d",
+    "server/maintenance.mjs": "133274a6e25c7de9bdbfae8a0aa3b233781dd37b20fef9c20d92109338455d7c",
+    "server/published-job-visibility.mjs": "c5267d649bac9b90f73305acf606725e733b7ccd576d104f8e9330d987fc9f6c"
+  },
+  "source": {
+    "sourceClass": "LEGACY_UNANCHORED",
+    "catalogue": "b88b7cf1264a755c0d749abadc128926a246eaff2572dd1ef6fe80d2721f6215",
+    "tables": {
+      "contacts": {
+        "columns": [
+          "id",
+          "tenant",
+          "email",
+          "name",
+          "tag",
+          "status",
+          "consent",
+          "source",
+          "created"
+        ],
+        "rows": 1
+      },
+      "entities": {
+        "columns": [
+          "id",
+          "tenant",
+          "kind",
+          "data",
+          "created"
+        ],
+        "rows": 1
+      },
+      "job_feedback": {
+        "columns": [
+          "job",
+          "status",
+          "created"
+        ],
+        "rows": 1
+      },
+      "jobs": {
+        "columns": [
+          "id",
+          "tenant",
+          "campaign",
+          "contact",
+          "email",
+          "status",
+          "mode",
+          "html",
+          "subject",
+          "sender",
+          "reply_to",
+          "token",
+          "provider_id",
+          "error",
+          "created"
+        ],
+        "rows": 1
+      },
+      "meta": {
+        "columns": [
+          "key",
+          "value"
+        ],
+        "rows": 1
+      },
+      "provider_events": {
+        "columns": [
+          "id",
+          "provider_id",
+          "type",
+          "created"
+        ],
+        "rows": 1
+      },
+      "sessions": {
+        "columns": [
+          "token",
+          "user",
+          "expires"
+        ],
+        "rows": 1
+      },
+      "suppressions": {
+        "columns": [
+          "tenant",
+          "email",
+          "created"
+        ],
+        "rows": 1
+      },
+      "tenants": {
+        "columns": [
+          "id",
+          "name",
+          "demo",
+          "settings"
+        ],
+        "rows": 1
+      },
+      "users": {
+        "columns": [
+          "id",
+          "tenant",
+          "email",
+          "name",
+          "password"
+        ],
+        "rows": 1
+      }
+    },
+    "fixedExceptPassword": {
+      "contacts": {
+        "rows": 1,
+        "sha256": "4ba1c5e48fca2b4b53a842df8d85cfbe5cc78f6feb940e50d3aa2c42083b0b73"
+      },
+      "entities": {
+        "rows": 1,
+        "sha256": "1cc551156cb2539d544aac99f276ea4233f8d05eca933aded25eaab609039770"
+      },
+      "job_feedback": {
+        "rows": 1,
+        "sha256": "1a4e1fa31a0ef5103b2f3edb54add5451825759c2b6ca196d05dd6b446584089"
+      },
+      "jobs": {
+        "rows": 1,
+        "sha256": "a0b35db6f774fc76ac77a5d96f7f69f410eba975e04dd72a6454dcc9c9660dec"
+      },
+      "meta": {
+        "rows": 1,
+        "sha256": "f79e032e0f6302a59941a489356f761bccd12aa29df365f3af86f0dcb1795c2a"
+      },
+      "provider_events": {
+        "rows": 1,
+        "sha256": "bde3f08311ce87305dfb0a37f5d4d77d86ecbad0ea62354dcb7e81319a016fd8"
+      },
+      "sessions": {
+        "rows": 1,
+        "sha256": "4df488c09c955d91072f1428fd52e1d2ccedc18fb5e57c886b39381260ca7f06"
+      },
+      "suppressions": {
+        "rows": 1,
+        "sha256": "142d6d24eeb570c39fc1dadbf8c58f980c9e3d5e88bc9663892d9a46da2101a5"
+      },
+      "tenants": {
+        "rows": 1,
+        "sha256": "095927c139047feb80e206e9771307da46273059b69ef0b3106f389aed431c97"
+      },
+      "users": {
+        "rows": 1,
+        "sha256": "26731543d36d25544187d8986b6079e67609d1f37a55e586d17a63741ed84b3f"
+      }
+    },
+    "password": "synthetic-scrypt-authenticated-16-byte-salt"
+  },
+  "transformation": {
+    "contacts": {
+      "id": [
+        "P",
+        "retain"
+      ],
+      "tenant": [
+        "P",
+        "retain"
+      ],
+      "email": [
+        "P",
+        "retain"
+      ],
+      "name": [
+        "P",
+        "retain"
+      ],
+      "tag": [
+        "P",
+        "retain"
+      ],
+      "status": [
+        "D",
+        "retain"
+      ],
+      "consent": [
+        "D",
+        "retain"
+      ],
+      "source": [
+        "P",
+        "retain"
+      ],
+      "created": [
+        "P",
+        "retain"
+      ]
+    },
+    "entities": {
+      "id": [
+        "P",
+        "retain"
+      ],
+      "tenant": [
+        "P",
+        "retain"
+      ],
+      "kind": [
+        "D",
+        "retain"
+      ],
+      "data": [
+        "D",
+        "retain"
+      ],
+      "created": [
+        "P",
+        "retain"
+      ]
+    },
+    "job_feedback": {
+      "job": [
+        "P",
+        "retain"
+      ],
+      "status": [
+        "D",
+        "retain"
+      ],
+      "created": [
+        "P",
+        "retain"
+      ]
+    },
+    "jobs": {
+      "id": [
+        "P",
+        "retain"
+      ],
+      "tenant": [
+        "P",
+        "retain"
+      ],
+      "campaign": [
+        "P",
+        "retain"
+      ],
+      "contact": [
+        "P",
+        "retain"
+      ],
+      "email": [
+        "P",
+        "retain"
+      ],
+      "status": [
+        "D",
+        "retain"
+      ],
+      "mode": [
+        "D",
+        "retain"
+      ],
+      "html": [
+        "D",
+        "retain"
+      ],
+      "subject": [
+        "P",
+        "retain"
+      ],
+      "sender": [
+        "P",
+        "retain"
+      ],
+      "reply_to": [
+        "P",
+        "retain"
+      ],
+      "token": [
+        "D",
+        "freshSuppressedLocalToken"
+      ],
+      "provider_id": [
+        "D",
+        "retain"
+      ],
+      "error": [
+        "D",
+        "retain"
+      ],
+      "created": [
+        "P",
+        "retain"
+      ]
+    },
+    "meta": {
+      "key": [
+        "D",
+        "fixedSigningKeyName"
+      ],
+      "value": [
+        "D",
+        "freshSigningKey"
+      ]
+    },
+    "provider_events": {
+      "id": [
+        "D",
+        "retain"
+      ],
+      "provider_id": [
+        "D",
+        "retain"
+      ],
+      "type": [
+        "D",
+        "retain"
+      ],
+      "created": [
+        "D",
+        "retain"
+      ]
+    },
+    "sessions": {
+      "token": [
+        "H?",
+        "exclude"
+      ],
+      "user": [
+        "H?",
+        "exclude"
+      ],
+      "expires": [
+        "H?",
+        "exclude"
+      ]
+    },
+    "suppressions": {
+      "tenant": [
+        "P",
+        "retain"
+      ],
+      "email": [
+        "P",
+        "retain"
+      ],
+      "created": [
+        "P",
+        "retain"
+      ]
+    },
+    "tenants": {
+      "id": [
+        "P",
+        "retain"
+      ],
+      "name": [
+        "P",
+        "retain"
+      ],
+      "demo": [
+        "D",
+        "retain"
+      ],
+      "settings": [
+        "D",
+        "retain"
+      ]
+    },
+    "users": {
+      "id": [
+        "P",
+        "retain"
+      ],
+      "tenant": [
+        "P",
+        "retain"
+      ],
+      "email": [
+        "P",
+        "retain"
+      ],
+      "name": [
+        "P",
+        "retain"
+      ],
+      "password": [
+        "D",
+        "rotatedPasswordHash"
+      ]
+    }
+  },
+  "insertionOrder": [
+    "tenants",
+    "users",
+    "contacts",
+    "suppressions",
+    "entities",
+    "jobs",
+    "job_feedback",
+    "provider_events",
+    "meta"
+  ],
+  "destination": {
+    "catalogue": "73448b5fa1f7817f11bb7e3cf4f335429775e4da535b9c798aeea03ec942e4af",
+    "rawObjects": "46bf0f3c5dc455f23e6f03bf02d4a779778aecc67bc24c0fe5383ba111e92278",
+    "tables": {
+      "campaign_approvals": {
+        "columns": [
+          "id",
+          "tenant",
+          "campaign",
+          "revision",
+          "actor",
+          "approved_at",
+          "invalidated_at",
+          "invalidation_reason"
+        ],
+        "rows": 0
+      },
+      "campaign_job_approvals": {
+        "columns": [
+          "job",
+          "tenant",
+          "campaign",
+          "revision"
+        ],
+        "rows": 0
+      },
+      "campaign_queue_campaign_counts": {
+        "columns": [
+          "tenant",
+          "campaign",
+          "mode",
+          "total",
+          "queued",
+          "processing",
+          "staged"
+        ],
+        "rows": 1
+      },
+      "campaign_queue_control_operations": {
+        "columns": [
+          "operation_id",
+          "tenant",
+          "actor",
+          "campaign",
+          "action",
+          "fingerprint",
+          "version",
+          "base_digest",
+          "result_fields",
+          "result_keys",
+          "result_digest",
+          "result_bytes",
+          "created_at",
+          "cleanup_count",
+          "cleanup_done"
+        ],
+        "rows": 0
+      },
+      "campaign_queue_control_state": {
+        "columns": [
+          "tenant",
+          "campaign",
+          "version",
+          "status"
+        ],
+        "rows": 1
+      },
+      "campaign_queue_intent_counts": {
+        "columns": [
+          "intent_id",
+          "total",
+          "matching_mode",
+          "fully_bound",
+          "staged",
+          "queued",
+          "processing",
+          "pending_ses",
+          "visible"
+        ],
+        "rows": 0
+      },
+      "campaign_queue_quota": {
+        "columns": [
+          "scope",
+          "pending_ses"
+        ],
+        "rows": 1
+      },
+      "campaign_revision_compact": {
+        "columns": [
+          "revision",
+          "tenant",
+          "campaign",
+          "approval_id",
+          "projection_version",
+          "projection_json",
+          "projection_sha256",
+          "dependency_roots",
+          "source_global_root",
+          "created_at",
+          "invalidated_at",
+          "invalidation_reason"
+        ],
+        "rows": 0
+      },
+      "campaign_revision_compact_state": {
+        "columns": [
+          "revision",
+          "tenant",
+          "campaign",
+          "approval_id",
+          "campaign_status",
+          "invalidated_at",
+          "invalidation_reason"
+        ],
+        "rows": 0
+      },
+      "campaign_revision_identity": {
+        "columns": [
+          "id",
+          "tenant",
+          "campaign"
+        ],
+        "rows": 0
+      },
+      "campaign_revision_members": {
+        "columns": [
+          "revision",
+          "contact",
+          "email",
+          "name"
+        ],
+        "rows": 0
+      },
+      "campaign_revision_validation_active": {
+        "columns": [
+          "revision",
+          "validation_id",
+          "position"
+        ],
+        "rows": 0
+      },
+      "campaign_revision_validation_pages": {
+        "columns": [
+          "validation_id",
+          "position",
+          "validated_count",
+          "next_cursor",
+          "complete",
+          "created_at"
+        ],
+        "rows": 0
+      },
+      "campaign_revision_validation_tip": {
+        "columns": [
+          "revision",
+          "validation_id",
+          "position"
+        ],
+        "rows": 0
+      },
+      "campaign_revision_validations": {
+        "columns": [
+          "id",
+          "revision",
+          "tenant",
+          "campaign",
+          "projection_sha256",
+          "dependency_roots",
+          "member_index_root",
+          "schema_hash",
+          "eligible_count",
+          "previous_validation",
+          "created_at"
+        ],
+        "rows": 0
+      },
+      "campaign_revisions": {
+        "columns": [
+          "id",
+          "tenant",
+          "campaign",
+          "created_by",
+          "created_at",
+          "version_hash",
+          "audience_hash",
+          "payload",
+          "window_start",
+          "window_end",
+          "invalidated_at",
+          "invalidation_reason",
+          "content_json",
+          "settings_json"
+        ],
+        "rows": 0
+      },
+      "campaign_runtime_status": {
+        "columns": [
+          "tenant",
+          "campaign",
+          "revision",
+          "materialization_id",
+          "authority_generation",
+          "version",
+          "status",
+          "scheduled_at",
+          "send_mode",
+          "approval_revision",
+          "base_version_hash",
+          "overrides_json",
+          "updated_at"
+        ],
+        "rows": 0
+      },
+      "campaign_schedule_audit": {
+        "columns": [
+          "id",
+          "intent_id",
+          "tenant",
+          "campaign",
+          "actor",
+          "action",
+          "created_at"
+        ],
+        "rows": 0
+      },
+      "campaign_schedule_auto_attempts": {
+        "columns": [
+          "intent_id",
+          "tenant",
+          "campaign",
+          "created_at"
+        ],
+        "rows": 0
+      },
+      "campaign_schedule_intents": {
+        "columns": [
+          "id",
+          "tenant",
+          "campaign",
+          "revision",
+          "mode",
+          "due_at",
+          "input_offset",
+          "actor",
+          "created_at"
+        ],
+        "rows": 0
+      },
+      "campaign_schedule_materializations": {
+        "columns": [
+          "intent_id",
+          "tenant",
+          "campaign",
+          "revision",
+          "mode",
+          "job_count",
+          "created_at"
+        ],
+        "rows": 0
+      },
+      "campaign_schedule_operations": {
+        "columns": [
+          "operation_id",
+          "tenant",
+          "actor",
+          "campaign",
+          "action",
+          "payload_hash",
+          "state",
+          "result",
+          "created_at"
+        ],
+        "rows": 0
+      },
+      "campaign_schedule_publish_scope": {
+        "columns": [
+          "singleton",
+          "intent_id",
+          "materialization_id",
+          "global_root",
+          "dependency_roots",
+          "nonce"
+        ],
+        "rows": 0
+      },
+      "campaign_schedule_stage_scope": {
+        "columns": [
+          "singleton",
+          "intent_id",
+          "materialization_id",
+          "tenant",
+          "campaign",
+          "revision",
+          "phase",
+          "global_root",
+          "dependency_roots",
+          "validation_id",
+          "nonce"
+        ],
+        "rows": 0
+      },
+      "campaign_schedule_staged_jobs": {
+        "columns": [
+          "job",
+          "intent_id",
+          "tenant",
+          "contact",
+          "epoch_id",
+          "purpose_id"
+        ],
+        "rows": 0
+      },
+      "campaign_schedule_staging": {
+        "columns": [
+          "intent_id",
+          "materialization_id",
+          "tenant",
+          "campaign",
+          "revision",
+          "authority_generation",
+          "actor",
+          "state",
+          "total",
+          "staged_count",
+          "cursor",
+          "reason",
+          "created_at",
+          "updated_at"
+        ],
+        "rows": 0
+      },
+      "campaign_schedule_validations": {
+        "columns": [
+          "intent_id",
+          "tenant",
+          "campaign",
+          "revision",
+          "materialization_id",
+          "authority_generation",
+          "dependency_roots",
+          "content_json",
+          "settings_json",
+          "purpose_id",
+          "window_start",
+          "window_end",
+          "eligible_count",
+          "round",
+          "state",
+          "target_count",
+          "validated_count",
+          "cursor",
+          "created_at",
+          "updated_at"
+        ],
+        "rows": 0
+      },
+      "contacts": {
+        "columns": [
+          "id",
+          "tenant",
+          "email",
+          "name",
+          "tag",
+          "status",
+          "consent",
+          "source",
+          "created"
+        ],
+        "rows": 1
+      },
+      "entities": {
+        "columns": [
+          "id",
+          "tenant",
+          "kind",
+          "data",
+          "created"
+        ],
+        "rows": 1
+      },
+      "intake_consent_audit": {
+        "columns": [
+          "id",
+          "tenant",
+          "contact",
+          "epoch_id",
+          "purpose_id",
+          "actor",
+          "action",
+          "evidence",
+          "created"
+        ],
+        "rows": 0
+      },
+      "intake_consent_operations": {
+        "columns": [
+          "operation_id",
+          "tenant",
+          "contact",
+          "actor",
+          "payload_hash",
+          "state",
+          "epoch_id",
+          "created_at"
+        ],
+        "rows": 0
+      },
+      "intake_job_consent": {
+        "columns": [
+          "job",
+          "tenant",
+          "contact",
+          "epoch_id",
+          "purpose_id",
+          "created"
+        ],
+        "rows": 0
+      },
+      "intake_replay_applied": {
+        "columns": [
+          "installation",
+          "intent_id",
+          "payload_digest",
+          "applied_at"
+        ],
+        "rows": 0
+      },
+      "intake_replay_effects": {
+        "columns": [
+          "installation",
+          "tenant",
+          "epoch_id",
+          "purpose_id"
+        ],
+        "rows": 0
+      },
+      "intake_revision_purpose": {
+        "columns": [
+          "revision",
+          "tenant",
+          "campaign",
+          "purpose_id"
+        ],
+        "rows": 0
+      },
+      "intake_subscription_epochs": {
+        "columns": [
+          "tenant",
+          "contact",
+          "epoch_id",
+          "purpose_id",
+          "current"
+        ],
+        "rows": 0
+      },
+      "job_feedback": {
+        "columns": [
+          "job",
+          "status",
+          "created"
+        ],
+        "rows": 1
+      },
+      "jobs": {
+        "columns": [
+          "id",
+          "tenant",
+          "campaign",
+          "contact",
+          "email",
+          "status",
+          "mode",
+          "html",
+          "subject",
+          "sender",
+          "reply_to",
+          "token",
+          "provider_id",
+          "error",
+          "created"
+        ],
+        "rows": 1
+      },
+      "login_operations": {
+        "columns": [
+          "operation_id",
+          "tenant",
+          "user_id",
+          "request_fingerprint",
+          "session_token",
+          "state",
+          "expires",
+          "created"
+        ],
+        "rows": 0
+      },
+      "logout_operation_keys": {
+        "columns": [
+          "operation_id",
+          "key_id",
+          "state"
+        ],
+        "rows": 0
+      },
+      "logout_operations": {
+        "columns": [
+          "operation_id",
+          "request_fingerprint",
+          "tenant",
+          "user_id",
+          "created"
+        ],
+        "rows": 0
+      },
+      "maintenance_operations": {
+        "columns": [
+          "operation_id",
+          "lease_key",
+          "kind",
+          "installation_id",
+          "instance_id",
+          "host_id",
+          "boot_id",
+          "started_at",
+          "ended_at",
+          "state"
+        ],
+        "rows": 0
+      },
+      "maintenance_send_attempts": {
+        "columns": [
+          "attempt_id",
+          "operation_id",
+          "tenant_id",
+          "job_id",
+          "channel",
+          "started_at",
+          "finished_at",
+          "state",
+          "provider_id"
+        ],
+        "rows": 0
+      },
+      "meta": {
+        "columns": [
+          "key",
+          "value"
+        ],
+        "rows": 1
+      },
+      "provider_events": {
+        "columns": [
+          "id",
+          "provider_id",
+          "type",
+          "created"
+        ],
+        "rows": 1
+      },
+      "queue_reconciliation_decisions": {
+        "columns": [
+          "id",
+          "tenant",
+          "campaign",
+          "job",
+          "actor",
+          "decision",
+          "evidence",
+          "reason",
+          "created_at"
+        ],
+        "rows": 0
+      },
+      "schema_migrations": {
+        "columns": [
+          "id",
+          "name",
+          "checksum",
+          "applied_at",
+          "reversible",
+          "description"
+        ],
+        "rows": 18
+      },
+      "sessions": {
+        "columns": [
+          "token",
+          "user",
+          "expires"
+        ],
+        "rows": 0
+      },
+      "sns_event_identities": {
+        "columns": [
+          "topic_arn",
+          "message_id",
+          "digest_version",
+          "digest",
+          "mapping_digest"
+        ],
+        "rows": 0
+      },
+      "suppressions": {
+        "columns": [
+          "tenant",
+          "email",
+          "created"
+        ],
+        "rows": 1
+      },
+      "tenants": {
+        "columns": [
+          "id",
+          "name",
+          "demo",
+          "settings"
+        ],
+        "rows": 1
+      },
+      "users": {
+        "columns": [
+          "id",
+          "tenant",
+          "email",
+          "name",
+          "password"
+        ],
+        "rows": 1
+      }
+    },
+    "migrations": [
+      "server/migrations/0001-current-schema.mjs",
+      "server/migrations/0002-campaign-approval.mjs",
+      "server/migrations/0003-sns-event-identity.mjs",
+      "server/migrations/0004-maintenance-attribution.mjs",
+      "server/migrations/0005-campaign-schedule-intents.mjs",
+      "server/migrations/0006-schedule-operation-reconciliation.mjs",
+      "server/migrations/0007-queue-reconciliation.mjs",
+      "server/migrations/0008-consent-ledger.mjs",
+      "server/migrations/0009-suppression-lookup.mjs",
+      "server/migrations/0010-consent-suppression-guard.mjs",
+      "server/migrations/0011-schedule-staging.mjs",
+      "server/migrations/0012-schedule-authenticated-publication.mjs",
+      "server/migrations/0013-compact-approval-validation.mjs",
+      "server/migrations/0014-operational-auth-sessions.mjs",
+      "server/migrations/0015-operational-auth-fingerprint-key.mjs",
+      "server/migrations/0016-campaign-runtime-status.mjs",
+      "server/migrations/0017-campaign-queue-controls.mjs",
+      "server/migrations/0018-campaign-revision-identity.mjs"
+    ],
+    "appliedAt": "2026-12-04T00:00:00.000Z",
+    "derived": {
+      "schema_migrations": [
+        [
+          "0001",
+          "current-schema-baseline",
+          "0708ce94c1f7465d92bf16ee3642dd9e779a6df0b2fad492d4f03e4df7874c41",
+          "2026-12-04T00:00:00.000Z",
+          0,
+          "Materializa de forma idempotente o schema legado atual sem alterar gates de envio."
+        ],
+        [
+          "0002",
+          "campaign-approval",
+          "2088ec2df16c73d4b51ff7afed61efae82b8c90dec0f4debdada9f057c14084f",
+          "2026-12-04T00:00:00.000Z",
+          1,
+          "Revisões e aprovações imutáveis por tenant."
+        ],
+        [
+          "0003",
+          "sns-event-identity",
+          "539507301bbc2b3a7a50bcda540aaca8aee5d5538dca7e0c6e2ccf88508fb68a",
+          "2026-12-04T00:00:00.000Z",
+          0,
+          "Identidade e digest imutáveis para eventos SNS novos."
+        ],
+        [
+          "0004",
+          "maintenance-attribution",
+          "b51f4ba99afe976e5cb577497080b01f2483702531de28a3e73404d3ed36085a",
+          "2026-12-04T00:00:00.000Z",
+          0,
+          "Identidade imutável de operações e tentativas de manutenção."
+        ],
+        [
+          "0005",
+          "campaign-schedule-intents",
+          "147574a7fda078bec3bcc6057540b79aca5975cc7fdef5bd192628f8a50b25ca",
+          "2026-12-04T00:00:00.000Z",
+          0,
+          "Intenções de agendamento e auditoria imutável sem envio."
+        ],
+        [
+          "0006",
+          "schedule-operation-reconciliation",
+          "91c6cc8a395be1d39e62028682f15024369473d100a7f2a99cbb1e2032f85efa",
+          "2026-12-04T00:00:00.000Z",
+          0,
+          "Operações idempotentes e fechamento de pedidos de agendamento."
+        ],
+        [
+          "0007",
+          "queue-reconciliation",
+          "4526984291a0dd4cbed56b9118cdf8cfd2ef31fb350a6f8d6e643aef03f6e1f7",
+          "2026-12-04T00:00:00.000Z",
+          0,
+          "Decisões de encerramento de resultados incertos."
+        ],
+        [
+          "0008",
+          "consent-ledger",
+          "4b180b3d43ef1f12224efd112af40270ed84f0d8d30e6ea9cf556cccf0980d2f",
+          "2026-12-04T00:00:00.000Z",
+          0,
+          "Consentimento explícito e vínculo imutável para novas mensagens."
+        ],
+        [
+          "0009",
+          "suppression-lookup",
+          "d2ed7cbfb71feca094849b29f6b26263a5d78c31993c8578da2bab8f48e6be0b",
+          "2026-12-04T00:00:00.000Z",
+          0,
+          "Índice aditivo para consulta de supressões sem distinção de caixa ASCII."
+        ],
+        [
+          "0010",
+          "consent-suppression-guard",
+          "531b3a7bd07a710eab98ba545194fa7a5cb3862bb718dbe2641716837bfd3475",
+          "2026-12-04T00:00:00.000Z",
+          0,
+          "Impede vínculo de job para endereço suprimido sem distinção de caixa ASCII."
+        ],
+        [
+          "0011",
+          "schedule-staging",
+          "388e38bd0952bc2e6118654f6906f8bf36559de6915c41e9d21cc41420d46aa3",
+          "2026-12-04T00:00:00.000Z",
+          0,
+          "Preparação privada de jobs e publicação por marcador sem reinterpretar histórico."
+        ],
+        [
+          "0012",
+          "schedule-authenticated-publication",
+          "917353abadadde92b58c912635445cdb0a707e7ef8e278f10f66680aea0fb560",
+          "2026-12-04T00:00:00.000Z",
+          0,
+          "Contadores de fila e validação persistida para publicação autenticada por lotes."
+        ],
+        [
+          "0013",
+          "compact-approval-validation",
+          "ca46652873cea5e3a8f55bd44a6ed88879a80c933327a136dad05289e3963346",
+          "2026-12-04T00:00:00.000Z",
+          0,
+          "Projeções compactas e validações append-only por fotografia autenticada."
+        ],
+        [
+          "0014",
+          "operational-auth-sessions",
+          "79d022281c0164218285a9f4c18a0f315e52f4761832862f9da89ac58f4585f8",
+          "2026-12-04T00:00:00.000Z",
+          0,
+          "Resultados idempotentes de login e tombstones de revogação da sessão operacional."
+        ],
+        [
+          "0015",
+          "operational-auth-fingerprint-key",
+          "3adf64c1e3c849e3a071f04b99b7c323528255ed82b1cc85463c900153f44709",
+          "2026-12-04T00:00:00.000Z",
+          0,
+          "Vínculo imutável da operação de logout à chave administrativa estável de HMAC."
+        ],
+        [
+          "0016",
+          "campaign-runtime-status",
+          "a246138b43083166ae8202a015cc8af95479e7fdc44d174e7fda36627740d4c4",
+          "2026-12-04T00:00:00.000Z",
+          0,
+          "Estado operacional separado e guardas compactas autenticadas da preparação/publicação."
+        ],
+        [
+          "0017",
+          "campaign-queue-controls",
+          "091ebbe1605c7761809275587a1254be0a0f2f5228303a769ef551c75bf86223",
+          "2026-12-04T00:00:00.000Z",
+          0,
+          "Versão operacional monotônica, resultados idempotentes e cancelamento com limpeza limitada."
+        ],
+        [
+          "0018",
+          "campaign-revision-identity",
+          "a2edb3389c2aeca4c609d3b87fe1e8045906e9dce3e24db080ca20167286fc34",
+          "2026-12-04T00:00:00.000Z",
+          0,
+          "Identidade referencial tipada e finalidade compacta auditada, sem alterar revisões históricas."
+        ]
+      ],
+      "campaign_queue_campaign_counts": [
+        [
+          "tenant-fixture",
+          "campaign-fixture",
+          "local",
+          1,
+          0,
+          0,
+          0
+        ]
+      ],
+      "campaign_queue_control_state": [
+        [
+          "tenant-fixture",
+          "campaign-fixture",
+          0,
+          "paused"
+        ]
+      ],
+      "campaign_queue_quota": [
+        [
+          "global",
+          0
+        ]
+      ]
+    }
+  },
+  "conversionPlanSealed": true,
+  "materializer": null,
+  "selection": false,
+  "state": "UNKNOWN",
+  "activationPermitted": false,
+  "migrationSourceEligible": false,
+  "ack": false,
+  "send": false
+}

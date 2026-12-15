@@ -12,7 +12,11 @@ const reviewedInitialSchema=process.argv.includes('--reviewed-initial-0017');
 const reviewedIdentitySchema=process.argv.includes('--reviewed-identity-0018');
 const realControls=reviewedInitialSchema||reviewedIdentitySchema;
 if([reviewedBatchSchema,reviewedInitialSchema,reviewedIdentitySchema].filter(Boolean).length>1)throw new Error('Select one schema profile.');
-const counts=process.argv.slice(2).filter(value=>!['--reviewed-batch-0016','--reviewed-initial-0017','--reviewed-identity-0018','--profile-coordinator','--inject-fd7-callback-failure'].includes(value)).map(Number);if(counts.length!==1||counts.some(n=>!Number.isSafeInteger(n)||n<1||n>15000))throw new Error('Provide counts 1..15000.');
+// The structural FD7 oracle needs a first pass and one replay even when
+// the schedule completes during the first pass. Load runs remain open-ended.
+const twoRounds=process.argv.includes('--fd7-two-rounds');
+const counts=process.argv.slice(2).filter(value=>!['--reviewed-batch-0016','--reviewed-initial-0017','--reviewed-identity-0018','--profile-coordinator','--inject-fd7-callback-failure','--fd7-two-rounds'].includes(value)).map(Number);if(counts.length!==1||counts.some(n=>!Number.isSafeInteger(n)||n<1||n>15000))throw new Error('Provide counts 1..15000.');
+if(twoRounds&&(!reviewedIdentitySchema||![3,129].includes(counts[0])))throw Error('two rounds require the reviewed FD7 diagnostic');
 if(injectDiagnosticFailure&&!reviewedIdentitySchema)throw Error('diagnostic failure injection requires reviewed identity fixture');
 const probes=[['schedule-inspection','GET','/api/campaigns/campaign/schedule-operations/11111111-1111-4111-8111-111111111111',true],['session','GET','/api/session',true],['unsubscribe','GET','/u/synthetic-nonexistent-token',false],['feedback','POST','/api/webhooks/ses',false],['queue-report','GET','/api/campaigns/campaign/report',true],...(realControls?SCHEDULE_CONTROL_PROBES.map(probe=>[`queue-${probe.action}`,'POST',`/api/campaigns/${probe.campaign}/${probe.action}`,true,{operationId:probe.operationId,body:probe.action==='pause'?{}:{confirmName:probe.name}}]):[])];
 for(const count of counts){
@@ -28,14 +32,17 @@ for(const count of counts){
  child.on('message',value=>{if(value.event==='coordinator-ready'){coordinatorPid=value.pid;coordinatorReady=true;maybeReady();}if(value.event==='head'){heads.push(value.head);headTimeline.push({head:value.head,scheduleCommits:value.scheduleCommits,otherCommits: value.otherCommits,elapsedMs:Number((performance.now()-start).toFixed(3))});}if(value.event==='done'){done=true;doneAt=performance.now();}if(value.event==='failed')failure=value.reason;if(value.event==='metrics')metrics=value;if(value.event==='diagnostic-state')diagnosticStates.push(value);if(value.event==='schedule-phases')schedulePhases.push(...value.phases);if(value.event==='fd7-phase')fd7Phases.push({...value,headSource:'coordinator-observation',elapsedMs:Number((performance.now()-start).toFixed(3))});});
  let timedOut=false;
  while(!port&&!failure&&!ended&&!appEnded&&performance.now()-start<240000)await wait(50);
- if(port)while(!done&&!failure&&!ended&&!appEnded&&performance.now()-start<240000){
+ if(port)while((twoRounds?round<2:!done)&&!failure&&!ended&&!appEnded&&performance.now()-start<240000){
   await Promise.all(probes.map(async([name,method,path,implemented,control])=>{
    const begin=performance.now();let status=null,error=null;
    try{const response=await fetch(`http://127.0.0.1:${port}${path}`,{method,headers:{cookie:'posta_session=fixture-session','x-posta-request':'1',...(method==='POST'?{'content-type':'application/json'}:{}),...(control?{'x-posta-operation-id':control.operationId,origin:'http://127.0.0.1'}:{})},...(method==='POST'?{body:JSON.stringify(control?.body??{})}:{}),signal:AbortSignal.timeout(60000)});status=response.status;await response.arrayBuffer();}catch(cause){error=cause?.name==='TimeoutError'?'timeout':'request-failed';}
    samples.push({name,implemented,status,error,round,observedHead:heads.at(-1)??'0',headSource:'driver-monitor',classification:!implemented&&[404,503].includes(status)?'ingress-absent':error?'error':implemented?'implemented-response':'unimplemented-response',...observations.record(control?.operationId,status,error),ms:Number((performance.now()-begin).toFixed(3))});
   }));
-  round++;if(!done)await wait(1000);
+  round++;if(!twoRounds&&!done)await wait(1000);
  }
+ // Never create a third probe to wait for a slow commit notification.
+ if(twoRounds)while(!done&&!failure&&!ended&&!appEnded&&performance.now()-start<240000)await wait(50);
+ if(twoRounds&&round!==2&&!failure)failure='incomplete-fd7-rounds';
  if(appEnded&&!done)failure='application-exited';
  if(!done&&!failure)timedOut=true;
  if(child.connected)child.send({event:'stop'});if(app.connected)app.send({event:'stop'});const exit=await exited,applicationExit=await appExit;
