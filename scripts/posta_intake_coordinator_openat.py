@@ -245,14 +245,16 @@ def _open_absolute_directory(path, owners, final_modes):
     try:
         _directory(fd, (0,), (0o555, 0o755))
         for index, part in enumerate(parts):
-            child = _open_at(fd, part, DIRECTORY_FLAGS)
-            _directory(
-                child,
-                owners if index == len(parts) - 1 else (0,),
-                final_modes if index == len(parts) - 1 else (0o555, 0o755),
-            )
-            os.close(fd)
-            fd = child
+            parent_fd = fd
+            fd = _open_at(parent_fd, part, DIRECTORY_FLAGS)
+            try:
+                _directory(
+                    fd,
+                    owners if index == len(parts) - 1 else (0,),
+                    final_modes if index == len(parts) - 1 else (0o555, 0o755),
+                )
+            finally:
+                os.close(parent_fd)
         return fd
     except BaseException:
         os.close(fd)
@@ -262,12 +264,18 @@ def _open_absolute_directory(path, owners, final_modes):
 def _open_absolute_file(path, owners, mode, limit):
     parent, name = path.rsplit("/", 1)
     parent_fd = _open_absolute_directory(parent or "/", (0,), (0o555, 0o755))
+    fd = None
     try:
-        fd = _open_at(parent_fd, name, FILE_FLAGS)
-        _read_file(fd, owners, mode, limit)
+        try:
+            fd = _open_at(parent_fd, name, FILE_FLAGS)
+            _read_file(fd, owners, mode, limit)
+        finally:
+            os.close(parent_fd)
         return fd
-    finally:
-        os.close(parent_fd)
+    except BaseException:
+        if fd is not None:
+            os.close(fd)
+        raise
 
 
 def _validate_anchor_pin_fd(fd, expected_uid=0, expected_gid=0):

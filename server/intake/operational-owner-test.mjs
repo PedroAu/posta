@@ -1,5 +1,6 @@
 import {createHash, randomUUID, randomBytes} from 'node:crypto';
 import {captureAttemptDelivery,capturedAttemptId} from '../attempt-delivery-binding.mjs';
+import {campaignApprovalSql,createCampaignApprovalOperations} from '../campaign-approvals-engine.mjs';
 import {parseStoredCampaign} from '../campaign-content-contract.mjs';
 import {CAMPAIGN_RUNTIME_SQL} from '../campaign-runtime-status.mjs';
 import {checkCampaign, renderEmail} from '../domain-content.mjs';
@@ -11,7 +12,10 @@ import {consentDomainFailure as failure, validOperationalOwnerEmail} from './ope
 import {operationalScheduleStore} from './operational-schedule-domain.mjs';
 
 export const ownerTestKinds = Object.freeze(['owner-test-prepare','owner-test-finish']);
+const {inspectCampaignApproval} = createCampaignApprovalOperations(parseStoredCampaign);
 const sql = Object.freeze({
+  approvals: 'SELECT revision FROM campaign_approvals WHERE tenant=? AND campaign=? AND invalidated_at IS NULL LIMIT 2',
+  audience: 'SELECT * FROM contacts WHERE tenant=? ORDER BY created DESC',
   contact: 'SELECT * FROM contacts WHERE tenant=? AND email=? COLLATE NOCASE LIMIT 2',
   suppressed: 'SELECT 1 FROM suppressions WHERE tenant=? AND email=? COLLATE NOCASE',
   prior: "SELECT 1 FROM jobs WHERE tenant=? AND campaign=? AND mode='ses-test' LIMIT 1",
@@ -36,7 +40,8 @@ export const ownerTestStatements = Object.freeze([
   ...[SESSION_USER_SQL, 'SELECT value FROM meta WHERE key=?', sql.suppressed, sql.prior, sql.operation, sql.pending,
     CAMPAIGN_RUNTIME_SQL.available, CAMPAIGN_RUNTIME_SQL.read, CAMPAIGN_RUNTIME_SQL.published,
     "SELECT id,data,created FROM entities WHERE tenant=? AND kind='campaigns' AND id=?"].map(query => [query,'get',ownerTestKinds[0]]),
-  [sql.contact,'all',ownerTestKinds[0]],
+  ...[sql.contact,sql.approvals,sql.audience,campaignApprovalSql.suppressions].map(query => [query,'all',ownerTestKinds[0]]),
+  ...[campaignApprovalSql.settings,campaignApprovalSql.revision,campaignApprovalSql.inspectApprovalScoped].map(query => [query,'get',ownerTestKinds[0]]),
   ...[sql.lease,sql.open,sql.insert,sql.prepare].map(query => [query,'run',ownerTestKinds[0]]),
   [sql.current,'get',ownerTestKinds[1]],
   ...[sql.finish,sql.job,sql.close,sql.release].map(query => [query,'run',ownerTestKinds[1]]),
@@ -68,7 +73,18 @@ function inspect(db, anchor, request, config) {
   const {checks} = checkCampaign(campaign,[contact],settings,{ready:false,sender:config.sender});
   const excluded = ['Público com consentimento','Endereço postal da empresa','Provedor e remetente configurados'];
   if (checks.some(check => !check.ok && !excluded.includes(check.label))) throw failure(400);
-  return {campaign, contact, settings, actor:user.id};
+  // Resolve the approval from the authenticated tenant, never from HTTP.
+  // Ambiguous active rows must not select a revision by timestamp.
+  const active = db.prepare(sql.approvals).all(user.tenant,id);
+  if (active.length !== 1) throw failure(409);
+  const review = inspectCampaignApproval(operationalScheduleStore(db), {
+    tenant:user.tenant, campaign:id, revision:active[0].revision, strict:true,
+  });
+  if (!review.current || review.windowState !== 'active' || review.invalidatedAt !== null ||
+      !review.approval || review.approval.invalidated_at !== null || review.approval.actor !== user.id) throw failure(409);
+  const approval = {revision:review.id, id:review.approval.id, at:review.approval.approved_at,
+    versionHash:review.versionHash, audienceHash:review.audienceHash};
+  return {campaign, contact, settings, actor:user.id, approval};
 }
 
 export function inspectNewOwnerTest(db, anchor, request, config) {
@@ -119,10 +135,14 @@ function current(db, plan, acceptedId = null) {
       row.operation_state !== (acceptedId ? 'closed' : 'open')) throw failure(503);
 }
 
-export function ownerTestDelivery(db, anchor, plan) {
+export function assertOwnerTestCurrent(db, anchor, plan) {
   if (digest(inspect(db,anchor,plan.request,plan.config)) !== plan.fingerprint ||
       db.prepare('SELECT value FROM meta WHERE key=?').get(plan.lease)?.value !== 'http') throw failure(503);
   current(db,plan);
+}
+
+export function ownerTestDelivery(db, anchor, plan) {
+  assertOwnerTestCurrent(db,anchor,plan);
   return captureAttemptDelivery(plan.job,plan.attempt);
 }
 

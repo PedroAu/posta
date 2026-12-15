@@ -2,7 +2,7 @@ import {requireSynchronousGuard} from './guard-result.mjs';
 import {captureOwnerTestRequest} from '../owner-test-contract.mjs';
 import {isOwnerSesCoordinator} from './operational-owner-ses-coordinator.mjs';
 import {authorizeOwnerTest,captureOwnerTestProvider,ownerTestKinds,inspectNewOwnerTest,ownerTestPlan,
-  prepareOwnerTest,ownerTestDelivery,markOwnerTestStarted,finishOwnerTest,ownerTestReceipt,ownerTestAuthorityId} from './operational-owner-test.mjs';
+  prepareOwnerTest,ownerTestDelivery,assertOwnerTestCurrent,markOwnerTestStarted,finishOwnerTest,ownerTestReceipt,ownerTestAuthorityId} from './operational-owner-test.mjs';
 import {operationalOwnerTestIdentity} from './operational-supervisor-scope.mjs';
 import {assertFreshOwnerTestDiagnostics} from './operational-provider-diagnostics-channel.mjs';
 import {campaignRevisionFixtureKind, campaignRevisionFixtureEnabled, FIXTURE_REVISION_RECEIPT_SCHEMA_PIN} from './operational-campaign-revision-fixture.mjs';
@@ -1696,6 +1696,11 @@ export async function executeOperationalOwnerTest(context,session,input,diagnost
         const id = await provider.send(delivery, () => {
           // The private sender's challenge can arrive asynchronously. Recheck
           // the original observation and fence before handing over the job.
+          check();
+          assertOperationalSupervisorSession(session,context);
+          state.db.exec('BEGIN');
+          try { assertOwnerTestCurrent(state.db,state.anchor,plan); }
+          finally { if (state.db.isTransaction) state.db.exec('ROLLBACK'); }
           if (!admitted()) throw unavailable();
           beforeSend();
           assertOperationalSupervisorSession(session,context);

@@ -15,6 +15,11 @@ import {composeOwnerSesCoordinator} from '../server/intake/operational-owner-ses
 import {createOwnerSesChannelFixture,closeOwnerSesChannel} from '../server/intake/operational-owner-ses-channel.mjs';
 import {runOwnerSesRuntime} from '../scripts/owner-ses-runtime.mjs';
 
+import {createCampaignApprovalOperations} from '../server/campaign-approvals-engine.mjs';
+import {parseStoredCampaign} from '../server/campaign-content-contract.mjs';
+import {operationalScheduleStore} from '../server/intake/operational-schedule-domain.mjs';
+
+const approvals = createCampaignApprovalOperations(parseStoredCampaign);
 const origin = 'https://posta.example.invalid';
 const owner = 'owner@example.invalid';
 const valid = {email:owner,confirmName:'Curso'};
@@ -30,10 +35,16 @@ test.after(() => {
 async function start(t, options = {}) {
   const f = await createMainV3Fixture({
     staging:true,compact:true,runtimeStatus:true,reviewedBatchSchema:true,queueControls:true,
-    revisionIdentity:true,contacts:1,
+    revisionIdentity:true,revisionReceipts:!!options.fd7,contacts:1,
     beforeSeal(db) {
       db.prepare('INSERT INTO contacts VALUES(?,?,?,?,?,?,?,?,?)').run('owner-contact','tenant',owner,'Owner','Teste','subscribed',1,'fixture',new Date().toISOString());
       db.exec("INSERT INTO users VALUES('other','tenant','other@example.invalid','Other','fixture'); INSERT INTO sessions VALUES('other-session','other',9999999999999); INSERT INTO sessions VALUES('expired','actor',1)");
+      const now = Date.now();
+      const store = operationalScheduleStore(db);
+      const review = {tenant:'tenant',actor:'actor',campaign:'campaign',purpose:'Cursos',now,
+        windowStart:new Date(now+(options.future ? 600000 : -60000)).toISOString(),windowEnd:new Date(now+(options.approvalDuration ?? 3600000)).toISOString()};
+      const {id:revision} = approvals.createCampaignRevisionInTransaction(store,review);
+      if (!options.unapproved) approvals.approveCampaignRevisionInTransaction(store,{...review,revision,actor:options.actor ?? 'actor'});
       options.seed?.(db);
     },
   });
@@ -100,7 +111,7 @@ async function start(t, options = {}) {
       !(options.loseFence && afterAdmission>=options.loseFence),generation:config.generationId,
       hostId:'synthetic-host',bootId:'11111111-1111-4111-8111-111111111111',localGeneration:'22222222-2222-4222-8222-222222222222'}; },
   };
-  const pair = domainChannelPair();
+  const pair = options.fd7 ?? domainChannelPair();
   let diagnostics = options.legacy ? v1 : {channel,config,...(!options.unbound && {ownerTest})};
   if (options.privateSender) {
     const material = {
@@ -147,6 +158,10 @@ async function start(t, options = {}) {
     });
   }
   const loop = runOperationalDomainRequests(pair.coordinator,context,supervisor,diagnostics).catch(()=>{});
+  if (options.fd7) {
+    t.after(async () => { pair.close(); await loop; });
+    return {commands,read,f,closedEndpoints};
+  }
   const server = createOperationalApplication({channel:pair.application,appUrl:origin}).listen(0,'127.0.0.1');
   await once(server,'listening');
   t.after(async () => {
@@ -164,6 +179,34 @@ async function start(t, options = {}) {
   };
   return {post,commands,read,f,closedEndpoints};
 }
+
+test('FD7 review, approval and private owner test share one MAIN journal',linux,async t => {
+  const {exerciseApprovedOwner} = await import('./helpers/operational-owner-approved-fd7.mjs');
+  await exerciseApprovedOwner(t,start,import.meta.url);
+});
+
+for (const expired of [false,true]) test('owner approval at private challenge is '+(expired?'expired':'active'),linux,async t => {
+  // Preserve the checkpoint writer barrier. Only the local wall clock
+  // advances, leaving the supervisor session and provider credential valid.
+  const startTime = Date.now();
+  t.mock.timers.enable({apis:['Date'],now:startTime});
+  let challenges = 0;
+  const app = await start(t,{privateSender:true,approvalDuration:1000,async beforeChallenge() {
+    challenges++;
+    t.mock.timers.setTime(startTime+(expired ? 1001 : 999));
+  }});
+  assert.equal((await app.post()).status,expired ? 503 : 201);
+  assert.equal(challenges,1);
+  const rows = app.read();
+  assert.equal(rows.attempts.length,1);
+  assert.equal(rows.attempts[0].state,expired ? 'uncertain' : 'accepted');
+  assert.equal(rows.leases,0);
+  assert.deepEqual(rows.history,['owner-test-prepare','owner-test-finish']);
+  assert.equal(app.commands.length,expired ? 0 : 1);
+  assert.notEqual((await app.post()).status,201);
+  assert.deepEqual(app.read(),rows);
+  assert.equal(app.commands.length,expired ? 0 : 1);
+});
 
 for (const scenario of ['accepted','corruptReply','denyAtChallenge','loseConfirmation','fail']) {
   test('owner SES private service via HTTP and journal / '+scenario,linux,async t => {
@@ -276,6 +319,10 @@ for (const [label,options,status] of [
   ['invalid fence',{revoked:true},503],
   ['suppressed owner',{seed:db=>db.exec("INSERT INTO suppressions VALUES('tenant','OWNER@example.invalid','2026-01-01')")},400],
   ['unsubscribed owner',{seed:db=>db.exec("UPDATE contacts SET consent=0,status='unsubscribed' WHERE id='owner-contact'")},400],
+  ['unapproved revision',{unapproved:true},409],
+  ['future approval window',{future:true},409],
+  ['approval from another actor',{actor:'other'},409],
+  ['changed approved subject',{seed:db=>db.exec("UPDATE entities SET data=json_set(data,'$.subject','Alterado') WHERE id='campaign'")},409],
   ['maintenance',{seed:db=>db.exec("INSERT INTO meta VALUES('posta_maintenance_state','active')")},409],
 ]) test('no owner test reservation with '+label,linux,async t => {
   const {post,commands,read,f} = await start(t,options);

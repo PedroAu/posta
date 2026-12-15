@@ -23,7 +23,7 @@ UID = 28631
 CASE = Path('/run/v5-case')
 CASES = ('runtime', 'main', 'spool', 'extra-pid', 'extra-fd')
 SOURCES = {
-    'posta_intake_coordinator_openat': '893569b52e1e4f37be4ac944cc909f56aee112d1aec9c6edff73bfa1bc875f3d',
+    'posta_intake_coordinator_openat': '6e91ec9a85a8779ae2872de6643471eb7c323ebd80c0a7e7c5e14f928ad4f355',
     'posta_spool_closed_launcher_population': '3df2da8a086c6c3c9d4e6667c1e4dd5bd96ccca9953adcaa05267d0c0f8af7f6',
     'posta_supervisor_operation_scope': 'c4caf6e07dd1a3312c19827ab00d0f29fd8091d7c369f8f43e486ce301a7030e',
     'posta_spool_scope_protocol': 'd769cc5612c34e9fe649902f5506a2df1d6adfe35f70ec3813b9458a706a51b9',

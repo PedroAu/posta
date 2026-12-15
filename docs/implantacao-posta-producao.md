@@ -1,5 +1,7 @@
 # Quadro de implantação do Posta
 
+**15/12/2026 às 16h54.** Identidade AWS e função de implantação conferidas. EC2 ligada e SSM online. O [inventário proposto](qa/post-p1-host-metadata-package-20261215.md) depende de concessão temporária específica. Para a troca ainda faltam contenção dos escritores, cópia identificada com custódia e recuperação, operação conjunta do supervisor com aprovação e registro de eventos, revisão implantada e função SES específica. Uma [reversão sobre gravações novas](qa/story-1-1-2-v0-cut-reversal-20261215.md) poderia perder descadastros. Manter a instalação atual e a V0 preservadas. Sem disparo ou agendamento.
+
 **15/12/2026 às 12h02.** A [chamada nativa do supervisor](qa/posta-ec2-compat-20261215.json) funcionou com o socket de um filho do processo de prova. A permissão e o documento temporários foram removidos. Falta validar a instalação completa.
 
 **15/12/2026 às 11h11.** A [verificação autorizada da EC2](qa/posta-supervisor-ses-20261215.md#verificação-executada-na-ec2-às-11h11) encontrou `posta.service` ativo e os cinco novos serviços ausentes do systemd. A biblioteca não expõe pidfd_getfd. A [correção passou em Linux isolado](qa/posta-supervisor-pos-ec2-20261215.json) antes da prova complementar no servidor. Documento e permissão temporária removidos. Primeiro envio bloqueado.

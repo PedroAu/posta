@@ -1,5 +1,7 @@
 # Estado consolidado da Posta
 
+> **15/12/2026 às 16h54.** A [revisão 06c04c0 passou no GitHub](https://github.com/PedroAu/posta/actions/runs/49628116890). A [Story 1.1](stories/1.1.story.md#1512--aprovação-vinculada-ao-teste-do-titular) agora verifica a aprovação do titular no motor. No laboratório, a revisão, aprovação e preparação da mensagem foram confirmadas no mesmo diário, com uma chamada simulada e recusa de nova tentativa. O perfil integrado segue fechado em produção. O [plano do primeiro teste](goal-posta-primeiro-envio-20261215.md) separa os resultados de código, instalação e entrega.
+
 > **15/12/2026 às 12h02.** [A EC2 confirmou a alternativa nativa do supervisor](qa/posta-ec2-compat-20261215.json) em um serviço temporário com um processo filho. A permissão e o documento foram removidos. A prova não iniciou o Posta. Permanecem pendentes os serviços da nova versão, o veto durável de descadastros, a migração e o teste interno. O proprietário decidiu exigir nova senha na migração.
 
 > **15/12/2026 às 11h11.** A [verificação autorizada da EC2](qa/posta-supervisor-ses-20261215.md#verificação-executada-na-ec2-às-11h11) encontrou `posta.service` ativo e os cinco novos serviços ausentes do systemd. A biblioteca não expõe pidfd_getfd. A [correção passou em Linux isolado](qa/posta-supervisor-pos-ec2-20261215.json) antes da verificação complementar das 12h02. Documento e permissão temporária removidos. Primeiro envio bloqueado.

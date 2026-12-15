@@ -1,3 +1,4 @@
+import errno
 import hashlib
 import importlib.util
 import json
@@ -143,6 +144,33 @@ class IntakeCoordinatorOpenatTest(unittest.TestCase):
             {"credential_directory_fd": values[0], "releases_root_fd": values[1]}
         )
         return self.contract
+
+    def _assert_rejected_child_closed(self, path, flags, open_absolute):
+        # Supply a real child without trusting the permissions of a host tmpdir.
+        child = os.open(path, flags)
+        self.opened.append(child)
+        with mock.patch.object(MODULE, "_open_at", return_value=child) as opened:
+            with self.assertRaisesRegex(RuntimeError, "coordinator context unavailable"):
+                open_absolute()
+        opened.assert_called_once()
+        parent = opened.call_args.args[0]
+        for fd in (parent, child):
+            with self.assertRaises(OSError) as closed:
+                os.fstat(fd)
+            self.assertEqual(closed.exception.errno, errno.EBADF)
+        self.opened.remove(child)
+
+    def test_absolute_file_closes_child_on_invalid_mode(self):
+        self._assert_rejected_child_closed(
+            self.launcher, MODULE.FILE_FLAGS,
+            lambda: MODULE._open_absolute_file("/launcher.py", (os.geteuid(),), 0o444, 1 << 20),
+        )
+
+    def test_absolute_directory_closes_child_on_invalid_mode(self):
+        self._assert_rejected_child_closed(
+            self.credentials, MODULE.DIRECTORY_FLAGS,
+            lambda: MODULE._open_absolute_directory("/credentials", (os.geteuid(),), (0o755,)),
+        )
 
     def test_pins_content_addressed_release_manifest_unit_and_artifacts(self):
         contract = self._prepare()

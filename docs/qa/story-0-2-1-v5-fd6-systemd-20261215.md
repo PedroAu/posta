@@ -38,3 +38,7 @@ O perfil de teste implementa a verificação local de origem, policy e processo 
 - `tests/linux/run-spool-v5-fd6-systemd.sh`
 - `tests/linux/spool-v5-fd6-systemd.py`
 - `docs/qa/story-0-2-1-v5-fd6-systemd-20261215.md`
+
+## Revalidação após a correção do inicializador
+
+Os hashes acima correspondem ao lote D. Com a correção de fechamento dos descritores rejeitados, o entrypoint passou a `1bafd4670597fc3697e4a67869474be2d7353022a9a58bfbfcd1100bfeffba35` e o manifesto a `d48cd739b714a037ff951fa9f55118dbd2a21c60627dac8cb42f28e237c73439`. Em 15/12 às 16h49, os cinco cenários passaram de novo, com três negociações e nenhuma concessão.

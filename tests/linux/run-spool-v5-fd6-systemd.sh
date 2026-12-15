@@ -4,7 +4,7 @@ set -eu
 root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd -P)
 image=posta-systemd-fixture:20261202
 expected=sha256:2112f316cbc398294094df1850c75d4b70a0c50f4fb9a4b495f7a2c521b42d29
-entry=3fbe7dd46d5dc34ae4fc7087d95ace34470f2a5f1b1f7c73534b416f7c7db0c6
+entry=1bafd4670597fc3697e4a67869474be2d7353022a9a58bfbfcd1100bfeffba35
 test "$(docker image inspect "$image" --format '{{.Id}}')" = "$expected"
 stage=$(mktemp -d)
 container=
