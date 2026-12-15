@@ -80,7 +80,7 @@ function closeFds(...fds){
 
 function pinStat(fd,path,mode,kind='file'){
   const data=fstatSync(fd,{bigint:true}),atPath=lstatSync(path,{bigint:true});
-  if(!isAbsolute(path)||realpathSync(path)!==path||!equal(data,atPath,pinFields)||
+  if(!isAbsolute(path)||realpathSync.native(path)!==path||!equal(data,atPath,pinFields)||
       data.uid!==BigInt(process.getuid())||data.gid!==BigInt(process.getgid())||(data.mode&0o7777n)!==mode||
       (kind==='directory'? !data.isDirectory() : !data.isFile()||data.nlink!==1n))fail();
   return Object.freeze(Object.fromEntries(stableFields.map(key=>[key,String(data[key])])));
@@ -274,8 +274,17 @@ export function closeMainReceiptPossessionFixture(possession){
 export function handoffMainReceiptPossessionFixture(possession,destination){
   const observation=inspectMainReceiptPossessionFixture(possession);
   const {state,authority}=possessions.get(possession);
+  // Only the unopened-for-write compound fixture may keep a verified
+  // gateway. A normal handoff still reopens and audits on each inspection.
+  const compound=inspectMainReceiptBindingPeerFixture(authority.bindingPeer).compoundActivation;
+  const requireImage=compound?()=>{
+    assertActivationState(state);
+    const digest=digestFd(state.mainFd);
+    assertActivationState(state);
+    return digest;
+  }:undefined;
   receiveMainReceiptPossessionFixture(destination,{
-    state,observation,bindingPeer:authority.bindingPeer,
+    state,observation,bindingPeer:authority.bindingPeer,requireImage,
     checkRuntime(){
       assertBindingAuthorityLive(authority);
       assertActivationRuntimeFence(state);
@@ -964,9 +973,8 @@ function seededReviewFence(review,full=true){
   if(!review.verifySource&&(!equal(pin.version,pinStat(pinFd,pin.path,0o400n),stableFields)||
      (full&&digestFd(pinFd)!==pin.digest)))fail();
   for(const suffix of ['-wal','-shm','-journal']){
-    let sidecar;
-    try{sidecar=lstatSync(state.mainPath+suffix,{bigint:true});}
-    catch(error){if(error.code==='ENOENT')continue;throw error;}
+    const sidecar=lstatSync(state.mainPath+suffix,{bigint:true,throwIfNoEntry:false});
+    if(sidecar===undefined)continue;
     if(suffix!=='-journal'||state.db.isTransaction!==true||!sidecar.isFile()||sidecar.nlink!==1n||
        sidecar.uid!==BigInt(process.getuid())||sidecar.gid!==BigInt(process.getgid())||
        (sidecar.mode&0o7777n)!==0o600n)fail();

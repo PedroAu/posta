@@ -2,7 +2,7 @@ import {campaignRevisionFixtureEnabled,FIXTURE_REVISION_RECEIPT_SCHEMA_PIN} from
 import {
   authenticateMainCheckpointV2JournalHead, closeFreshnessJournalVerifier, createMainCheckpointV2JournalHeadVerifier,
 } from './freshness-journal-verifier.mjs';
-import {closeMainCheckpointV2Gateway, describeMainCheckpointV2Gateway, openMainCheckpointV2Gateway} from './main-checkpoint-v2-gateway.mjs';
+import {assertMainCheckpointV2Gateway, captureMainCheckpointV2ReadRoots, closeMainCheckpointV2Gateway, describeMainCheckpointV2Gateway, openMainCheckpointV2Gateway} from './main-checkpoint-v2-gateway.mjs';
 import {checkpointBusinessCatalogueHashV2} from './stage-revision-identity-schema-v2.mjs';
 import {claimMainReceiptWriteCommitTicketFixture} from './operational-main-receipt-supervisor-fixture.mjs';
 
@@ -15,6 +15,12 @@ function requireFixture(){
 }
 
 export function authenticateMainReceiptFixtureHead(db,journalConfig,genesis,lease,read){
+  return inspectHead(db,journalConfig,genesis,lease,read);
+}
+
+// The retained handle is private to one compound pre-write handoff. It can
+// never be supplied to the public head reader or carried into a commit.
+function inspectHead(db,journalConfig,genesis,lease,read,image){
   requireFixture();
   const {schemaHash,indexCatalogHash,...identity}=journalConfig;
   const config={...identity,db,genesis,assertFence:lease.check,resourceKind:'main',orderedSpool:false};
@@ -23,7 +29,14 @@ export function authenticateMainReceiptFixtureHead(db,journalConfig,genesis,leas
   try{
     db.exec('BEGIN');
     const head=authenticateMainCheckpointV2JournalHead(verifier);
-    gateway=openMainCheckpointV2Gateway({...config,expectedRoot:head.snapshot});
+    if(image?.gateway){
+      gateway=image.gateway;
+      assertMainCheckpointV2Gateway(gateway,config);
+      captureMainCheckpointV2ReadRoots(gateway,{expectedGlobalRoot:head.snapshot});
+    }else{
+      gateway=openMainCheckpointV2Gateway({...config,expectedRoot:head.snapshot});
+      if(image)image.gateway=gateway;
+    }
     const catalogue=describeMainCheckpointV2Gateway(gateway);
     if(checkpointBusinessCatalogueHashV2(db)!==FIXTURE_REVISION_RECEIPT_SCHEMA_PIN||
        catalogue.schemaHash!==schemaHash||catalogue.indexCatalogHash!==indexCatalogHash)fail();
@@ -32,7 +45,7 @@ export function authenticateMainReceiptFixtureHead(db,journalConfig,genesis,leas
     if(db.prepare('PRAGMA query_only').get().query_only!==1)fail();
     return read(tuple);
   }finally{
-    if(gateway)closeMainCheckpointV2Gateway(gateway);
+    if(gateway&&!image)closeMainCheckpointV2Gateway(gateway);
     closeFreshnessJournalVerifier(verifier);
     if(db.isTransaction)db.exec('ROLLBACK');
   }
@@ -83,8 +96,14 @@ export function commitMainReceiptCoordinatorFixture(context,ticket,pinFd,input){
   if(!owned)fail();
   const {seed,guard,clock}=claimMainReceiptWriteCommitTicketFixture(ticket,context);
   contexts.delete(context);
+  releaseImage(owned);
   try{return owned.commitReview(pinFd,input,seed,guard,clock);}
   catch(error){owned.close();throw error;}
+}
+
+function releaseImage(owned){
+  if(owned.image?.gateway)closeMainCheckpointV2Gateway(owned.image.gateway);
+  delete owned.image;
 }
 
 export async function inspectMainReceiptCoordinatorFixture(context){
@@ -99,7 +118,20 @@ export async function inspectMainReceiptCoordinatorFixture(context){
     return version;
   };
   const checkHead=()=>{
-    const head=authenticateMainReceiptFixtureHead(db,journalConfig,history.verified.genesis,lease);
+    // Bind the initial full audit AND every later journal/root check to the
+    // same complete database bytes, connection and unchanged physical pin.
+    // Reject drift rather than silently renewing the image.
+    const checkImage=()=>{
+      if(!owned.requireImage)return;
+      const digest=owned.requireImage(),revision=readDataVersion();
+      const changes=db.prepare('SELECT total_changes() AS n').get().n;
+      if(!Number.isSafeInteger(changes)||changes<0)fail();
+      const image=owned.image??={db,digest,revision,changes};
+      if(image.db!==db||image.digest!==digest||image.revision!==revision||image.changes!==changes)fail();
+    };
+    checkImage();
+    const head=inspectHead(db,journalConfig,history.verified.genesis,lease,undefined,owned.image);
+    checkImage();
     if(headFields.some(field=>head[field]!==owned.observation.head[field]))fail();
   };
   try{
@@ -131,5 +163,6 @@ export function closeMainReceiptCoordinatorFixture(context){
   const owned=contexts.get(context);
   if(!owned)return;
   contexts.delete(context);
+  releaseImage(owned);
   owned.close();
 }

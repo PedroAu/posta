@@ -92,7 +92,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        fixture: [ordinary, administrative, release]
+        fixture: [ordinary, administrative, stage-batch, release, receipt-baseline, receipt-approval, receipt-preparation, receipt-write]
 
     steps:
       - name: Checkout code
@@ -111,7 +111,8 @@ jobs:
 
       - name: Run tests
         # The materializer requires Linux UID 0, while recovery fixtures
-        # require a non-root owner. Run each test file exactly once.
+        # require a non-root owner. Keep time-sensitive tests off competing
+        # workers. The receipt file is partitioned by disjoint test names.
         env:
           POSTA_NODE_TEST_GROUP: ${{ matrix.fixture }}
         run: |
@@ -137,7 +138,6 @@ jobs:
             tests/schedule-certificate-fastpath-v2.test.mjs
             tests/schedule-publish-0018-operational.test.mjs
             tests/schedule-publish-fastpath-v2.test.mjs
-            tests/stage-batch-fastpath-v2.test.mjs
             tests/stage-initial-fastpath-v2.test.mjs
             tests/stage-revision-identity-fastpath-v2.test.mjs
           )
@@ -150,7 +150,6 @@ jobs:
             tests/architect-unsubscribe-readset-review.test.mjs
             tests/campaign-revision-receipts.test.mjs
             tests/data-unsubscribe-effective-selection-review.test.mjs
-            tests/main-checkpoint-receipt-migration-materializer.test.mjs
             tests/main-checkpoint-receipt-migration-plan.test.mjs
             tests/operational-campaign-revision-inspect.test.mjs
             tests/operational-campaign-revision-write.test.mjs
@@ -162,12 +161,15 @@ jobs:
             tests/qa-unsubscribe-fd7-selector-review.test.mjs
             tests/qa-unsubscribe-page129-cleanup.test.mjs
           )
-          for file in "${administrative_tests[@]}" "${release_tests[@]}"; do
+          batch=tests/stage-batch-fastpath-v2.test.mjs
+          receipts=tests/main-checkpoint-receipt-migration-materializer.test.mjs
+          root_tests=("${administrative_tests[@]}" "${release_tests[@]}" "$batch" "$receipts")
+          for file in "${root_tests[@]}"; do
             test -f "$file"
           done
           ordinary_tests=()
           for file in tests/*.test.mjs; do
-            for administrative_file in "${administrative_tests[@]}" "${release_tests[@]}"; do
+            for administrative_file in "${root_tests[@]}"; do
               if [[ "$file" == "$administrative_file" ]]; then
                 continue 2
               fi
@@ -190,10 +192,20 @@ jobs:
               --env PYTHONPYCACHEPREFIX=/tmp/pycache \
               "$image" node --test --test-concurrency=2 "$@"
           }
+          # The complement includes the offline full audit, lease-loss tests
+          # and any new cases. No retries or changes to grant deadlines.
+          approval='^isolated E2 approval: '
+          preparation='^same-generation E2 preparation: (?!write-)'
+          writes='^same-generation E2 preparation: write-'
           case "$POSTA_NODE_TEST_GROUP" in
             ordinary) run_tests "$(id -u)" "$(id -g)" "${ordinary_tests[@]}" ;;
             administrative) run_tests 0 0 "${administrative_tests[@]}" ;;
+            stage-batch) run_tests 0 0 "$batch" ;;
             release) run_tests 0 0 "${release_tests[@]}" ;;
+            receipt-baseline) run_tests 0 0 --test-skip-pattern="$approval|$preparation|$writes" "$receipts" ;;
+            receipt-approval) run_tests 0 0 --test-name-pattern="$approval" "$receipts" ;;
+            receipt-preparation) run_tests 0 0 --test-name-pattern="$preparation" "$receipts" ;;
+            receipt-write) run_tests 0 0 --test-name-pattern="$writes" "$receipts" ;;
             *) exit 1 ;;
           esac
 

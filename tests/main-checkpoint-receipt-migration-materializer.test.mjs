@@ -84,7 +84,7 @@ const sameGenerationModes=['legitimate','forged-revision','forged-parent','forge
   'lease-loss','raw-c2','sqlite-aba','grant-legitimate','grant-session','grant-head','grant-seed',
   'grant-authority-loss','grant-lease-loss','grant-timeout','grant-clock','grant-raw-c2','write-legitimate',
   'write-expired','write-ttl','write-aba','write-commit-unknown','write-authority-loss','write-lease-loss','write-ack-loss',
-  'write-lost-response','write-late-window','write-seed','write-tenant'];
+  'write-lost-response','write-late-window','write-seed','write-tenant','prewrite-image-aba'];
 const activationDir=path=>`${path}.activation`;
 const permissions=path=>lstatSync(path).mode&0o777;
 const flockHelper='import fcntl; fcntl.flock(3, fcntl.LOCK_EX|fcntl.LOCK_NB)';
@@ -237,6 +237,26 @@ async function verifySameGenerationPreparation({fixtureTest,scenario,coordinator
   const before=oracle();
   try{
     const grant=await requestMainReceiptSupervisorReviewWriteGrantFixture(supervisorSession,coordinator);
+    if(scenario==='prewrite-image-aba'){
+      // Two commits leave the same user_version and journal head. A prior
+      // verified gateway must not survive a different physical image.
+      const other=new DatabaseSync(path);
+      try{
+        const version=other.prepare('PRAGMA user_version').get().user_version;
+        other.exec(`PRAGMA user_version=${version+1}`);
+        other.exec(`PRAGMA user_version=${version}`);
+        assert.equal(other.prepare('PRAGMA user_version').get().user_version,version);
+      }finally{other.close();}
+      assert.deepEqual(oracle(),before);
+      // Exercise the write path first. An expired session or a consumed
+      // grant would fail at the FD6 handshake, not this physical pin check.
+      await assert.rejects(executeMainReceiptSupervisorReviewWriteFixture(grant,coordinator,pinFd,seededRequest),
+        {message:'Ativação 0019 da fixture indisponível.'});
+      await assert.rejects(inspectMainReceiptSupervisorReviewWriteGrantFixture(grant));
+      await assert.rejects(inspectMainReceiptCoordinatorFixture(coordinator));
+      assert.deepEqual(oracle(),before);
+      return;
+    }
     await assert.rejects(prepareMainReceiptSupervisorApprovalFixture(grant));
     await assert.rejects(requestMainReceiptSupervisorApprovalInspectionGrantFixture(grant));
     await assert.rejects(requestMainReceiptSupervisorPreparedApprovalWriteGrantFixture(grant));

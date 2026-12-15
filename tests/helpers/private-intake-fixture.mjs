@@ -26,7 +26,7 @@ export function privateIntakeFixture(overrides = {}, existing) {
     initializeManagedSpoolSchema(db);
     if (overrides.ordered) initializeCandidateReceiptOrder(db);
     db.exec("COMMIT");
-    createNonceAllocator(db, undefined, "managed").initialize({ installationId: "i", purpose: "payload", epochId: "e", prefix: Buffer.from([1, 2, 3, 4]) });
+    createNonceAllocator(db, undefined, "managed").initialize({ installationId: identity.installationId, purpose: "payload", epochId: "e", prefix: Buffer.from([1, 2, 3, 4]) });
     db.exec(FRESHNESS_JOURNAL_SCHEMA.head);
     db.exec(FRESHNESS_JOURNAL_SCHEMA.log);
     db.exec("BEGIN");

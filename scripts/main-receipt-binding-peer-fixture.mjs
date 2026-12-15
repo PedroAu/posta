@@ -298,9 +298,10 @@ function takeSupervisorChannel(peer,branded){
   if(state.supervisorClaimed||!state.supervisorSocket)throw fail();
   state.supervisorClaimed=true;
   const assertLive=()=>{
-    inspectMainReceiptBindingPeerFixture(peer);
+    const identity=inspectMainReceiptBindingPeerFixture(peer);
     if(state.supervisorSocket.destroyed||state.supervisorSocket.readableEnded||
        fdPin(state.supervisorFd)!==state.supervisorInode)throw fail();
+    return identity;
   };
   let busy=false;
   return Object.freeze({

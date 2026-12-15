@@ -125,12 +125,14 @@ async function start(t, options = {}) {
       else reply.resolve(options.corruptReply ? {...value,requestHash:'0'.repeat(64)} : value);
     });
     const stop = new AbortController();
+    const ingress = options.ingressFence?.(config);
     const runtime = runOwnerSesRuntime(service,material,{
       createSts:() => ({async send() {
         return {Account:config.accountId,Arn:'arn:aws:sts::'+config.accountId+':assumed-role/OwnerTestOnly/test-session',
           $metadata:{httpStatusCode:200}};
       },destroy(){}}),
       createSes:() => ({async send(command) {
+        if (ingress) return ingress.syntheticStart(command,commands,read);
         commands.push({name:command.constructor.name,input:command.input,before:read(),held});
         if (options.loseConfirmation) f.holdConfirm();
         if (options.fail) throw new Error('private provider exception');
@@ -138,7 +140,7 @@ async function start(t, options = {}) {
       },destroy(){}}),
     },stop.signal).then(()=>true,()=>false);
     t.after(async () => { stop.abort(); closeOwnerSesChannel(coordinator); await runtime; });
-    const {hostId,withSendFence,verifySendFence,assertSendingAllowed} = ownerTest;
+    const {hostId,withSendFence,verifySendFence,assertSendingAllowed} = ingress ?? ownerTest;
     diagnostics = composeOwnerSesCoordinator({channel,config},coordinator,material.config,{
       hostId,withSendFence,verifySendFence,assertSendingAllowed:(value,tenant) =>
         !(challenged && options.denyAtChallenge) && assertSendingAllowed(value,tenant),
@@ -403,4 +405,14 @@ os.execv(sys.argv[1], sys.argv[1:])
   closeOperationalIngressChannel(coordinator);
   assert.throws(() => observeClosedIngressVeto(coordinator));
   console.log('FD32 veto verified');
+});
+
+test('durable ingress veto and owner challenge share one installation lock',linux,async t => {
+  const {exerciseIngressFence} = await import('./helpers/ingress-consent-fence-fixture.mjs');
+  await exerciseIngressFence(t,start);
+});
+
+test('serialized ingress notice and synthetic provider start',linux,async t => {
+  const {exerciseSupervisorOrder} = await import('./helpers/ingress-consent-fence-fixture.mjs');
+  await exerciseSupervisorOrder(t,start);
 });

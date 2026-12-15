@@ -30,10 +30,18 @@ test('full 0016 batch reproof, fixed writes, uncertain confirmation and recovery
  try{
   context=await f.load();session=createMainV3Supervisor(context,'normal',true);diagnostics=createMainV3Diagnostics(context);
   const tick=()=>executeOperationalScheduleTick(context,session,diagnostics.channel,diagnostics.config);
-  for(const step of ['compact-start','compact-page','compact-page','compact-activate','initial'])assert.equal((await tick()).value.step,step);
+  const expectStep=async(step)=>{
+   let result;
+   try{result=await tick();}
+   catch(cause){throw new Error(`0016 scheduler failed during ${step}`,{cause});}
+   assert.equal(result.value?.step,step,`0016 scheduler result: ${result.state}`);
+  };
+  for(const step of ['compact-start','compact-page','compact-page','compact-activate','initial'])await expectStep(step);
   const before=reserves();
   DatabaseSync.prototype.prepare=function(sql){if(sql==='PRAGMA main.integrity_check(1)')audits++;if(sql.includes('FROM main."campaign_revisions" WHERE'))reads.push(reserves());return prepare.call(this,sql);};
+  const beforeBatch=f.calls.length;
   f.holdConfirm();await assert.rejects(tick());DatabaseSync.prototype.prepare=prepare;
+  assert.deepEqual(f.calls.slice(beforeBatch),['observeHead','reserve','observe','confirm','observe']);
   assert.equal(audits,0);assert.ok(reads.includes(before));assert.ok(reads.includes(before+1));
   assert.equal(reserves(),6);await assert.rejects(tick());assert.equal(reserves(),6);
   context=await f.load();assert.equal(context.status().recoveryRequired,true);recovery=createMainV3Supervisor(context,'recovery');f.releaseConfirm();
@@ -41,7 +49,7 @@ test('full 0016 batch reproof, fixed writes, uncertain confirmation and recovery
   context=await f.load();assert.equal(context.status().recoveryRequired,false);
   closeOperationalSupervisorSession(session);closeProviderDiagnosticsChannel(diagnostics.channel);session=createMainV3Supervisor(context,'normal',true);diagnostics=createMainV3Diagnostics(context);
   DatabaseSync.prototype.prepare=function(sql){if(sql==='PRAGMA main.integrity_check(1)')audits++;return prepare.call(this,sql);};
-  assert.equal((await tick()).value.step,'publish');DatabaseSync.prototype.prepare=prepare;assert.equal(audits,0);
+  await expectStep('publish');DatabaseSync.prototype.prepare=prepare;assert.equal(audits,0);
   const db=new DatabaseSync(f.mainPath,{readOnly:true});try{
    assert.equal(supportsStageBatchWriteSchemaV2(db),true);
    for(const table of ['jobs','campaign_schedule_staged_jobs','campaign_job_approvals','intake_job_consent','posta_visible_jobs'])assert.equal(db.prepare(`SELECT count(*) n FROM ${table}`).get().n,129);

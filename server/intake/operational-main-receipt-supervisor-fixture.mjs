@@ -70,8 +70,9 @@ export function claimMainReceiptSupervisorSessionFixtureChannel(ticket,peer){
 
 function sessionState(session){
   const state=sessions.get(session);
-  if(!state||inspectMainReceiptBindingPeerFixture(state.peer)!==state.identity)fail();
-  state.channel.assertLive();
+  // This private channel is bound to the peer at session creation. Check
+  // the identity from its live process and FD inspection in the same pass.
+  if(!state||state.channel.assertLive()!==state.identity)fail();
   return state;
 }
 

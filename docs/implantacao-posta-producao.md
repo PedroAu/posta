@@ -1,6 +1,8 @@
 # Quadro de implantação do Posta
 
-**15/12/2026 às 11h11.** A [verificação autorizada da EC2](qa/posta-supervisor-ses-20261215.md#verificação-executada-na-ec2-às-11h11) encontrou `posta.service` ativo e os cinco novos serviços ausentes do systemd. A biblioteca não expõe pidfd_getfd. A [correção passou em Linux isolado](qa/posta-supervisor-pos-ec2-20261215.json) e aguarda validação no servidor. Documento e permissão temporária removidos. Primeiro envio bloqueado.
+**15/12/2026 às 12h02.** A [chamada nativa do supervisor](qa/posta-ec2-compat-20261215.json) funcionou com o socket de um filho do processo de prova. A permissão e o documento temporários foram removidos. Falta validar a instalação completa.
+
+**15/12/2026 às 11h11.** A [verificação autorizada da EC2](qa/posta-supervisor-ses-20261215.md#verificação-executada-na-ec2-às-11h11) encontrou `posta.service` ativo e os cinco novos serviços ausentes do systemd. A biblioteca não expõe pidfd_getfd. A [correção passou em Linux isolado](qa/posta-supervisor-pos-ec2-20261215.json) antes da prova complementar no servidor. Documento e permissão temporária removidos. Primeiro envio bloqueado.
 
 **15/12/2026.** O [ensaio do supervisor](qa/posta-supervisor-ses-20261215.md) passou duas vezes, com seis serviços e autenticação completa. O canal privado V2 precisa ser instalado nas duas pontas com identidades distintas. A função remetente, o processamento durável dos eventos, a trava de envio, a migração e a validação da instalação seguem pendentes. A consulta individual de supressão foi concluída e sua permissão removida. Produção permanece bloqueada.
 

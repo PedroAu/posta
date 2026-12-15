@@ -1,46 +1,51 @@
-# Posta | Primeiro envio interno em produção
+# Posta | Plano do goal para o primeiro envio em produção
 
-**Execução autorizada e reiniciada em 15/12/2026.** Pedro incluiu commit, push e deploy. As campanhas permanecem desativadas.
+**15/12/2026 · Story 1.1 · Goal ativado às 15h44 de Brasília.** Prioridade de hoje para as quatro frentes. O prazo depende das provas de segurança e de recuperação. Nenhuma campanha será ativada.
 
-## Objetivo
+## Objetivo e critério de conclusão
 
-Fazer uma única tentativa de envio pelo Posta em produção, de e para `pedro@rhcursos.com.br`, com o rascunho aprovado e as campanhas desativadas. Registrar a tentativa no Posta, a aceitação pelo SES e a confirmação de recebimento do proprietário. A meta é concluir hoje, condicionada às provas e autorizações de produção.
+Implantar a revisão validada do Posta e realizar uma única tentativa interna pelo aplicativo, de e para `pedro@rhcursos.com.br`, com o rascunho aprovado. Registrar separadamente a tentativa persistida, a aceitação pelo Amazon SES, o evento de entrega e a confirmação de recebimento de Pedro. Se o resultado for incerto, consultar os registros e reconciliar sem reenviar. Manter o goal pendente até confirmar a entrega real.
 
-## Ponto de partida
+## Consumo semanal e parada
 
-Na [verificação da EC2](qa/posta-ec2-supervisor-20261215.json), o serviço atual estava ativo e os cinco novos serviços estavam ausentes do systemd. A [correção do supervisor](qa/posta-supervisor-pos-ec2-20261215.json) passou em Linux isolado. A [consulta individual ao SES](qa/posta-ses-observacao-20261215.json) constatou ausência de supressão às 10h55. A permissão temporária já foi removida. A [restauração isolada](qa/posta-restauracao-isolada-20261214.md) cobre a cópia de 14/12 às 03h04.
+- **Sem teto de tokens por goal.** O Codex confirmou o goal ativo sem orçamento de tokens definido. Continuam valendo os limites da conta.
+- **Parar ao detectar uso semanal total maior ou igual a 27%.** A consulta de 15/12 registrou 8% de uso na janela semanal do Codex. Restavam 19 pontos percentuais até a parada. O percentual inclui outros projetos e subagentes. Manter o limiar absoluto de 27% em cada retomada.
+- **Orion controla o consumo.** Consultar a janela semanal de 10.080 minutos antes de iniciar, antes e depois de cada lote, delegação ou operação externa e a cada 50 mil tokens agregados, quando possível. Registrar horário, uso e resultado de cada lote. Reduzir o tamanho dos lotes ao se aproximar de 27%. Se a leitura ficar indisponível, suspender trabalho novo até conseguir verificá-la.
+- **Ao atingir o limiar**, interromper subagentes, não iniciar novas tarefas, commits, pushes, deploys ou envios. Executar apenas a limpeza indispensável para manter os dados e serviços seguros, incluindo a remoção de acessos temporários. Registrar a última revisão, operações externas em andamento e pendências de reconciliação. Pausar o goal e informar Pedro. Não retomar automaticamente.
+- A verificação é periódica. O consumo pode ultrapassar 27% entre consultas. Antes de iniciar uma operação de produção, conferir se é possível parar em segurança e concluir a limpeza.
+
+## Revisão verificada na ativação
+
+A branch privada [codex/posta-resume-20261210](https://github.com/PedroAu/posta/tree/codex/posta-resume-20261210) e a integração local estavam em [a57e141](https://github.com/PedroAu/posta/commit/a57e1413278b73e79a7c6cbe2e355a3bbfbf6a7f). O [CI 49576135674](https://github.com/PedroAu/posta/actions/runs/49576135674) falhou. Lint, tipos, build, denylist, Python e Node comum passaram.
+
+| Bloqueio | Evidência | Próxima verificação |
+| --- | --- | --- |
+| Node administrativo | [Etapa 0016](https://github.com/PedroAu/posta/actions/runs/49576135674/job/152654579929) perdeu o contexto do coordenador em `tests/stage-batch-fastpath-v2.test.mjs:33`. | Reproduzir o caso isolado e sob carga. Identificar o ponto de perda e comprovar a recuperação sem duplicar jobs. |
+| Node release | [O grupo](https://github.com/PedroAu/posta/actions/runs/49576135674/job/152654580238) registrou falhas nos casos de aprovação E2 e de expiração da autorização de escrita. Foi cancelado após cerca de 20 minutos. | Reproduzir as falhas com os mesmos recursos do CI. Separar erros funcionais do tempo de execução. Dividir os ensaios se necessário, sem retirar casos ou flexibilizar verificações de produção. |
+| Instalação e envio | A [EC2 confirmou a chamada nativa](qa/posta-ec2-compat-20261215.json) em serviço temporário. O [perfil fechado](qa/posta-supervisor-ses-20261215.md) iniciou em Linux isolado, mas as rotas de revisão e aprovação responderam 503 e o teste respondeu 403. | Verificar o perfil completo com o remetente conectado, sob a identidade dos serviços reais. Preservar a instalação atual até comprovar recuperação. |
+| Dados e elegibilidade | A [restauração isolada](qa/posta-restauracao-isolada-20261214.md) cobre a cópia de 14/12 às 03h04. A [consulta do SES](qa/posta-ses-observacao-20261215.json) não encontrou supressão em 15/12 às 10h55. | Validar a origem atual, a recuperação e as permissões. Conferir novamente a elegibilidade imediatamente antes do teste. |
 
 ## Quatro frentes simultâneas
 
-Orion coordena a frente 4 e integra os resultados de três subagentes simultâneos. Cada frente trabalha em arquivos distintos. Orion define um único responsável por arquivo compartilhado antes de qualquer alteração.
+Orion integra o trabalho na frente 4 e distribui as outras três entre subagentes. Cada arquivo compartilhado terá um responsável por vez. O primeiro lote começa pelas verificações abaixo, sem depender de acesso novo à AWS.
 
-| Frente | Responsável e escopo | Entrega verificável |
+| Frente e responsável | Primeiro lote | Critério para integrar |
 | --- | --- | --- |
-| 1. Envio único | @dev nas [1.1](stories/1.1.story.md) e [1.1.1](stories/1.1.1.story.md). Integrar rascunho, aprovação, remetente isolado e registro da tentativa. Tratar interrupção e recuperação. | Teste pelo Posta com uma chamada simulada, nenhuma duplicação após falha e bloqueio de nova tentativa se o resultado for incerto. |
-| 2. Dados | @data-engineer na [1.1.2](stories/1.1.2.story.md). Mapear a base atual para a nova versão, preparar migração e recuperação, preservar contatos, consentimentos e supressões. Prever novo login e nova chave conforme decisão de Pedro. | Plano verificável e comparação em cópia isolada. Conferir origem atual, divergências e recuperação antes da troca. |
-| 3. Eventos e descadastros | @architect define as regras das [0.2](stories/0.2.story.md) e [0.2.1](stories/0.2.1.story.md). @dev implementa as partes liberadas. Coordenar com a frente 1 a trava entre envio e alterações de consentimento. | Processar descadastros, devoluções e reclamações sem duplicação. Só confirmar um evento após gravá-lo. Provar que um bloqueio prevalece sobre o envio. |
-| 4. Instalação e aceite | Orion coordena a preparação. @devops responde pelo pacote dos cinco serviços, permissões mínimas, ativação e reversão. @qa revisa evidências de forma independente. | Validar a correção na EC2 com a identidade do serviço, conferir a instalação, testar login, recuperação e integração SES. Registrar decisão de liberar ou bloquear e o motivo. |
+| 1. Motor e recuperação · @dev · [1.1](stories/1.1.story.md) e [1.1.1](stories/1.1.1.story.md) | Isolar a falha 0016, verificar revisão e aprovação e ligar o remetente privado ao coordenador na instalação de ensaio. | Um rascunho aprovado gera uma chamada simulada. Falha, repetição, reinício ou confirmação perdida não geram outra chamada. |
+| 2. Migração · @data-engineer · [1.1.2](stories/1.1.2.story.md) | Fechar o plano de conversão e recuperação com dados sintéticos. Invalidar sessões antigas, exigir nova senha e novo login e gerar nova chave. Preservar conta e histórico. | Comparação independente de contatos, consentimentos, supressões e fila antes e depois. Senha, sessões e chave antigas recusadas. Reabertura e reversão comprovadas. |
+| 3. Eventos e descadastros · @architect com @dev · [0.2](stories/0.2.story.md) e [0.2.1](stories/0.2.1.story.md) | Definir a trava compartilhada entre envio e alteração de consentimento. Ensaiar armazenamento durável, repetição e recuperação de descadastros, devoluções e reclamações. | Confirmar o evento só após gravação durável. O bloqueio prevalece antes da reserva e no desafio final, inclusive após reinício. |
+| 4. Instalação e aceite · Orion com @devops e @qa | Diagnosticar o grupo release, conferir o pacote e os serviços, testar inicialização e reversão. @devops cuida de commit, push e deploy. | CI verde na revisão publicada, avaliação independente de QA, mesma revisão em execução no servidor e saúde verificada. |
 
-As frentes começam juntas pela parte já permitida. Para 0.2 e 1.1.2, ainda em rascunho, @po avalia os critérios pendentes antes da implementação do escopo bloqueado. Enquanto isso avançam os contratos, a preparação dos ensaios e a parte local liberada da 0.2.1. @po, @devops e @qa usam as vagas liberadas pelos primeiros subagentes. Quem implementou uma mudança não dá o aceite independente dela.
+As stories 0.2 e 1.1.2 continuam em rascunho. @po revisa os contratos antes da implementação ainda bloqueada. A 0.2.1 admite o ensaio local do perfil fechado. @qa revisa resultados de outro responsável. @po, @devops e @qa usam as vagas que forem liberadas.
 
-## Modelos e limites de execução
-
-| Complexidade | Modelo e esforço | Aplicação |
-| --- | --- | --- |
-| Baixa | GPT-6 Luna, baixo | Conferir listas, resultados, hashes e documentação. |
-| Média | GPT-6.2 Sol, médio | Implementação delimitada, testes, integração e empacotamento. |
-| Alta | GPT-6.3 Astra, alto | Resolver conflitos de concorrência, migração com risco de perda, permissões críticas e falhas de recuperação. |
-
-O goal recriado tem teto de **400.000 tokens**. A conta registrou 7% de consumo semanal no início. A margem autorizada de 20 pontos percentuais corresponde a uma parada em **27% de consumo semanal total**, incluindo outros projetos. Conferir o uso antes e depois de lotes e operações externas e a cada 50.000 tokens quando possível. Ao detectar 27%, encerrar novas ações, interromper as frentes e concluir apenas a limpeza necessária. A verificação é periódica e o consumo entre consultas pode ultrapassar a referência. Não ampliar o teto automaticamente.
-
-Cada delegação recebe apenas sua story, os arquivos necessários e o resultado esperado. Reaproveitar evidências com hashes válidos, rodar testes dirigidos por frente e centralizar a suíte integrada. Escalar o modelo apenas diante de risco ou dúvida concreta.
+**Economia de tokens.** Usar GPT-6 Luna com esforço baixo para conferência de listas e evidências, GPT-6.2 Sol com esforço médio para testes e implementação delimitada e GPT-6.3 Astra com esforço alto para concorrência, migração, recuperação e permissões críticas. Delegar somente os arquivos e a pergunta necessários. Reutilizar resultados com revisão e ambiente equivalentes. Centralizar a suíte integrada.
 
 ## Ordem de liberação
 
-1. Integrar as quatro entregas, atualizar checklists e arquivos das stories e executar lint, tipos, testes, build e ensaios Linux pertinentes. @qa confere os resultados e as pendências.
-2. Apresentar a Pedro as operações externas ainda sem autorização, seus efeitos e reversão. Commit, push e deploy foram solicitados. Não presumir que a aprovação permite ampliar acessos IAM ou descartar dados. A consulta temporária de supressão e a verificação única da EC2 já foram encerradas.
-3. Registrar a versão validada em commit, publicar via @devops no repositório do Posta e conferir o SHA remoto e o CI. Após as autorizações aplicáveis, validar a correção na EC2, preservar a versão atual, conter gravações e envios antigos, confirmar a origem e uma cópia recuperável e validar a migração e os serviços. Implantar o mesmo commit aprovado, validar a revisão em execução, a saúde do serviço e a reversão. Manter campanhas desativadas.
-4. Revalidar a sessão, o remetente, o destinatário, o consentimento, as supressões e o rascunho. Só executar o teste único previamente autorizado quando todas as condições forem satisfeitas.
-5. Separar aceitação pelo SES, evento de entrega e confirmação do proprietário. Se o resultado for incerto, reconciliar sem reenviar. Se faltar uma prova, indicar o bloqueio, o responsável e a próxima ação.
+1. **Integração.** Atualizar checklists e listas de arquivos das stories. Executar lint, tipos, testes Node e Python, build e ensaios Linux. Registrar falhas e omissões. @devops publica a versão e confere o SHA remoto e o CI. @qa emite o parecer.
+2. **Preparação da produção.** Confirmar a revisão, a origem dos dados, a cópia recuperável e a reversão. Commit, push e deploy foram solicitados. As autorizações temporárias anteriores de SSM e SES foram encerradas. Pedir apenas acessos ou operações adicionais necessários, com escopo, duração e limpeza.
+3. **Implantação.** Conter gravações e envios da versão anterior antes da troca. Validar a migração e instalar a mesma revisão aprovada. Conferir a revisão no servidor, a saúde dos serviços, o login, as rotas de aprovação, o processamento de eventos e a recuperação. Manter campanhas desativadas.
+4. **Teste único.** Confirmar aprovação do rascunho privado, remetente, destinatário, função de envio, consentimento, supressões, ausência de tentativa anterior e consumo semanal. Executar somente pelo Posta. Interromper se faltar uma prova.
+5. **Fechamento.** Informar revisão implantada, horários e evidências de cada etapa da entrega. Se houver bloqueio, indicar responsável, ação necessária e estado seguro para retomada.
 
-Agendamento de campanhas, relatórios avançados, automações e SaaS permanecem fora do escopo. O teste interno não libera disparos para a base.
+O objetivo exclui disparos para a base, agendamentos, automações, relatórios avançados e expansão SaaS.
