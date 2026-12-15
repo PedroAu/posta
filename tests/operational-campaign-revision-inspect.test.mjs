@@ -134,9 +134,10 @@ test('MAIN inspection preserves CLI parity and scope across 4 KiB frames', linux
   const large = await cli(['inspect', base, 'oversize', cases.oversize], {session});
   assert.deepEqual(large, JSON.parse(JSON.stringify(local('oversize', cases.oversize))));
   assert.deepEqual(await request(path), {status: 200, body: inspected});
-  for (const mutationPath of ['/api/campaigns/campaign/revisions', `${path}/approve`, '/api/campaigns/campaign/send', '/api/campaigns/campaign/send-test']) {
+  for (const mutationPath of ['/api/campaigns/campaign/revisions', `${path}/approve`, '/api/campaigns/campaign/send']) {
     assert.deepEqual(await request(mutationPath, session, 'POST'), {status: 503, body: genericError});
   }
+  assert.equal((await request('/api/campaigns/campaign/send-test',session,'POST')).status,400);
   assert.deepEqual(domainRows(main.mainPath), before);
   assert.deepEqual(main.confirmedOperationCounts(), {schedule: 0, other: 0, total: 0});
 });

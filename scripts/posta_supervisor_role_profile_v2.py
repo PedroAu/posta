@@ -16,6 +16,7 @@ import re
 import stat
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 
@@ -255,6 +256,7 @@ class RoleProfileV2:
         self.policy_digest = None
         self.application_verifier = None
         self.application_owner = None
+        self.launcher_mode_sent = False
         self.diagnostics_verifier = None
         self.diagnostics_owner = None
         self.receiver_verifier = None
@@ -314,12 +316,15 @@ class RoleProfileV2:
         Production callers pass the already captured bytes.  A missing
         payload is rejected rather than reopening a mutable pathname.
         """
+        # capture_chain already verifies each digest, reopens every path
+        # and rechecks the manifest. Use this one authenticated snapshot for
+        # both policy and artifacts, never a cache across inspections.
+        captured = self._verify_chain()
+        _require(isinstance(captured, tuple) and len(captured) == 2)
+        manifest, files = captured
+        _require(isinstance(manifest, dict) and isinstance(files, dict))
         raw_for_digest = None
         if payload is None:
-            captured = self._verify_chain()
-            _require(isinstance(captured, tuple) and len(captured) == 2)
-            manifest, files = captured
-            _require(isinstance(manifest, dict) and isinstance(files, dict))
             role_policy = manifest.get("rolePolicy")
             path = role_policy.get("path") if isinstance(role_policy, dict) else None
             raw = files.get(path) if isinstance(path, str) else None
@@ -372,10 +377,6 @@ class RoleProfileV2:
         checked_helpers = _validate_helpers(payload["helpers"])
         # The helper source path and digest must be the same root-pinned bytes
         # captured by the V2 entrypoint; policy text alone is not provenance.
-        captured = self._verify_chain()
-        _require(isinstance(captured, tuple) and len(captured) == 2)
-        manifest, files = captured
-        _require(isinstance(manifest, dict) and isinstance(files, dict))
         sources = manifest.get("sources")
         _require(isinstance(sources, dict))
         pinned_fragments = manifest.get("fragments")
@@ -411,6 +412,69 @@ class RoleProfileV2:
         props = dict(line.split("=", 1) for line in result)
         _require(len(props) == len(result) and set(props) == set(SERVICE_PROPERTIES))
         return props
+
+    def activation_ids_ready(self, population):
+        """Schedule a strict scan after credential drop and the Node exec boundary."""
+        _require(set(population) == set(self.allowed_generation_units))
+        # The coordinator authenticates the supervisor through a transient
+        # systemctl child before sending its launcher request. While blocked
+        # waiting for the response it cannot fork that child mid-inspection.
+        pending = getattr(self, 'launcher_request_pending', None)
+        if not self.launcher_mode_sent and pending is not None and not pending():
+            return False
+        for unit, processes in population.items():
+            # The coordinator first authenticates its single launcher. After
+            # that handshake, the launchers run short-lived setup processes
+            # while pairing, before the coordinator forks its two helpers.
+            if self.launcher_mode_sent:
+                if unit == UNITS[0] and len(processes) != 3:
+                    return False
+                if unit in (APPLICATION_UNIT, DIAGNOSTICS_UNIT) and len(processes) != 1:
+                    return False
+            user, group = ROLE_IDENTITIES[unit]
+            uid, gid = pwd.getpwnam(user).pw_uid, grp.getgrnam(group).gr_gid
+            _require(uid > 0 and gid > 0 and processes)
+            for pid in processes:
+                try:
+                    if (_proc_ids(pid, "Uid:") != (uid,) * 4
+                            or _proc_ids(pid, "Gid:") != (gid,) * 4):
+                        return False
+                except FileNotFoundError:
+                    # A setup process disappeared between the cgroup and proc
+                    # reads. This population cannot count as a stable sample.
+                    return False
+            # PID sets alone can straddle exec. This only schedules the scan,
+            # which still authenticates the complete release and process tree.
+            if self.launcher_mode_sent and unit in (UNITS[0], APPLICATION_UNIT, DIAGNOSTICS_UNIT):
+                if sum(_proc_exe(pid).endswith("/node") for pid in processes) != 1:
+                    return False
+        return True
+
+    def capture_role_batch(self, units):
+        """Bind one systemctl response to the exact members of one slice scan."""
+        _require(isinstance(units, tuple) and units and len(set(units)) == len(units))
+        _require(set(units).issubset(self.allowed_generation_units))
+        result = subprocess.run(
+            ["/usr/bin/systemctl", "--system", "show", "--all", "--no-pager",
+             "--property=Id," + ",".join(SERVICE_PROPERTIES), *units],
+            check=True, capture_output=True, text=True, timeout=10,
+            env={"PATH": "/usr/bin:/bin", "LC_ALL": "C"},
+        )
+        captured = {}
+        for block in result.stdout.rstrip("\n").split("\n\n"):
+            lines = block.splitlines()
+            _require(lines and all("=" in line for line in lines))
+            props = dict(line.split("=", 1) for line in lines)
+            _require(len(props) == len(lines) and set(props) == {"Id", *SERVICE_PROPERTIES})
+            unit = props.pop("Id")
+            _require(unit in units and unit not in captured)
+            captured[unit] = props
+        _require(set(captured) == set(units))
+
+        def inspect(unit, **kwargs):
+            _require(unit in captured)
+            return self._inspect_role(unit, captured[unit], **kwargs)
+        return inspect
 
     @staticmethod
     def _effective_commands(unit):
@@ -448,7 +512,13 @@ class RoleProfileV2:
         _require(sys_platform_linux_root())
         _require(unit in self.allowed_generation_units and isinstance(cgroup_processes, frozenset) and cgroup_processes)
         _require(all(isinstance(pid, int) and not isinstance(pid, bool) and pid > 1 for pid in cgroup_processes))
-        props = self._properties(unit)
+        return self._inspect_role(unit, self._properties(unit), cgroup_processes=cgroup_processes,
+                                  stopping=stopping, allow_starting=allow_starting, policy=policy)
+
+    def _inspect_role(self, unit, props, *, cgroup_processes, stopping, allow_starting, policy):
+        _require(sys_platform_linux_root())
+        _require(unit in self.allowed_generation_units and isinstance(cgroup_processes, frozenset) and cgroup_processes)
+        _require(all(isinstance(pid, int) and not isinstance(pid, bool) and pid > 1 for pid in cgroup_processes))
         try:
             main_pid = int(props["MainPID"], 10)
             control_pid = int(props["ControlPID"], 10)
@@ -475,6 +545,13 @@ class RoleProfileV2:
             _require(sandbox_property_matches(key, props[key], expected))
         _require(isinstance(policy, dict) and isinstance(policy.get("units"), dict))
         _require(self._effective_commands(unit) == policy["units"][unit])
+        if allow_starting and main_pid > 1 and unit in (
+                APPLICATION_UNIT, DIAGNOSTICS_UNIT, "posta-intake-coordinator.service"):
+            command = _proc_cmdline(main_pid)
+            phase = ('launcher' if command == list(policy["units"][unit]["ExecStart"][0][1])
+                     else 'node' if command[:1] == ["/proc/self/fd/19"] else 'transitional')
+            print(f'activation unit={unit} phase={phase} processes={len(cgroup_processes)}',
+                  file=sys.stderr, flush=True)
         if unit in (APPLICATION_UNIT, DIAGNOSTICS_UNIT, RECEIVER_UNIT, CERTIFICATE_UNIT):
             verifier = self.certificate_verifier if unit == CERTIFICATE_UNIT else self.application_verifier if unit == APPLICATION_UNIT else self.receiver_verifier if unit == RECEIVER_UNIT else self.diagnostics_verifier
             _require(verifier is not None)
@@ -541,13 +618,15 @@ class RoleProfileV2:
         # replaced while the other helper is still being verified.
         starts = {pid: _proc_starttime(pid) for pid in (main_pid, *sorted(helper_pids))}
         self._validate_coordinator_main(main_pid)
+        # Both peers and both observations share one nonrenewable budget.
+        deadline = time.monotonic() + 1
         for kind, spec in helpers.items():
             matches = [pid for pid in helper_pids if _proc_parent(pid) == main_pid]
             _require(matches)
             match = None
             for pid in matches:
-                if (_proc_fd_set(pid) == set(spec["fdSet"])
-                        and _proc_cmdline(pid) == list(spec["argv"])
+                if (_proc_cmdline(pid) == list(spec["argv"])
+                        and self._helper_fd_set(kind, pid, deadline) == set(spec["fdSet"])
                         and _proc_exe(pid).split("/")[-1].startswith("python3")
                         and _proc_fd_digest(pid, spec["sourceFd"]) == spec["sha256"]):
                     match = pid
@@ -555,12 +634,17 @@ class RoleProfileV2:
             _require(match is not None)
             _require(_proc_uid(match) == spec["uid"])
             _require(_proc_gid(match) == spec["gid"])
-            self._verify_release_helper(kind, match, spec["sourceFd"])
+            self._verify_release_helper(kind, match, spec["sourceFd"], deadline)
             helper_pids.remove(match)
         _require(not helper_pids)
         final_starts = {pid: _proc_starttime(pid) for pid in starts}
         final_parents = {pid: _proc_parent(pid) for pid in starts if pid != main_pid}
         _require(final_starts == starts and all(parent == main_pid for parent in final_parents.values()))
+
+    def _helper_fd_set(self, kind, pid, deadline):
+        if self.release_verifier is None:
+            return _proc_fd_set(pid)
+        return self.release_verifier.helper_fd_set(kind, pid, deadline=deadline)
 
     def _verify_release_main(self, main_pid):
         verifier = self.release_verifier
@@ -591,7 +675,7 @@ class RoleProfileV2:
             raise _unavailable() from None
         _require(result is True)
 
-    def _verify_release_helper(self, kind, pid, source_fd):
+    def _verify_release_helper(self, kind, pid, source_fd, deadline):
         verifier = self.release_verifier
         # Direct helper validation remains a test seam; production role_identity
         # rejects a missing verifier before reaching this method.
@@ -599,7 +683,7 @@ class RoleProfileV2:
             return
         _require(callable(getattr(verifier, "verify_helper_process", None)))
         try:
-            result = verifier.verify_helper_process(kind, pid, source_fd=source_fd)
+            result = verifier.verify_helper_process(kind, pid, source_fd=source_fd, deadline=deadline)
         except (OSError, RuntimeError, TypeError, ValueError):
             raise _unavailable() from None
         _require(result is True)

@@ -59,22 +59,27 @@ test("reserva e confirmação vinculam identidade, versão, posição e compromi
   assert.equal(db.apply(reserve), false);
 });
 
-test("conclusão do provedor pode ser reservada, reconciliada ou cancelada pelo protocolo", () => {
-  const operation = { ...base, operationType: "provider-completion" };
-  const confirmation = { ...operation, position: "8", nextCommitment: "b".repeat(64) };
-  const snapshot = db => ({ Responses: [{ Item: db.read("STATE") }, { Item: db.read("OP#operation") }] });
-  const finished = fixture();
-  assert.equal(finished.apply(buildFreshnessReservation(operation)), true);
-  assert.equal(inspectFreshnessSnapshot(operation, snapshot(finished)).remoteState, "PREPARED");
-  assert.equal(finished.apply(buildFreshnessConfirmation(confirmation)), true);
-  assert.equal(inspectFreshnessSnapshot(confirmation, snapshot(finished)).remoteState, "CONFIRMED");
-  const cancelled = fixture();
-  assert.equal(cancelled.apply(buildFreshnessReservation(operation)), true);
-  assert.equal(cancelled.apply(buildFreshnessCancellationClaim(operation)), true);
-  assert.equal(cancelled.apply(buildFreshnessCancellationFinalization(confirmation)), true);
-  assert.equal(inspectFreshnessSnapshot(confirmation, snapshot(cancelled)).remoteState, "CANCELLED");
-  assert.equal(inspectFreshnessSnapshot(confirmation, snapshot(cancelled)).clean, false);
-});
+for (const operationType of ["provider-completion", "owner-test-prepare", "owner-test-finish"]) {
+  test(`${operationType} pode ser reservada, reconciliada ou cancelada pelo protocolo`, () => {
+    const operation = { ...base, operationType };
+    const confirmation = { ...operation, position: "8", nextCommitment: "b".repeat(64) };
+    const snapshot = db => ({ Responses: [{ Item: db.read("STATE") }, { Item: db.read("OP#operation") }] });
+    const finished = fixture();
+    assert.equal(finished.apply(buildFreshnessReservation(operation)), true);
+    assert.equal(inspectFreshnessSnapshot(operation, snapshot(finished)).remoteState, "PREPARED");
+    const wrongType = operationType === "owner-test-prepare" ? "owner-test-finish" : "owner-test-prepare";
+    assert.equal(finished.apply(buildFreshnessConfirmation({ ...confirmation, operationType: wrongType })), false);
+    assert.equal(finished.apply(buildFreshnessConfirmation(confirmation)), true);
+    assert.equal(finished.apply(buildFreshnessReservation(operation)), false);
+    assert.equal(inspectFreshnessSnapshot(confirmation, snapshot(finished)).remoteState, "CONFIRMED");
+    const cancelled = fixture();
+    assert.equal(cancelled.apply(buildFreshnessReservation(operation)), true);
+    assert.equal(cancelled.apply(buildFreshnessCancellationClaim(operation)), true);
+    assert.equal(cancelled.apply(buildFreshnessCancellationFinalization(confirmation)), true);
+    assert.equal(inspectFreshnessSnapshot(confirmation, snapshot(cancelled)).remoteState, "CANCELLED");
+    assert.equal(inspectFreshnessSnapshot(confirmation, snapshot(cancelled)).clean, false);
+  });
+}
 
 test("confirmação e observação recusam salto no journal local", () => {
   const db = fixture();

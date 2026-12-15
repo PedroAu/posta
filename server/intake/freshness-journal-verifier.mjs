@@ -42,7 +42,11 @@ const journalTypes = new Set([
 	...baseTypes,
 	...[...baseTypes].map((type) => `cancel-${type}`),
 ]);
-const recognisedJournalType = value => journalTypes.has(value) ||
+const ownerTestJournalTypes = new Set([
+	"owner-test-prepare", "owner-test-finish", "cancel-owner-test-prepare", "cancel-owner-test-finish",
+]);
+const recognisedJournalType = (state, value) => journalTypes.has(value) ||
+  (state.resourceKind === "main" && ownerTestJournalTypes.has(value)) ||
   (campaignRevisionFixtureEnabled() && [campaignRevisionFixtureKind,`cancel-${campaignRevisionFixtureKind}`].includes(value));
 const configFields = Object.freeze([
 	"db",
@@ -593,7 +597,7 @@ export function deriveFreshnessJournalEntryCommitment(capability, input) {
 	if (
 		!hash.test(entry.previousCommitment ?? "") ||
 		!id.test(entry.operationId ?? "") ||
-		!recognisedJournalType(entry.operationType) ||
+		!recognisedJournalType(state, entry.operationType) ||
 		!hash.test(entry.snapshot ?? "")
 	)
 		throw unavailable();
@@ -704,7 +708,7 @@ function inspectJournalState(state) {
 		);
 		if (
 			!id.test(row.operation_id) ||
-			!recognisedJournalType(row.operation_type) ||
+			!recognisedJournalType(state, row.operation_type) ||
 			!hash.test(row.snapshot) ||
 			!hash.test(row.commitment) ||
 			row.prior_commitment !== current.commitment ||

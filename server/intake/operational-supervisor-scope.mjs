@@ -15,7 +15,9 @@ import {
 } from "./operational-main-coordinator-context-engine.mjs";
 
 const protocol = "POSTA_SUPERVISOR_OPERATION_SCOPE_V1";
+const ownerTestKinds = new Set(["owner-test-prepare", "owner-test-finish"]);
 const kinds = new Set([
+	...ownerTestKinds,
 	"consent-grant", "auth-session", "schedule-operation", "schedule-stage", "schedule-publish", "queue-operation", "queue-resume",
 	"reconcile-committed",
 	"reconcile-uncommitted",
@@ -211,14 +213,14 @@ export async function beginOperationalSupervisorScope(
 	if (!state || state.closed || state.busy || state.active || (!kinds.has(operationKind) && !revisionFixture)) {
 		throw unavailable();
 	}
-	if (revisionFixture && (state.mode.mode !== "normal" || !decision)) throw unavailable();
+	if ((revisionFixture || ownerTestKinds.has(operationKind)) && (state.mode.mode !== "normal" || !decision))
+		throw unavailable();
 	if (state.mode.mode === "recovery" && ["consent-grant", "auth-session", "schedule-operation", "schedule-stage", "schedule-publish", "queue-operation", "queue-resume"].includes(operationKind))
 		throw unavailable();
 	const main = assertOperationalMainCoordinatorContext(context);
 	const timed = ["schedule-stage", "schedule-publish", "queue-resume"].includes(operationKind);
 	if (timed && (!decision || !state.mode.providerDiagnosticsConfigured)) throw unavailable();
 	const started = process.hrtime.bigint();
-	state.busy = true;
 	const request = {
 		protocol,
 		op: "begin",
@@ -230,6 +232,7 @@ export async function beginOperationalSupervisorScope(
 						.operationId,
 		operationKind,
 	};
+	state.busy = true;
 	try {
 		state.transport.poll();
 		const grant = exact(captureFrame(await state.transport.exchange(request)), [
@@ -306,6 +309,13 @@ export function assertOperationalSupervisorSession(session, context, expectedMod
   throw unavailable();
  }
 }
+// Bind both owner-test records to the live coordinator, never to request data.
+export function operationalOwnerTestIdentity(session, context) {
+	assertOperationalSupervisorSession(session, context);
+	const { bootId, coordinatorInvocationId, localGeneration } = sessions.get(session).mode.identity;
+	return Object.freeze({ bootId, coordinatorInvocationId, localGeneration });
+}
+
 // Only the original, currently valid FD6 session may provide certificate binding.
 // This is not transport provenance; the dedicated FD33 loader also pins its FD.
 export function operationalSupervisorCertificateSession(session, context) {
@@ -491,6 +501,9 @@ export function assertOperationalSupervisorScope(
 		value.session.transport.poll();
 		const main = assertOperationalMainCoordinatorContext(context);
 		if (sameMain.some((key) => value.identity[key] !== main[key]))
+			throw unavailable();
+		if (ownerTestKinds.has(value.operationKind) &&
+			assertOperationalConsentDecision(context, value.decision, value.operationKind).operationId !== value.operationId)
 			throw unavailable();
         if (value.clock) {
           const window = assertOperationalConsentDecision(context, value.decision, value.operationKind).window;

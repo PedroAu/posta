@@ -43,6 +43,27 @@ class SupervisorV2EntryTest(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 entry._read_fd(fd, len(raw) - 1)
 
+    def test_identity_refresh_binds_stat_and_file_boundary_without_copying_executable(self):
+        raw = b'x' * (2 * 1024 * 1024 + 17)
+        with tempfile.TemporaryFile() as stream, patch.object(entry, '_protected'):
+            stream.write(raw)
+            stream.seek(0)
+            fd = stream.fileno()
+            with patch.object(entry.os, 'pread', wraps=os.pread) as read:
+                self.assertEqual(entry._read_fd(fd, len(raw), capture=False), (None, entry._identity(os.fstat(fd))))
+                read.assert_called_once_with(fd, 2, len(raw) - 1)
+                self.assertEqual(stream.tell(), 0)
+            for boundary in (b'', b'xx'):
+                with patch.object(entry.os, 'pread', return_value=boundary), self.assertRaises(RuntimeError):
+                    entry._read_fd(fd, len(raw), capture=False)
+            with self.assertRaises(RuntimeError):
+                entry._read_fd(fd, len(raw) - 1, capture=False)
+            def change(*args):
+                os.fchmod(fd, 0o400)
+                return b'x'
+            with patch.object(entry.os, 'pread', side_effect=change), self.assertRaises(RuntimeError):
+                entry._read_fd(fd, len(raw), capture=False)
+
     def test_recovery_manifest_requires_fixed_pinned_request_and_exact_variant(self):
         payload = manifest()
         payload.update(protocol=entry.RECOVERY_PROTOCOL,

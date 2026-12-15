@@ -6,6 +6,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+from threading import Barrier
 import types
 import unittest
 from pathlib import Path
@@ -101,6 +102,71 @@ class BootstrapTest(unittest.TestCase):
                 patch.object(bootstrap, '_role_identity', return_value=(unit, 11, 'a' * 32, '/expected')):
             with self.assertRaisesRegex(RuntimeError, 'supervisor unavailable'):
                 bootstrap.inspect_allowlisted_generation(identity)
+
+    def test_startup_settling_accepts_only_expected_additions_within_one_second(self):
+        units = {'app.service', 'witness.service'}
+        first = {'app.service'}
+        partial = {'app.service': frozenset((11,))}
+        previous = {**partial, 'witness.service': frozenset((12,))}
+        stable = {**partial, 'witness.service': frozenset((13,))}
+        with patch.object(bootstrap, '_slice_directories', return_value=units) as scan, patch.object(
+                bootstrap, '_starting_population', side_effect=[partial, previous, stable, stable]), patch.object(
+                bootstrap.time, 'sleep') as sleep:
+            self.assertEqual(bootstrap._settle_starting_groups(4, first, units), units)
+            self.assertEqual(scan.call_args_list, [call(4)] * 4)
+            self.assertEqual(sleep.call_count, 4)
+        readiness = iter((False, True, True))
+        with patch.object(bootstrap, '_slice_directories', return_value=units), patch.object(
+                bootstrap, '_starting_population', return_value=stable), patch.object(
+                bootstrap.time, 'sleep') as sleep:
+            self.assertEqual(bootstrap._settle_starting_groups(4, first, units, lambda _: next(readiness)), units)
+            self.assertEqual(sleep.call_count, 3)
+        with patch.object(bootstrap, '_slice_directories', return_value=first) as scan, patch.object(
+                bootstrap.time, 'sleep'), patch.object(bootstrap.time, 'monotonic', side_effect=[0, .1, 1]):
+            self.assertEqual(bootstrap._settle_starting_groups(4, first, units), first)
+            scan.assert_called_once()
+        for observed in (set(), {'witness.service'}, {'app.service', 'other.service'}):
+            with self.subTest(observed=observed), patch.object(
+                    bootstrap, '_slice_directories', return_value=observed), patch.object(
+                    bootstrap.time, 'sleep'), self.assertRaises(RuntimeError):
+                bootstrap._settle_starting_groups(4, first, units)
+
+    def test_parallel_role_inspections_join_before_host_and_reject_process_drift(self):
+        identity = ('boot', 'invocation', '7', bootstrap.GROUP)
+        units = ('first.service', 'second.service')
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for index, unit in enumerate(units):
+                (root / unit).mkdir()
+                (root / unit / 'cgroup.events').write_text('populated 1\n')
+                (root / unit / 'cgroup.procs').write_text(f'{11 + index}\n')
+            for fault in ('none', 'replaced', 'failed'):
+                with self.subTest(fault=fault):
+                    barrier = Barrier(2, timeout=5)
+                    checked = []
+                    def role(unit, **kwargs):
+                        barrier.wait()
+                        checked.append(unit)
+                        if unit == units[1]:
+                            if fault == 'failed':
+                                raise RuntimeError('process unavailable')
+                            if fault == 'replaced':
+                                (root / unit / 'cgroup.procs').write_text('99\n')
+                        return (unit, next(iter(kwargs['cgroup_processes'])))
+                    profile = types.SimpleNamespace(
+                        generation_slice_path=root, allowed_generation_units=units,
+                        role_identity=role, load_policy=lambda _: ROLE_POLICY)
+                    with patch.object(bootstrap, 'identity', return_value=identity), patch.object(
+                            bootstrap, '_verify_host_role_processes') as host:
+                        if fault == 'none':
+                            self.assertEqual(bootstrap.inspect_allowlisted_generation(
+                                identity, profile=profile, require_all=True), ((units[0], 11), (units[1], 12)))
+                            host.assert_called_once()
+                        else:
+                            with self.assertRaisesRegex(RuntimeError, 'supervisor unavailable'):
+                                bootstrap.inspect_allowlisted_generation(identity, profile=profile, require_all=True)
+                            host.assert_not_called()
+                        self.assertEqual(sorted(checked), list(units))
 
     def test_allowlisted_role_accepts_only_exact_control_pid_during_bounded_startup(self):
         unit = bootstrap.ALLOWED_GENERATION_UNITS[-1]
@@ -493,6 +559,7 @@ class BootstrapTest(unittest.TestCase):
             call(identity, stopping=True),
         ])
         self.assertEqual(notify.call_count, 4)
+        self.assertEqual(stop.wait.call_args_list, [call(0), call(1), call(1), call(1)])
 
     def test_allowlisted_lifecycle_expires_partial_startup_and_retires(self):
         identity = ('boot', 'invocation', '7', bootstrap.GROUP)
@@ -572,6 +639,28 @@ class BootstrapTest(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, 'close failed'):
                 bootstrap.supervise_allowlisted(stop, MagicMock(return_value=True), profile=profile)
         self.assertEqual(events, ['scope-close', 'retire', 'pin-close'])
+
+    def test_role_inspection_duration_counts_toward_the_next_poll_without_extra_heartbeat(self):
+        identity = ('boot', 'invocation', '7', bootstrap.GROUP)
+        role = ('posta-intake-coordinator.service', 11, 'a' * 32, '/coordinator')
+        stop = MagicMock()
+        stop.is_set.return_value = False
+        stop.wait.side_effect = [False, False, True]
+        pin = MagicMock()
+        pin.check.return_value = True
+        notify = MagicMock(return_value=True)
+        profile = types.SimpleNamespace(
+            operation_scope_server_class=MagicMock(), allowed_generation_units=(role[0],))
+        with patch.object(bootstrap, 'identity', return_value=identity), \
+                patch.object(bootstrap, 'prepare', return_value={'recorded': True, 'admission': False, 'ack': False}), \
+                patch.object(bootstrap, '_pin_generation', return_value=pin), \
+                patch.object(bootstrap, 'inspect_allowlisted_generation', side_effect=[(), (), (role,), (role,), ()]), \
+                patch.object(bootstrap.time, 'monotonic_ns', side_effect=[0, 250000000, 1000000000, 2100000000]), \
+                patch.object(bootstrap, '_retire_slice_if_present'):
+            bootstrap.supervise_allowlisted(stop, notify, profile=profile)
+        self.assertEqual(stop.wait.call_args_list, [call(0), call(.75), call(0)])
+        self.assertEqual(notify.call_count, 5)
+        self.assertEqual(notify.call_args_list[1:], [call('WATCHDOG=1')] * 4)
 
     def test_scope_watchdog_checkpoint_requires_inspection_and_never_masks_scope_failure(self):
         identity = ('boot', 'invocation', '7', bootstrap.GROUP)

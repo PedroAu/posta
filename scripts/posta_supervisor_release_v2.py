@@ -7,6 +7,7 @@ does not read arbitrary paths: the existing ``posta_intake_coordinator_openat``
 launcher and its protected reader are supplied by that entrypoint.
 """
 import base64
+import ctypes
 import hashlib
 import grp
 import json
@@ -14,8 +15,10 @@ import os
 import pwd
 import platform
 import re
+import socket
 import stat
 import sys
+import time
 import types
 from pathlib import Path
 
@@ -23,6 +26,10 @@ from pathlib import Path
 _HASH = re.compile(r"^[0-9a-f]{64}$")
 _ANCHOR = re.compile(rb"^[0-9a-f]{64}\n$")
 _MAX_PROCESS_BYTES = 256 * 1024 * 1024
+_HELPER_PEERS = {
+    "authority": "/run/posta-authority-v2-dispatch/control.sock",
+    "witness": "/run/posta-witness-observe/control.sock",
+}
 SELECTION_PATH = "/etc/posta/intake/posta-intake-coordinator-release-selection.json"
 _IDENTITY_FIELDS = (
     "st_dev", "st_ino", "st_uid", "st_gid", "st_mode", "st_nlink",
@@ -32,6 +39,25 @@ _IDENTITY_FIELDS = (
 
 def _fail():
     raise RuntimeError("supervisor release unavailable")
+
+
+def _duplicate_helper_socket(pidfd):
+    """Duplicate only the transient helper FD. Never retry a denied request."""
+    libc = ctypes.CDLL(None, use_errno=True)
+    wrapper = getattr(libc, 'pidfd_getfd', None)
+    if wrapper is not None:
+        return wrapper(pidfd, 3, 0)
+    # Some Linux distributions expose pidfd_open but no pidfd_getfd symbol.
+    # The native x86-64 and arm64 syscall tables both assign it number 438.
+    if (sys.platform != 'linux' or platform.machine() not in ('x86_64', 'aarch64')
+            or ctypes.sizeof(ctypes.c_void_p) != 8 or ctypes.sizeof(ctypes.c_long) != 8):
+        _fail()
+    syscall = getattr(libc, 'syscall', None)
+    if syscall is None:
+        _fail()
+    syscall.restype = ctypes.c_long
+    syscall.argtypes = [ctypes.c_long]
+    return syscall(438, ctypes.c_int(pidfd), ctypes.c_int(3), ctypes.c_uint(0))
 
 
 def _identity(info):
@@ -107,16 +133,20 @@ class ReleaseVerifier:
         self._selection = None
         self._release = None
 
-    def _open_read(self, path, limit):
+    def _open_read(self, path, limit, *, capture=True):
         if self._closed:
             _fail()
         try:
-            value = self.read_protected(path, limit)
+            value = self.read_protected(path, limit) if capture else self.read_protected(path, limit, capture=False)
         except (OSError, RuntimeError, TypeError, ValueError):
             _fail()
         if not isinstance(value, tuple) or len(value) != 2:
             _fail()
         raw, identity = value
+        if not capture:
+            if raw is not None or not isinstance(identity, tuple):
+                _fail()
+            return None, identity
         if not isinstance(raw, (bytes, bytearray)) or not isinstance(identity, tuple):
             _fail()
         return bytes(raw), identity
@@ -273,7 +303,7 @@ class ReleaseVerifier:
                 or hashlib.sha256(manifest_raw).hexdigest() != selection["manifestSha256"]):
             _fail()
         for relative, expected in release["artifacts"].items():
-            _raw, identity = self._open_read(expected["path"], expected["size"])
+            _raw, identity = self._open_read(expected["path"], expected["size"], capture=False)
             if identity != expected["identity"]:
                 _fail()
         launcher_raw, launcher_identity = self._open_read(self.launcher.FIXED_LAUNCHER, 1024 * 1024)
@@ -359,7 +389,10 @@ class ReleaseVerifier:
             _fail()
         chunks, offset = [], 0
         while offset < before.st_size:
-            chunk = os.pread(fd, min(65536, before.st_size - offset), offset)
+            # Hash the complete executable while reducing syscall and lock
+            # traffic among the independent verifier threads.
+            block = 1024 * 1024 if hasher is not None else 65536
+            chunk = os.pread(fd, min(block, before.st_size - offset), offset)
             if not chunk:
                 _fail()
             if hasher is None:
@@ -427,7 +460,70 @@ class ReleaseVerifier:
             _fail()
         return identity
 
-    def _verify_helper(self, kind, pid, source_fd=None, parent_pid=None):
+    @staticmethod
+    def _check_peer_socket(kind, pid, info):
+        # Inspect a duplicate of this exact open file description. A pathname
+        # or /proc/.../fd symlink alone cannot identify the connected service.
+        pidfd = os.pidfd_open(pid)
+        try:
+            duplicate = _duplicate_helper_socket(pidfd)
+        finally:
+            os.close(pidfd)
+        if duplicate < 0:
+            _fail()
+        try:
+            if not os.path.samestat(info, os.fstat(duplicate)):
+                _fail()
+            peer = socket.socket(fileno=duplicate)
+            duplicate = -1  # peer owns the duplicate, never the helper's fd
+            with peer:
+                if (peer.family != socket.AF_UNIX
+                        or peer.getsockopt(socket.SOL_SOCKET, socket.SO_TYPE) != socket.SOCK_STREAM
+                        or peer.getsockopt(socket.SOL_SOCKET, socket.SO_PASSCRED) != 1
+                        or peer.getpeername() != _HELPER_PEERS[kind]):
+                    _fail()
+        finally:
+            if duplicate >= 0:
+                os.close(duplicate)
+
+    def helper_fd_set(self, kind, pid, *, starting=False, deadline=None):
+        # Per ADR-018, each peer opens a short-lived Unix connection for
+        # one request. FD 3 is the first unused descriptor. A scan can only
+        # finish after that socket closes and the exact inherited set is
+        # restored. No grant, watchdog ping or retry of an identity failure.
+        expected = self._helpers[kind]["fdSet"]
+        directory = self._proc_path(pid, "fd")
+        started = time.monotonic()
+        deadline = started + 1 if deadline is None else min(deadline, started + 1)
+        pinned = None
+        connections = 0
+        try:
+            while True:
+                current = tuple(sorted(int(name) for name in os.listdir(directory)))
+                if time.monotonic() >= deadline:
+                    _fail()
+                if current == expected:
+                    if pinned is not None:
+                        elapsed = int((time.monotonic() - started) * 1000)
+                        print(f"helper idle role={kind} connections={connections} elapsedMs={elapsed}",
+                              file=sys.stderr, flush=True)
+                    return set(current)
+                if starting or current != tuple(sorted((*expected, 3))):
+                    _fail()
+                info = os.stat(directory + "/3")
+                if not stat.S_ISSOCK(info.st_mode):
+                    _fail()
+                # Each authority request has a separate connection. Authenticate
+                # every new inode independently without extending the deadline.
+                if pinned is None or not os.path.samestat(pinned, info):
+                    self._check_peer_socket(kind, pid, info)
+                    pinned = info
+                    connections += 1
+                time.sleep(.002)
+        except (OSError, ValueError, AttributeError):
+            _fail()
+
+    def _verify_helper(self, kind, pid, source_fd=None, parent_pid=None, deadline=None):
         spec = self._helpers.get(kind)
         if spec is None:
             _fail()
@@ -441,12 +537,7 @@ class ReleaseVerifier:
         if self._proc_cmdline(pid) != list(spec["argv"]):
             _fail()
         executable_identity = self._verify_python_executable(pid)
-        fds = []
-        try:
-            fds = sorted(int(name) for name in os.listdir(self._proc_path(pid, "fd")))
-        except (OSError, ValueError):
-            _fail()
-        if fds != list(spec["fdSet"]):
+        if self.helper_fd_set(kind, pid, starting=parent_pid is not None, deadline=deadline) != set(spec["fdSet"]):
             _fail()
         argv_python_fd = spec["argv"][0]
         if not argv_python_fd.startswith("/proc/self/fd/"):
@@ -489,11 +580,11 @@ class ReleaseVerifier:
         self._refresh_release()
         return True
 
-    def verify_helper_process(self, kind, pid, *, source_fd):
+    def verify_helper_process(self, kind, pid, *, source_fd, deadline=None):
         self._refresh_release()
         pid = _pid(pid)
         start = self._proc_stat(pid)[1]
-        self._verify_helper(kind, pid, source_fd=source_fd)
+        self._verify_helper(kind, pid, source_fd=source_fd, deadline=deadline)
         if self._proc_stat(pid)[1] != start:
             _fail()
         self._refresh_release()

@@ -1,3 +1,10 @@
+import {requireSynchronousGuard} from './guard-result.mjs';
+import {captureOwnerTestRequest} from '../owner-test-contract.mjs';
+import {isOwnerSesCoordinator} from './operational-owner-ses-coordinator.mjs';
+import {authorizeOwnerTest,captureOwnerTestProvider,ownerTestKinds,inspectNewOwnerTest,ownerTestPlan,
+  prepareOwnerTest,ownerTestDelivery,markOwnerTestStarted,finishOwnerTest,ownerTestReceipt,ownerTestAuthorityId} from './operational-owner-test.mjs';
+import {operationalOwnerTestIdentity} from './operational-supervisor-scope.mjs';
+import {assertFreshOwnerTestDiagnostics} from './operational-provider-diagnostics-channel.mjs';
 import {campaignRevisionFixtureKind, campaignRevisionFixtureEnabled, FIXTURE_REVISION_RECEIPT_SCHEMA_PIN} from './operational-campaign-revision-fixture.mjs';
 import {captureOperationalCampaignRevisionFixtureRequest, authorizeOperationalCampaignRevisionFixture, fixtureCampaignRevisionClock} from './operational-campaign-revision-domain.mjs';
 import {campaignRevisionRequestWindowEndInTransaction, executeCampaignRevisionReceiptInTransaction, inspectCampaignRevisionReceiptInTransaction} from '../campaign-revision-receipts.mjs';
@@ -779,10 +786,10 @@ async function executeMainOperation(
         (state.lineageRecoveryRequired && operationKind!=="reconcile-committed") ||
         (state.uncommittedRevisionRecovery && operationKind!=="reconcile-uncommitted") ||
 		(state.domainBusy && !decision) ||
-		(state.recoveryRequired && ["consent-grant", "auth-session", "schedule-operation", "schedule-stage", "schedule-publish", "queue-operation", "queue-resume", campaignRevisionFixtureKind].includes(operationKind))
+		(state.recoveryRequired && ["consent-grant", "auth-session", "schedule-operation", "schedule-stage", "schedule-publish", "queue-operation", "queue-resume", ...ownerTestKinds, campaignRevisionFixtureKind].includes(operationKind))
 	)
 		throw unavailable();
-	if(["queue-operation","queue-resume",campaignRevisionFixtureKind].includes(operationKind)&&!decision)throw unavailable();
+	if(["queue-operation","queue-resume",...ownerTestKinds,campaignRevisionFixtureKind].includes(operationKind)&&!decision)throw unavailable();
 	if(operationKind===campaignRevisionFixtureKind &&
        (!campaignRevisionFixtureEnabled() || !state.config.fixture || !state.mainCheckpointV2)) throw unavailable();
 	const input =
@@ -844,7 +851,7 @@ async function executeMainOperation(
 		assertOperationalSupervisorScope(scope, context, operationKind);
 		await endOperationalSupervisorScope(scope, context);
 		state.check();
-		if (!["consent-grant", "auth-session", "schedule-operation", "schedule-stage", "schedule-publish", "queue-operation", "queue-resume", campaignRevisionFixtureKind].includes(operationKind)) context.close();
+		if (!["consent-grant", "auth-session", "schedule-operation", "schedule-stage", "schedule-publish", "queue-operation", "queue-resume", ...ownerTestKinds, campaignRevisionFixtureKind].includes(operationKind)) context.close();
 		return result;
 	} catch {
 		try {
@@ -875,7 +882,8 @@ export function assertOperationalConsentDecision(
 	)
 		throw unavailable();
 	assertOperationalMainCoordinatorContext(context);
-	if (value.window) assertFreshProviderDiagnostics(value.channel, value.observation, value.providerConfig);
+	if (ownerTestKinds.includes(value.kind)) value.checkFence();
+  if (value.window) assertFreshProviderDiagnostics(value.channel, value.observation, value.providerConfig);
 	return Object.freeze({ operationId: value.authorityId, ...(value.window ? {window:value.window} : {}) });
 }
 
@@ -898,7 +906,9 @@ export function applyOperationalConsentDecision(context, decision, tx) {
 	const value = domainDecisions.get(decision);
 	assertOperationalConsentDecision(context, decision, value?.kind);
 	const state = contexts.get(context);
-	if (["schedule-stage", "schedule-publish"].includes(value.kind)) {
+	if (value.kind === 'owner-test-prepare') return prepareOwnerTest(tx,state.anchor,value.plan);
+  if (value.kind === 'owner-test-finish') return finishOwnerTest(tx,value.plan,value.providerId,value.notStarted);
+  if (["schedule-stage", "schedule-publish"].includes(value.kind)) {
       if(value.incremental) {
         const receipt=captureMainCheckpointV2ReadRoots(state.mainCheckpointV2,{expectedGlobalRoot:value.incrementalRoot});
         return applyScheduleMaterializationV2(tx,value.incremental.decision,{gateway:state.mainCheckpointV2,receipt,
@@ -1177,7 +1187,7 @@ export async function executeOperationalSnsVerification(context,session,verifier
  }finally{state.domainBusy=false;}
 }
 
-const sameRevisionFixtureHead = (left, right) =>
+const sameMainHead = (left, right) =>
   ['version', 'position', 'commitment', 'snapshot'].every(key => left[key] === right[key]);
 
 // The executor binds both sides of its own read/write boundary to the
@@ -1193,7 +1203,7 @@ export function assertOperationalCampaignRevisionFixtureRecovery(context, operat
 
 export function assertOperationalCampaignRevisionFixtureHead(context, decision, head) {
   assertOperationalConsentDecision(context, decision, campaignRevisionFixtureKind);
-  if (!sameRevisionFixtureHead(domainDecisions.get(decision).head, head)) throw unavailable();
+  if (!sameMainHead(domainDecisions.get(decision).head, head)) throw unavailable();
 }
 
 export async function executeOperationalCampaignRevisionFixture(context, session, input) {
@@ -1233,7 +1243,7 @@ export async function executeOperationalCampaignRevisionFixture(context, session
     }
     const clock = await sampleOperationalSupervisorClock(session, context);
     const receipt = await read((current, store) => {
-      if (!sameRevisionFixtureHead(head, current)) throw unavailable();
+      if (!sameMainHead(head, current)) throw unavailable();
       const bounds = operationalRevisionFixtureClockBounds(session, context, clock);
       const {sessionNow} = fixtureCampaignRevisionClock(bounds, null);
       const args = authorizeOperationalCampaignRevisionFixture(state.db, state.anchor, request, sessionNow);
@@ -1561,4 +1571,163 @@ export async function executeOperationalScheduleTick(context,session,channel,inp
     if(decision)domainDecisions.get(decision).active=false;
     state.domainBusy=false;
   }
+}
+
+// The technical test is independent of the scheduler. The pinned V1 diagnostic
+// has no test permission. A V2 observation still needs a separately composed
+// delivery adapter and an exclusive fence covering both commits and transmission.
+export async function executeOperationalOwnerTest(context,session,input,diagnostics) {
+  const request = captureOwnerTestRequest(input);
+  const state = contexts.get(context);
+  if (!state || state.operationBusy || state.domainBusy || state.recoveryRequired) throw consentDomainFailure(503);
+  state.domainBusy = true;
+  const read = async action => {
+    state.db.exec('BEGIN');
+    try {
+      const head = await inspectFreshnessJournal(state.verifier);
+      assertOperationalSupervisorSession(session,context);
+      return action(head);
+    } finally { if (state.db.isTransaction) state.db.exec('ROLLBACK'); }
+  };
+  const observe = async head => {
+    const remote = await state.client.observeHead({
+      expectedVersion:head.version, previousPosition:head.position, previousCommitment:head.commitment,
+    });
+    assertOperationalSupervisorSession(session,context);
+    if (remote.transport !== 'RESPONSE_RECEIVED' || remote.remoteState !== 'CONFIRMED') {
+      state.recoveryRequired = true;
+      throw unavailable();
+    }
+  };
+  try {
+    const mode = await resolveOperationalSupervisorMode(session,context);
+    if (mode.mode !== 'normal') throw consentDomainFailure(503);
+    const head = await read(local => {
+      authorizeOwnerTest(state.db,state.anchor,request);
+      return local;
+    });
+    if (!state.mainCheckpointV2 || !mode.providerDiagnosticsConfigured || !diagnostics) throw consentDomainFailure(403);
+    const config = assertOperationalMainProviderConfig(context,diagnostics.config);
+    if (config.testEnabled !== true || config.sendEnabled !== false) throw consentDomainFailure(403);
+    if (!state.config.fixture && !isOwnerSesCoordinator(diagnostics)) throw consentDomainFailure(403);
+    const provider = captureOwnerTestProvider(diagnostics.ownerTest,config);
+    const channel = diagnostics.channel;
+    await observe(head);
+    const identity = Object.freeze({...operationalOwnerTestIdentity(session,context),hostId:provider.hostId});
+    const plan = await read(current => {
+      if (!sameMainHead(head,current)) throw unavailable();
+      return ownerTestPlan(state.anchor,request,identity,config,inspectNewOwnerTest(state.db,state.anchor,request,config));
+    });
+    const diagnostic = await refreshProviderDiagnostics(channel);
+    assertOperationalSupervisorSession(session,context);
+    if (diagnostic.testReady !== true) throw consentDomainFailure(403);
+    assertFreshOwnerTestDiagnostics(channel,diagnostic,config);
+    provider.check();
+    let active = true, entered = false, declined = false, receipt, work;
+    const section = async fence => {
+      if (!active || entered || !fence || typeof fence !== 'object') throw unavailable();
+      entered = true;
+      const check = () => {
+        if (!active) throw unavailable();
+        const proof = provider.verifySendFence(fence);
+        if (typeof proof?.then === 'function') {
+          Promise.resolve(proof).catch(()=>{});
+          throw unavailable();
+        }
+        if (proof?.valid !== true || proof.held !== true || proof.generation !== config.generationId ||
+            proof.hostId !== identity.hostId || proof.bootId !== identity.bootId ||
+            proof.localGeneration !== identity.localGeneration) throw unavailable();
+      };
+      const admitted = () => {
+        check();
+        // The trusted guard must also attest the tenant's intake barrier under
+        // this exact fence. Diagnostic readiness does not establish that.
+        const allowed = provider.assertSendingAllowed(fence,config.tenantId);
+        if (allowed !== false) requireSynchronousGuard(allowed, 'Envio indisponível.', false);
+        check();
+        return allowed;
+      };
+      const beforeSend = () => {
+        check();
+        assertFreshOwnerTestDiagnostics(channel,diagnostic,config);
+      };
+      const commit = async (kind,checkFence,providerId = null,notStarted = false) => {
+        const decision = Object.freeze({});
+        const value = {kind,context,active:true,authorityId:ownerTestAuthorityId(plan,kind),plan,checkFence,providerId,notStarted};
+        domainDecisions.set(decision,value);
+        try {
+          const result = await executeMainOperation(context,session,kind,{},decision);
+          if (result.confirmed !== true) throw unavailable();
+          assertOperationalSupervisorSession(session,context);
+          checkFence();
+        } finally { value.active = false; }
+      };
+      if (!admitted()) throw unavailable();
+      beforeSend();
+      await commit('owner-test-prepare',beforeSend);
+      const prepared = await read(local => local);
+      await observe(prepared);
+      const delivery = await read(local => {
+        if (!sameMainHead(prepared,local)) throw unavailable();
+        return ownerTestDelivery(state.db,state.anchor,plan);
+      });
+      beforeSend();
+      let allowed = admitted();
+      if (allowed) {
+        try { provider.check(); }
+        catch (error) {
+          if (error?.status !== 403) throw error;
+          allowed = false;
+        }
+      }
+      assertOperationalSupervisorSession(session,context);
+      if (!allowed) {
+        // Only an explicit refusal under the original live fence can cancel.
+        // A revoked session, uncertain journal or missing fence stays prepared.
+        await commit('owner-test-finish',check,null,true);
+        declined = true;
+        return;
+      }
+      markOwnerTestStarted(plan,delivery);
+      beforeSend();
+      assertOperationalSupervisorSession(session,context);
+      let providerId = null;
+      try {
+        const id = await provider.send(delivery, () => {
+          // The private sender's challenge can arrive asynchronously. Recheck
+          // the original observation and fence before handing over the job.
+          if (!admitted()) throw unavailable();
+          beforeSend();
+          assertOperationalSupervisorSession(session,context);
+          return true;
+        });
+        if (typeof id === 'string' && /^[\x21-\x7e]{1,200}$/.test(id)) providerId = id;
+      } catch { /* An exception after handoff cannot establish non-delivery. */ }
+      check();
+      await commit('owner-test-finish',check,providerId);
+      if (!providerId) throw unavailable();
+      const result = await read(() => ownerTestReceipt(state.db,state.anchor,plan,providerId));
+      check();
+      receipt = result;
+    };
+    try {
+      await provider.withSendFence(fence => {
+        if (work || !active) {
+          active = false;
+          throw unavailable();
+        }
+        work = Promise.resolve().then(() => section(fence));
+        work.catch(() => {});
+        return work;
+      },config.tenantId);
+      if (!active || (!receipt && !declined)) throw unavailable();
+    } catch {
+      throw consentDomainFailure(503);
+    } finally {
+      active = false;
+      await work?.catch(() => {});
+    }
+    if (declined) throw consentDomainFailure(403);
+    return receipt;
+  } finally { state.domainBusy = false; }
 }

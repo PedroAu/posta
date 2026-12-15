@@ -8,6 +8,8 @@ The host, kernel, Python runtime libraries and administrators remain trusted.
 The interpreter executable, supervisor sources and role scripts are measured
 against root-owned manifests before a role is accepted.
 """
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
 import importlib.util
 import importlib.machinery
 import hashlib
@@ -841,7 +843,7 @@ def _retire_residual_child(before):
     return _retire_child_group(before)
 
 
-def _role_identity(unit, *, cgroup_processes, stopping=False, allow_starting=False, policy=None, profile=None):
+def _role_identity(unit, *, cgroup_processes, stopping=False, allow_starting=False, policy=None, profile=None, inspect_role=None):
     """Validate one fixed generation role against systemd and procfs.
 
     This observes a process identity; it does not prove that the process still
@@ -849,14 +851,27 @@ def _role_identity(unit, *, cgroup_processes, stopping=False, allow_starting=Fal
     """
     if profile is not None:
         try:
-            return profile.role_identity(
+            inspect = profile.role_identity if inspect_role is None else inspect_role
+            return inspect(
                 unit,
                 cgroup_processes=cgroup_processes,
                 stopping=stopping,
                 allow_starting=allow_starting,
                 policy=policy,
             )
-        except (AttributeError, TypeError, ValueError, RuntimeError):
+        except (AttributeError, TypeError, ValueError, RuntimeError) as error:
+            # The watchdog can stop retirement before the outer error handler
+            # runs. Report only the fixed unit and numeric source locations.
+            locations = []
+            for _ in range(4):
+                if error is None:
+                    break
+                trace = error.__traceback__
+                while trace is not None:
+                    locations.append(trace.tb_lineno)
+                    trace = trace.tb_next
+                error = error.__cause__ or error.__context__
+            print(f'role verification failed unit={unit} lines={locations}', file=sys.stderr, flush=True)
             raise RuntimeError('supervisor unavailable') from None
     if unit not in ALLOWED_GENERATION_UNITS or sys.platform != 'linux' or os.geteuid() != 0:
         raise RuntimeError('supervisor unavailable')
@@ -932,6 +947,50 @@ def _slice_directories(slice_fd):
     return result
 
 
+def _starting_population(slice_fd, units):
+    population = {}
+    for unit in sorted(units):
+        fd = os.open(unit, _DIR_FLAGS, dir_fd=slice_fd)
+        try:
+            if _parse_populated(_read_events('cgroup.events', dir_fd=fd)):
+                population[unit] = _parse_cgroup_processes(_read_events('cgroup.procs', dir_fd=fd))
+        finally:
+            os.close(fd)
+    return population
+
+
+def _settle_starting_groups(slice_fd, first, allowed, ids_ready=None):
+    # systemd can start the application before its witness dependencies.
+    # Only a growing subset is admissible while waiting. No role, scope or
+    # heartbeat is accepted here. The full two-snapshot inspection follows.
+    if not first:
+        return first
+    # At most one normal poll period, inside the existing startup deadline.
+    deadline = time.monotonic() + 1
+    prior = None
+    while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        time.sleep(min(.025, remaining))
+        current = _slice_directories(slice_fd)
+        if not first <= current <= allowed:
+            raise RuntimeError('supervisor unavailable')
+        if current == allowed:
+            population = _starting_population(slice_fd, current)
+            # Type=simple can publish a stable PID while systemd is still
+            # preparing its namespace as root. This only schedules the scan.
+            # On timeout the strict identity and host checks still run.
+            if set(population) == allowed and (ids_ready is None or ids_ready(population)):
+                if population == prior:
+                    return current
+                prior = population
+            else:
+                prior = None
+        first = current
+    return first
+
+
 def inspect_allowlisted_generation(expected_identity, *, stopping=False, require_all=False, profile=None, policy=None):
     """Observe only the fixed systemd role cgroups in the generation slice.
 
@@ -942,6 +1001,11 @@ def inspect_allowlisted_generation(expected_identity, *, stopping=False, require
         raise RuntimeError('supervisor unavailable')
     generation_slice = Path(getattr(profile, 'generation_slice_path', GENERATION_SLICE)) if profile is not None else GENERATION_SLICE
     allowed_units = tuple(getattr(profile, 'allowed_generation_units', ALLOWED_GENERATION_UNITS)) if profile is not None else ALLOWED_GENERATION_UNITS
+    # systemd creates the fixed role groups during activation. Capture the
+    # pinned policy before taking the two strict population snapshots so the
+    # policy I/O cannot stretch the interval between those snapshots.
+    if profile is not None and not require_all and not stopping and policy is None:
+        policy, _policy_digest = _load_role_policy(profile)
     slice_fd = os.open(generation_slice, _DIR_FLAGS)
     try:
         opened = os.fstat(slice_fd)
@@ -953,39 +1017,57 @@ def inspect_allowlisted_generation(expected_identity, *, stopping=False, require
         allowed = set(allowed_units)
         if not first.issubset(allowed) or (require_all and first != allowed):
             raise RuntimeError('supervisor unavailable')
+        if profile is not None and not require_all and not stopping:
+            first = _settle_starting_groups(slice_fd, first, allowed,
+                                            getattr(profile, 'activation_ids_ready', None))
         # Measure the supervisor chain, role policy and role artifacts once per
         # observation cycle. Per-role systemd/proc checks still happen below.
         if policy is None:
             policy, _policy_digest = _load_role_policy(profile)
-        observed = []
-        expected_processes = {}
-        for unit in sorted(first):
-            unit_fd = os.open(unit, _DIR_FLAGS, dir_fd=slice_fd)
-            try:
-                populated = _parse_populated(_read_events('cgroup.events', dir_fd=unit_fd))
-                if populated:
+
+        # Hold every cgroup open across the batched systemd snapshot. Each
+        # unit still authenticates all its hooks and process descriptors.
+        members = {}
+        with ExitStack() as opened_units:
+            for unit in sorted(first):
+                unit_fd = os.open(unit, _DIR_FLAGS, dir_fd=slice_fd)
+                opened_units.callback(os.close, unit_fd)
+                if _parse_populated(_read_events('cgroup.events', dir_fd=unit_fd)):
                     processes = _parse_cgroup_processes(_read_events('cgroup.procs', dir_fd=unit_fd))
-                    role_kwargs = {
-                        'cgroup_processes': processes,
-                        'stopping': stopping,
-                        'allow_starting': not stopping and not require_all,
-                        'policy': policy,
-                    }
-                    if profile is not None:
-                        role_kwargs['profile'] = profile
-                    role = _role_identity(unit, **role_kwargs)
-                    if _parse_cgroup_processes(_read_events('cgroup.procs', dir_fd=unit_fd)) != processes:
-                        raise RuntimeError('supervisor unavailable')
-                    if role is not None:
-                        observed.append(role)
-                    if profile is None:
-                        expected_processes[unit] = (next(iter(processes)), '/system.slice/system-posta.slice/' + unit)
-                    else:
-                        expected_processes[unit] = {
-                            'pids': frozenset(processes),
-                            'cgroup': '/system.slice/system-posta.slice/' + unit,
-                        }
-            finally: os.close(unit_fd)
+                    members[unit] = unit_fd, processes
+
+            batch = getattr(profile, 'capture_role_batch', None)
+            inspect_role = batch(tuple(members)) if callable(batch) and len(members) > 1 else None
+
+            def inspect_unit(unit):
+                unit_fd, processes = members[unit]
+                options = {}
+                if profile is not None:
+                    options['profile'] = profile
+                if inspect_role is not None:
+                    options['inspect_role'] = inspect_role
+                role = _role_identity(unit, cgroup_processes=processes, stopping=stopping,
+                                      allow_starting=not stopping and not require_all, policy=policy, **options)
+                if _parse_cgroup_processes(_read_events('cgroup.procs', dir_fd=unit_fd)) != processes:
+                    raise RuntimeError('supervisor unavailable')
+                return role
+
+            # V2 roles have distinct release verifiers. Join every check before
+            # the host scan and health notification. Never retry a failed role.
+            if profile is not None and len(members) > 1:
+                with ThreadPoolExecutor(max_workers=min(6, len(members))) as pool:
+                    checked = list(pool.map(inspect_unit, members))
+            else:
+                checked = [inspect_unit(unit) for unit in members]
+
+        observed = [role for role in checked if role is not None]
+        expected_processes = {}
+        for unit, (_, processes) in members.items():
+            group = '/system.slice/system-posta.slice/' + unit
+            if profile is None:
+                expected_processes[unit] = (next(iter(processes)), group)
+            else:
+                expected_processes[unit] = {'pids': frozenset(processes), 'cgroup': group}
         if profile is None:
             _verify_host_role_processes(expected_processes)
         else:
@@ -1232,7 +1314,13 @@ def _supervise_allowlisted(stop, notify, *, interval=1, startup_timeout=20, prof
             raise RuntimeError('supervisor unavailable')
         startup_started = time.monotonic()
         converged = False
-        while not stop.wait(interval):
+        # READY starts the watchdog. Spend the first interval inspecting the
+        # generation, not sleeping. No heartbeat is issued for elapsed time.
+        first_cycle = True
+        delay = 0
+        while not stop.wait(delay):
+            stage = 'pin'
+            cycle_start = time.monotonic_ns()
             if pin.check() is not True:
                 raise RuntimeError('supervisor unavailable')
             if ingress_server is not None:
@@ -1243,6 +1331,7 @@ def _supervise_allowlisted(stop, notify, *, interval=1, startup_timeout=20, prof
                 certificate_server.poll(converged=converged)
                 if notify('WATCHDOG=1') is not True:
                     raise RuntimeError('supervisor unavailable')
+            stage = 'role-inspection'
             # The first READY opens only the systemd dependency transaction.
             # During a bounded bootstrap window, the supervisor keeps its own
             # watchdog alive while rejecting every unexpected cgroup. This is
@@ -1254,19 +1343,36 @@ def _supervise_allowlisted(stop, notify, *, interval=1, startup_timeout=20, prof
             else:
                 roles = inspect_allowlisted_generation(before, require_all=converged, profile=profile)
             expected_count = len(getattr(profile, 'allowed_generation_units', ALLOWED_GENERATION_UNITS)) if profile is not None else len(ALLOWED_GENERATION_UNITS)
+            was_converged = converged
             if len(roles) == expected_count:
                 converged = True
             elif time.monotonic() - startup_started >= startup_timeout:
                 raise RuntimeError('supervisor unavailable')
+            if (first_cycle or (not was_converged and converged)) and scope_server is not None:
+                elapsed = int((time.monotonic() - startup_started) * 1000)
+                print(f'initial role inspection elapsedMs={elapsed} verified={len(roles)} expected={expected_count}',
+                      file=sys.stderr, flush=True)
+            first_cycle = False
             if scope_server is not None:
                 # The completed role inspection is a valid health checkpoint.
                 # Scope processing performs another full inspection before a
                 # grant; do not combine both scans into one watchdog interval.
                 if notify('WATCHDOG=1') is not True:
                     raise RuntimeError('supervisor unavailable')
+                stage = 'scope'
+                if not converged and roles:
+                    print(f'activation scope begin verified={len(roles)}', file=sys.stderr, flush=True)
                 scope_server.poll(converged=converged)
+                if not converged and roles:
+                    print('activation scope complete', file=sys.stderr, flush=True)
             if notify('WATCHDOG=1') is not True:
                 raise RuntimeError('supervisor unavailable')
+            # Keep the configured polling period between the start of scans,
+            # rather than adding an idle second to two full role inspections.
+            delay = interval
+            if scope_server is not None:
+                period = interval if converged else min(interval, .35)
+                delay = max(0, period - (time.monotonic_ns() - cycle_start) / 1_000_000_000)
         if pin.check() is not True:
             raise RuntimeError('supervisor unavailable')
         if recovery and scope_server is not None and scope_server.completed:
@@ -1281,6 +1387,13 @@ def _supervise_allowlisted(stop, notify, *, interval=1, startup_timeout=20, prof
         else:
             inspect_allowlisted_generation(before, stopping=True, profile=profile)
     except BaseException:
+        if scope_server is not None and 'cycle_start' in locals():
+            elapsed = (time.monotonic_ns() - cycle_start) // 1_000_000
+            trace = sys.exc_info()[2]
+            while trace.tb_next is not None:
+                trace = trace.tb_next
+            print(f'supervisor observation failed stage={stage} elapsedMs={elapsed} line={trace.tb_lineno}',
+                  file=sys.stderr, flush=True)
         if recorded and not recovery and not succession and not _note_reconciliation(generation, before, 'supervisor_failure', profile=profile):
             print('reconciliation detail unavailable; generation remains closed', file=sys.stderr)
         raise

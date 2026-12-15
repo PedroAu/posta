@@ -1,0 +1,62 @@
+{
+  "date": "2026-12-14",
+  "timeZone": "America/Sao_Paulo",
+  "scope": "targeted-read-only",
+  "region": "us-east-2",
+  "sts": {
+    "expectedAccount": true,
+    "expectedDeployerRole": true,
+    "senderRoleVerified": false
+  },
+  "ses": {
+    "observedAtMinute": "20:53",
+    "productionAccessEnabled": true,
+    "sendingEnabled": true,
+    "enforcementStatus": "HEALTHY",
+    "sendQuota": {
+      "max24HourSend": 50000,
+      "maxSendRate": 14,
+      "sentLast24Hours": 0
+    },
+    "suppressedReasons": [
+      "BOUNCE",
+      "COMPLAINT"
+    ],
+    "identity": "rhcursos.com.br",
+    "verifiedForSendingStatus": true,
+    "dkim": {
+      "status": "SUCCESS",
+      "signingEnabled": true
+    },
+    "configurationSet": "posta-marketing",
+    "destination": {
+      "enabled": true,
+      "expectedTopic": true,
+      "matchingEventTypes": [
+        "BOUNCE",
+        "COMPLAINT",
+        "DELIVERY"
+      ]
+    }
+  },
+  "sns": {
+    "recheckedAtMinute": "20:57",
+    "confirmed": true,
+    "expectedTopic": true,
+    "expectedHttpsEndpoint": true,
+    "rawDeliveryNotEnabled": true,
+    "noEffectiveFilter": true,
+    "durableProcessingVerified": false
+  },
+  "ownerSuppression": {
+    "observedAtMinute": "21:01",
+    "listed": null,
+    "reason": "AccessDenied",
+    "operation": "GetSuppressedDestination"
+  },
+  "actions": {
+    "changedAws": false,
+    "installedRelease": false,
+    "requestedTransmission": false
+  }
+}

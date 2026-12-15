@@ -134,11 +134,19 @@ def _identity(info):
     return tuple(getattr(info, key) for key in _FIELDS)
 
 
-def _read_fd(fd, limit):
+def _read_fd(fd, limit, *, capture=True):
     before = os.fstat(fd)
     _protected(before)
     if not 0 < before.st_size <= limit:
         _fail()
+    # Refreshes compare a previously hashed artifact's full stat identity.
+    # Check the protected descriptor and the file boundary again without
+    # copying the executable. Initial and live process hashes still read it all.
+    if not capture:
+        if (len(os.pread(fd, 2, before.st_size - 1)) != 1
+                or _identity(before) != _identity(os.fstat(fd))):
+            _fail()
+        return None, _identity(before)
     chunks, size = [], 0
     # The installed Node executable is rechecked many times per watchdog
     # cycle. Read the measured length directly, avoiding a second full-sized
@@ -154,7 +162,7 @@ def _read_fd(fd, limit):
     return (chunks[0] if len(chunks) == 1 else b''.join(chunks)), _identity(before)
 
 
-def read_protected(path, limit=_LIMIT):
+def read_protected(path, limit=_LIMIT, *, capture=True):
     parts = _path(path)[1:].split('/')
     directory = os.open('/', _DIR_FLAGS)
     fd = None
@@ -166,7 +174,7 @@ def read_protected(path, limit=_LIMIT):
             directory = child
             _protected(os.fstat(directory), directory=True)
         fd = os.open(parts[-1], _FILE_FLAGS, dir_fd=directory)
-        raw, identity = _read_fd(fd, limit)
+        raw, identity = _read_fd(fd, limit, capture=capture)
         if _identity(os.stat(parts[-1], dir_fd=directory, follow_symlinks=False)) != identity:
             _fail()
         return raw, identity

@@ -276,3 +276,29 @@ test("response binding and V2 signing bytes reject replay or route changes", asy
 		}),
 	);
 });
+
+test("V2 owner-test operations bind only the two exact phases through recovery", async () => {
+	const f = await fixture();
+	const identity = deriveOperationalV2AuthorityIdentity(f);
+	const genesis = f.verifiedHandover.payload.newGenesis;
+	const base = {
+		operationId: "owner-operation",
+		expectedVersion: genesis.version,
+		previousCommitment: genesis.commitment,
+		previousPosition: genesis.position,
+	};
+	for (const operationType of ["owner-test-prepare", "owner-test-finish"]) {
+		const start = { ...base, operationType };
+		const finish = { ...start, position: "1", nextCommitment: "b".repeat(64) };
+		for (const method of ["reserve", "observe", "claimCancellation", "confirm", "finalizeCancellation"]) {
+			const payload = ["confirm", "finalizeCancellation"].includes(method) ? finish : start;
+			const request = buildOperationalV2AuthorityRequest({ method, identity, payload });
+			assert.deepEqual(captureOperationalV2AuthorityRequest(method, request).payload, payload);
+		}
+	}
+	for (const operationType of ["owner-test-send", "cancel-owner-test-finish", "owner-test-prepare-extra"]) {
+		assert.throws(() => buildOperationalV2AuthorityRequest({
+			method: "reserve", identity, payload: { ...base, operationType },
+		}));
+	}
+});

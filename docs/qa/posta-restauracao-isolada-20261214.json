@@ -1,0 +1,43 @@
+{
+  "account": "620444453976",
+  "region": "us-east-2",
+  "instance": "i-088289af2e249c75e",
+  "selection": {
+    "lastModified": "2026-12-14T03:04:00-03:00",
+    "versionPinned": true,
+    "conditionalFallbackApproved": true,
+    "usedConditionalFallback": true,
+    "checksum": "CRC64NVME",
+    "encrypted": "AES256"
+  },
+  "documentSha256": "4620736f578c162cde46b4cb96005b51a0d3d5b1999f55f1af62bcd6aaea177a",
+  "requestSha256": "3472fc4ec3634d095622e26931c4cb80a0cadaaa273586597ad3c5b2074423dc",
+  "invocationCount": 1,
+  "invocationIntent": "2026-12-14T22:21:32+00:00",
+  "started": "2026-12-14T22:21:33.948Z",
+  "ended": "2026-12-14T22:21:35.948Z",
+  "status": "Success",
+  "code": 0,
+  "stderrEmpty": true,
+  "checks": {
+    "bytes": 2633728,
+    "versionMatch": true,
+    "conditionalGet": true,
+    "requestedVersionId": false,
+    "checksumMatch": true,
+    "restoredCopyMatch": true,
+    "sqliteIntegrity": "ok",
+    "foreignKeyViolations": 0,
+    "catalogObjects": 27,
+    "catalogMatchV0": true,
+    "temporaryDirectoryRemoved": true,
+    "productionChanged": false,
+    "migrationSourceEligible": false,
+    "sendPermitted": false
+  },
+  "documentRemoved": "2026-12-14T22:21:56+00:00",
+  "temporaryPolicyRemoved": "2026-12-14T22:22:05+00:00",
+  "previousPolicyNamesConfirmed": true,
+  "applicationDeployed": false,
+  "freshnessProved": false
+}

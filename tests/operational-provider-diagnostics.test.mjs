@@ -14,7 +14,7 @@ const config = { protocol: "POSTA_PROVIDER_DIAGNOSTICS_CONFIG_V1", installationI
   topicArn: "arn:aws:sns:us-east-2:123456789012:posta", subscriptionArn: `arn:aws:sns:us-east-2:123456789012:posta:${id}`,
   appUrl: "https://posta.example.invalid", ownerEmail: "owner@example.invalid", sendEnabled: true, providerMode: "ses" };
 const identity = { Account: config.accountId, Arn: "arn:aws:sts::123456789012:assumed-role/ReadOnlyPosta/session" };
-function fixture({ accountIdentity = identity, dkim = true, credentialError = false } = {}) {
+function fixture({ accountIdentity = identity, dkim = true, credentialError = false, policy = config } = {}) {
   const calls = [];
   const client = { async send(command) {
     const name = command.constructor.name;
@@ -32,10 +32,10 @@ function fixture({ accountIdentity = identity, dkim = true, credentialError = fa
   } };
   const provider = createEmailProvider({ EMAIL_PROVIDER: "ses", AWS_REGION: config.region,
     VERIFIED_SENDER_EMAIL: config.sender, SES_IDENTITY: config.identity, SES_OWNER_EMAIL: config.ownerEmail,
-    APP_URL: config.appUrl, SEND_ENABLED: "true", SES_CONFIGURATION_SET: config.configurationSet,
+    APP_URL: config.appUrl, SEND_ENABLED: String(policy.sendEnabled), TEST_SEND_ENABLED: String(policy.testEnabled === true), SES_CONFIGURATION_SET: config.configurationSet,
     SES_SNS_TOPIC_ARN: config.topicArn, SES_SNS_SUBSCRIPTION_ARN: config.subscriptionArn },
     { sesClient: client, snsClient: client });
-  return { calls, engine: createProviderDiagnosticsEngine(config, provider, async () => accountIdentity) };
+  return { calls, engine: createProviderDiagnosticsEngine(policy, provider, async () => accountIdentity) };
 }
 
 test("isolated diagnostic reuses all four fixed read commands and returns only sanitized configuration/quota", async () => {
@@ -116,4 +116,20 @@ test("candidate IAM policy contains fixed reads, bound resources and explicit tr
   assert.ok(allow.every((item) => item.Condition.StringEquals["aws:RequestedRegion"] === config.region));
   assert.deepEqual(value.Statement.find((item) => item.Sid === "DenyTransmission").Action, ["ses:Send*", "sns:Publish", "sns:PublishBatch"]);
   assert.deepEqual(value.Statement.find((item) => item.NotAction).NotAction, allow.map((item) => item.Action));
+});
+
+
+test('independent owner diagnostic cannot authorize a campaign or reuse a V1 policy',async () => {
+  const policy = {...config, protocol:'POSTA_PROVIDER_DIAGNOSTICS_CONFIG_V2',sendEnabled:false,testEnabled:true};
+  for (const bad of [{...config,testEnabled:true},{...policy,sendEnabled:true},{...policy,testEnabled:'true'}]) {
+    assert.throws(()=>captureProviderDiagnosticsConfig(bad));
+  }
+  for (const [options,allowed] of [[{policy},true],[{policy,dkim:false},false],
+    [{policy,credentialError:true},false],[{policy:{...policy,testEnabled:false}},false]]) {
+    const {engine,calls} = fixture(options);
+    const result = await engine.refresh();
+    assert.equal(result.testReady,allowed);
+    assert.equal(result.ready,false);
+    assert.equal(calls.includes('SendEmailCommand'),false);
+  }
 });

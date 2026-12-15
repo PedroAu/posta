@@ -127,9 +127,10 @@ def dispatch_worker(path, key, child, body, started):
 
 class DurableV2DispatchTest(unittest.TestCase):
     def test_normal_auth_and_schedule_operation_types_are_explicit(self):
-        for kind in ('auth-session','schedule-operation','schedule-stage','schedule-publish','queue-operation','queue-resume'):
+        for kind in ('auth-session','schedule-operation','schedule-stage','schedule-publish','queue-operation','queue-resume',
+                     'owner-test-prepare','owner-test-finish'):
             self.assertEqual(MODULE._base_payload(payload(operation_type=kind))['operationType'],kind)
-        for kind in ('auth','login','auth-session-extra','arbitrary-sql'):
+        for kind in ('auth','login','auth-session-extra','arbitrary-sql','owner-test-send','cancel-owner-test-prepare'):
             with self.assertRaises(RuntimeError):MODULE._base_payload(payload(operation_type=kind))
 
     def setUp(self):
@@ -331,6 +332,32 @@ class DurableV2DispatchTest(unittest.TestCase):
         )
         with self.assertRaises(RuntimeError):
             self.dispatch("reserve", other, MARKER=marker)
+        self.assertFalse(marker.exists())
+
+    def test_owner_test_uncertain_prepare_cannot_be_replayed_or_replaced_by_finish(self):
+        base = payload(operation_type="owner-test-prepare")
+        finish = {**base, "operationType": "owner-test-finish"}
+        initial = request("reserve", base, "11111111-1111-4111-8111-111111111111")
+        self.dispatch("reserve", initial, STATE="UNCERTAIN")
+        self.ledger.close()
+        self.ledger = MODULE.DurableDispatchLedger(self.path, anchor(), self.key)
+        marker = self.directory / "must-not-run"
+        for method, body in (
+            ("reserve", initial),
+            ("reserve", request("reserve", base, "22222222-2222-4222-8222-222222222222")),
+            ("reserve", request("reserve", finish, "33333333-3333-4333-8333-333333333333")),
+            ("observe", request("observe", finish, "44444444-4444-4444-8444-444444444444")),
+        ):
+            with self.assertRaises(RuntimeError):
+                self.dispatch(method, body, MARKER=marker)
+        self.assertFalse(marker.exists())
+        self.assertEqual(len(self.ledger.entries), 1)
+        self.dispatch("observe", request("observe", base, "55555555-5555-4555-8555-555555555555"),
+                      STATE="PREPARED")
+        self.assertEqual(self.ledger.entries[0]["phase"], "RESOLVED")
+        with self.assertRaises(RuntimeError):
+            self.dispatch("claimCancellation", request("claimCancellation", finish,
+                          "66666666-6666-4666-8666-666666666666"), MARKER=marker)
         self.assertFalse(marker.exists())
 
     def test_persist_failure_before_dispatch_never_starts_child(self):

@@ -1647,3 +1647,44 @@ test('V8 certificate mode binds original FD6 session and refuses downgrade or re
     assert.throws(()=>operationalSupervisorCertificateSession(legacy.session,context));
   } finally{for(const session of sessions)closeOperationalSupervisorSession(session);context.close();await f.cleanup();}
 });
+
+test("owner-test identity and grants require the original live normal session and a private decision", async () => {
+	const { beginOperationalSupervisorScope, operationalOwnerTestIdentity } =
+		await import("../server/intake/operational-supervisor-scope.mjs");
+	const f = await fixture();
+	const context = await loadOperationalMainCoordinatorContextFixture(f.config, f.client);
+	let revoked = false;
+	const normal = supervisor(context, { pollHook() { if (revoked) throw new Error("revoked"); } });
+	const recovery = supervisor(context, { mode: "recovery" });
+	try {
+		await resolveOperationalSupervisorMode(normal.session, context);
+		await resolveOperationalSupervisorMode(recovery.session, context);
+		const identity = operationalOwnerTestIdentity(normal.session, context);
+		assert.ok(Object.isFrozen(identity));
+		assert.deepEqual(identity, {
+			bootId: "11111111-1111-4111-8111-111111111111",
+			coordinatorInvocationId: "1".repeat(32),
+			localGeneration: "22222222-2222-4222-8222-222222222222",
+		});
+		assert.throws(() => operationalOwnerTestIdentity({ ...normal.session }, context));
+		for (const kind of ["owner-test-prepare", "owner-test-finish"]) {
+			for (const decision of [undefined, { operationId: "a".repeat(64) }]) {
+				await assert.rejects(beginOperationalSupervisorScope(normal.session, context, kind, decision));
+				await assert.rejects(beginOperationalSupervisorScope(recovery.session, context, kind, decision));
+			}
+		}
+		assert.deepEqual(normal.frames, []);
+		assert.deepEqual(recovery.frames, []);
+		assert.throws(() => operationalOwnerTestIdentity(recovery.session, context));
+		assert.deepEqual(operationalOwnerTestIdentity(normal.session, context), identity);
+		revoked = true;
+		assert.throws(() => operationalOwnerTestIdentity(normal.session, context));
+		revoked = false;
+		assert.throws(() => operationalOwnerTestIdentity(normal.session, context));
+	} finally {
+		closeOperationalSupervisorSession(normal.session);
+		closeOperationalSupervisorSession(recovery.session);
+		context.close();
+		await f.cleanup();
+	}
+});

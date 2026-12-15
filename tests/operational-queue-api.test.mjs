@@ -49,7 +49,6 @@ test('operational HTTP leaves campaign approval and manual sending closed before
       ['POST', revisions, { purpose: 'Marketing', windowStart: '2030-01-01T10:00:00Z', windowEnd: '2030-01-01T11:00:00Z' }],
       ['GET', `${revisions}/revision`],
       ['POST', `${revisions}/revision/approve`, {}],
-      ['POST', `${campaign}/send-test`, { confirmName: 'Curso', email: owner.email }],
       ['POST', `${campaign}/send`, { confirmName: 'Curso' }],
     ];
     for (const [method, path, body] of cases) {
@@ -59,10 +58,16 @@ test('operational HTTP leaves campaign approval and manual sending closed before
     }
     assert.deepEqual(operations, []);
 
+    const technical = await fetch(`${base}${campaign}/send-test`, {
+      method:'POST',headers,body:JSON.stringify({confirmName:'Curso',email:owner.email}),
+    });
+    // An unrelated successful domain reply cannot be reported as a test receipt.
+    assert.equal(technical.status,503);
+    assert.deepEqual(operations,['campaign.owner-test']);
     const session = await fetch(`${base}/api/session`, { headers });
     assert.equal(session.status, 200);
     assert.deepEqual((await session.json()).user, owner);
-    assert.deepEqual(operations, ['auth.inspect']);
+    assert.deepEqual(operations, ['campaign.owner-test','auth.inspect']);
   } finally {
     pair.close();
     await loop;

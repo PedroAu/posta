@@ -12,6 +12,7 @@ export function createProviderDiagnosticsEngine(configInput, provider, callerIde
       typeof callerIdentity !== "function") throw unavailable();
   let busy = false;
   const configuration = providerDiagnosticBinding(config);
+  const testOnly = config.protocol === "POSTA_PROVIDER_DIAGNOSTICS_CONFIG_V2";
   return Object.freeze({
     async refresh() {
       if (busy) throw unavailable();
@@ -36,11 +37,14 @@ export function createProviderDiagnosticsEngine(configInput, provider, callerIde
             !account || !Number.isFinite(account.remaining) || account.remaining < 0 ||
             !Number.isFinite(account.maxSendRate) || account.maxSendRate < 0 ||
             typeof status.ready !== "boolean") throw unavailable();
-        return Object.freeze({ configuration, checkedAt: new Date(checked).toISOString(),
+        const testReady = config.testEnabled === true && status.testEnabled === true &&
+          status.testReady === true && status.testRecipient === config.ownerEmail &&
+          account.remaining >= 1 && account.maxSendRate >= 1;
+        return Object.freeze({ configuration, ...(testOnly ? {testReady} : {}), checkedAt: new Date(checked).toISOString(),
           ready: status.ready && config.sendEnabled, remaining: account.remaining,
-          maxSendRate: account.maxSendRate, reason: status.ready && config.sendEnabled ? "observed" : "provider-not-ready" });
+          maxSendRate: account.maxSendRate, reason: (status.ready && config.sendEnabled) || testReady ? "observed" : "provider-not-ready" });
       } catch {
-        return Object.freeze({ configuration, checkedAt: null, ready: false, remaining: 0,
+        return Object.freeze({ configuration, ...(testOnly ? {testReady:false} : {}), checkedAt: null, ready: false, remaining: 0,
           maxSendRate: 0, reason: "provider-unavailable" });
       } finally { busy = false; }
     },

@@ -13,6 +13,7 @@ export function createDeliveryCore(env, diagnostics, { sesClient, transport } = 
   const owner = diagnostics.owner;
   const sender = env.VERIFIED_SENDER_EMAIL || "";
   const appUrl = (env.APP_URL || "http://127.0.0.1:4311").replace(/\/$/, "");
+  const configurationSet = env.SES_CONFIGURATION_SET;
   let sendsAfterCheck = 0;
   let lastSentAt = 0;
   const remaining = () => Math.max(0, diagnostics.remaining() - sendsAfterCheck);
@@ -31,7 +32,7 @@ export function createDeliveryCore(env, diagnostics, { sesClient, transport } = 
         FromEmailAddress: sender,
         Destination: { ToAddresses: [job.email] },
         ReplyToAddresses: job.reply_to ? [job.reply_to] : undefined,
-        ConfigurationSetName: env.SES_CONFIGURATION_SET,
+        ConfigurationSetName: configurationSet,
         EmailTags: [{ Name: "posta_job", Value: job.id }, ...(attemptId ? [{ Name: "posta_attempt", Value: attemptId }] : [])],
         Content: { Simple: { Subject: { Data: job.subject, Charset: "UTF-8" }, Body: { Html: { Data: job.html, Charset: "UTF-8" } }, Headers: [
           { Name: "List-Unsubscribe", Value: `<${appUrl}/u/${job.token}/one-click>` },
@@ -66,6 +67,8 @@ export function createDeliveryCore(env, diagnostics, { sesClient, transport } = 
     if (attemptId === undefined) throw new Error("SES attempt identity unavailable");
     return deliver(job, attemptId);
   }
-  registerV2DeliveryAdapter(sendV2);
-  return Object.freeze({ mode, owner, status: diagnostics.status, refresh, send, sendV2, remaining, canSendNow: () => Date.now() - lastSentAt >= 1000 });
+  const delivery = Object.freeze({ mode, owner, status: diagnostics.status, refresh, send, sendV2, remaining, canSendNow: () => Date.now() - lastSentAt >= 1000 });
+  registerV2DeliveryAdapter(sendV2, Object.freeze({delivery,mode,owner,sender,appUrl,configurationSet,
+    hasClient:typeof sesClient?.send === 'function'}));
+  return delivery;
 }

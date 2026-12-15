@@ -1,0 +1,119 @@
+{
+  "test": "POSTA_SYSTEMD_OFFLINE=1 python3 -B tests/linux/run-operational-v2-systemd-composition-fixture.py --checkpoint-v4-auth",
+  "exit": 1,
+  "awsUsed": false,
+  "productionReady": false,
+  "watchdogSec": 3,
+  "startupTimeoutSec": 20,
+  "startupOrder": [
+    [
+      "systemctl",
+      "start",
+      "posta-coordinator-supervisor.service"
+    ],
+    [
+      "systemctl",
+      "start",
+      "posta-intake-coordinator.service",
+      "posta-witness-observe.service",
+      "posta-witness-egress-main.service",
+      "posta-witness-egress-dlq.service"
+    ],
+    [
+      "systemctl",
+      "start",
+      "posta-application.service",
+      "posta-provider-diagnostics.service"
+    ]
+  ],
+  "latestObservations": [
+    "initial role inspection elapsedMs=501 verified=0 expected=6",
+    "activation unit=posta-intake-coordinator.service phase=launcher processes=1",
+    "activation unit=posta-application.service phase=launcher processes=1",
+    "activation unit=posta-provider-diagnostics.service phase=launcher processes=1",
+    "activation unit=posta-application.service phase=launcher processes=1",
+    "activation unit=posta-provider-diagnostics.service phase=launcher processes=1",
+    "activation unit=posta-intake-coordinator.service phase=launcher processes=1",
+    "posta-coordinator-supervisor.service: Watchdog timeout (limit 3s)!"
+  ],
+  "priorTrialBeforeUidGidWait": {
+    "firstObservationMs": 133,
+    "verified": 0,
+    "expected": 6,
+    "failedAt": "role-inspection",
+    "failedCycleElapsedMs": 911,
+    "applicationAndDiagnostics": "UID/GID mismatch",
+    "coordinator": "one process before helper creation"
+  },
+  "journalMonotonicSeconds": {
+    "ready": 34721.873213,
+    "firstInspection": 34722.375263,
+    "firstLauncherObservations": [
+      34724.025621,
+      34724.12053,
+      34724.245367
+    ],
+    "secondLauncherObservations": [
+      34727.228259,
+      34727.272814,
+      34727.296459
+    ],
+    "watchdogTimeout": 34728.075287
+  },
+  "stage": "second observation of Python launchers during role inspection, before convergence or login. Exact syscall at timeout not observed.",
+  "unitTests": {
+    "LinuxDockerInitOffline": {
+      "passed": 99,
+      "skipped": 0
+    },
+    "Darwin": {
+      "passed": 98,
+      "skipped": 1
+    },
+    "suites": [
+      "tests.posta_supervisor_bootstrap_test",
+      "tests.posta_supervisor_role_profile_v2_test",
+      "tests.posta_supervisor_operational_v2_test",
+      "tests.posta_supervisor_release_v2_test",
+      "tests.qa_supervisor_v6_envelope_test"
+    ]
+  },
+  "observationsAt": "2026-12-14T21:21:06-03:00",
+  "trialWithAdditionalInstrumentation": {
+    "start": "2026-12-14T21:24:54-03:00",
+    "journalSha256": "d3670e54931c34775204105578de9c73a76f8a225f89c08ed23ef89ab11c2748",
+    "exit": 1,
+    "authenticated": false,
+    "observerRemovedAfterTrial": true,
+    "observed": [
+      "initial role inspection elapsedMs=565 verified=0 expected=6",
+      "activation unit=posta-provider-diagnostics.service phase=launcher processes=1",
+      "activation unit=posta-intake-coordinator.service phase=launcher processes=1",
+      "activation unit=posta-application.service phase=launcher processes=1",
+      "activation scope begin verified=3",
+      "activation scope complete",
+      "activation unit=posta-application.service phase=launcher processes=1",
+      "activation unit=posta-provider-diagnostics.service phase=launcher processes=1",
+      "activation unit=posta-intake-coordinator.service phase=launcher processes=1",
+      "activation scope begin verified=3",
+      "activation scope complete",
+      "posta-coordinator-supervisor.service: Watchdog timeout (limit 3s)!"
+    ],
+    "systemctlTerminated": true,
+    "probe": "auth HTTP readiness unavailable"
+  },
+  "finalFocusedTests": {
+    "linuxSupervisor": {
+      "passed": 176,
+      "skipped": 0
+    },
+    "macSupervisor": {
+      "passed": 162,
+      "skipped": 14
+    },
+    "senderPackager": {
+      "passed": 2,
+      "skipped": 0
+    }
+  }
+}

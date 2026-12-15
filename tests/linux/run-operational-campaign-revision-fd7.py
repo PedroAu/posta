@@ -180,8 +180,11 @@ def main_write():
         assert post(origin, revision_path, review, 'c' * 64)[0] == 403
         assert post(origin, f'{base}/revision-operations/bad', review)[0] == 400
         assert post(origin, revision_path, {**review, 'tenant': 'foreign'})[0] == 400
-        for legacy in [f'{base}/revisions', f'{base}/revisions/fixture/approve', f'{base}/send-test', f'{base}/send']:
+        for legacy in [f'{base}/revisions', f'{base}/revisions/fixture/approve', f'{base}/send']:
             assert post(origin, legacy, review)[0] == 503
+
+        assert post(origin, f'{base}/send-test', review)[0] == 400
+        assert post(origin, f'{base}/send-test', {'email':'owner@example.invalid','confirmName':'Curso'})[0] == 403
 
         lost = subprocess.run(review_cli, input=json.dumps(input_value), text=True, capture_output=True, timeout=55)
         assert lost.returncode == 1 and not lost.stdout

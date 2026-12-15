@@ -88,7 +88,11 @@ async function readFrame(channel, role, deadline, idle = false) {
       try {
         const count = readSync(state.fd, pending, used, pending.length - used, null);
         if (count <= 0) throw unavailable();
-        if (used === 0 && idle) until = performance.now() + FRAME_TIMEOUT_MS;
+        if (used === 0 && idle) {
+          // Latch before parsing or replying, including a fragmented begin.
+          state.observedIngress = true;
+          until = performance.now() + FRAME_TIMEOUT_MS;
+        }
         used += count;
         if (used > FRAME_BYTES) throw unavailable();
         const newline = pending.indexOf(10, 0);
@@ -125,7 +129,7 @@ function create(fd, role) {
   if (!info.isSocket()) throw unavailable();
   const channel = Object.freeze(Object.create(null));
   channels.set(channel, { fd, role, dev: info.dev, ino: info.ino, closed: false, busy: false,
-    body: null, stage: null, timer: null, requestId: null, deadline: null, seen: new Set() });
+    observedIngress: false, body: null, stage: null, timer: null, requestId: null, deadline: null, seen: new Set() });
   return channel;
 }
 function load(role) {
@@ -171,6 +175,14 @@ export async function submitOperationalIngressStaging(channel, kind, body) {
     closeOperationalIngressChannel(channel);
     throw unavailable();
   } finally { bytes.fill(0); state.busy = false; }
+}
+// Negative evidence only. Null means this channel has observed no bytes yet.
+// Never infer permission from null: earlier processes, pending receiver input
+// and durable barriers require separate checks under the installation fence.
+// A 503 or discarded stage cannot prove reconciliation. No reset in this profile.
+export function observeClosedIngressVeto(channel) {
+  const state = assertChannel(channel, 'coordinator');
+  return state.observedIngress ? Object.freeze({ send: false, persistenceConfirmed: false }) : null;
 }
 export async function readOperationalIngressStaging(channel) {
   const state = assertChannel(channel, 'coordinator');

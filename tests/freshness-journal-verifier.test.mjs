@@ -213,6 +213,15 @@ test("journal commitment preserves main and ordered-spool domain separation", ()
 			deriveFreshnessJournalEntryCommitment(main, entry),
 			deriveFreshnessJournalEntryCommitment(ordered, entry),
 		);
+		const commitments = new Set();
+		for (const operationType of ["owner-test-prepare", "owner-test-finish", "cancel-owner-test-prepare", "cancel-owner-test-finish"]) {
+			const ownerEntry = { ...entry, operationType };
+			commitments.add(deriveFreshnessJournalEntryCommitment(main, ownerEntry));
+			for (const spool of [ordered, f.capability])
+				assert.throws(() => deriveFreshnessJournalEntryCommitment(spool, ownerEntry));
+		}
+		assert.equal(commitments.size, 4);
+		assert.throws(() => deriveFreshnessJournalEntryCommitment(main, { ...entry, operationType: "owner-test-send" }));
 	} finally {
 		closeFreshnessJournalVerifier(main);
 		closeFreshnessJournalVerifier(ordered);

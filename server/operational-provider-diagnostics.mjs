@@ -31,7 +31,7 @@ export function createOperationalProviderDiagnostics(configInput, credentialInpu
   const provider = createEmailProviderCore({ EMAIL_PROVIDER: "ses", AWS_REGION: config.region,
     VERIFIED_SENDER_EMAIL: config.sender, SES_IDENTITY: config.identity,
     APP_URL: config.appUrl, SES_OWNER_EMAIL: config.ownerEmail,
-    SEND_ENABLED: String(config.sendEnabled), TEST_SEND_ENABLED: "false",
+    SEND_ENABLED: String(config.sendEnabled), TEST_SEND_ENABLED: String(config.testEnabled === true),
     SES_CONFIGURATION_SET: config.configurationSet, SES_SNS_TOPIC_ARN: config.topicArn,
     SES_SNS_SUBSCRIPTION_ARN: config.subscriptionArn }, { sesClient: ses, snsClient: sns });
   const engine = createProviderDiagnosticsEngine(config, provider, () =>

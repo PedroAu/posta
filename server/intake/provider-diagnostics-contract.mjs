@@ -13,8 +13,12 @@ function exact(value, keys) {
   return result;
 }
 export function captureProviderDiagnosticsConfig(value) {
-  const config = exact(value, fields);
-  if (config.protocol !== "POSTA_PROVIDER_DIAGNOSTICS_CONFIG_V1" ||
+  const data = capturePlainData(value);
+  // The original campaign diagnostic cannot authorize a technical transmission.
+  const testOnly = data.protocol === "POSTA_PROVIDER_DIAGNOSTICS_CONFIG_V2";
+  const config = exact(data, testOnly ? [...fields, "testEnabled"] : fields);
+  if (testOnly && (typeof config.testEnabled !== "boolean" || config.sendEnabled !== false)) throw unavailable();
+  if ((!testOnly && config.protocol !== "POSTA_PROVIDER_DIAGNOSTICS_CONFIG_V1") ||
       !["installationId", "generationId", "epochId"].every((key) => typeof config[key] === "string" && /^[A-Za-z0-9._-]{1,128}$/.test(config[key])) ||
       typeof config.tenantId !== "string" || !/^[A-Za-z0-9._:-]{1,128}$/.test(config.tenantId) ||
       !["sender", "ownerEmail"].every((key) => typeof config[key] === "string" && config[key].length <= 254 && email.test(config[key])) ||
@@ -38,6 +42,7 @@ export function captureProviderDiagnosticsConfig(value) {
   return Object.freeze(config);
 }
 export function providerDiagnosticBinding(config) {
-  return Object.freeze(Object.fromEntries(fields.filter((key) => key !== "protocol").map((key) => [key, config[key]])));
+  const bound = config.protocol === "POSTA_PROVIDER_DIAGNOSTICS_CONFIG_V2" ? [...fields, "testEnabled"] : fields;
+  return Object.freeze(Object.fromEntries(bound.filter((key) => key !== "protocol").map((key) => [key, config[key]])));
 }
 

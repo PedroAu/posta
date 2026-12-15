@@ -1,0 +1,71 @@
+{
+  "region": "us-east-2",
+  "targetConfirmed": "Posta EC2",
+  "preflight": {
+    "state": "running",
+    "ssmPing": "Online",
+    "platform": "Linux",
+    "inlineCharsBefore": 9723,
+    "inlineTemporaryChars": 392
+  },
+  "ssm": {
+    "document": "PostaSup-310cc982316b66f5",
+    "documentVersion": "1",
+    "sha256": "310cc982316b66f5098a5a98b1835c4b458ad929d0b77c5eaf8e7ed29c7f327b",
+    "requestSha256": "d5e2ee25ff4ab7d58f475897d4d25188c33e5d69ccf64445b17d56f4e30c70e6",
+    "invocationsConfirmed": 1,
+    "status": "Success",
+    "responseCode": 0,
+    "stderrEmpty": true
+  },
+  "timestampsUTC": {
+    "before": "2026-12-15T14:11:05Z",
+    "granted": "2026-12-15T14:11:07Z",
+    "publishing": "2026-12-15T14:11:18Z",
+    "verified": "2026-12-15T14:11:21Z",
+    "intent": "2026-12-15T14:11:24Z",
+    "command": "2026-12-15T14:11:25Z",
+    "terminal": "2026-12-15T14:11:26Z",
+    "document_removed": "2026-12-15T14:11:31Z",
+    "grant_removed": "2026-12-15T14:11:35Z"
+  },
+  "result": {
+    "probe": "libc_pidfd_unavailable",
+    "units": {
+      "posta.service": [
+        "loaded",
+        "active"
+      ],
+      "posta-coordinator-supervisor.service": [
+        "not-found",
+        "inactive"
+      ],
+      "posta-intake-coordinator.service": [
+        "not-found",
+        "inactive"
+      ],
+      "posta-application.service": [
+        "not-found",
+        "inactive"
+      ],
+      "posta-provider-diagnostics.service": [
+        "not-found",
+        "inactive"
+      ],
+      "posta-owner-ses.service": [
+        "not-found",
+        "inactive"
+      ]
+    },
+    "productionReady": false
+  },
+  "childSocketTestReached": false,
+  "cleanup": {
+    "documentAbsent": true,
+    "temporaryPolicyAbsent": true,
+    "originalPolicyNamesRestored": true
+  },
+  "applicationRestartedByCheck": false,
+  "deploymentPerformed": false,
+  "emailRequested": false
+}

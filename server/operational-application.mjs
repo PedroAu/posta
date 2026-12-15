@@ -1,3 +1,4 @@
+import {captureOwnerTestRequest, ownerTestOperation, ownerTestPayload, readOwnerTestReceipt} from './owner-test-contract.mjs';
 import {campaignRevisionFixtureEnabled} from './intake/operational-campaign-revision-fixture.mjs';
 import {revisionJson} from './campaign-revision-http.mjs';
 import {readOperationalSessionCookie, inspectCampaignRevisionHttp} from './campaign-revision-http-inspection.mjs';
@@ -60,6 +61,8 @@ export function createOperationalApplication({ channel, appUrl }) {
 			return res.status(403).json({ error: "Origem inválida." });
 		next();
 	});
+  const ownerTestPath = '/api/campaigns/:campaign/send-test';
+  app.post(ownerTestPath, revisionJson(8192));
   const revisionWrites = '/api/campaigns/:campaign/revision-operations/:operationId';
   const revisionFixture = campaignRevisionFixtureEnabled();
   if (revisionFixture) app.post(revisionWrites, revisionJson(8192));
@@ -107,6 +110,34 @@ export function createOperationalApplication({ channel, appUrl }) {
       return res.json({ok:true});
     }catch{return res.status(503).json({error:'Autenticação indisponível.'});}
   };
+  app.post(ownerTestPath, async (req, res) => {
+    const unavailable = {error:'Teste indisponível ou pendente de reconciliação.'};
+    if (queued >= 32) return res.status(503).json(unavailable);
+    let request;
+    try {
+      const session = sessionCookie(req);
+      if (!session) return res.status(401).json({error:'Sessão indisponível.'});
+      request = captureOwnerTestRequest({
+        operation:ownerTestOperation, operationId:req.headers['x-posta-operation-id'] ?? randomUUID(),
+        session, payload:ownerTestPayload(req.params.campaign, req.body),
+      });
+    } catch { return res.status(400).json({error:'Pedido inválido.'}); }
+    res.set('X-Posta-Operation-Id', request.operationId);
+    try {
+      const response = await enqueueDomain(request);
+      if (response.status !== 200) {
+        const messages = {
+          400:'Confira o rascunho, o email e o consentimento do proprietário.',
+          401:'Sessão indisponível.', 403:'Teste indisponível para esta conta.',
+          404:'Campanha não encontrada.', 409:'Confira o estado do rascunho e os testes anteriores.',
+        };
+        if (Object.hasOwn(messages,response.status)) return res.status(response.status).json({error:messages[response.status]});
+        return res.status(503).json(unavailable);
+      }
+      const receipt = readOwnerTestReceipt(request, response.result);
+      return res.status(201).json(receipt);
+    } catch { return res.status(503).json(unavailable); }
+  });
   app.get('/api/session',authRoute('auth.inspect'));
   app.post('/api/auth/login',authLimiter,authRoute('auth.login'));
   app.post('/api/auth/logout',authLimiter,authRoute('auth.logout'));

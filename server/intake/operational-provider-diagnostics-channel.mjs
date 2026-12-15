@@ -110,7 +110,10 @@ export function closeProviderDiagnosticsChannel(channel) {
   if (!state.closed) { state.closed = true; state.transport.close(); }
 }
 function result(value, config) {
-  const data = exact(value, ["configuration", "checkedAt", "ready", "remaining", "maxSendRate", "reason"]);
+  const testOnly = config.protocol === "POSTA_PROVIDER_DIAGNOSTICS_CONFIG_V2";
+  const data = exact(value, ["configuration", "checkedAt", "ready", "remaining", "maxSendRate", "reason", ...(testOnly ? ["testReady"] : [])]);
+  if (testOnly && (typeof data.testReady !== "boolean" || data.ready !== false ||
+      (data.testReady && (!config.testEnabled || data.remaining < 1 || data.maxSendRate < 1 || data.reason !== "observed")))) throw unavailable();
   const expected = providerDiagnosticBinding(config);
   const configuration = exact(data.configuration, Object.keys(expected));
   if (Object.keys(expected).some((key) => configuration[key] !== expected[key]) ||
@@ -122,7 +125,7 @@ function result(value, config) {
   } else if (typeof data.checkedAt !== "string" || !Number.isFinite(Date.parse(data.checkedAt)) ||
       new Date(data.checkedAt).toISOString() !== data.checkedAt ||
       (data.ready && (!config.sendEnabled || data.reason !== "observed" || data.remaining < 1 || data.maxSendRate < 1)) ||
-      (!data.ready && data.reason !== "provider-not-ready")) throw unavailable();
+      (!data.ready && !data.testReady && data.reason !== "provider-not-ready")) throw unavailable();
   return Object.freeze({ ...data, configuration: Object.freeze(configuration) });
 }
 export async function runProviderDiagnosticsRequestLoop(channel, refresh) {
@@ -157,6 +160,7 @@ export async function refreshProviderDiagnostics(channel) {
     if (endMono < startMono || endMono - startMono >= 60000 || endWall < startWall ||
         (diagnostic.checkedAt !== null && (checkedAt < startWall || checkedAt > endWall || endWall - checkedAt >= 60000))) throw unavailable();
     observations.set(diagnostic, { channel, sequence: state.sequence, startMono, endMono, endWall, checkedAt });
+    state.lastResult = diagnostic;
     return diagnostic;
   } catch { closeProviderDiagnosticsChannel(channel); throw unavailable(); }
   finally { state.busy = false; }
@@ -164,12 +168,25 @@ export async function refreshProviderDiagnostics(channel) {
 // Only results captured from this live, pinned channel are accepted. Call again
 // immediately before the consumer's commit; a clone is never a decision.
 export function assertFreshProviderDiagnostics(channel, diagnostic, expectedConfig) {
+  return assertDiagnostic(channel, diagnostic, expectedConfig, false);
+}
+export function assertFreshOwnerTestDiagnostics(channel, diagnostic, expectedConfig) {
+  return assertDiagnostic(channel, diagnostic, expectedConfig, true);
+}
+export function currentOwnerTestDiagnostics(channel, expectedConfig) {
+  const state = channels.get(channel);
+  if (!state || state.busy || state.role !== 'coordinator' || !state.lastResult) throw unavailable();
+  return assertFreshOwnerTestDiagnostics(channel, state.lastResult, expectedConfig);
+}
+function assertDiagnostic(channel, diagnostic, expectedConfig, ownerTest) {
   const state = channels.get(channel), observed = observations.get(diagnostic);
   const expected = captureProviderDiagnosticsConfig(expectedConfig);
   const configuration = providerDiagnosticBinding(expected);
   const nowMono = performance.now(), nowWall = Date.now();
   if (!state || state.closed || !observed || observed.channel !== channel || observed.sequence !== state.sequence ||
-      !diagnostic.ready || !Number.isFinite(observed.checkedAt) ||
+      state.config.protocol !== expected.protocol ||
+      (ownerTest ? expected.testEnabled !== true || diagnostic.testReady !== true : !diagnostic.ready) ||
+      !Number.isFinite(observed.checkedAt) ||
       nowMono < observed.endMono || nowMono - observed.startMono >= 60000 ||
       nowWall < observed.endWall || nowWall - observed.checkedAt >= 60000 ||
       Object.keys(configuration).some((key) => diagnostic.configuration[key] !== configuration[key])) throw unavailable();

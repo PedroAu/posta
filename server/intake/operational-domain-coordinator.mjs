@@ -1,10 +1,11 @@
+import {ownerTestOperation} from '../owner-test-contract.mjs';
 import {campaignRevisionConflicts, campaignRevisionWriteOperation, captureCampaignRevisionWritePayload, encodeCampaignRevisionWriteReply} from '../campaign-revision-write-contract.mjs';
 import {capturePlainData} from '../plain-data.mjs';
 import {campaignRevisionFixtureEnabled} from './operational-campaign-revision-fixture.mjs';
 import {consentDomainFailure} from './operational-consent-domain.mjs';
 import {campaignRevisionInspectOperation} from '../campaign-approval-inspection-contract.mjs';
 import { runOperationalDomainRequestLoop, closeOperationalDomainChannel } from "./operational-domain-channel.mjs";
-import { executeOperationalPublicTokenLookup, executeOperationalPublicTokenLookupCandidateFixture, executeOperationalQueueRequest, executeOperationalQueueCleanupTick, executeOperationalAuthRequest, executeOperationalConsentRequest, executeOperationalScheduleRequest, executeOperationalScheduleTick, executeOperationalCampaignRevisionFixture } from "./operational-main-coordinator-context-engine.mjs";
+import { executeOperationalOwnerTest, executeOperationalPublicTokenLookup, executeOperationalPublicTokenLookupCandidateFixture, executeOperationalQueueRequest, executeOperationalQueueCleanupTick, executeOperationalAuthRequest, executeOperationalConsentRequest, executeOperationalScheduleRequest, executeOperationalScheduleTick, executeOperationalCampaignRevisionFixture } from "./operational-main-coordinator-context-engine.mjs";
 
 async function writeCampaignRevision(context, supervisor, request) {
   if (!campaignRevisionFixtureEnabled()) throw consentDomainFailure(503);
@@ -29,6 +30,7 @@ async function writeCampaignRevision(context, supervisor, request) {
 }
 
 function selectHandler(operation, publicTokenLookup) {
+  if (operation === ownerTestOperation) return executeOperationalOwnerTest;
   if (operation === 'intake.unsubscribe.inspect') return publicTokenLookup;
   if (operation === campaignRevisionWriteOperation) return writeCampaignRevision;
   if (operation === campaignRevisionInspectOperation || operation?.startsWith('queue.')) return executeOperationalQueueRequest;

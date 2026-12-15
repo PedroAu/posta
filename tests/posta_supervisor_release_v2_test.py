@@ -123,11 +123,11 @@ class ReleaseVerifierTest(unittest.TestCase):
             "sources": {source_path: hashlib.sha256(source_bytes).hexdigest()},
             "rolePolicy": {"path": policy_path, "sha256": policy_sha},
         }
-        def read(path, limit):
+        def read(path, limit, *, capture=True):
             raw = files[path]
             if len(raw) > limit:
                 raise RuntimeError("limit")
-            return raw, identities[path]
+            return (raw if capture else None), identities[path]
         return read, manifest, captured
 
     def test_captures_existing_selection_and_refreshes_identity(self):
@@ -139,6 +139,25 @@ class ReleaseVerifierTest(unittest.TestCase):
         verifier.close()
         with self.assertRaises(RuntimeError):
             verifier._refresh_release()
+
+    def test_refresh_still_reopens_each_artifact_and_rejects_late_identity_drift(self):
+        read, manifest, captured = self.fixture()
+        checked = []
+        def drift(path, limit, *, capture=True):
+            raw, observed = read(path, limit, capture=capture)
+            if not capture:
+                checked.append(path)
+                if path.endswith('/bin/node'):
+                    observed = (*observed[:-1], observed[-1] + 1)
+            return raw, observed
+        verifier = RELEASE.ReleaseVerifier(
+            launcher=LAUNCHER, read_protected=drift, manifest=manifest, captured=captured)
+        try:
+            with self.assertRaises(RuntimeError):
+                verifier._refresh_release()
+            self.assertEqual(set(checked), {item['path'] for item in verifier._release['artifacts'].values()})
+        finally:
+            verifier.close()
 
     def test_helper_contract_checks_distinct_argv_and_python_fd_pin(self):
         read, manifest, captured = self.fixture()
@@ -163,6 +182,122 @@ class ReleaseVerifierTest(unittest.TestCase):
                 patch("os.listdir", return_value=["0", "1", "2", "23", "24", "25"]):
             with self.assertRaises(RuntimeError):
                 verifier._verify_helper("authority", 43, source_fd=25, parent_pid=42)
+
+    def test_helper_waits_for_exact_inherited_fd_set_after_authenticated_connections(self):
+        read, manifest, captured = self.fixture()
+        verifier = RELEASE.ReleaseVerifier(
+            launcher=LAUNCHER, read_protected=read, manifest=manifest, captured=captured)
+        idle = ["0", "1", "2", "23", "24", "25"]
+        busy = idle + ["3"]
+        sock = SimpleNamespace(st_mode=stat.S_IFSOCK, st_dev=1, st_ino=2)
+        with patch("os.listdir", side_effect=[busy, busy, idle]), patch("os.stat", return_value=sock), \
+                patch.object(verifier, "_check_peer_socket") as checked, patch.object(RELEASE.time, "sleep") as wait:
+            self.assertEqual(verifier.helper_fd_set("authority", 43), {0, 1, 2, 23, 24, 25})
+            self.assertEqual(wait.call_count, 2)
+            checked.assert_called_once_with("authority", 43, sock)
+        for label, samples, metadata, starting, times in [
+            ("startup", [busy], [sock], True, [0]),
+            ("extra", [busy + ["4"]], [sock], False, [0]),
+            ("missing", [busy[1:]], [sock], False, [0]),
+            ("file", [busy], [SimpleNamespace(st_mode=stat.S_IFREG)], False, [0, .1]),
+            ("vanished before authentication", [busy], [FileNotFoundError()], False, [0]),
+            ("vanished after pin", [busy, busy, idle], [sock, FileNotFoundError()], False, [0, .1]),
+            ("persistent", [busy, busy], [sock], False, [0, 1]),
+            ("late close", [busy, idle], [sock], False, [0, 1]),
+        ]:
+            with self.subTest(label=label), patch("os.listdir", side_effect=samples), \
+                    patch("os.stat", side_effect=metadata), patch.object(RELEASE.time, "sleep"), \
+                    patch.object(verifier, "_check_peer_socket"), \
+                    patch.object(RELEASE.time, "monotonic", side_effect=[0, *times]), self.assertRaises(RuntimeError):
+                verifier.helper_fd_set("authority", 43, starting=starting)
+
+        with patch("os.listdir", return_value=idle), patch.object(RELEASE.time, "monotonic", side_effect=[5, 5.1]), \
+                self.assertRaises(RuntimeError):
+            verifier.helper_fd_set("authority", 43, deadline=5.1)
+        other = SimpleNamespace(st_mode=stat.S_IFSOCK, st_dev=1, st_ino=3)
+        for invalid in (False, True):
+            with self.subTest(invalid=invalid), patch("os.listdir", side_effect=[busy, busy, idle]), \
+                    patch("os.stat", side_effect=[sock, other]), patch.object(RELEASE.time, "sleep"), \
+                    patch.object(verifier, "_check_peer_socket", side_effect=[None, RuntimeError() if invalid else None]) as checked:
+                if invalid:
+                    with self.assertRaises(RuntimeError):
+                        verifier.helper_fd_set("authority", 43)
+                else:
+                    self.assertEqual(verifier.helper_fd_set("authority", 43), {0, 1, 2, 23, 24, 25})
+                self.assertEqual(checked.call_args_list, [call("authority", 43, sock), call("authority", 43, other)])
+
+    def test_missing_libc_wrapper_uses_only_native_linux_abis_and_fixed_helper_fd(self):
+        for arch in ('aarch64', 'x86_64'):
+            with self.subTest(arch=arch), patch.object(RELEASE.sys, 'platform', 'linux'), \
+                    patch.object(RELEASE.platform, 'machine', return_value=arch), \
+                    patch.object(RELEASE.ctypes, 'CDLL') as libc:
+                del libc.return_value.pidfd_getfd
+                syscall = libc.return_value.syscall
+                syscall.return_value = 9
+                self.assertEqual(RELEASE._duplicate_helper_socket(8), 9)
+                self.assertEqual(syscall.call_count, 1)
+                number, *args = syscall.call_args.args
+                self.assertEqual(number, 438)
+                self.assertEqual([value.value for value in args], [8, 3, 0])
+                self.assertIs(syscall.restype, RELEASE.ctypes.c_long)
+
+    def test_missing_wrapper_rejects_unknown_abi_and_missing_syscall(self):
+        for system, arch, width in [('darwin','x86_64',8), ('linux','mips64',8), ('linux','x86_64',4)]:
+            with self.subTest(arch=arch), patch.object(RELEASE.sys, 'platform', system), \
+                    patch.object(RELEASE.platform, 'machine', return_value=arch), \
+                    patch.object(RELEASE.ctypes, 'sizeof', return_value=width), \
+                    patch.object(RELEASE.ctypes, 'CDLL') as libc:
+                del libc.return_value.pidfd_getfd
+                with self.assertRaises(RuntimeError):
+                    RELEASE._duplicate_helper_socket(8)
+                libc.return_value.syscall.assert_not_called()
+        with patch.object(RELEASE.sys, 'platform', 'linux'), \
+                patch.object(RELEASE.platform, 'machine', return_value='aarch64'), \
+                patch.object(RELEASE.ctypes, 'CDLL', return_value=object()), self.assertRaises(RuntimeError):
+            RELEASE._duplicate_helper_socket(8)
+
+    def test_direct_kernel_refusal_closes_pidfd_without_inspecting_another_descriptor(self):
+        with patch.object(RELEASE.sys, 'platform', 'linux'), \
+                patch.object(RELEASE.platform, 'machine', return_value='aarch64'), \
+                patch.object(RELEASE.ctypes, 'CDLL') as libc, patch('os.pidfd_open', create=True, return_value=8), \
+                patch('os.close') as close, patch('os.fstat') as fstat:
+            del libc.return_value.pidfd_getfd
+            libc.return_value.syscall.return_value = -1
+            with self.assertRaises(RuntimeError):
+                RELEASE.ReleaseVerifier._check_peer_socket('authority', 43, None)
+            close.assert_called_once_with(8)
+            libc.return_value.syscall.assert_called_once()
+            fstat.assert_not_called()
+
+    def test_transient_helper_socket_requires_pinned_inode_type_credentials_and_exact_peer(self):
+        info = SimpleNamespace(st_dev=1, st_ino=2)
+        for kind, path in (("authority", "/run/posta-authority-v2-dispatch/control.sock"),
+                           ("witness", "/run/posta-witness-observe/control.sock")):
+            for invalid in (None, "pidfd", "inode", "family", "type", "passcred", "peer"):
+                with self.subTest(kind=kind, invalid=invalid), patch("os.pidfd_open", create=True, return_value=8), \
+                        patch("os.close") as close, patch("os.fstat", return_value=info), \
+                        patch.object(RELEASE.ctypes, "CDLL") as libc, \
+                        patch.object(RELEASE.socket, "SO_PASSCRED", create=True, new=16), \
+                        patch.object(RELEASE.socket, "socket") as opened:
+                    libc.return_value.pidfd_getfd.return_value = -1 if invalid == "pidfd" else 9
+                    peer = opened.return_value
+                    peer.family = RELEASE.socket.AF_INET if invalid == "family" else RELEASE.socket.AF_UNIX
+                    peer.getsockopt.side_effect = [RELEASE.socket.SOCK_DGRAM if invalid == "type"
+                                                   else RELEASE.socket.SOCK_STREAM, int(invalid != "passcred")]
+                    peer.getpeername.return_value = path + ".other" if invalid == "peer" else path
+                    if invalid is None:
+                        RELEASE.ReleaseVerifier._check_peer_socket(kind, 43, info)
+                    else:
+                        pinned = SimpleNamespace(st_dev=1, st_ino=3) if invalid == "inode" else info
+                        with self.assertRaises(RuntimeError):
+                            RELEASE.ReleaseVerifier._check_peer_socket(kind, 43, pinned)
+                    libc.return_value.pidfd_getfd.assert_called_once_with(8, 3, 0)
+                    libc.return_value.syscall.assert_not_called()
+                    close.assert_any_call(8)
+                    if invalid == "inode":
+                        close.assert_any_call(9)
+                    elif invalid != "pidfd":
+                        peer.__exit__.assert_called_once()
 
     def test_helper_rejects_python_fd_not_matching_executable_and_final_drift(self):
         read, manifest, captured = self.fixture()

@@ -33,6 +33,28 @@ def begin(request_id="a" * 32):
 
 
 class SupervisorOperationScopeTest(unittest.TestCase):
+    def test_pending_launcher_probe_neither_consumes_nor_acknowledges(self):
+        value = server()
+        value.channel = None
+        self.assertFalse(value.launcher_request_pending())
+        sender, receiver = MODULE.socket.socketpair()
+        with sender, receiver:
+            receiver.setblocking(False)
+            sender.setblocking(False)
+            value.channel = receiver
+            self.assertFalse(value.launcher_request_pending())
+            sender.sendall(b'bad frame\n')
+            self.assertTrue(value.launcher_request_pending())
+            self.assertTrue(value.launcher_request_pending())
+            with self.assertRaises(BlockingIOError):
+                sender.recv(1)
+            with self.assertRaises(RuntimeError):
+                value.poll(converged=True)
+            value._check.assert_not_called()
+            sender.close()
+            with self.assertRaises(RuntimeError):
+                value.launcher_request_pending()
+
     def test_auth_session_granted_only_by_normal_session(self):
         request = begin()
         request['operationKind'] = 'auth-session'
@@ -44,6 +66,24 @@ class SupervisorOperationScopeTest(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             recovery._request(MODULE._canonical(request))
         recovery.channel.send.assert_not_called()
+
+    def test_owner_test_binds_only_normal_runtime_with_no_campaign_clock(self):
+        for kind in ('owner-test-prepare', 'owner-test-finish'):
+            with self.subTest(kind=kind):
+                request = dict(begin(), operationKind=kind)
+                normal = self.mode_server()
+                normal._request(MODULE._canonical(self.mode('launcher', '1' * 32)), converged=False)
+                normal._request(MODULE._canonical(self.mode('runtime', '2' * 32)))
+                normal._request(MODULE._canonical(request))
+                self.assertEqual(normal.active_kind, kind)
+                self.assertNotIn('clock', json.loads(normal.channel.send.call_args.args[0]))
+                recovery = self.mode_server(recovery=True)
+                recovery.mode_phase = 'runtime'
+                for denied in (server(), recovery):
+                    with self.assertRaises(RuntimeError):
+                        denied._request(MODULE._canonical(request))
+                    denied.channel.send.assert_not_called()
+                    self.assertIsNone(denied.scope)
 
     def mode_server(self, recovery=False):
         value = server()
@@ -57,11 +97,26 @@ class SupervisorOperationScopeTest(unittest.TestCase):
     def mode(self, phase, request_id):
         return dict(protocol=MODULE.PROTOCOL, op='mode', phase=phase, requestId=request_id)
 
+    def test_launcher_inspection_never_waits_for_a_second_frame_or_grants_on_failure(self):
+        value = self.mode_server()
+        value.profile.launcher_request_pending = Mock()
+        def reject():
+            self.assertIsNone(value.profile.launcher_request_pending)
+            self.assertFalse(getattr(value.profile, 'launcher_mode_sent', False))
+            raise RuntimeError('unverified')
+        value._launcher_identity.side_effect = reject
+        with self.assertRaisesRegex(RuntimeError, 'unverified'):
+            value._request(MODULE._canonical(self.mode('launcher', '1' * 32)), converged=False)
+        self.assertIsNone(value.mode_phase)
+        self.assertIsNone(value.scope)
+        value.channel.send.assert_not_called()
+
     def test_mode_phases_are_ordered_unique_and_never_grant(self):
         value = self.mode_server(recovery=True)
         with self.assertRaises(RuntimeError):
             value._request(MODULE._canonical(self.mode('runtime', '1' * 32)))
         value._request(MODULE._canonical(self.mode('launcher', '2' * 32)), converged=False)
+        self.assertIs(value.profile.launcher_mode_sent, True)
         reply = json.loads(value.channel.send.call_args.args[0])
         self.assertEqual((reply['mode'], reply['recoveryRequestSha256']), ('recovery', 'e' * 64))
         self.assertIsNone(value.scope)

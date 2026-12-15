@@ -13,7 +13,8 @@ PROTOCOL = 'POSTA_SUPERVISOR_OPERATION_SCOPE_V1'
 DIRECTORY = '/run/posta-supervisor'
 SOCKET = DIRECTORY + '/operation-scope.sock'
 TIMED_KINDS = frozenset(('schedule-stage', 'schedule-publish', 'queue-resume'))
-KINDS = frozenset(('auth-session', 'consent-grant', 'schedule-operation', 'queue-operation', 'reconcile-committed', 'reconcile-uncommitted', 'recovery-barrier')) | TIMED_KINDS
+OWNER_TEST_KINDS = frozenset(('owner-test-prepare', 'owner-test-finish'))
+KINDS = frozenset(('auth-session', 'consent-grant', 'schedule-operation', 'queue-operation', 'reconcile-committed', 'reconcile-uncommitted', 'recovery-barrier')) | TIMED_KINDS | OWNER_TEST_KINDS
 RECOVERY_KINDS = frozenset(('reconcile-committed', 'reconcile-uncommitted', 'recovery-barrier'))
 LIMIT = 4096
 
@@ -71,6 +72,8 @@ class OperationScopeServer:
             listener.listen(1)
             listener.setblocking(False)
             self.listener = listener
+            if self.mode_required and self.kinds != RECOVERY_KINDS:
+                profile.launcher_request_pending = self.launcher_request_pending
         except BaseException:
             listener.close()
             raise
@@ -154,6 +157,9 @@ class OperationScopeServer:
         if phase == 'launcher':
             if prior is not None or not getattr(self, 'mode_required', False):
                 _fail()
+            # poll has consumed the request. Do not wait for a second frame
+            # inside the strict inspection performed by _launcher_identity.
+            self.profile.launcher_request_pending = None
             identity = self._launcher_identity()
         else:
             if (not converged or prior == 'runtime'
@@ -179,6 +185,8 @@ class OperationScopeServer:
                 _fail()
             response.update(protocol='POSTA_SUPERVISOR_OPERATION_SCOPE_V4', certificateConfigured=not recovery)
         self._send(response)
+        if phase == 'launcher':
+            self.profile.launcher_mode_sent = True
 
     def _sample_clock(self):
         if self.clock_sampler is None:
@@ -271,6 +279,8 @@ class OperationScopeServer:
         if value.get('op') == 'begin':
             if set(value) != {'protocol', 'op', 'requestId', 'operationId', 'operationKind'} or self.scope is not None or value['operationKind'] not in self.kinds:
                 _fail()
+            if value['operationKind'] in OWNER_TEST_KINDS and getattr(self, 'mode_phase', None) != 'runtime':
+                _fail()
             clock = None
             if value['operationKind'] in TIMED_KINDS:
                 if (getattr(self, 'mode_phase', None) != 'runtime'
@@ -296,7 +306,7 @@ class OperationScopeServer:
         else:
             _fail()
 
-    def poll(self, *, converged):
+    def _accept_channel(self):
         if self.closed:
             _fail()
         try:
@@ -310,6 +320,23 @@ class OperationScopeServer:
             channel.setblocking(False)
             self.peer = struct.unpack('3i', channel.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize('3i')))
             self.channel = channel
+
+    def launcher_request_pending(self):
+        # A pending byte schedules the initial strict inspection only. Never
+        # consume, authorize, acknowledge or extend a deadline in this probe.
+        self._accept_channel()
+        if self.channel is None:
+            return False
+        try:
+            pending = self.channel.recv(1, socket.MSG_PEEK)
+        except BlockingIOError:
+            return False
+        if not pending:
+            _fail()
+        return True
+
+    def poll(self, *, converged):
+        self._accept_channel()
         if self.channel is None or (not converged and not getattr(self, 'mode_required', False)):
             return
         try:

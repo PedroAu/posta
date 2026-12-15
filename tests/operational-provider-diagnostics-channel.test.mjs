@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { providerDiagnosticBinding } from "../server/intake/provider-diagnostics-contract.mjs";
-import { createProviderDiagnosticsChannelFixture, refreshProviderDiagnostics, assertFreshProviderDiagnostics,
+import { createProviderDiagnosticsChannelFixture, refreshProviderDiagnostics, assertFreshProviderDiagnostics, assertFreshOwnerTestDiagnostics,
   runProviderDiagnosticsRequestLoop, closeProviderDiagnosticsChannel,
   decodeProviderDiagnosticsFrame, encodeProviderDiagnosticsFrame,
   loadProviderDiagnosticsCoordinatorChannel } from "../server/intake/operational-provider-diagnostics-channel.mjs";
@@ -76,4 +76,25 @@ test("diagnostic codec rejects duplicate keys and multiple or noncanonical frame
   for (const input of ['{"x":1,"x":2}\n', '{}\n{}\n', '{ "x":1}\n', '{}'])
     assert.throws(() => decodeProviderDiagnosticsFrame(Buffer.from(input), 1024));
   assert.throws(() => loadProviderDiagnosticsCoordinatorChannel(config));
+});
+
+
+test('test-only channel refuses a cloned observation, false quota, missing grant or campaign use',async () => {
+  const policy = {...config,protocol:'POSTA_PROVIDER_DIAGNOSTICS_CONFIG_V2',sendEnabled:false,testEnabled:true};
+  for (const mutation of [null,{ready:true},{remaining:0},{maxSendRate:0},{testReady:false}]) {
+    let request;
+    const channel = createProviderDiagnosticsChannelFixture({role:'coordinator',config:policy,
+      async write(value) {request=value;},
+      async read() {return {...request,diagnostic:{configuration:providerDiagnosticBinding(policy),
+        checkedAt:new Date().toISOString(),ready:false,testReady:true,remaining:1,maxSendRate:1,reason:'observed',...mutation}};},
+      close(){}});
+    try {
+      if (mutation) {await assert.rejects(refreshProviderDiagnostics(channel));continue;}
+      const observed = await refreshProviderDiagnostics(channel);
+      assert.equal(assertFreshOwnerTestDiagnostics(channel,observed,policy),observed);
+      assert.throws(()=>assertFreshProviderDiagnostics(channel,observed,policy));
+      assert.throws(()=>assertFreshOwnerTestDiagnostics(channel,{...observed},policy));
+      assert.throws(()=>assertFreshOwnerTestDiagnostics(channel,observed,config));
+    } finally {closeProviderDiagnosticsChannel(channel);}
+  }
 });

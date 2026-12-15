@@ -1,3 +1,4 @@
+import {ownerTestKinds,ownerTestStatements} from './operational-owner-test.mjs';
 import {campaignRevisionFixtureStatements} from './operational-campaign-revision-domain.mjs';
 import {campaignRevisionFixtureKind, campaignRevisionFixtureEnabled} from './operational-campaign-revision-fixture.mjs';
 import {operationalQueueStatements} from './operational-queue-controls.mjs';
@@ -32,7 +33,7 @@ export { FRESHNESS_JOURNAL_SCHEMA } from './journal-schema.mjs';
 const MAX = (1n << 64n) - 1n;
 const ID = /^[A-Za-z0-9._-]{1,128}$/;
 const HASH = /^[a-f0-9]{64}$/;
-const types = new Set(["schema", "open", "nonce", "binding", "intent", "conflict", "quarantine", "replay-main", "replay-spool", "checkpoint", "provider-completion", "consent-grant", "auth-session", "schedule-operation", "schedule-stage", "schedule-publish", "queue-operation", "queue-resume"]);
+const types = new Set([...ownerTestKinds,"schema", "open", "nonce", "binding", "intent", "conflict", "quarantine", "replay-main", "replay-spool", "checkpoint", "provider-completion", "consent-grant", "auth-session", "schedule-operation", "schedule-stage", "schedule-publish", "queue-operation", "queue-resume"]);
 const supportedOperationType = value => types.has(value) ||
   (campaignRevisionFixtureEnabled() && value === campaignRevisionFixtureKind);
 function number(s) {
@@ -140,6 +141,12 @@ for (const [sql,method] of [...scheduleStagingStatements,...scheduleOperationSta
   MAIN_STATEMENTS.set(sql,[method,[...(prior?.[1]??[]),"schedule-stage","schedule-publish"]]);
 }
 
+for (const [sql, method, phase] of ownerTestStatements) {
+  const prior = MAIN_STATEMENTS.get(sql);
+  if (prior && prior[0] !== method) throw new Error("conflicting statement capability");
+  MAIN_STATEMENTS.set(sql, [method,[...(prior?.[1] ?? []),phase]]);
+}
+
 const campaignRevisionFixtureAcl = new Map(campaignRevisionFixtureStatements.map(([sql, method]) => [sql, [method, [campaignRevisionFixtureKind]]]));
 const campaignRevisionFixtureSavepoint = new Set([
   'SAVEPOINT campaign_revision_effect', 'ROLLBACK TO campaign_revision_effect',
@@ -244,6 +251,8 @@ export function createOperationalMainCommitExecutor(context, scope, material) {
   const actions = {
     "consent-grant": executor.commitConsentGrant,
     "auth-session": executor.commitAuthOperation,
+    "owner-test-prepare": executor.commitOwnerTest,
+    "owner-test-finish": executor.commitOwnerTest,
     "queue-operation": executor.commitQueueOperation,
     "queue-resume": executor.commitQueueOperation,
     "schedule-operation": executor.commitScheduleOperation,
@@ -290,6 +299,7 @@ function createCommitExecutor({ db, authority, assertFence, installationId, stor
   const consentCapability = Symbol("private consent rehearsal");
   const authCapability=Symbol("private authentication operation");
   const scheduleCapability = Symbol("private schedule operation");
+  const ownerTestCapability = Symbol("private owner test operation");
   const revisionCapability = Symbol("private fixture campaign revision operation");
 
   function fence() {
@@ -615,9 +625,10 @@ function createCommitExecutor({ db, authority, assertFence, installationId, stor
 
   async function run({ db: selected, phase }, action, capability) {
     if (closed || uncertain || busy || selected !== db || db.isTransaction !== false || typeof action !== "function") throw new Error("external executor unavailable");
-    const phases = resourceKind === "spool" ? ["binding", "binding-check", "nonce", "intent", "conflict", "quarantine", "replay-spool", "replay-quarantine"] : ["replay-main", "schema-0009", "schema-0010", "provider-completion", "consent-grant", "auth-session", "schedule-operation", "schedule-stage", "schedule-publish", "queue-operation", "queue-resume"];
+    const phases = resourceKind === "spool" ? ["binding", "binding-check", "nonce", "intent", "conflict", "quarantine", "replay-spool", "replay-quarantine"] : [...ownerTestKinds, "replay-main", "schema-0009", "schema-0010", "provider-completion", "consent-grant", "auth-session", "schedule-operation", "schedule-stage", "schedule-publish", "queue-operation", "queue-resume"];
     const revisionFixture = resourceKind === "main" && phase === campaignRevisionFixtureKind &&
       campaignRevisionFixtureEnabled() && capability === revisionCapability;
+    if (ownerTestKinds.includes(phase) && capability !== ownerTestCapability) throw new Error("external executor unavailable");
     if (!revisionFixture && !phases.includes(phase)) throw new Error("external executor unavailable");
     if (["schema-0009", "schema-0010"].includes(phase) && capability !== schemaCapability) throw new Error("external executor unavailable");
     if (phase === 'provider-completion' && capability !== providerCapability) throw new Error("external executor unavailable");
@@ -782,6 +793,12 @@ function createCommitExecutor({ db, authority, assertFence, installationId, stor
     assertOperationalSupervisorScope(operational.scope,operational.context,operational.operationKind);
     return run({db,phase:operational.operationKind},tx=>applyOperationalConsentDecision(operational.context,operational.domainDecision,tx),scheduleCapability);
   }
+  async function commitOwnerTest() {
+    const phase = operational?.operationKind;
+    if (!ownerTestKinds.includes(phase) || !operational.domainDecision) throw new Error('operational owner test unavailable');
+    assertOperationalSupervisorScope(operational.scope,operational.context,phase);
+    return run({db,phase}, tx => applyOperationalConsentDecision(operational.context, operational.domainDecision,tx),ownerTestCapability);
+  }
   async function commitQueueOperation(){
     const phase=operational?.operationKind;
     if(!['queue-operation','queue-resume'].includes(phase)||!operational.domainDecision)throw new Error('operational queue unavailable');
@@ -829,7 +846,7 @@ function createCommitExecutor({ db, authority, assertFence, installationId, stor
     }, consentCapability);
   }
 
-  const result = Object.freeze({ run, verifyOrderedSpoolHead, inspectGenerationHandover, inspectNewGenerationHandover, rehearseSchema0009, rehearseCandidate0010, rehearseAcceptedProvider, rehearseConsentGrant, commitConsentGrant, commitQueueOperation, commitAuthOperation, commitScheduleOperation, commitCampaignRevisionFixture, commitScheduleMaterialization, reconcileCommitted, reconcileUncommitted, installRecoveryBarrier, status: () => Object.freeze({ clean: false, httpAcknowledgementPermitted: false, uncertain }), close() { if (!closed) closeFreshnessJournalVerifier(journalVerifier); closed = true; key.fill(0); } });
+  const result = Object.freeze({ run, verifyOrderedSpoolHead, inspectGenerationHandover, inspectNewGenerationHandover, rehearseSchema0009, rehearseCandidate0010, rehearseAcceptedProvider, rehearseConsentGrant, commitConsentGrant, commitOwnerTest, commitQueueOperation, commitAuthOperation, commitScheduleOperation, commitCampaignRevisionFixture, commitScheduleMaterialization, reconcileCommitted, reconcileUncommitted, installRecoveryBarrier, status: () => Object.freeze({ clean: false, httpAcknowledgementPermitted: false, uncertain }), close() { if (!closed) closeFreshnessJournalVerifier(journalVerifier); closed = true; key.fill(0); } });
   async function withScopedGuard(guard, action, args) {
     if (closed || uncertain || busy || scopedGuard) throw new Error('external executor unavailable');
     scopedGuard = guard;

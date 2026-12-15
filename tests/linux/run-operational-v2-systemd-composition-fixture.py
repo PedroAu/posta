@@ -694,17 +694,39 @@ def _all_active(states, dependencies):
 
 
 def _observe_until_settled(name, seconds=22, extra_units=()):
-    deadline = time.monotonic() + seconds
-    states = dependencies = {}
-    while time.monotonic() < deadline:
-        states = {unit: _unit_state(name, unit) for unit in (*POSTA_UNITS, *extra_units)}
-        dependencies = {unit: _unit_state(name, unit) for unit in DEPENDENCY_UNITS}
-        if _all_active(states, dependencies):
-            return states, dependencies
-        if any(state.get("ActiveState") == "failed" for state in {**states, **dependencies}.values()):
-            break
-        time.sleep(0.5)
-    return states, dependencies
+    # One observer inside the isolated container avoids starting another
+    # Docker exec for every sample while the supervisor verifies the roles.
+    services = (*POSTA_UNITS, *extra_units)
+    units = (*services, *DEPENDENCY_UNITS)
+    batch = _docker(["exec", name, "/usr/bin/python3", "-I", "-B", "-c", r"""
+import json, subprocess, sys, time
+deadline = time.monotonic() + float(sys.argv[1])
+units = sys.argv[2:]
+while True:
+    result = subprocess.run(["systemctl", "show", "--no-pager",
+        "--property=Id,LoadState,ActiveState,SubState,Result,MainPID,ControlGroup,InvocationID",
+        *units], check=True, capture_output=True, text=True, timeout=5)
+    observed = {}
+    for block in result.stdout.rstrip("\n").split("\n\n"):
+        lines = block.splitlines()
+        values = dict(line.split("=", 1) for line in lines)
+        if len(values) != len(lines):
+            raise RuntimeError("duplicate systemd property")
+        unit = values.pop("Id", None)
+        if unit not in units or unit in observed:
+            raise RuntimeError("unexpected systemd unit")
+        observed[unit] = values
+    if set(observed) != set(units):
+        raise RuntimeError("missing systemd unit")
+    states = [row["ActiveState"] for row in observed.values()]
+    if all(state == "active" for state in states) or "failed" in states or time.monotonic() >= deadline:
+        print(json.dumps(observed))
+        break
+    time.sleep(.5)
+""", str(seconds), *units], check=True, stdout=subprocess.PIPE, text=True, timeout=seconds+5)
+    observed = json.loads(batch.stdout)
+    return ({unit: observed[unit] for unit in services},
+            {unit: observed[unit] for unit in DEPENDENCY_UNITS})
 
 
 def _coordinator_credential_dac_probe(name, states):
@@ -1158,6 +1180,28 @@ def _live_profile_proof(name, states, baseline=None):
     return observed
 
 
+def _wait_for_auth_listener(name):
+    # Type=simple can be active before the HTTP listener exists. Wait only
+    # for connection refusal. A service error or a malformed reply is final.
+    _docker(["exec", name, "/usr/bin/python3", "-I", "-B", "-c", r"""
+import json, time, urllib.error, urllib.request
+deadline = time.monotonic() + 20
+while True:
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise RuntimeError("auth HTTP readiness unavailable")
+    try:
+        with urllib.request.urlopen("http://127.0.0.1:4311/api/session", timeout=remaining) as reply:
+            if reply.status != 200 or not isinstance(json.load(reply), dict):
+                raise RuntimeError("auth HTTP readiness unavailable")
+        break
+    except urllib.error.URLError as error:
+        if not isinstance(error.reason, ConnectionRefusedError):
+            raise
+        time.sleep(.1)
+"""], check=True, timeout=22)
+
+
 def _application_auth_proof(name):
     value=_docker(['exec',name,'/usr/bin/python3','-I','-B','-c',r"""
 import json,urllib.request,urllib.error,time,sys
@@ -1170,13 +1214,6 @@ def request(path,body=None,cookie=None,operation=login_id):
     try:response=urllib.request.urlopen(req,timeout=30)
     except urllib.error.HTTPError as error:response=error
     with response:return response.status,json.load(response),response.headers.get('Set-Cookie')
-deadline=time.monotonic()+20
-while True:
-    try:
-        if request('/api/session')[0]==200:break
-    except urllib.error.URLError:pass
-    if time.monotonic()>=deadline:raise RuntimeError('auth HTTP readiness unavailable')
-    time.sleep(.1)
 payload={'email':'owner@example.invalid','password':'senha-sintetica-de-teste'}
 status,body,cookie=request('/api/auth/login',payload)
 print(json.dumps({'authFixtureStep':'login','status':status,'cookiePresent':cookie is not None}),file=sys.stderr)
@@ -1196,12 +1233,15 @@ for route, path, data in [
     ('review','/revisions',review),
     ('approve','/revisions/revision/approve',{}),
     ('revisionOperation','/revision-operations/'+operation,{'action':'review', **review}),
-    ('testSend','/send-test',{}),
 ]:
     status,body,new_cookie=request(campaign+path,data,session,operation)
     if status!=503 or body!={'error':'Operação indisponível.'} or new_cookie is not None:
         raise RuntimeError('authenticated campaign gate changed: '+route)
     closed[route]=status
+status,body,new_cookie=request(campaign+'/send-test',{'email':payload['email'],'confirmName':'Curso'},session,operation)
+if status!=403 or body!={'error':'Teste indisponível para esta conta.'} or new_cookie is not None:
+    raise RuntimeError('authenticated owner test unexpectedly available')
+closed['testSend']=status
 logout=request('/api/auth/logout',{},session,logout_id)
 if logout[0]!=200 or 'Expires=Thu, 01 Jan 1970' not in logout[2]:raise RuntimeError('auth logout fixture failed')
 if request('/api/auth/logout',{},session,logout_id)[0]!=200 or request('/api/session',cookie=session)[1]['user'] is not None:raise RuntimeError('auth revocation fixture failed')
@@ -1334,20 +1374,31 @@ def _outer(domain=False, recovery=False, refuse_mutation=False, application=Fals
                 return
             _docker(
                 ["exec", name, "systemctl", "start", POSTA_UNITS[0]],
-                check=False,
+                check=auth_only,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 text=True,
                 timeout=35,
             )
-            role_start = _docker(
-                ["exec", name, "systemctl", "start", "--no-block", *POSTA_UNITS[1:], *extra_units],
-                check=False,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                text=True,
-                timeout=10,
-            )
+            if auth_only:
+                # The two guards must reach READY before the witness roles
+                # can start. Avoid launching both heavy Node peers while those
+                # dependencies are still pending. The coordinator is Type=simple
+                # and waits for the peers after systemd reports it active.
+                role_start = _docker([
+                    "exec", name, "/bin/sh", "-ec",
+                    'systemctl start "$1" "$2" "$3" "$4" && shift 4 && exec systemctl start "$@"',
+                    "start-fixed-roles", *POSTA_UNITS[1:], *extra_units,
+                ], check=True, capture_output=True, text=True, timeout=10)
+            else:
+                role_start = _docker(
+                    ["exec", name, "systemctl", "start", "--no-block", *POSTA_UNITS[1:], *extra_units],
+                    check=False,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                    timeout=10,
+                )
             if recovery:
                 result = _run_recovery_composition(name, refuse_mutation, application, refuse_application, diagnostics, checkpoint_v3)
                 preparation = _docker(['exec', name, 'cat', '/run/posta-systemd-composition-prepared.json'],
@@ -1372,10 +1423,17 @@ def _outer(domain=False, recovery=False, refuse_mutation=False, application=Fals
                     observed["nativeClosedE2"] = json.loads(prepared_result.stdout)["nativeClosedE2"]
                 print(json.dumps(observed, sort_keys=True))
                 return
+            if auth_only and _all_active(states, dependencies):
+                _wait_for_auth_listener(name)
             live_profile = _live_profile_proof(name, states) if checkpoint_v4 and _all_active(states, dependencies) else None
             if auth_only:
                 if not _all_active(states,dependencies):raise RuntimeError('auth composition unavailable')
                 auth_proof=_application_auth_proof(name)
+                auth_proof['startupOrder'] = [
+                    ['systemctl', 'start', POSTA_UNITS[0]],
+                    ['systemctl', 'start', *POSTA_UNITS[1:]],
+                    ['systemctl', 'start', *extra_units],
+                ]
                 auth_proof['verifiedRoleProfile'] = _live_profile_proof(name, states, live_profile)
                 shutdown=_application_shutdown_probe(name,diagnostics=True)
                 snapshot=_recovery_snapshot(name)

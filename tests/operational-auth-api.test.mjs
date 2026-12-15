@@ -99,3 +99,47 @@ test('concurrent session inspection and logout serialize without stale authoriza
  assert.equal(f.calls.filter(value=>value==='reserve').length,2);assert.equal(rows(f,'SELECT * FROM posta_freshness_log').length,2);
  }finally{await app?.close();await f.close();}
 });
+
+// Story 1.1.2, V04. These are independent synthetic target states, not a
+// migration. Both use the fixture auth key and start without sessions.
+test('V04 operational login distinguishes a password rotation from a new hash of the old password',{skip:!linux},async()=>{
+ const {hashPasswordCredential}=await import('../server/password-credential.mjs');
+ const replacement={...login,password:'senha-sintetica-substituta'};
+ for(const rotate of [false,true]){
+  const f=await createMainV3Fixture({auth:true,contacts:1,beforeSeal(db){
+   db.exec('DELETE FROM sessions');
+   const previous=db.prepare("SELECT password FROM users WHERE id='actor'").get().password;
+   const candidate=hashPasswordCredential(rotate?replacement.password:login.password);
+   assert.notEqual(candidate,previous);
+   assert.equal(db.prepare("UPDATE users SET password=? WHERE id='actor'").run(candidate).changes,1);
+  }});
+  let app;
+  try{
+   app=await application(f);
+   const oldCookie='posta_session=fixture-session';
+   assert.equal((await app.request('/api/session',{cookie:oldCookie})).body.user,null);
+   const old=await app.request('/api/auth/login',{body:login});
+   if(!rotate){
+    assert.equal(old.status,200);
+    assert.equal((await app.request('/api/session',{cookie:cookie(old.cookie)})).body.user.id,'actor');
+    continue;
+   }
+   assert.equal(old.status,401);
+   assert.equal(old.cookie,null);
+   assert.equal(rows(f,'SELECT 1 FROM sessions').length,0);
+   assert.equal(rows(f,'SELECT 1 FROM login_operations').length,0);
+   assert.equal(f.calls.includes('reserve'),false);
+   const current=await app.request('/api/auth/login',{body:replacement});
+   assert.equal(current.status,200);
+   const session=cookie(current.cookie);
+   const user=(await app.request('/api/session',{cookie:session})).body.user;
+   assert.equal(user.id,'actor');
+   assert.equal(user.tenant,'tenant');
+   assert.equal(user.email,login.email);
+   assert.equal((await app.request('/api/session',{cookie:oldCookie})).body.user,null);
+   assert.equal((await app.request('/api/auth/login',{body:login,id:current.id})).status,401);
+   assert.equal(rows(f,'SELECT 1 FROM sessions').length,1);
+   assert.equal(rows(f,'SELECT 1 FROM login_operations').length,1);
+  }finally{await app?.close();await f.close();}
+ }
+});

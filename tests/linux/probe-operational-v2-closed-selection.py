@@ -378,11 +378,14 @@ def main():
         ("POST", operation, {"action": "approve", "revision": "rev"}),
         ("POST", campaign + "/revisions", {"purpose": "purpose-1"}),
         ("POST", revision + "/approve", {}), ("POST", campaign + "/send", {}),
-        ("POST", campaign + "/send-test", {}),
     )
     require(http("GET", campaign + "/report") == (403, UNAVAILABLE), "closed FD7 did not answer first report")
     for method, path, data in requests:
         require(http(method, path, data) == (503, UNAVAILABLE), f"HTTP closure failed: {method} {path}")
+    require(http("POST", campaign + "/send-test", {}) == (400, {"error": "Pedido inválido."}),
+            "malformed owner test was not refused")
+    require(http("POST", campaign + "/send-test", {"email":"owner@example.invalid","confirmName":"Curso"}) ==
+            (403, {"error":"Teste indisponível para esta conta."}), "CLOSED FD7 did not deny owner test")
     idle_start = time.monotonic()
     time.sleep(3.2)
     require(http("GET", campaign + "/report") == (403, UNAVAILABLE), "closed FD7 did not answer second report")
@@ -394,10 +397,11 @@ def main():
                   f"_SYSTEMD_INVOCATION_ID={roles[COORDINATOR]['invocation']}", text=True)
     require(log.splitlines().count("POSTA_CLOSED_FD7_READY") == 1 and
             [line for line in log.splitlines() if line.startswith("POSTA_CLOSED_FD7_DENIED")] ==
-            ["POSTA_CLOSED_FD7_DENIED queue.report"] * 2, "CLOSED invocation did not receive exactly two FD7 requests")
+            ["POSTA_CLOSED_FD7_DENIED queue.report", "POSTA_CLOSED_FD7_DENIED campaign.owner-test",
+             "POSTA_CLOSED_FD7_DENIED queue.report"], "unexpected CLOSED FD7 operations")
     pair = {"offlineE2Pair": offline_e2_pair(measured, policy_raw, integrity_raw)} if args else {}
     print(json.dumps({"profile": "RoleProfileV2", "policyVersion": 5, "selections": selections,
-          "roles": roles, "closedHttp": len(requests), "fd7Denials": 2, "idleSeconds": idle_seconds,
+          "roles": roles, "closedHttp": len(requests) + 2, "fd7Denials": 3, "idleSeconds": idle_seconds,
           "fd7KernelPeerCredentialsVerified": True, "applicationFds": application_fds,
           "applicationSqliteDenied": True, "applicationPrivateFileAccessDenied": True,
           "unchanged": before, "awsUsed": False, "send": False, "productionReady": False, **pair}, sort_keys=True))

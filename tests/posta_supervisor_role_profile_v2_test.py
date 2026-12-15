@@ -290,6 +290,7 @@ class RoleProfileV2Test(unittest.TestCase):
                 self.fail_main = fail_main
                 self.fail_helper = fail_helper
                 self.main_calls = []
+                self.helper_deadlines = []
                 self.helper_calls = []
                 self.starting_calls = []
                 self.on_witness = on_witness
@@ -302,7 +303,12 @@ class RoleProfileV2Test(unittest.TestCase):
                 self.main_calls.append((pid, required_fds))
                 return not self.fail_main
 
-            def verify_helper_process(self, kind, pid, *, source_fd):
+            def helper_fd_set(self, kind, pid, *, deadline):
+                self.helper_deadlines.append(deadline)
+                return MODULE._proc_fd_set(pid)
+
+            def verify_helper_process(self, kind, pid, *, source_fd, deadline):
+                self.helper_deadlines.append(deadline)
                 self.helper_calls.append((kind, pid, source_fd))
                 if kind == "witness" and self.on_witness is not None:
                     self.on_witness()
@@ -375,7 +381,9 @@ class RoleProfileV2Test(unittest.TestCase):
                                             allow_starting=True, policy=policy)
 
         verifier = CompleteVerifier()
-        self.assertEqual(run(verifier), (unit, 123, "a" * 32, group, processes))
+        with patch.object(MODULE.time, "monotonic", return_value=41):
+            self.assertEqual(run(verifier), (unit, 123, "a" * 32, group, processes))
+        self.assertEqual(verifier.helper_deadlines, [42] * 4)
         self.assertEqual(verifier.main_calls, [(123, (19, 20, 21, 22, 25))])
         self.assertEqual(verifier.helper_calls,
                          [("authority", 124, 25), ("witness", 125, 27)])
@@ -443,6 +451,99 @@ class RoleProfileV2Test(unittest.TestCase):
         self.assertEqual(set(value["units"]), set(MODULE.UNITS))
         self.assertEqual(set(value["helpers"]), {"authority", "witness"})
         self.assertEqual(profile.policy_digest, hashlib.sha256(encoded).hexdigest())
+
+    def test_activation_waits_for_all_four_process_ids_to_match_the_service(self):
+        profile, _ = self.make_profile(policy_fixture())
+        population = {unit: frozenset((pid,)) for pid, unit in enumerate(MODULE.UNITS, 21)}
+        with patch.object(MODULE.pwd, "getpwnam", return_value=SimpleNamespace(pw_uid=10)), \
+                patch.object(MODULE.grp, "getgrnam", return_value=SimpleNamespace(gr_gid=11)), \
+                patch.object(MODULE, "_proc_ids") as ids:
+            ids.return_value = (0,) * 4
+            self.assertFalse(profile.activation_ids_ready(population))
+            ids.side_effect = [(10,) * 4, (11, 11, 0, 11)]
+            self.assertFalse(profile.activation_ids_ready(population))
+            ids.side_effect = FileNotFoundError()
+            self.assertFalse(profile.activation_ids_ready(population))
+            ids.side_effect = PermissionError()
+            with self.assertRaises(PermissionError):
+                profile.activation_ids_ready(population)
+            ids.side_effect = [(10,) * 4, (11,) * 4] * len(population)
+            self.assertTrue(profile.activation_ids_ready(population))
+            with self.assertRaises(RuntimeError):
+                profile.activation_ids_ready({})
+
+    def test_activation_waits_for_node_exec_even_when_the_pid_set_is_stable(self):
+        profile, _ = self.make_profile(policy_fixture(), release_verifier=SimpleNamespace())
+        verifier = SimpleNamespace(verify_application_process=lambda *_: True,
+                                   verify_diagnostics_process=lambda *_: True)
+        profile.enable_application(verifier)
+        profile.enable_diagnostics(verifier)
+        population = {unit: frozenset((pid,)) for pid, unit in enumerate(profile.allowed_generation_units, 21)}
+        coordinator = 'posta-intake-coordinator.service'
+        node = set()
+        with patch.object(MODULE.pwd, "getpwnam", return_value=SimpleNamespace(pw_uid=10)), \
+                patch.object(MODULE.grp, "getgrnam", return_value=SimpleNamespace(gr_gid=11)), \
+                patch.object(MODULE, "_proc_ids", side_effect=lambda _, label: (10 if label == "Uid:" else 11,) * 4), \
+                patch.object(MODULE, "_proc_exe", side_effect=lambda pid: "/bin/node" if pid in node else "/bin/python3"):
+            # A single coordinator launcher must still be inspected for mode.
+            self.assertTrue(profile.activation_ids_ready(population))
+            profile.launcher_request_pending = lambda: False
+            self.assertFalse(profile.activation_ids_ready(population))
+            profile.launcher_request_pending = lambda: True
+            self.assertTrue(profile.activation_ids_ready(population))
+            profile.launcher_request_pending = lambda: self.fail("unexpected probe after launcher mode")
+            profile.launcher_mode_sent = True
+            for unit in (MODULE.APPLICATION_UNIT, MODULE.DIAGNOSTICS_UNIT):
+                self.assertFalse(profile.activation_ids_ready(population))
+                node.update(population[unit])
+            self.assertFalse(profile.activation_ids_ready(population))
+            population[coordinator] = frozenset((51, 52))
+            self.assertFalse(profile.activation_ids_ready(population))
+            population[coordinator] = frozenset((51, 52, 53))
+            self.assertFalse(profile.activation_ids_ready(population))
+            node.add(51)
+            self.assertTrue(profile.activation_ids_ready(population))
+            node.add(52)
+            self.assertFalse(profile.activation_ids_ready(population))
+
+    def test_role_batch_binds_every_unit_id_and_rejects_malformed_or_missing_fields(self):
+        profile, _ = self.make_profile(policy_fixture())
+        first, second = MODULE.UNITS[:2]
+        def block(unit):
+            return "Id=" + unit + "\n" + "\n".join(name + "=" + unit for name in MODULE.SERVICE_PROPERTIES)
+        output = block(second) + "\n\n" + block(first) + "\n"
+        with patch.object(MODULE.subprocess, "run", return_value=SimpleNamespace(stdout=output)) as run, \
+                patch.object(profile, "_inspect_role") as inspect:
+            captured = profile.capture_role_batch((first, second))
+            run.assert_called_once()
+            self.assertEqual(run.call_args.args[0][-2:], [first, second])
+            self.assertIn("--property=Id," + ",".join(MODULE.SERVICE_PROPERTIES), run.call_args.args[0])
+            captured(first)
+            inspect.assert_called_once_with(first, {key: first for key in MODULE.SERVICE_PROPERTIES})
+            with self.assertRaises(RuntimeError):
+                captured("untrusted.service")
+        for bad in (block(first), output.replace("Id=" + first, "Id=" + second),
+                    output.replace("Id=" + first, "Id=other.service"), output + "MainPID=99\n",
+                    output.replace("MainPID=", "Unknown="), output + "not-a-property\n"):
+            with self.subTest(bad=bad[:60]), patch.object(
+                    MODULE.subprocess, "run", return_value=SimpleNamespace(stdout=bad)), self.assertRaises(RuntimeError):
+                profile.capture_role_batch((first, second))
+        with patch.object(MODULE.subprocess, "run") as run:
+            for units in ((first, first), ("unknown.service", second), ()):
+                with self.assertRaises(RuntimeError):
+                    profile.capture_role_batch(units)
+            run.assert_not_called()
+
+    def test_each_policy_load_uses_one_fresh_capture_for_policy_and_artifacts(self):
+        profile, _ = self.make_profile(policy_fixture())
+        manifest, files = profile._verify_chain()
+        changed = dict(files, **{"/opt/posta/libexec/role.py": b"changed"})
+        with patch.object(profile, "_verify_chain", side_effect=[(manifest, files), (manifest, changed)]) as verify:
+            profile.load_policy()
+            self.assertEqual(verify.call_count, 1)
+            with self.assertRaises(RuntimeError):
+                profile.load_policy()
+            self.assertEqual(verify.call_count, 2)
 
     def test_application_v5_requires_explicit_verifier_and_pins_process_invocation(self):
         raw = policy_fixture()
