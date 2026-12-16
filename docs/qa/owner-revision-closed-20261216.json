@@ -1,0 +1,301 @@
+{
+  "command": "python3 -I -B tests/linux/run-owner-v6-closed.py",
+  "scope": "Linux systemd sem rede, 13 cenários V6 e 9 de revisão com seleção sintética e remetente inerte.",
+  "sourceSha256": {
+    "tests/linux/run-owner-v6-closed.py": "02dbd8f36a204c7874e3e7a5df1d836045115f90021c5b76def3ea79a4ea5521",
+    "tests/linux/owner-v6-closed-runtime.mjs": "280d81f00ed41ff65a2b3ec3e566042991a32887a9ba51b85b082a4a1541e265",
+    "tests/linux/run-owner-ses-pinned-coordinator.py": "8d6afec329f240a19f33245137c4193f79ddcbcd8b1cad35a798db72e5c4c27d",
+    "tests/linux/run-owner-ses-systemd.py": "76ad79d2e922c30e55ee03215cdee2b8d183677f13ec0b6714c733df6c270a89",
+    "tests/linux/run-owner-ses-launcher-channel.py": "5e42e9d5a02085afbc87b3b5fe21af704b07ae818c40b4000b4d800ddd6cd54b",
+    "scripts/posta_intake_coordinator_openat.py": "6e91ec9a85a8779ae2872de6643471eb7c323ebd80c0a7e7c5e14f928ad4f355",
+    "scripts/posta_owner_ses_coordinator_peer.py": "e9a4a4384327a44ea932f9bc90ef39a04a0744332c8042ac05517c6288868e03",
+    "scripts/posta_supervisor_operation_scope.py": "c4caf6e07dd1a3312c19827ab00d0f29fd8091d7c369f8f43e486ce301a7030e",
+    "scripts/posta_supervisor_role_profile_v2.py": "9aead640fad65dac61f1c287a7150f431d8b35910f627d1b5d2216d767730e66",
+    "scripts/posta_supervisor_release_v2.py": "f46de7cf6d952f9784f0c8040838a02c048500feef5393138346c4c9adccb137",
+    "scripts/posta-owner-ses-openat.py": "0d7785d1dd4df05ed33d0dd2cf2f6bd53bd96e04a3adcdaa776d5482bcc7fe8d",
+    "tests/linux/owner-revision-closed-runtime.mjs": "ac38e03dde43ec11039604cf2439e6a745ac5de009e00f7e411ccd86d8904516",
+    "scripts/posta_supervisor_owner_revision.py": "d41a4871ac755d2c49f1c5a659f49375008a5dbcaeb50ff48d7a476c9305fbe3",
+    "server/intake/operational-owner-revision-scope.mjs": "d4b9793486519d507f51f93447777af8f0ee808b04ed5983eb7bfc4ef452732d",
+    "server/intake/owner-revision-selection.mjs": "7d2cd479b21a6d9521a35fe2992ab1fa5de5d3bd2f808592c6b733cba32294e0",
+    "server/plain-data.mjs": "69de74c284f3c1e3ddad3010214a277008a5a55b32d671f2ee6bf41ecee4beae"
+  },
+  "fixturePolicySha256": "3873dc92606983a5ffc7ff4e1a6f8590c753650f408ab8b9a2f7c9d7a14d7a12",
+  "inertSenderSha256": "3b3ba4d9524e9f59a344ead2f25b72d501abe2e06cc6c0eff98e6865f1d87c12",
+  "limitations": [
+    "O SHA da política fixa os arquivos do ensaio. Não comprova uma release instalada.",
+    "O cenário revision-grant injeta grant true em uma resposta inválida. O coordenador a recusou.",
+    "Sem abertura de MAIN, autorização de escrita, chamada ao SES ou envio. O catálogo com bases sintéticas é verificado em teste separado."
+  ],
+  "results": {
+    "passed": 22,
+    "failed": 0,
+    "retainedFD34Copies": 0
+  },
+  "cases": [
+    {
+      "case": "normal",
+      "phases": [
+        "launcher",
+        "observed",
+        "runtime",
+        "monitored",
+        "revoked",
+        "closed"
+      ],
+      "lastAccepted": "runtime",
+      "cause": "supervisor operation scope unavailable"
+    },
+    {
+      "case": "pin",
+      "phases": [
+        "launcher",
+        "observed",
+        "runtime",
+        "monitored",
+        "revoked",
+        "closed"
+      ],
+      "lastAccepted": "runtime",
+      "cause": "source pin mismatch: /opt/posta/libexec/posta-owner-ses-coordinator-peer-sha256"
+    },
+    {
+      "case": "missing",
+      "phases": [
+        "launcher",
+        "observed",
+        "revoked",
+        "closed"
+      ],
+      "lastAccepted": "launcher",
+      "cause": "supervisor release unavailable"
+    },
+    {
+      "case": "remap",
+      "phases": [
+        "launcher",
+        "observed",
+        "revoked",
+        "closed"
+      ],
+      "lastAccepted": "launcher",
+      "cause": "supervisor release unavailable"
+    },
+    {
+      "case": "duplicate",
+      "phases": [
+        "launcher",
+        "observed",
+        "revoked",
+        "closed"
+      ],
+      "lastAccepted": "launcher",
+      "cause": "residual copy"
+    },
+    {
+      "case": "foreign",
+      "phases": [
+        "launcher",
+        "observed",
+        "revoked",
+        "closed"
+      ],
+      "lastAccepted": "launcher",
+      "cause": "supervisor release unavailable"
+    },
+    {
+      "case": "copy",
+      "phases": [
+        "launcher",
+        "observed",
+        "runtime",
+        "monitored",
+        "revoked",
+        "closed"
+      ],
+      "lastAccepted": "runtime",
+      "cause": "residual copy"
+    },
+    {
+      "case": "restart",
+      "phases": [
+        "launcher",
+        "observed",
+        "runtime",
+        "monitored",
+        "revoked",
+        "closed"
+      ],
+      "lastAccepted": "runtime",
+      "cause": "unit identity changed"
+    },
+    {
+      "case": "disconnect",
+      "phases": [
+        "launcher",
+        "observed",
+        "runtime",
+        "monitored",
+        "revoked",
+        "closed"
+      ],
+      "lastAccepted": "runtime",
+      "cause": "supervisor operation scope unavailable"
+    },
+    {
+      "case": "v4",
+      "phases": [
+        "launcher",
+        "revoked",
+        "closed"
+      ],
+      "lastAccepted": "launcher",
+      "cause": "supervisor operation scope unavailable"
+    },
+    {
+      "case": "v5",
+      "phases": [
+        "launcher",
+        "revoked",
+        "closed"
+      ],
+      "lastAccepted": "launcher",
+      "cause": "supervisor operation scope unavailable"
+    },
+    {
+      "case": "v4-reply",
+      "phases": [
+        "launcher",
+        "observed",
+        "runtime",
+        "revoked",
+        "closed"
+      ],
+      "lastAccepted": "launcher",
+      "cause": "supervisor operation scope unavailable"
+    },
+    {
+      "case": "v5-reply",
+      "phases": [
+        "launcher",
+        "observed",
+        "runtime",
+        "revoked",
+        "closed"
+      ],
+      "lastAccepted": "launcher",
+      "cause": "supervisor operation scope unavailable"
+    },
+    {
+      "case": "revision-normal",
+      "phases": [
+        "launcher",
+        "observed",
+        "runtime",
+        "monitored",
+        "revoked",
+        "closed"
+      ],
+      "lastAccepted": "runtime",
+      "cause": "supervisor operation scope unavailable"
+    },
+    {
+      "case": "revision-disconnect",
+      "phases": [
+        "launcher",
+        "observed",
+        "runtime",
+        "monitored",
+        "revoked",
+        "closed"
+      ],
+      "lastAccepted": "runtime",
+      "cause": "supervisor operation scope unavailable"
+    },
+    {
+      "case": "revision-copy",
+      "phases": [
+        "launcher",
+        "observed",
+        "runtime",
+        "monitored",
+        "revoked",
+        "closed"
+      ],
+      "lastAccepted": "runtime",
+      "cause": "residual copy"
+    },
+    {
+      "case": "revision-actor",
+      "phases": [
+        "launcher",
+        "observed",
+        "runtime",
+        "revoked",
+        "closed"
+      ],
+      "lastAccepted": "launcher",
+      "cause": "owner revision negotiation unavailable"
+    },
+    {
+      "case": "revision-catalogue",
+      "phases": [
+        "launcher",
+        "observed",
+        "runtime",
+        "revoked",
+        "closed"
+      ],
+      "lastAccepted": "launcher",
+      "cause": "owner revision negotiation unavailable"
+    },
+    {
+      "case": "revision-handoff",
+      "phases": [
+        "launcher",
+        "observed",
+        "runtime",
+        "revoked",
+        "closed"
+      ],
+      "lastAccepted": "launcher",
+      "cause": "supervisor operation scope unavailable"
+    },
+    {
+      "case": "revision-grant",
+      "phases": [
+        "launcher",
+        "observed",
+        "runtime",
+        "revoked",
+        "closed"
+      ],
+      "lastAccepted": "launcher",
+      "cause": "supervisor operation scope unavailable"
+    },
+    {
+      "case": "revision-v6",
+      "phases": [
+        "launcher",
+        "observed",
+        "runtime",
+        "revoked",
+        "closed"
+      ],
+      "lastAccepted": "launcher",
+      "cause": "supervisor operation scope unavailable"
+    },
+    {
+      "case": "revision-monitor",
+      "phases": [
+        "launcher",
+        "observed",
+        "runtime",
+        "monitored",
+        "revoked",
+        "closed"
+      ],
+      "lastAccepted": "runtime",
+      "cause": "owner revision negotiation unavailable"
+    }
+  ]
+}

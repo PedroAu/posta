@@ -9,6 +9,7 @@ import re
 import signal
 import socket
 import stat
+import struct
 import subprocess
 import sys
 import time
@@ -26,11 +27,26 @@ S, C, SUP = F.SENDER, F.COORDINATOR, SYS.SUPERVISOR
 NODE = '/usr/local/bin/node'
 JS = HERE.with_name('owner-v6-closed-runtime.mjs')
 POLICY = Path('/etc/posta/owner-topology.json')
+MONITOR_CHANGE = Path('/run/owner-revision-monitor-change')
 CASE = Path('/run/owner-topology-case')
 LOG = Path('/run/owner-topology-proof')
 V6 = 'POSTA_SUPERVISOR_OPERATION_SCOPE_V6'
 CASES = ('normal', 'pin', 'missing', 'remap', 'duplicate', 'foreign', 'copy', 'restart', 'disconnect', 'v4', 'v5',
          'v4-reply', 'v5-reply')
+REVISION_JS = HERE.with_name('owner-revision-closed-runtime.mjs')
+REVISION_CASES = ('revision-normal','revision-disconnect','revision-copy','revision-actor',
+                  'revision-catalogue','revision-handoff','revision-grant','revision-v6','revision-monitor')
+CASES += REVISION_CASES
+# Synthetic pins only. Neither component opens a MAIN or accepts an operation.
+def selection():
+    return dict(installationId='lab',tenantId='tenant',generationId='generation',epochId='epoch',
+                policyVersion='v1',storeId='main',mainDev='0',mainIno='9007199254740993',
+                actor='owner',campaign='review-only',schemaVersion='0019',checkpointVersion=2,
+                planSha256='c629cc6c706cb25253a7a64a17f87d23cec6403c2341ab43aad4a235aa2ec068',
+                catalogueSha256='f4b3ee8336e76a7fded887699c9716589c6de3ccf6950dc7b92ebbef38bc7084',
+                anchorSha256='a'*64,originSha256='b'*64)
+
+
 FLAGS = dict(grant=False, ack=False, deletePermitted=False, send=False)
 PYTHON = '/usr/bin/python3'
 SUP_UNIT = f"""[Service]
@@ -91,7 +107,12 @@ def prepare():
     def credentials(selection):
         original(selection)
         require((F.INPUT / 'entry.mjs').read_bytes() == INERT, 'unexpected sender bundle')
-        paths = [HERE, JS, PINNED.SPEC.origin, PINNED.__file__, F.__file__, SYS.UNITS / S, *F.LIBEXEC.iterdir(),
+        paths = [HERE, JS, REVISION_JS,
+                 F.ROOT / 'scripts/posta_supervisor_owner_revision.py',
+                 F.ROOT / 'server/intake/operational-owner-revision-scope.mjs',
+                 F.ROOT / 'server/intake/owner-revision-selection.mjs',
+                 F.ROOT / 'server/plain-data.mjs',
+                 PINNED.SPEC.origin, PINNED.__file__, F.__file__, SYS.UNITS / S, *F.LIBEXEC.iterdir(),
                  F.ROOT / 'scripts/posta_supervisor_operation_scope.py',
                  F.ROOT / 'scripts/posta_supervisor_role_profile_v2.py',
                  F.ROOT / 'scripts/posta_supervisor_release_v2.py']
@@ -107,12 +128,18 @@ def prepare():
         hashes[NODE] = F.digest(Path(NODE).read_bytes())
         POLICY.parent.mkdir(exist_ok=True)
         F.write(POLICY, F.encoded(hashes), 0o400)
+        # Public digest only. The protected manifest remains supervisor-only.
+        F.write(POLICY.with_suffix('.sha256'), F.digest(F.encoded(hashes)).encode(), 0o444)
 
     F.credentials = credentials
     PINNED.prepare()
 
 
-def program(identity, case):
+def program(identity, case, handoff=None):
+    if case in REVISION_CASES:
+        require(handoff is not None, 'launcher handoff missing')
+        pins = dict(identity=identity, selection=selection(), **handoff)
+        return REVISION_JS.read_text() + '\nawait negotiate(' + json.dumps(pins,sort_keys=True) + ');'
     protocol = 'POSTA_SUPERVISOR_OPERATION_SCOPE_' + (case.upper() if case in ('v4', 'v5') else 'V1')
     return JS.read_text() + '\nawait negotiate(' + json.dumps(identity,sort_keys=True) + ',' + json.dumps(protocol) + ');'
 
@@ -126,6 +153,9 @@ def coordinator_program():
     # Called by the real pinned endpoint between dup2(34) and execve(Node).
     base = F.module(F.LIBEXEC / 'posta-intake-coordinator-openat.py')
     wait(lambda: Path('/run/posta-supervisor/operation-scope.sock').is_socket())
+    case = scenario()
+    handoff = None
+    before = base._scope_supervisor_identity()
     original = base._open_operation_scope()
     if original != 6:
         os.dup2(original,6,inheritable=True)
@@ -136,15 +166,27 @@ def coordinator_program():
         stream.settimeout(15)
         stream.sendall(base._canonical(request))
         raw = stream.recv(4097)
-        identity = base._strict_json(raw)['identity']
-        require(raw == base._canonical(reply(request,identity))
+        response = base._strict_json(raw)
+        identity = response['identity']
+        if case in REVISION_CASES:
+            verifier = module('posta_supervisor_owner_revision')
+            stamp = POLICY.with_suffix('.sha256')
+            info = stamp.lstat()
+            creds = stream.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize('3i'))
+            require(struct.unpack('3i', creds) == (before[0],0,0) and base._scope_supervisor_identity()==before
+                    and identity['bootId']==Path('/proc/sys/kernel/random/boot_id').read_text().strip()
+                    and info.st_uid==0 and info.st_mode==stat.S_IFREG|0o444 and info.st_nlink==1
+                    and stamp.read_text()==identity['releaseSha256'], 'untrusted launcher identity')
+            digest = verifier.validate_launcher(request,response,selection())
+            handoff = dict(launcherSha256=digest, launcherRequestId=request['requestId'])
+        expected = response if handoff else reply(request,identity)
+        require(raw == base._canonical(expected)
                 and identity['coordinatorInvocationId'] == os.environ['INVOCATION_ID']
                 and identity['supervisorInvocationId'] == base._scope_supervisor_identity()[1]
                 and identity['scopeInode'] == os.fstat(6).st_ino
                 and identity['coordinatorInode'] == os.fstat(34).st_ino, 'unexpected topology')
         stream.setblocking(False)
         os.set_inheritable(stream.detach(), True)
-    case = scenario()
     if case in ('duplicate', 'remap'):
         os.dup2(34, 35, inheritable=True)
     if case in ('missing', 'remap'):
@@ -154,7 +196,7 @@ def coordinator_program():
         with a, b:
             a.setblocking(False)
             os.dup2(a.fileno(), 34, inheritable=True)
-    return program(identity, case)
+    return program(identity, case, handoff)
 
 
 def copies(inodes):
@@ -192,7 +234,7 @@ class ClosedRoles:
         self.case = scenario()
         self.policy = POLICY.read_bytes()
         self.generation = str(uuid.uuid4())
-        self.pinned = self.identity = None
+        self.pinned = self.identity = self.handoff = None
         self.node_stat = Path(NODE).stat()
         self.check_hashes()
 
@@ -250,7 +292,7 @@ class ClosedRoles:
         else:
             expected = [NODE,'--no-addons','--permission','--allow-fs-read=/proc/self/fdinfo/34',
                 '--allow-fs-read=/run/credentials/'+C,'--allow-fs-read=/posta','--input-type=module','--eval',
-                program(self.identity,self.case)+"\nwriteSync(1,'\\n'); setInterval(()=>{},1000);"]
+                program(self.identity,self.case,self.handoff)+"\nwriteSync(1,'\\n'); setInterval(()=>{},1000);"]
             require(os.path.samefile(NODE,f'/proc/{cid}/exe') and 6 in descriptors[1], 'runtime changed')
 
         require(actual==expected, 'unexpected coordinator command')
@@ -264,13 +306,17 @@ class ClosedRoles:
 def supervisor():
     scope = module('posta_supervisor_operation_scope')
     profile = ClosedRoles()
+    owner = None
+    if profile.case in REVISION_CASES:
+        owner = module('posta_supervisor_owner_revision').OwnerRevisionNegotiation(selection())
 
     class ClosedScope(scope.OperationScopeServer):
         # Reuse the listener, peer credentials, path pins, exact frame parser
         # and replay checks. There is no dispatch path to begin/clock/commit.
         def _request(self, raw, *, converged=True):
             self._check_transport_path()
-            require(json.loads(raw).get('op')=='mode','non-mode request')
+            request = json.loads(raw)
+            require(type(request) is dict and request.get('op')=='mode','non-mode request')
             super()._request(raw,converged=converged)
 
         def _mode(self, value, *, converged):
@@ -278,7 +324,28 @@ def supervisor():
             require(self.mode_phase!='runtime' and set(value)=={'op','requestId','protocol','phase'}
                     and value['phase']==phase,'mode out of order')
             identity = profile.validate(phase,self.peer)
-            response = reply(value,identity)
+            if owner is not None:
+                pins = selection()
+                if phase=='runtime':
+                    if profile.case=='revision-actor':
+                        pins['actor']='another'
+                    if profile.case=='revision-catalogue':
+                        pins['catalogueSha256']='c'*64
+                response = owner.respond(value,identity,pins)
+                if phase=='launcher':
+                    profile.handoff = dict(launcherSha256=F.digest(F.encoded(response)),
+                                           launcherRequestId=value['requestId'])
+                elif profile.case in ('revision-handoff','revision-grant','revision-v6'):
+                    if profile.case=='revision-handoff':
+                        response['launcherSha256']='0'*64
+                    elif profile.case=='revision-grant':
+                        response['grant']=True
+                    else:
+                        response=reply(value,identity)
+                    self._send(response)
+                    return
+            else:
+                response = reply(value,identity)
             if phase=='runtime' and profile.case in ('v4-reply','v5-reply'):
                 response['protocol'] = 'POSTA_SUPERVISOR_OPERATION_SCOPE_' + profile.case[:2].upper()
                 self._send(response)
@@ -289,7 +356,13 @@ def supervisor():
         def _check(self):
             self._check_transport_path()
             require(self.mode_phase=='runtime','scope not converged')
-            return profile.validate('monitor',self.peer)
+            identity = profile.validate('monitor',self.peer)
+            if owner is not None:
+                pins = selection()
+                if profile.case=='revision-monitor' and MONITOR_CHANGE.exists():
+                    pins['campaign']='changed'
+                require(owner.check(identity,pins), 'negotiation lost')
+            return identity
 
     server = ClosedScope(bootstrap=None,profile=profile,generation=profile.generation,before=None,pin=None,stop=None)
     server.kinds = frozenset()
@@ -308,6 +381,8 @@ def supervisor():
     except (RuntimeError, OSError, ValueError) as error:
         record('revoked',cause=str(error),last=server.mode_phase)
     finally:
+        if owner is not None:
+            owner.close()
         server.close()
         profile.verifier.close()
 
@@ -329,6 +404,7 @@ def held_copy(pid):
 
 def driver(case):
     require(case in CASES and os.getuid()==0 and not sys.flags.optimize,'root driver required')
+    MONITOR_CHANGE.unlink(missing_ok=True)
     CASE.unlink(missing_ok=True)
     F.write(CASE,case.encode(),0o644)
     LOG.unlink(missing_ok=True)
@@ -339,7 +415,8 @@ def driver(case):
     original = pin.read_bytes()
     try:
         run('systemctl','start',S)
-        live = case in ('normal','copy','pin','restart','disconnect')
+        live = case in ('normal','copy','pin','restart','disconnect',
+                        'revision-normal','revision-disconnect','revision-copy','revision-monitor')
         wait(lambda: any(row['phase'] in ('monitored','revoked') for row in rows()))
         if live:
             require([row['phase'] for row in rows()]==['launcher','observed','runtime','monitored'],'did not converge')
@@ -348,12 +425,14 @@ def driver(case):
             sender, coordinator = [role[0] for role in runtime['roles'][:2]]
             wait(lambda: 'closed-runtime' in run('journalctl','--no-pager','-o','cat',
                 '_SYSTEMD_INVOCATION_ID='+runtime['identity']['coordinatorInvocationId']))
-            if case=='copy':
+            if case in ('copy','revision-copy'):
                 held = held_copy(sender)
             elif case=='restart':
                 run('systemctl','restart',S)
-            elif case=='disconnect':
+            elif case in ('disconnect','revision-disconnect'):
                 os.kill(coordinator,signal.SIGUSR2)
+            elif case=='revision-monitor':
+                F.write(MONITOR_CHANGE,b'change',0o600)
             elif case=='pin':
                 pin.write_bytes(b'0'*64+b'\n')
             else:
@@ -364,19 +443,33 @@ def driver(case):
                 and 'timeout' not in proof[-1]['cause'] and all(all(row[key] is False for key in FLAGS)
                 for row in proof),'unexpected session result')
         launch = proof[0]
-        entries = run('journalctl','--no-pager','-o','cat',
-                      '_SYSTEMD_INVOCATION_ID='+launch['identity']['coordinatorInvocationId'])
+        def journal():
+            return run('journalctl','--no-pager','-o','cat',
+                       '_SYSTEMD_INVOCATION_ID='+launch['identity']['coordinatorInvocationId'])
+        marker = None
+        if case in ('revision-grant','revision-handoff','revision-v6'):
+            marker = 'revision-refused'
+        elif case in ('disconnect','revision-disconnect'):
+            marker = 'scope-disconnected'
+        elif case.endswith('-reply'):
+            marker = 'rejected-version'
+        if marker:
+            wait(lambda: marker in journal())
+        entries = journal()
         require(('closed-runtime' in entries)==live, 'unexpected runtime status')
-        if case=='disconnect':
-            require('scope-disconnected' in entries,'scope disconnect was not exercised')
-        if case.endswith('-reply'):
-            require('rejected-version' in entries, 'runtime failed to reject version')
+        if case in ('revision-actor','revision-catalogue','revision-monitor'):
+            require(proof[-1]['cause']=='owner revision negotiation unavailable','unexpected refusal')
+        if case=='revision-disconnect':
+            cause = proof[-1]['cause']
+            require(cause=='supervisor operation scope unavailable' or
+                    cause==f"[Errno 2] No such file or directory: '/proc/{coordinator}/fd/6'",
+                    'unexpected disconnect cause')
         if case in ('missing','remap','duplicate','foreign'):
             require(proof[1]['phase']=='observed','missing rejected inventory')
             observed = proof[1]['fds'][1]
             require((34 in observed)==(case in ('duplicate','foreign'))
                     and (35 in observed)==(case in ('duplicate','remap')), 'fault not observed')
-        if case in ('copy','duplicate'):
+        if case in ('copy','duplicate','revision-copy'):
             require(proof[-1]['cause']=='residual copy','duplicate was not detected')
             if held is not None:
                 os.close(held)
@@ -402,7 +495,7 @@ def driver(case):
 def exercise(name):
     SYS.wait_for(lambda: SYS.docker(['exec',name,'systemctl','is-system-running'],check=False).stdout.strip(),
                  lambda state: state in ('running','degraded'),'systemd unavailable')
-    for case in CASES:
+    for case in (REVISION_CASES if sys.argv[1:]==['--revision-only'] else CASES):
         result = subprocess.run(['docker','exec',name,PYTHON,'-I','-B',str(Path('/posta/tests/linux')/HERE.name),
                                  '--driver',case],capture_output=True,text=True,timeout=55)
         if result.returncode:
@@ -414,7 +507,7 @@ def exercise(name):
 
 if __name__=='__main__':
     args = sys.argv[1:]
-    if not args:
+    if not args or args==['--revision-only']:
         def inert_host(directory):
             packager = module('package-intake-coordinator-release')
             (directory/'loader.mjs').write_bytes(packager._loader_source(('node:fs',)))

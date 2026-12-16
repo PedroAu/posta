@@ -4,13 +4,11 @@
 
 ## Objetivo vigente
 
-Concluir a implementação do Posta, corrigir as falhas de integração, fazer commit e push, implantar a mesma revisão validada em produção e confirmar a entrega do primeiro e-mail interno pelo aplicativo. Priorizar a liberação hoje e prosseguir até comprovar o resultado.
+Trabalhar exclusivamente no Posta até comprovar a entrega do primeiro teste interno em produção. Priorizar a liberação hoje e continuar sem teto de tokens, sem pausa por consumo semanal e sem prazo de expiração do projeto. Esta instrução substitui a parada em 27% do texto original do goal. Os limites da plataforma continuam aplicáveis.
 
-## Execução sem limite próprio de consumo
+Orion coordena quatro frentes em paralelo, com modelos adequados à complexidade de cada tarefa. A equipe deve concluir o motor e a recuperação, preparar a migração preservando o histórico, proteger os descadastros e eventos e validar a instalação. Corrigir as falhas de integração, obter revisão independente, fazer commit e push e implantar a mesma revisão aprovada pelo CI.
 
-Pedro retirou a parada semanal. Executar sem teto de tokens, sem percentual de interrupção e sem prazo de expiração definido pelo projeto. Essa decisão substitui a regra de 27% do texto inicial do goal e das retomadas anteriores. Percentuais no histórico documentam apenas o que ocorreu. Os limites da plataforma continuam aplicáveis.
-
-Orion coordena em paralelo as quatro frentes abaixo. Distribuir o trabalho por complexidade, validar cada entrega e resolver os bloqueios que puderem ser tratados com as autorizações vigentes. Preservar a instalação e os dados atuais até demonstrar recuperação e reversão. Antes da troca real, confirmar com Pedro a cópia identificada e a janela de pausa das gravações. Respeitar o escopo dos acessos e descartar permissões temporárias ao final de cada operação.
+Preservar a instalação e os dados atuais até demonstrar recuperação e reversão. Antes da troca real, confirmar com Pedro a cópia identificada e a janela de pausa das gravações. Exigir nova senha, novo login e nova chave operacional. Invalidar os tokens antigos. Respeitar as autorizações vigentes e encerrar cada acesso temporário após o uso.
 
 ## Critério de conclusão
 
@@ -18,7 +16,32 @@ Após conferir a revisão instalada, os serviços, a aprovação do rascunho, a 
 
 Registrar separadamente a tentativa persistida, a aceitação pelo Amazon SES, o evento de entrega e a confirmação de recebimento de Pedro. Concluir somente com a entrega real e a confirmação do titular.
 
-## Revisão verificada na ativação
+## Quatro frentes simultâneas
+
+Orion integra a frente 4 e distribui as outras três entre subagentes. Cada arquivo compartilhado terá um responsável por vez. As prioridades abaixo refletem os resultados do laboratório em 16/12.
+
+| Frente e responsável | Próxima entrega | Critério de aceite |
+| --- | --- | --- |
+| 1. Motor e recuperação · @dev · [1.1](stories/1.1.story.md) e [1.1.1](stories/1.1.1.story.md) | Ligar a [negociação fechada](qa/owner-revision-closed-20261216.json) à autoridade atual e à base identificada. Validar revisão e aprovação com login e recuperação após interrupção. | Confirmar cada operação uma vez. Demonstrar que repetição, reinício ou confirmação perdida não duplicam efeitos. |
+| 2. Migração · @data-engineer · [1.1.2](stories/1.1.2.story.md) | Estender os testes de interrupção do processo de gravação para perda do controlador, da autoridade e do servidor. | Comprovar recuperação, reversão e preservação de contatos, consentimentos, supressões e fila. Demonstrar que senha, sessões e chave antigas não funcionam. |
+| 3. Eventos e descadastros · @architect com @dev · [0.2](stories/0.2.story.md) e [0.2.1](stories/0.2.1.story.md) | Comprovar a recuperação de pedidos que receberam 503, mesmo sem nova tentativa. Ligar o veto ao transporte real. | Confirmar eventos só após gravação durável. Garantir que um aviso recebido antes da transmissão impeça o envio, inclusive após reinício. |
+| 4. Instalação e aceite · Orion com @devops e @qa | Conferir o pacote e os serviços, conter gravações da instalação antiga e ensaiar a reversão. @devops executa commit, push e deploy. | Obter CI aprovado e revisão independente. Verificar a mesma revisão em execução no servidor e a saúde dos serviços. |
+
+As stories 0.2 e 1.1.2 continuam em rascunho. @po revisa os contratos antes da implementação ainda bloqueada. A 0.2.1 admite o ensaio local do perfil fechado. @qa revisa resultados de outro responsável. @po, @devops e @qa usam as vagas que forem liberadas.
+
+**Escolha de modelos.** Usar GPT-6 Luna com esforço baixo para conferência de listas e evidências, GPT-6.2 Sol com esforço médio para testes e implementação delimitada e GPT-6.3 Astra com esforço alto para concorrência, migração, recuperação e permissões críticas. Delegar somente os arquivos e a pergunta necessários. Reutilizar resultados com revisão e ambiente equivalentes. Centralizar a suíte integrada.
+
+## Ordem de liberação
+
+1. **Integração.** Atualizar checklists e listas de arquivos das stories. Executar lint, tipos, testes Node e Python, build e ensaios Linux. Registrar falhas e omissões. @devops publica a versão e confere o SHA remoto e o CI. @qa emite o parecer.
+2. **Preparação da produção.** Confirmar a revisão, a origem dos dados, a cópia recuperável e a reversão. Commit, push e deploy foram solicitados. As autorizações temporárias anteriores de SSM e SES foram encerradas. Pedir apenas acessos ou operações adicionais necessários, com escopo, duração e limpeza.
+3. **Implantação.** Conter gravações e envios da versão anterior antes da troca. Validar a migração e instalar a mesma revisão aprovada. Conferir a revisão no servidor, a saúde dos serviços, o login, as rotas de aprovação, o processamento de eventos e a recuperação. Manter campanhas desativadas.
+4. **Teste único.** Confirmar aprovação do rascunho privado, remetente, destinatário, função de envio, consentimento, supressões e ausência de tentativa anterior. Executar somente pelo Posta. Interromper se faltar uma prova.
+5. **Fechamento.** Informar revisão implantada, horários e evidências de cada etapa da entrega. Se houver bloqueio, indicar responsável, ação necessária e estado seguro para retomada.
+
+O objetivo exclui disparos para a base, agendamentos, automações, relatórios avançados e expansão SaaS.
+
+## Histórico da ativação inicial
 
 A branch privada [codex/posta-resume-20261210](https://github.com/PedroAu/posta/tree/codex/posta-resume-20261210) e a integração local estavam em [a57e141](https://github.com/PedroAu/posta/commit/a57e1413278b73e79a7c6cbe2e355a3bbfbf6a7f). O [CI 49576135674](https://github.com/PedroAu/posta/actions/runs/49576135674) falhou. Lint, tipos, build, denylist, Python e Node comum passaram.
 
@@ -29,32 +52,9 @@ A branch privada [codex/posta-resume-20261210](https://github.com/PedroAu/posta/
 | Instalação e envio | A [EC2 confirmou a chamada nativa](qa/posta-ec2-compat-20261215.json) em serviço temporário. O [perfil fechado](qa/posta-supervisor-ses-20261215.md) iniciou em Linux isolado, mas as rotas de revisão e aprovação responderam 503 e o teste respondeu 403. | Verificar o perfil completo com o remetente conectado, sob a identidade dos serviços reais. Preservar a instalação atual até comprovar recuperação. |
 | Dados e elegibilidade | A [restauração isolada](qa/posta-restauracao-isolada-20261214.md) cobre a cópia de 14/12 às 03h04. A [consulta do SES](qa/posta-ses-observacao-20261215.json) não encontrou supressão em 15/12 às 10h55. | Validar a origem atual, a recuperação e as permissões. Conferir novamente a elegibilidade imediatamente antes do teste. |
 
-## Quatro frentes simultâneas
-
-Orion integra o trabalho na frente 4 e distribui as outras três entre subagentes. Cada arquivo compartilhado terá um responsável por vez. O primeiro lote começa pelas verificações abaixo, sem depender de acesso novo à AWS.
-
-| Frente e responsável | Primeiro lote | Critério para integrar |
-| --- | --- | --- |
-| 1. Motor e recuperação · @dev · [1.1](stories/1.1.story.md) e [1.1.1](stories/1.1.1.story.md) | Isolar a falha 0016, verificar revisão e aprovação e ligar o remetente privado ao coordenador na instalação de ensaio. | Um rascunho aprovado gera uma chamada simulada. Falha, repetição, reinício ou confirmação perdida não geram outra chamada. |
-| 2. Migração · @data-engineer · [1.1.2](stories/1.1.2.story.md) | Fechar o plano de conversão e recuperação com dados sintéticos. Invalidar sessões antigas, exigir nova senha e novo login e gerar nova chave. Preservar conta e histórico. | Comparação independente de contatos, consentimentos, supressões e fila antes e depois. Senha, sessões e chave antigas recusadas. Reabertura e reversão comprovadas. |
-| 3. Eventos e descadastros · @architect com @dev · [0.2](stories/0.2.story.md) e [0.2.1](stories/0.2.1.story.md) | Definir a trava compartilhada entre envio e alteração de consentimento. Ensaiar armazenamento durável, repetição e recuperação de descadastros, devoluções e reclamações. | Confirmar o evento só após gravação durável. O bloqueio prevalece antes da reserva e no desafio final, inclusive após reinício. |
-| 4. Instalação e aceite · Orion com @devops e @qa | Diagnosticar o grupo release, conferir o pacote e os serviços, testar inicialização e reversão. @devops cuida de commit, push e deploy. | CI verde na revisão publicada, avaliação independente de QA, mesma revisão em execução no servidor e saúde verificada. |
-
-As stories 0.2 e 1.1.2 continuam em rascunho. @po revisa os contratos antes da implementação ainda bloqueada. A 0.2.1 admite o ensaio local do perfil fechado. @qa revisa resultados de outro responsável. @po, @devops e @qa usam as vagas que forem liberadas.
-
-**Economia de tokens.** Usar GPT-6 Luna com esforço baixo para conferência de listas e evidências, GPT-6.2 Sol com esforço médio para testes e implementação delimitada e GPT-6.3 Astra com esforço alto para concorrência, migração, recuperação e permissões críticas. Delegar somente os arquivos e a pergunta necessários. Reutilizar resultados com revisão e ambiente equivalentes. Centralizar a suíte integrada.
-
-## Ordem de liberação
-
-1. **Integração.** Atualizar checklists e listas de arquivos das stories. Executar lint, tipos, testes Node e Python, build e ensaios Linux. Registrar falhas e omissões. @devops publica a versão e confere o SHA remoto e o CI. @qa emite o parecer.
-2. **Preparação da produção.** Confirmar a revisão, a origem dos dados, a cópia recuperável e a reversão. Commit, push e deploy foram solicitados. As autorizações temporárias anteriores de SSM e SES foram encerradas. Pedir apenas acessos ou operações adicionais necessários, com escopo, duração e limpeza.
-3. **Implantação.** Conter gravações e envios da versão anterior antes da troca. Validar a migração e instalar a mesma revisão aprovada. Conferir a revisão no servidor, a saúde dos serviços, o login, as rotas de aprovação, o processamento de eventos e a recuperação. Manter campanhas desativadas.
-4. **Teste único.** Confirmar aprovação do rascunho privado, remetente, destinatário, função de envio, consentimento, supressões, ausência de tentativa anterior e consumo semanal. Executar somente pelo Posta. Interromper se faltar uma prova.
-5. **Fechamento.** Informar revisão implantada, horários e evidências de cada etapa da entrega. Se houver bloqueio, indicar responsável, ação necessária e estado seguro para retomada.
-
-O objetivo exclui disparos para a base, agendamentos, automações, relatórios avançados e expansão SaaS.
-
 ## Registro de execução em 15/12 · Horário de Brasília
+
+Os percentuais e as pausas abaixo registram decisões anteriores. Nenhum percentual condiciona a execução vigente.
 
 | Hora | Uso semanal | Resultado e condição de retomada |
 | --- | --- | --- |
@@ -125,3 +125,6 @@ Pedro reativou o goal e retirou os limites de consumo do projeto. Na retomada, c
 - **10h45.** Lote N com 25/25 casos de [transporte](stories/0.2.1.story.md) em Linux isolado por usuário, UID 1001 e UID 0. A requisição assinada pelo SDK com credenciais sintéticas chegou ao observador TLS local nos casos previstos. Nenhum contato com a AWS. A aplicação produtiva ainda usa o transporte assíncrono anterior.
 - **10h49.** [CI de 69026d8](https://github.com/PedroAu/posta/actions/runs/49809486290) aprovado em 14/14. Na nova [matriz de recuperação](stories/1.1.2.story.md), a passagem por descritor somente de leitura resolveu a espera do processo de teste no grupo dirigido, com 5/5 aprovações. QA aprovou os dois recortes para o laboratório. A suíte Python passou com 828 aprovações e 215 omissões. Lint aprovado com seis informes. Tipos, build, denylist, actionlint e diff passaram.
 - **10h55.** Suíte Node do lote N após a correção da cópia com 2.342 aprovações, 320 omissões e zero falhas. Em Linux sem rede, a matriz AC4 corrigida passou 21/21 com UID 1001. A bateria de transporte com o identificador sintético final passou 25/25 em cada perfil. A [arquitetura da escrita do titular](architecture/posta-aprovacao-escrita-v6-20261216.md) aprovou a implementação fechada nos componentes operacionais. Continuam bloqueadas a migração real, a ativação da instalação e a tentativa pelo SES.
+- **10h56.** [Lote N publicado](https://github.com/PedroAu/posta/commit/5c80ab4c55002695deb619a3656f39387a45f23e) na integração privada.
+- **11h08.** [Lote O](stories/1.1.story.md#1612--lote-o--catálogo-e-negociação-fechada-da-revisão-do-titular) com 22/22 testes de catálogo e escopo em Linux e 22/22 cenários de supervisor sob systemd. A revisão independente identificou e confirmou a correção de um e-mail em formato binário aceito pelo catálogo. Python com 836 aprovações e 215 omissões. Lint com seis informes, tipos, build, denylist, actionlint e diff aprovados. A negociação permanece fechada, sem ativação ou envio.
+- **11h12.** O [CI do lote N](https://github.com/PedroAu/posta/actions/runs/49813283773) passou em 14/14. A suíte Node local do lote O terminou com 2.363 aprovações, 321 omissões e zero falhas. O checklist de liberação foi atualizado para retirar a verificação de consumo semanal, inclusive antes do teste interno.
