@@ -1,11 +1,14 @@
-"""Closed FD6 owner revision handshake. No socket handling or operation grants.
+"""FD6 owner revision negotiation. Only the explicit V3 class can issue grants.
 
 The transport checks canonical framing and authenticates the peer. The supervisor
-must supply a freshly verified inventory and selection on every observation.
+must supply a freshly verified inventory and selection on every observation,
+monitor while idle and close FD6 on any failure. No release selection here.
 """
 import hashlib
 import json
 import re
+import secrets
+import time
 
 
 _REQUEST = 'POSTA_SUPERVISOR_OPERATION_SCOPE_V1'
@@ -179,3 +182,221 @@ class OwnerRevisionLiveNegotiation(OwnerRevisionNegotiation):
 
     _protocol = _LIVE_RESPONSE
     _selection_digest = staticmethod(live_selection_sha256)
+
+
+_WRITE_PROTOCOL = 'POSTA_SUPERVISOR_OPERATION_SCOPE_OWNER_REVISION_V3'
+_LEASE_NS = 60_000_000_000
+_PINS = ('operationId', 'operationUuid', 'requestDigest')
+_NORMAL_ACTIONS = {'auth-session': ('auth.login', 'auth.logout'),
+                   'campaign-revision': ('review', 'approve')}
+_RECONCILE = ('reconcile-committed', 'reconcile-uncommitted')
+
+
+def _write_mode(mode, recovery_hash):
+    _require(type(mode) is str and mode in ('normal', 'recovery'))
+    if mode == 'recovery':
+        _matches(recovery_hash, r'[0-9a-f]{64}')
+    else:
+        _require(recovery_hash is None)
+
+
+def _write_hello(request, phase, observed, selection_hash, launcher_hash, mode, recovery_hash):
+    _fields(request, 'protocol', 'op', 'phase', 'requestId')
+    _require(all(type(value) is str for value in request.values()) and
+             request['protocol'] == _WRITE_PROTOCOL and request['op'] == 'mode' and request['phase'] == phase)
+    _matches(request['requestId'], r'[0-9a-f]{32}')
+    response = _reply(_WRITE_PROTOCOL, phase, request['requestId'], observed, selection_hash, launcher_hash)
+    response.update(mode=mode, recoveryRequestSha256=recovery_hash)
+    return response
+
+
+def validate_write_launcher(request, response, selection, *, mode, recovery_request_sha256=None):
+    """The launcher pins its mode independently of the response."""
+    _write_mode(mode, recovery_request_sha256)
+    _require(type(response) is dict)
+    expected = _write_hello(request, 'launcher', _identity(response.get('identity')),
+                            live_selection_sha256(selection), None, mode, recovery_request_sha256)
+    _fields(response, *expected)
+    _require(all(type(response[k]) is type(v) and response[k] == v for k, v in expected.items()))
+    return _digest(expected)
+
+
+def _authority_id(archive, action, operation_uuid):
+    # Domain IDs use compact JSON *without* the LF of an FD6 frame.
+    if action in _NORMAL_ACTIONS['auth-session']:
+        data = ['posta/auth-session-operation/v1', archive['installationId'],
+                archive['tenantId'], action, operation_uuid]
+    else:
+        data = ['posta/campaign-revision/authority/v1', archive['installationId'], 'main',
+                archive['tenantId'], archive['actor'], archive['campaign'], operation_uuid]
+    return hashlib.sha256(json.dumps(data, separators=(',', ':')).encode('utf-8')).hexdigest()
+
+
+def _operation_pins(value):
+    _matches(value['operationUuid'], _UUID4)
+    _matches(value['operationId'], r'[0-9a-f]{64}')
+    _matches(value['requestDigest'], r'[0-9a-f]{64}')
+    return tuple(value[key] for key in _PINS)
+
+
+def recovery_request_digest(selection, recovery):
+    """A recovery decision covers exactly one direction on one live selection."""
+    _fields(recovery, *_PINS, 'operationKind')
+    _operation_pins(recovery)
+    _require(type(recovery['operationKind']) is str and recovery['operationKind'] in _RECONCILE)
+    return _digest({'protocol': 'POSTA_OWNER_REVISION_RECOVERY_V1',
+                    'selectionSha256': live_selection_sha256(selection), **recovery})
+
+
+def _clock_sample(sampler, boot_id):
+    # Same kernel envelope as the V4 timed grants. The loader supplies the
+    # pinned KernelClock instance. No wall-clock or caller timestamp fallback.
+    value = sampler.sample()
+    numeric = ('realtimeNs', 'monotonicNs', 'maxErrorNs', 'lowerNs', 'upperNs')
+    _fields(value, 'source', 'bootId', 'kernelState', 'kernelStatus', *numeric)
+    _require(type(value['source']) is str and value['source'] == 'linux-adjtimex'
+             and type(value['bootId']) is str and value['bootId'] == boot_id
+             and type(value['kernelState']) is int and 0 <= value['kernelState'] <= 4
+             and type(value['kernelStatus']) is int and 0 <= value['kernelStatus'] <= 0x7fffffff
+             and not value['kernelStatus'] & (0x40 | 0x1000))
+    for key in numeric:
+        _matches(value[key], r'0|[1-9][0-9]{0,24}')
+    real, error = int(value['realtimeNs']), int(value['maxErrorNs'])
+    _require(0 < int(value['lowerNs']) == real - error and int(value['upperNs']) == real + error)
+    return value.copy()
+
+
+class OwnerRevisionWriteNegotiation(OwnerRevisionLiveNegotiation):
+    """Single serialized V3 transport, bound to the launcher and live V2 selection.
+
+    The transport authenticates the inventory on every call. It must poll
+    check() even when no request arrives, and revoke by closing the channel.
+    """
+    _protocol = _WRITE_PROTOCOL
+
+    def __init__(self, selection, *, mode, clock_sampler=None, recovery_request_sha256=None, recovery=None):
+        super().__init__(selection)
+        _write_mode(mode, recovery_request_sha256)
+        self._mode = mode
+        self._recovery_hash = recovery_request_sha256
+        self._sampler = clock_sampler
+        if mode == 'normal':
+            _require(recovery is None and callable(getattr(clock_sampler, 'sample', None)))
+        else:
+            _require(clock_sampler is None and type(recovery) is dict)
+            recovery = recovery.copy()
+            _require(recovery_request_sha256 == recovery_request_digest(selection, recovery))
+            self._recovery_pins = (*_operation_pins(recovery), recovery['operationKind'])
+            _require(any(recovery['operationId'] == _authority_id(selection['archive'], action, recovery['operationUuid'])
+                         for actions in _NORMAL_ACTIONS.values() for action in actions))
+        self._seen = set()
+        self._bindings = {}
+        self._active = None
+        self._last_ns = 0
+
+    def close(self):
+        super().close()
+        self._active = self._grant_clock = None
+
+    def _tick(self):
+        now = time.monotonic_ns()
+        _require(type(now) is int and now >= self._last_ns)
+        self._last_ns = now
+        if self._active is not None:
+            _require(now - self._start_ns < _LEASE_NS)
+        return now
+
+    def _monitor(self, observed):
+        self._tick()
+        if self._active is not None and self._mode == 'normal':
+            sample = _clock_sample(self._sampler, observed['bootId'])
+            grant = self._grant_clock
+            current = int(sample['monotonicNs'])
+            elapsed = current - int(grant['monotonicNs'])
+            _require(current >= self._last_clock_ns and 0 <= elapsed < _LEASE_NS
+                     and int(sample['lowerNs']) >= int(grant['lowerNs']) + elapsed
+                     and int(sample['upperNs']) <= int(grant['upperNs']) + elapsed)
+            self._last_clock_ns = current
+            self._tick()
+
+    def _begin(self, request, observed, archive):
+        _fields(request, 'protocol', 'op', 'requestId', 'operationKind', 'action', *_PINS)
+        pins = _operation_pins(request)
+        kind, action = request['operationKind'], request['action']
+        _require(self._active is None)
+        self._start_ns = self._tick()
+        clock = None
+        if self._mode == 'normal':
+            _require(kind in _NORMAL_ACTIONS and action in _NORMAL_ACTIONS[kind]
+                     and pins[0] == _authority_id(archive, action, pins[1]))
+            binding = (action, pins[2])
+            _require(self._bindings.setdefault(pins[0], binding) == binding)
+            clock = _clock_sample(self._sampler, observed['bootId'])
+            self._grant_clock = clock.copy()
+            self._last_clock_ns = int(clock['monotonicNs'])
+        else:
+            _require(action == 'reconcile' and (*pins, kind) == self._recovery_pins)
+        scope_id = secrets.token_hex(32)
+        self._active = (pins[0], scope_id)
+        self._tick()
+        return dict(request, scopeId=scope_id, clock=clock, grant=True)
+
+    def _operation(self, request, observed, selection):
+        if request['op'] == 'begin':
+            result = self._begin(request, observed, selection['archive'])
+        else:
+            _fields(request, 'protocol', 'op', 'requestId', 'operationId', 'scopeId')
+            _require(request['op'] == 'end' and self._active == (request['operationId'], request['scopeId']))
+            self._monitor(observed)
+            self._active = self._grant_clock = None
+            result = dict(request, ended=True, grant=False)
+        result.update(identity=observed, selectionSha256=self._selection_hash, launcherSha256=self._launcher_hash,
+                      mode=self._mode, recoveryRequestSha256=self._recovery_hash, pairVerified=True,
+                      ack=False, deletePermitted=False, send=False)
+        return result
+
+    def _advance(self, phase):
+        # A close or a reentrant observation while sampling must stay terminal.
+        _require(self._next == 'validating')
+        self._next = phase
+
+    def respond(self, request, identity, selection):
+        try:
+            phase = self._next
+            _require(phase in ('launcher', 'runtime', 'monitor'))
+            self._next = 'validating'
+            _require(type(request) is dict and all(type(v) is str for v in request.values())
+                     and request.get('protocol') == _WRITE_PROTOCOL)
+            request_id = request.get('requestId')
+            _matches(request_id, r'[0-9a-f]{32}')
+            _require(len(self._seen) < 65536 and request_id not in self._seen)
+            self._seen.add(request_id)
+            observed = self._observe(identity, selection)
+            if phase == 'monitor':
+                _require(request.get('op') in ('begin', 'end'))
+                result = self._operation(request.copy(), observed, selection)
+                # Keep monitoring the pair while the client verifies the last
+                # recovery receipt. No further request is valid in this phase.
+                self._advance('spent' if self._mode == 'recovery' and result['op'] == 'end' else 'monitor')
+            else:
+                result = _write_hello(request, phase, observed, self._selection_hash,
+                                      self._launcher_hash, self._mode, self._recovery_hash)
+                if phase == 'launcher':
+                    self._launcher_hash = _digest(result)
+                self._advance('runtime' if phase == 'launcher' else 'monitor')
+            return result
+        except BaseException:
+            self.close()
+            raise
+
+    def check(self, identity, selection):
+        try:
+            phase = self._next
+            _require(phase in ('monitor', 'spent'))
+            self._next = 'validating'
+            self._monitor(self._observe(identity, selection))
+            self._advance(phase)
+            return True
+        except BaseException:
+            self.close()
+            raise

@@ -10,11 +10,26 @@ import socket
 import subprocess
 import sys
 import uuid
+import time
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from scripts.posta_supervisor_operation_scope import _canonical
-from scripts.posta_supervisor_owner_revision import OwnerRevisionLiveNegotiation, validate_live_launcher
+from scripts.posta_supervisor_owner_revision import (
+    OwnerRevisionLiveNegotiation, validate_live_launcher, OwnerRevisionWriteNegotiation, validate_write_launcher)
+
+
+class TestClock:
+    """Synthetic deterministic offset for an unprivileged lab only."""
+    def __init__(self):
+        self.offset = time.time_ns() - time.monotonic_ns()
+
+    def sample(self):
+        tick = time.monotonic_ns()
+        now = self.offset + tick
+        return dict(source='linux-adjtimex', bootId=Path('/proc/sys/kernel/random/boot_id').read_text().strip(),
+                    kernelState=0, kernelStatus=0, realtimeNs=str(now), monotonicNs=str(tick),
+                    maxErrorNs='1000000', lowerNs=str(now-1000000), upperNs=str(now+1000000))
 
 
 def pair(kind):
@@ -29,9 +44,24 @@ def pair(kind):
 def main():
     if sys.platform != 'linux' or os.geteuid() == 0 or os.environ.get('NODE_ENV') != 'test':
         raise RuntimeError('isolated test required')
-    with os.fdopen(4, 'rb') as pins:
+    scenario = sys.argv[-1]
+    grant_test = scenario.startswith('grant-')
+    with os.fdopen(0 if grant_test else 4, 'rb') as pins:
         selection = json.loads(pins.read(4097))
-    owner = OwnerRevisionLiveNegotiation(selection)
+    write = scenario == 'writer' or grant_test
+    recovery = scenario.startswith('grant-recovery')
+    mode = dict(mode='normal', recoveryRequestSha256=None) if write else {}
+    if recovery:
+        from scripts.posta_supervisor_owner_revision import recovery_request_digest
+        selection, operation = selection
+        stamp = recovery_request_digest(selection, operation)
+        mode = dict(mode='recovery', recoveryRequestSha256=stamp)
+        owner = OwnerRevisionWriteNegotiation(selection, mode='recovery', recovery=operation,
+                                              recovery_request_sha256=stamp)
+    elif write:
+        owner = OwnerRevisionWriteNegotiation(selection, mode='normal', clock_sampler=TestClock())
+    else:
+        owner = OwnerRevisionLiveNegotiation(selection)
     scope, supervisor = pair(socket.SOCK_SEQPACKET)
     inert, sender = pair(socket.SOCK_SEQPACKET)
     control, monitor = pair(socket.SOCK_SEQPACKET)
@@ -49,11 +79,24 @@ def main():
         request = json.loads(raw)
         if len(raw) > 4096 or raw != _canonical(request):
             raise RuntimeError('bad frame')
-        supervisor.sendall(_canonical(owner.respond(request, identity, selection)))
+        response = owner.respond(request, identity, selection)
+        if request['op'] == 'begin':
+            if scenario == 'grant-clock':
+                response['clock']['kernelStatus'] = 64
+            elif scenario == 'grant-stale':
+                response['clock']['monotonicNs'] = '1'
+            elif scenario == 'grant-digest':
+                response['requestDigest'] = '0'*64
+            elif scenario == 'grant-send':
+                response['send'] = True
+        if request['op'] == 'end' and scenario == 'grant-end':
+            response['scopeId'] = 'f'*64
+        supervisor.sendall(_canonical(response))
 
     # Exercise the actual launcher validator, preserving its handoff over a
     # private packet socket. The inventory is synthetic, not a systemd release.
-    request = dict(protocol='POSTA_SUPERVISOR_OPERATION_SCOPE_V1', op='mode',
+    protocol = 'POSTA_SUPERVISOR_OPERATION_SCOPE_OWNER_REVISION_V3' if write else 'POSTA_SUPERVISOR_OPERATION_SCOPE_V1'
+    request = dict(protocol=protocol, op='mode',
                    phase='launcher', requestId=secrets.token_hex(16))
     scope.sendall(_canonical(request))
     respond()
@@ -61,9 +104,11 @@ def main():
     reply = json.loads(raw)
     if raw != _canonical(reply):
         raise RuntimeError('noncanonical handoff')
-    stamp = validate_live_launcher(request, reply, selection)
+    stamp = (validate_write_launcher(request, reply, selection, mode=mode['mode'],
+                                     recovery_request_sha256=mode['recoveryRequestSha256']) if write
+             else validate_live_launcher(request, reply, selection))
     monitor.sendall(_canonical(dict(identity=identity, selection=selection, launcherSha256=stamp,
-                                    launcherRequestId=request['requestId'])))
+                                    launcherRequestId=request['requestId'], **mode)))
     clients = {6:scope, 7:domain, 8:control, 27:application, 34:inert}
     for fd, client in clients.items():
         client.setblocking(False)
@@ -71,9 +116,14 @@ def main():
         client.close()
     # FD3 is the Node test runner's private IPC. No second copy may keep it
     # alive after exec. The worker never owns the issuing end of FD6.
-    with subprocess.Popen(sys.argv[1:], pass_fds=(3, *clients)) as worker:
+    passed = tuple(clients) if grant_test else (3, *clients)
+    environment = os.environ.copy()
+    if grant_test:
+        environment.update(NODE_ENV='production')
+        environment.pop('POSTA_TEST_SLICE', None)
+    with subprocess.Popen(sys.argv[1:], pass_fds=passed, env=environment) as worker:
         try:
-            for fd in (3, *clients):
+            for fd in passed:
                 os.close(fd)
             def check_pair():
                 for fd, key in ((6, 'scopeInode'), (34, 'coordinatorInode')):
@@ -85,8 +135,14 @@ def main():
                 ready, _, _ = select.select([monitor, supervisor, sender], [], [], 0.05)
                 if monitor in ready and not monitor.recv(1):
                     break
-                if supervisor in ready and not supervisor.recv(1):
-                    break
+                if supervisor in ready:
+                    if not supervisor.recv(1, socket.MSG_PEEK):
+                        break
+                    if not write:
+                        raise RuntimeError('unexpected write')
+                    check_pair()
+                    respond()
+                    continue
                 if sender in ready and not sender.recv(1) and worker.wait(timeout=0.5) == 0:
                     break
                 if ready:

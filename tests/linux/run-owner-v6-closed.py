@@ -115,6 +115,8 @@ def prepare():
                  F.ROOT / 'scripts/posta_supervisor_owner_revision.py',
                  F.ROOT / 'server/intake/operational-owner-revision-scope.mjs',
                  F.ROOT / 'server/intake/owner-revision-selection.mjs',
+                 F.ROOT / 'server/intake/supervisor-clock-sample.mjs',
+                 F.ROOT / 'server/intake/strict-json.mjs',
                  F.ROOT / 'server/plain-data.mjs',
                  PINNED.SPEC.origin, PINNED.__file__, F.__file__, SYS.UNITS / S, *F.LIBEXEC.iterdir(),
                  F.ROOT / 'scripts/posta_supervisor_operation_scope.py',

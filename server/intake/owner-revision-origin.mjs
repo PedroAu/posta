@@ -5,7 +5,7 @@ import { requireSynchronousGuard } from './guard-result.mjs';
 import { inspectOperationalV2DispatchHandover } from './operational-v2-dispatch-client.mjs';
 import { assertClosedOwnerRevisionSelection, assertClosedOwnerRevisionLiveSelection } from './operational-owner-revision-scope.mjs';
 import { captureOwnerRevisionLiveSelection } from './owner-revision-selection.mjs';
-import { captureOwnerRevisionSelection, verifyClosedOwnerRevisionCatalogue, inspectOwnerRevisionLoginHead } from './owner-revision-catalogue.mjs';
+import { captureOwnerRevisionSelection, verifyClosedOwnerRevisionCatalogue, inspectOwnerRevisionHead } from './owner-revision-catalogue.mjs';
 
 const message = 'Origem da revisão do titular indisponível.';
 const fail = () => { throw new Error(message); };
@@ -38,7 +38,7 @@ export async function verifyClosedOwnerRevisionLiveOrigin(session, client, input
 
 async function observeOrigin(session, client, input, live) {
   try {
-    const {activeDb, ...data} = exact(input, live ? [...fields, 'activeDb'] : fields);
+    const {activeDb, authKey, ...data} = exact(input, live ? [...fields, 'activeDb', 'authKey'] : fields);
     const liveSelection = live && captureOwnerRevisionLiveSelection(data.selection);
     const selection = live ? liveSelection.archive : captureOwnerRevisionSelection(data.selection);
     const source = exact(data.source, snapshotFields), target = exact(data.target, snapshotFields);
@@ -64,7 +64,7 @@ async function observeOrigin(session, client, input, live) {
     // No SQLite transaction spans a dispatch await.
     verifyClosedOwnerRevisionCatalogue(session, catalogue);
     stable();
-    const auditLive = () => inspectOwnerRevisionLoginHead(target, activeDb, selection, () => {
+    const auditLive = () => inspectOwnerRevisionHead(target, activeDb, session, liveSelection, authKey, () => {
       requireSynchronousGuard(data.assertFence(), message, false);
       assertClosedOwnerRevisionLiveSelection(session, liveSelection);
       return true;

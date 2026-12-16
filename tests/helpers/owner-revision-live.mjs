@@ -76,8 +76,8 @@ db.close()
 }
 
 // Test-only writer using the real password, session, V2 tree and journal code.
-// No FD6 grant. Only the synthetic authority table sees a CAS.
-export async function login({pair,dispatch,password}, {change, mismatch = false} = {}) {
+// Only the restart writer requests an FD6 grant. All authority tables are synthetic.
+export async function login({pair,dispatch,password,begin}, {change, mismatch = false} = {}) {
   const anchor = JSON.parse(pair.target.anchorBytes), db = new DatabaseSync(pair.active.path);
   const fields = ['installationId','generationId','epochId','storeId','policyVersion','genesis','maxRows','maxBytes','maxJournalEntries'];
   const config = {...Object.fromEntries(fields.map(k => [k,anchor[k]])),db,integrityKey:pair.target.integrityKey,
@@ -90,6 +90,7 @@ export async function login({pair,dispatch,password}, {change, mismatch = false}
     const candidate = readOperationalLoginCandidate(db,anchor,raw);
     assert.ok(await verifyOperationalLoginPassword(raw,candidate));
     const request = discardOperationalAuthPassword(raw);
+    if (begin) await begin(anchor,request);
     const operationId = operationalAuthAuthorityId(anchor,request), operationType = 'auth-session';
     const operation = {operationId,operationType,expectedVersion:anchor.genesis.version,
       previousPosition:anchor.genesis.position,previousCommitment:anchor.genesis.commitment};
@@ -115,6 +116,7 @@ export async function login({pair,dispatch,password}, {change, mismatch = false}
       WHERE singleton=1 AND position=? AND version=? AND commitment=? AND snapshot=?`)
       .run(position,version,commitment,snapshot,head.position,head.version,head.commitment,head.snapshot);
     assert.equal(update.changes,1);
+    if (begin) pair.assertFence();
     db.exec('COMMIT');
     return {cookie,commitment,async confirm() {
       const payload = {...operation,position,nextCommitment:commitment};

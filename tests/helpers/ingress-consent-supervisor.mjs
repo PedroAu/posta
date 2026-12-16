@@ -41,6 +41,12 @@ function failClosed(root) {
   }
 }
 
+export function registerFixtureIngressGap(root) {
+  assert.equal(process.env.NODE_ENV,'test');
+  assert.ok(!process.env.AWS_LAMBDA_FUNCTION_NAME);
+  failClosed(root);
+}
+
 function pinned(root) {
   assert.equal(fileId(root),root.file);
   assert.equal(lstatSync(poison(root),{throwIfNoEntry:false}),undefined);

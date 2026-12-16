@@ -1,4 +1,6 @@
-// Separate mode-only FD6 client. Never register this as an operation scope.
+// One exclusive FD6 reader. V1 and V2 are permanently mode-only.
+import {captureTrustedClock} from './supervisor-clock-sample.mjs';
+import {parseStrictJson} from './strict-json.mjs';
 // A matched transcript does not authenticate the MAIN origin or grant access.
 import {createHash, randomBytes} from 'node:crypto';
 import {fstatSync, readSync, writeSync} from 'node:fs';
@@ -7,6 +9,7 @@ import {captureOwnerRevisionSelection,captureOwnerRevisionLiveSelection} from '.
 
 const archiveProtocol = 'POSTA_SUPERVISOR_OPERATION_SCOPE_OWNER_REVISION_V1';
 const liveProtocol = 'POSTA_SUPERVISOR_OPERATION_SCOPE_OWNER_REVISION_V2';
+const writeProtocol = 'POSTA_SUPERVISOR_OPERATION_SCOPE_OWNER_REVISION_V3';
 const requestProtocol = 'POSTA_SUPERVISOR_OPERATION_SCOPE_V1';
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const hash = /^[0-9a-f]{64}$/;
@@ -41,15 +44,19 @@ const frame = value => Buffer.from(JSON.stringify(ordered(value))+'\n');
 const digest = value => createHash('sha256').update(frame(value)).digest('hex');
 const denied = Object.freeze({grant:false,send:false,ack:false,deletePermitted:false});
 
-function pin(input,live) {
-  const data = exact(input,['identity','selection','launcherRequestId','launcherSha256']);
+function pin(input,live,write = false) {
+  const keys = ['identity','selection','launcherRequestId','launcherSha256'];
+  const data = exact(input,write ? [...keys,'mode','recoveryRequestSha256'] : keys);
+  if (write && !(data.mode === 'normal' && data.recoveryRequestSha256 === null ||
+    data.mode === 'recovery' && matches(data.recoveryRequestSha256,hash))) fail();
   const identity = inventory(data.identity);
-  const protocol = live ? liveProtocol : archiveProtocol;
+  const protocol = write ? writeProtocol : live ? liveProtocol : archiveProtocol;
   const selection = live ? captureOwnerRevisionLiveSelection(data.selection) : captureOwnerRevisionSelection(data.selection);
   const selectionSha256 = digest(selection);
   const {launcherRequestId,launcherSha256} = data;
   const launcher = {
-    protocol,op:'mode',phase:'launcher',requestId:launcherRequestId,mode:'closed',profile:'owner-test-v1',
+    protocol,op:'mode',phase:'launcher',requestId:launcherRequestId,mode:write ? data.mode : 'closed',profile:'owner-test-v1',
+    ...(write ? {recoveryRequestSha256:data.recoveryRequestSha256} : {}),
     identity,pairVerified:false,...denied,selectionSha256,launcherSha256:null,
   };
   if (!matches(launcherRequestId,invocation) || !matches(launcherSha256,hash) ||
@@ -61,7 +68,7 @@ function accept(launcher,requestId,bytes) {
   if (!matches(requestId,invocation) || requestId === launcher.requestId ||
       !Buffer.isBuffer(bytes) || bytes.length > 4096 ||
       !frame({...launcher,phase:'runtime',requestId,pairVerified:true}).equals(bytes)) fail();
-  return Object.freeze({mode:'closed',...denied,selectionSha256:launcher.selectionSha256});
+  return Object.freeze({mode:launcher.mode,...denied,selectionSha256:launcher.selectionSha256});
 }
 
 // For independent transcript verification only. No session or capability.
@@ -114,48 +121,162 @@ export function negotiateClosedOwnerRevisionLive(input) {
   return negotiate(input,true);
 }
 
-async function negotiate(input,live) {
+export function negotiateOwnerRevisionWrite(input) {
+  return negotiate(input,true,true);
+}
+
+const writers = new WeakMap();
+const grants = new WeakMap();
+const maxAge = 60_000_000_000n;
+const challenge = () => randomBytes(16).toString('hex');
+
+async function negotiate(input,live,write = false) {
   if (process.platform !== 'linux' || attempted) fail();
   attempted = true;
-  const {launcher,archiveSha256} = pin(input,live);
+  const {launcher,archiveSha256} = pin(input,live,write);
   const buffer = Buffer.alloc(4097);
-  let revoked = false;
+  const state = {busy:false,active:null,revoked:false,spent:false,launcher};
+  function revoke() {
+    state.revoked = true;
+    state.active = null;
+    fail();
+  }
   function check() {
-    if (revoked) fail();
+    if (state.revoked) fail();
     try {
       inspect(launcher.identity);
-      if (readAvailable(buffer) !== -1) fail();
-    } catch {
-      revoked = true;
-      fail();
-    }
+      if (!state.busy && readAvailable(buffer) !== -1) fail();
+      if (state.active && process.hrtime.bigint()-state.active.start >= maxAge) fail();
+    } catch { revoke(); }
   }
-  check();
-  const requestId = randomBytes(16).toString('hex');
-  const request = frame({protocol:requestProtocol,op:'mode',phase:'runtime',requestId});
-  if (writeSync(6,request) !== request.length) fail();
-  const deadline = performance.now()+15000;
-  while (performance.now() < deadline) {
-    const size = readAvailable(buffer);
-    if (size >= 0) {
-      const report = accept(launcher,requestId,buffer.subarray(0,size));
-      check();
-      const session = Object.freeze({report,check});
-      sessions.set(session, (selection,requireLive) => {
-        try {
-          // A live selection can revalidate its own archive, never the reverse.
-          if (requireLive) {
-            if (!live || digest(captureOwnerRevisionLiveSelection(selection)) !== launcher.selectionSha256) fail();
-          } else if (digest(captureOwnerRevisionSelection(selection)) !== archiveSha256) fail();
+  async function exchange(request) {
+    if (state.busy) revoke();
+    check();
+    state.busy = true;
+    try {
+      const bytes = frame(request);
+      if (bytes.length > 4096 || writeSync(6,bytes) !== bytes.length) fail();
+      const deadline = performance.now()+15000;
+      while (performance.now() < deadline) {
+        check();
+        const size = readAvailable(buffer);
+        if (size >= 0) {
+          if (!size || size > 4096) fail();
+          const response = Buffer.from(buffer.subarray(0,size));
+          state.busy = false;
           check();
-        } catch {
-          revoked = true;
-          fail();
+          return response;
         }
-      });
-      return session;
-    }
-    await new Promise(resolve=>setTimeout(resolve,10));
+        await new Promise(resolve=>setTimeout(resolve,10));
+      }
+      fail();
+    } catch { revoke(); }
   }
-  fail();
+  const requestId = challenge();
+  const raw = await exchange({protocol:write ? writeProtocol : requestProtocol,op:'mode',phase:'runtime',requestId});
+  const report = accept(launcher,requestId,raw);
+  const session = Object.freeze({report,check});
+  function validate(value,requireLive) {
+    try {
+      if (state.busy) fail();
+      if (requireLive) {
+        if (!live || digest(captureOwnerRevisionLiveSelection(value)) !== launcher.selectionSha256) fail();
+      } else if (digest(captureOwnerRevisionSelection(value)) !== archiveSha256) fail();
+      check();
+    } catch { revoke(); }
+  }
+  if (write) writers.set(session,Object.assign(state,{validate,exchange,revoke,check}));
+  // Read-only audits on a normal V3 connection are confined to idle periods.
+  // A recovery selection never starts the normal request loop.
+  if (launcher.mode !== 'recovery') sessions.set(session,(value,requireLive) => {
+    if (state.active) revoke();
+    validate(value,requireLive);
+  });
+  return session;
+}
+
+function operation(value,mode) {
+  const data = exact(value,['operationId','operationKind','operationUuid','requestDigest','action']);
+  if (!matches(data.operationUuid,uuid) || !matches(data.operationId,hash) || !matches(data.requestDigest,hash)) fail();
+  const {operationKind:kind,action} = data;
+  if (mode === 'normal') {
+    if (!(kind === 'campaign-revision' && ['review','approve'].includes(action) ||
+          kind === 'auth-session' && ['auth.login','auth.logout'].includes(action))) fail();
+  } else if (action !== 'reconcile' || !['reconcile-committed','reconcile-uncommitted'].includes(kind)) fail();
+  return data;
+}
+
+function echo(state,request) {
+  const {identity,selectionSha256,launcherSha256,mode,recoveryRequestSha256} = state.launcher;
+  return {...request,identity,selectionSha256,launcherSha256,mode,recoveryRequestSha256,pairVerified:true,...denied};
+}
+
+// Only fingerprints cross FD6. The domain must still prove the session,
+// recompute the operation from its canonical request and verify the journal.
+export async function beginOwnerRevisionScope(session,selection,input) {
+  const state = writers.get(session);
+  if (!state) fail();
+  try {
+    if (state.active || state.spent) fail();
+    state.validate(selection,true);
+    const binding = operation(input,state.launcher.mode);
+    if (state.launcher.mode === 'recovery') {
+      const {operationId,operationUuid,operationKind,requestDigest} = binding;
+      const recovery = digest({protocol:'POSTA_OWNER_REVISION_RECOVERY_V1',
+        selectionSha256:state.launcher.selectionSha256,operationId,operationUuid,operationKind,requestDigest});
+      if (recovery !== state.launcher.recoveryRequestSha256) fail();
+    }
+    const request = {protocol:writeProtocol,op:'begin',requestId:challenge(),...binding};
+    const start = process.hrtime.bigint();
+    const bytes = await state.exchange(request);
+    const end = process.hrtime.bigint();
+    const reply = parseStrictJson(bytes,{maxBytes:4096,maxDepth:4});
+    const clock = state.launcher.mode === 'normal' ?
+      captureTrustedClock(reply.clock,state.launcher.identity.bootId) : null;
+    // Both peers share the same Linux boot and CLOCK_MONOTONIC domain.
+    // An internally consistent but stale clock cannot start a fresh lease.
+    if (clock && (BigInt(clock.monotonicNs) < start || BigInt(clock.monotonicNs) > end)) fail();
+    if (end < start || end-start >= maxAge || !matches(reply.scopeId,hash) ||
+        !frame({...echo(state,request),grant:true,clock,scopeId:reply.scopeId}).equals(bytes)) fail();
+    state.check();
+    const scope = Object.freeze({});
+    const record = {state,scopeId:reply.scopeId,clock,start,end,binding};
+    state.active = record;
+    grants.set(scope,record);
+    return scope;
+  } catch { state.revoke(); }
+}
+
+export function assertOwnerRevisionScope(session,scope,selection,input) {
+  const state = writers.get(session);
+  if (!state) fail();
+  try {
+    const grant = grants.get(scope);
+    if (!grant || state.active !== grant || grant.state !== state) fail();
+    state.validate(selection,true);
+    const binding = operation(input,state.launcher.mode);
+    if (Object.keys(binding).some(key => binding[key] !== grant.binding[key])) fail();
+    const {clock,start,end} = grant;
+    const now = process.hrtime.bigint();
+    if (now < end || now-start >= maxAge) fail();
+    return clock === null ? null : Object.freeze({
+      lower:BigInt(clock.lowerNs)+now-end,
+      upper:BigInt(clock.upperNs)+now-start,
+    });
+  } catch { state.revoke(); }
+}
+
+export async function endOwnerRevisionScope(session,scope,selection,input) {
+  assertOwnerRevisionScope(session,scope,selection,input);
+  const state = writers.get(session);
+  try {
+    const {scopeId,binding} = state.active;
+    const request = {protocol:writeProtocol,op:'end',requestId:challenge(),operationId:binding.operationId,scopeId};
+    const bytes = await state.exchange(request);
+    if (!frame({...echo(state,request),ended:true}).equals(bytes)) fail();
+    state.check();
+    grants.delete(scope);
+    state.active = null;
+    state.spent = state.launcher.mode === 'recovery';
+  } catch { state.revoke(); }
 }

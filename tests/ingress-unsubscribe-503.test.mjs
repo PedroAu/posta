@@ -47,18 +47,21 @@ os.execv(sys.argv[1], sys.argv[1:])
   );
   assert.ifError(child.error);
   assert.equal(child.signal, 'SIGKILL', child.stderr);
-  const { root, posts, statuses, evidencePin, noticePin } = JSON.parse(child.stdout);
-  const paired = ['evidence-pair', 'evidence-busy', 'evidence-serial-dispatch'].includes(scenario);
+  const { root, posts, statuses, evidencePin, noticePin, previousProof, gap } = JSON.parse(child.stdout);
+  const paired = ['evidence-pair', 'evidence-busy', 'evidence-serial-dispatch', 'evidence-overflow', 'evidence-disconnect'].includes(scenario);
   const modes = paired ? ['manual', 'one-click']
     : [scenario.endsWith('one-click') ? 'one-click' : 'manual'];
   assert.equal(dirname(realpathSync(root.dir)), dir);
-  assert.equal(posts, modes.length);
-  assert.deepEqual(statuses, modes.map(() => 503));
+  const overflow = scenario === 'evidence-overflow';
+  const disconnect = scenario === 'evidence-disconnect';
+  assert.equal(posts, modes.length + Number(overflow));
+  assert.deepEqual(statuses, overflow ? [503, 503, 503] : disconnect ? [503, null] : modes.map(() => 503));
+  assert.equal(gap, overflow ? 'capacity' : disconnect ? 'disconnect' : undefined);
   for (const pin of [evidencePin, noticePin]) {
     if (scenario.startsWith('evidence-')) assert.match(pin, /^[a-f0-9]{64}$/);
     else assert.equal(pin, undefined);
   }
-  return { root, evidencePin, noticePin, modes };
+  return { root, evidencePin, noticePin, modes, previousProof };
 }
 
 function checkMain(db, id) {
@@ -87,7 +90,7 @@ function checkMain(db, id) {
   );
 }
 
-function checkNotice(root) {
+function checkNotice(root, gap = false) {
   const ledger = new DatabaseSync(join(root.dir, 'notice.sqlite'), { readOnly: true });
   try {
     const row = ledger.prepare('SELECT * FROM veto').get();
@@ -95,7 +98,7 @@ function checkNotice(root) {
       { ...row },
       { singleton: 1, generation: root.generation, pending: 1, attempt: null, phase: 'idle' },
     );
-    assert.equal(existsSync(join(root.dir, 'unavailable')), false);
+    assert.equal(existsSync(join(root.dir, 'unavailable')), gap);
   } finally {
     ledger.close();
   }
@@ -227,14 +230,15 @@ function reopen(installation, mode) {
   assert.equal(child.stdout, '');
 }
 
-for (const mode of ['manual', 'one-click', 'pair', 'serial-dispatch', 'busy', 'corrupt', 'wrong-pin', 'foreign']) {
-  const name = mode === 'busy'
-    ? 'overlapping POST gets 503 with an evidence gap when FD33 is busy'
-    : 'contended 503 recovery from private evidence after SIGKILL: ' + mode;
+for (const mode of ['manual', 'one-click', 'pair', 'serial-dispatch', 'busy', 'overflow', 'disconnect', 'corrupt', 'wrong-pin', 'foreign']) {
+  const queueGap = mode === 'overflow' || mode === 'disconnect';
+  const incomplete = queueGap || mode === 'busy';
+  const name = (incomplete ? 'an incomplete ingress occurrence keeps the veto after SIGKILL: '
+    : 'contended 503 recovery from private evidence after SIGKILL: ') + mode;
   test(name, {
     skip: process.platform !== 'linux',
   }, (t) => {
-    const scenario = ['one-click', 'pair', 'serial-dispatch', 'busy'].includes(mode) ? mode : 'manual';
+    const scenario = ['one-click', 'pair', 'serial-dispatch'].includes(mode) || incomplete ? mode : 'manual';
     const installation = crashAfterResponse(t, 'evidence-' + scenario);
     const { root } = installation;
     if (mode === 'corrupt') {
@@ -263,11 +267,11 @@ for (const mode of ['manual', 'one-click', 'pair', 'serial-dispatch', 'busy', 'c
           .map((row) => ({ ...row }));
       const confirmed = () =>
         authority.prepare("SELECT operation_id FROM log WHERE phase='intent' AND state='CONFIRMED'").all();
-      checkNotice(root);
+      checkNotice(root, queueGap);
       checkMain(main);
       assert.deepEqual(intents(), []);
       assert.deepEqual(receipts(), []);
-      if (mode === 'busy') {
+      if (incomplete) {
         const readLedger = () => ledger.prepare(
           'SELECT seq,id,signature,observed_mode,mode,nonce,ciphertext,tag FROM evidence_notice LEFT JOIN evidence_capture USING(seq) ORDER BY seq',
         ).all();
@@ -291,12 +295,19 @@ for (const mode of ['manual', 'one-click', 'pair', 'serial-dispatch', 'busy', 'c
           copy.close();
         }
         reopen(installation, 'corrupt');
+        if (queueGap) {
+          const { previousProof } = installation;
+          assert.equal(previousProof.noticePin, original[0].signature);
+          assert.equal(previousProof.evidencePin, installation.evidencePin);
+          const previous = { ...installation, ...previousProof, modes: ['manual'] };
+          reopen(previous, 'corrupt');
+        }
         assert.deepEqual(readLedger(), original.slice(0, 1));
         assert.deepEqual(intents(), []);
         assert.deepEqual(receipts(), []);
         assert.deepEqual(confirmed(), []);
         assert.equal(supervisorAllows(root), false);
-        checkNotice(root);
+        checkNotice(root, queueGap);
         checkMain(main);
         return;
       }

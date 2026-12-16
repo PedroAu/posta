@@ -3,12 +3,13 @@
 import { createHash } from 'node:crypto';
 import { capturePlainData } from '../plain-data.mjs';
 import { REVISION_IDENTITY_SCHEMA_PINS } from '../campaign-revision-identity-schema-compiled.mjs';
+import { verifyOwnerRevisionHistory } from './owner-revision-history.mjs';
 import { captureOwnerRevisionSelection } from './owner-revision-selection.mjs';
 import { assertClosedOwnerRevisionSelection } from './operational-owner-revision-scope.mjs';
 import { requireSynchronousGuard } from './guard-result.mjs';
 import { FRESHNESS_JOURNAL_SCHEMA } from './journal-schema.mjs';
 import { authenticateMainCheckpointV2JournalHead, closeFreshnessJournalVerifier,
-  createMainCheckpointV2JournalHeadVerifier, createMainCheckpointV2JournalVerifier, inspectFreshnessJournal } from './freshness-journal-verifier.mjs';
+  createMainCheckpointV2JournalHeadVerifier, createMainCheckpointV2JournalVerifier, inspectOwnerRevisionJournal, authenticateOwnerRevisionJournalHead } from './freshness-journal-verifier.mjs';
 import { assertMainCheckpointV2AnchorBinding, canonicalMainCheckpointV2AnchorBytes,
   parseMainCheckpointAnchor } from './main-checkpoint-v2-anchor.mjs';
 import { inspectMainCheckpointV2Catalogue, scanMainCheckpointV2Table } from './main-checkpoint-v2.mjs';
@@ -224,8 +225,8 @@ export function verifyClosedOwnerRevisionCatalogue(session, input) {
 
 // Internal second stage after the sealed pair audit. The V4 anchor belongs to
 // the archive. The separate active inode must be bound by the live FD6 pin.
-// This stage supports only the login/logout interval before the first review.
-export async function inspectOwnerRevisionLoginHead(target, db, selection, assertFence) {
+export async function inspectOwnerRevisionHead(target, db, session, liveSelection, authKey, assertFence) {
+  const selection = liveSelection.archive;
   const sealed = captureSnapshot(target, assertFence);
   const {anchor} = sealed;
   const config = {...sealed.config, db};
@@ -233,9 +234,9 @@ export async function inspectOwnerRevisionLoginHead(target, db, selection, asser
   let gateway, verifier;
   try {
     db.exec('BEGIN');
-    const head = authenticateMainCheckpointV2JournalHead(bootstrap);
+    const head = authenticateOwnerRevisionJournalHead(bootstrap,session,liveSelection);
     if (head.journalVerified !== true || checkpointBusinessCatalogueHashV2(db) !== selection.catalogueSha256 ||
-        db.prepare("SELECT 1 FROM main.posta_freshness_log WHERE operation_type NOT IN ('auth-session','cancel-auth-session') LIMIT 1").get()) fail();
+        sha(authKey) !== anchor.authFingerprintKeySha256) fail();
     gateway = auditGateway(config, anchor, head);
     const authTables = new Set(['sessions','login_operations','logout_operations','logout_operation_keys']);
     const tables = inspectMainCheckpointV2Catalogue(config).tables;
@@ -243,8 +244,12 @@ export async function inspectOwnerRevisionLoginHead(target, db, selection, asser
     try {
       const before = inspectMainCheckpointV2Catalogue(sealed.config).tables;
       if (tables.length !== before.length) fail();
-      checkRows(sealed.config, before.filter(table => !authTables.has(table.name)), config,
-        new Map(tables.map(table => [table.name, table])));
+      if (db.prepare("SELECT 1 FROM main.posta_freshness_log WHERE operation_type NOT IN ('auth-session','cancel-auth-session') LIMIT 1").get()) {
+        verifyOwnerRevisionHistory(target.db,config,anchor,session,liveSelection,authKey);
+      } else {
+        checkRows(sealed.config, before.filter(table => !authTables.has(table.name)), config,
+          new Map(tables.map(table => [table.name, table])));
+      }
     } finally { target.db.exec('ROLLBACK'); }
     if (db.prepare(`SELECT 1 FROM logout_operations o LEFT JOIN logout_operation_keys k ON k.operation_id=o.operation_id
         WHERE k.key_id IS NULL OR k.key_id!=? OR k.state!='confirmed'
@@ -253,7 +258,7 @@ export async function inspectOwnerRevisionLoginHead(target, db, selection, asser
     db.exec('ROLLBACK');
     verifier = createMainCheckpointV2JournalVerifier(config, gateway);
     db.exec('BEGIN');
-    const full = await inspectFreshnessJournal(verifier);
+    const full = await inspectOwnerRevisionJournal(verifier,session,liveSelection);
     assertFence();
     if (!equal(head, full, headFields) || full.journalVerified !== true || full.snapshotVerified !== true) fail();
     return full;

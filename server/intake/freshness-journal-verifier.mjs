@@ -1,3 +1,6 @@
+import {lstatSync} from 'node:fs';
+import {assertClosedOwnerRevisionLiveSelection} from './operational-owner-revision-scope.mjs';
+import {captureOwnerRevisionLiveSelection} from './owner-revision-selection.mjs';
 import {campaignRevisionReceiptBindings} from '../campaign-revision-authority.mjs';
 import {inheritedMainRevisionReceipts} from './operational-main-migration-source.mjs';
 import {classifyRevisionIdentityBusinessCatalogueV2} from './stage-revision-identity-schema-v2.mjs';
@@ -658,7 +661,7 @@ function verifyRevisionReceipts(state, revisions, inherited) {
 	fence(state);
 }
 
-function inspectJournalState(state, revisions, inherited) {
+function inspectJournalState(state, revisions, inherited, ownerRead) {
 	const rows = state.db
 		.prepare(
 			"SELECT name,type,typeof(sql) sql_type,CAST(sql AS BLOB) sql_bytes,tbl_name FROM main.sqlite_schema WHERE name IN ('posta_freshness_head','posta_freshness_log') OR (tbl_name IN ('posta_freshness_head','posta_freshness_log') AND type IN ('trigger','index') AND sql IS NOT NULL)",
@@ -735,7 +738,7 @@ function inspectJournalState(state, revisions, inherited) {
 		);
 		if (
 			!id.test(row.operation_id) ||
-			!recognisedJournalType(state, row.operation_type) ||
+			!(ownerRead ? ownerRead(row.operation_type) : recognisedJournalType(state, row.operation_type)) ||
 			!hash.test(row.snapshot) ||
 			!hash.test(row.commitment) ||
 			row.prior_commitment !== current.commitment ||
@@ -807,6 +810,7 @@ function sameJournalState(left, right) {
 function inspectFreshnessJournalInternal(
 	capability,
 	allowOperationalV2 = false,
+	ownerRead,
 ) {
 	const state = stateFor(capability, allowOperationalV2);
 	if (state.mainCheckpointV2Format && !state.mainCheckpointV2) throw unavailable();
@@ -815,7 +819,7 @@ function inspectFreshnessJournalInternal(
 	// Bounded by maxJournalEntries. Only verified MAIN V2 entries participate.
 	const revisions = state.mainCheckpointV2 ? new Map() : undefined;
 	const inherited = revisions && inheritedMainRevisionReceipts(state.db, state.genesis.snapshot);
-	const initialJournal = inspectJournalState(state, revisions, inherited);
+	const initialJournal = inspectJournalState(state, revisions, inherited, ownerRead);
 	const checked = (actualSnapshot) => {
 		if (state.resourceKind === "main" || state.orderedSpool) {
 			fence(state);
@@ -874,12 +878,60 @@ export function inspectFreshnessJournal(capability) {
 // host must subsequently audit the gateway, inspect the complete journal with
 // its V2 verifier and compare the remote authority before issuing its context.
 export function authenticateMainCheckpointV2JournalHead(capability) {
+	return authenticateMainHead(capability);
+}
+
+// Read-only, call-local recognition. Neither the verifier state nor the
+// commitment issuer acquires a new operation type, even during the audit.
+function ownerJournalReader(capability, session, input) {
+	const selection = captureOwnerRevisionLiveSelection(input);
+	const state = stateFor(capability);
+	const {db} = state;
+	const guard = () => {
+		fence(state);
+		assertClosedOwnerRevisionLiveSelection(session, selection);
+		if (!state.mainCheckpointV2Format || state.resourceKind !== 'main' || state.orderedSpool ||
+			!(db instanceof DatabaseSync) || !db.isTransaction || db.prepare('PRAGMA query_only').get().query_only !== 1 ||
+			Object.keys(state.identity).some(field => !['resourceKind','orderedSpool'].includes(field) &&
+				state.identity[field] !== selection.archive[field])) throw unavailable();
+		const file = lstatSync(db.prepare('PRAGMA database_list').get().file, {bigint:true});
+		if (!file.isFile() || file.nlink !== 1n || String(file.dev) !== selection.activeMainDev ||
+			String(file.ino) !== selection.activeMainIno || classifyRevisionIdentityBusinessCatalogueV2(db) !== '0019')
+			throw unavailable();
+	};
+	guard();
+	return {guard, accepts(value) {
+		assertClosedOwnerRevisionLiveSelection(session, selection);
+		return ['auth-session','cancel-auth-session',campaignRevisionFixtureKind,
+			`cancel-${campaignRevisionFixtureKind}`].includes(value);
+	}};
+}
+
+export function authenticateOwnerRevisionJournalHead(capability, session, selection) {
+	try {
+		const read = ownerJournalReader(capability, session, selection);
+		const head = authenticateMainHead(capability, read.accepts);
+		read.guard();
+		return head;
+	} catch { throw unavailable(); }
+}
+
+export async function inspectOwnerRevisionJournal(capability, session, selection) {
+	try {
+		const read = ownerJournalReader(capability, session, selection);
+		const head = await inspectFreshnessJournalInternal(capability, false, read.accepts);
+		read.guard();
+		return head;
+	} catch { throw unavailable(); }
+}
+
+function authenticateMainHead(capability, ownerRead) {
 	try {
 		const state = stateFor(capability);
 		if (!state.mainCheckpointV2Format || state.resourceKind !== "main" || state.orderedSpool || state.db.isTransaction !== true)
 			throw unavailable();
 		fence(state);
-		const result = inspectJournalState(state);
+		const result = inspectJournalState(state, undefined, undefined, ownerRead);
 		fence(state);
 		if (state.db.isTransaction !== true) throw unavailable();
 		return Object.freeze({

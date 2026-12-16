@@ -13,7 +13,9 @@ import {loadOperationalV2CoordinatorArtifactsFixture}
 import {createOperationalV2WitnessChannelFixture} from '../../server/intake/operational-v2-witness-channel.mjs';
 import {createOperationalV2CoordinatorWitnessSessionFixture}
   from '../../server/intake/operational-v2-coordinator-witness-session.mjs';
-import {negotiateClosedOwnerRevisionLive} from '../../server/intake/operational-owner-revision-scope.mjs';
+import {bindOwnerAuthRequest} from '../../server/intake/owner-revision-operation.mjs';
+import {assertOwnerRevisionScope,beginOwnerRevisionScope,endOwnerRevisionScope,
+  negotiateOwnerRevisionWrite,negotiateClosedOwnerRevisionLive} from '../../server/intake/operational-owner-revision-scope.mjs';
 import {login} from './owner-revision-live.mjs';
 
 const role = process.argv[2];
@@ -138,15 +140,34 @@ async function start(data) {
   assert.ok(size > 0 && size <= 4096);
   const handoff = JSON.parse(packet.subarray(0,size));
   assert.deepEqual(handoff.selection,data.selection);
-  const session = await negotiateClosedOwnerRevisionLive(handoff);
+  const negotiate = role === 'writer' ? negotiateOwnerRevisionWrite : negotiateClosedOwnerRevisionLive;
+  const session = await negotiate(handoff);
   const assertFence = () => { session.check(); return true; };
   const active = open(data.path);
   const target = {...data.target,...open(data.target.path)};
   if (role === 'writer') {
     phase = 'synthetic login';
-    const {cookie,commitment,confirm} = await login({pair:{active,target,assertFence},password:data.password,
-      dispatch:(...args) => call('write',...args)});
+    let binding,scope;
+    const fence = () => {
+      const bounds = assertOwnerRevisionScope(session,scope,data.selection,binding);
+      assert.ok(bounds.lower > 0n && bounds.upper > bounds.lower);
+      return true;
+    };
+    const {cookie,commitment,confirm} = await login({pair:{active,target,assertFence:fence},password:data.password,
+      async begin(anchor,request) {
+        binding = bindOwnerAuthRequest(data.selection,anchor,request);
+        scope = await beginOwnerRevisionScope(session,data.selection,binding);
+        fence();
+      },
+      async dispatch(method,payload) {
+        fence();
+        assert.equal(payload.operationId,binding.operationId);
+        const result = await call('write',method,payload);
+        fence();
+        return result;
+      }});
     await confirm();
+    await endOwnerRevisionScope(session,scope,data.selection,binding);
     session.check();
     return {cookie,commitment};
   }

@@ -1,3 +1,4 @@
+import {captureTrustedClock} from './supervisor-clock-sample.mjs';
 import {campaignRevisionFixtureKind, campaignRevisionFixtureEnabled} from './operational-campaign-revision-fixture.mjs';
 import { randomBytes } from "node:crypto";
 import {
@@ -407,18 +408,6 @@ export async function resolveOperationalSupervisorMode(session, context) {
 	} finally {
 		state.busy = false;
 	}
-}
-function captureTrustedClock(input, bootId) {
-      const data = exact(input, ["source", "bootId", "kernelState", "kernelStatus", "realtimeNs", "monotonicNs", "maxErrorNs", "lowerNs", "upperNs"]);
-      const numeric = ["realtimeNs", "monotonicNs", "maxErrorNs", "lowerNs", "upperNs"];
-      if (data.source !== "linux-adjtimex" || data.bootId !== bootId ||
-          !Number.isInteger(data.kernelState) || data.kernelState < 0 || data.kernelState > 4 ||
-          !Number.isSafeInteger(data.kernelStatus) || data.kernelStatus < 0 || data.kernelStatus > 0x7fffffff ||
-          (data.kernelStatus & (0x40 | 0x1000)) ||
-          numeric.some((key) => typeof data[key] !== "string" || !/^(0|[1-9][0-9]{0,24})$/.test(data[key]))) throw unavailable();
-      const real = BigInt(data.realtimeNs), error = BigInt(data.maxErrorNs);
-      if (BigInt(data.lowerNs) <= 0n || BigInt(data.lowerNs) !== real - error || BigInt(data.upperNs) !== real + error) throw unavailable();
-      return Object.freeze(data);
 }
 export async function sampleOperationalSupervisorClock(session, context) {
   const mode = await resolveOperationalSupervisorMode(session, context);

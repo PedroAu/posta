@@ -289,12 +289,14 @@ async function verifyPinned(session, client, input, live, inspection, revision) 
       if (!Buffer.isBuffer(key) || key.length !== 32 ||
           createHash('sha256').update(key).digest('hex') !== target.anchor.authFingerprintKeySha256 ||
           key.equals(source.snapshot.integrityKey) || key.equals(target.snapshot.integrityKey)) fail();
+      const authKey = Buffer.from(key);
+      keys.push(authKey);
       const active = openActive(data.active,liveSelection,databases);
       pinned.push(active);
       assertFence();
       const version = active.db.prepare('PRAGMA main.data_version').get().data_version;
       report = await verifyClosedOwnerRevisionLiveOrigin(session,client,
-        {...audit,selection:liveSelection,activeDb:active.db});
+        {...audit,selection:liveSelection,activeDb:active.db,authKey});
       report = {...report,activeWalVerified:true};
       if (inspection) {
         assertFence();
