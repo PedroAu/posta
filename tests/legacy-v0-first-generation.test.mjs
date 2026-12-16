@@ -1,41 +1,18 @@
 // Story 1.1.2 AC4. Only disposable synthetic files. Nothing is selected.
 import assert from 'node:assert/strict';
 import { fork, spawn } from 'node:child_process';
-import { generateKeyPairSync, randomBytes, randomUUID } from 'node:crypto';
+import { generateKeyPairSync, randomBytes } from 'node:crypto';
 import { chmodSync, lstatSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { publicId, requireProof, sha, signStatement } from './helpers/legacy-v0-admin-contract.mjs';
-import { assemble, directory, reviewLab } from './helpers/legacy-v0-first-generation-review.mjs';
+import { requireProof, sha } from './helpers/legacy-v0-admin-contract.mjs';
+import { directory, prepare } from './helpers/legacy-v0-first-generation-review.mjs';
 import { verifyInstalled } from './helpers/legacy-v0-first-generation-checkpoint.mjs';
-import { authenticate, current, intentBody, ownerBody, scope, verifyIntent } from './helpers/legacy-v0-first-generation-contract.mjs';
+import { authenticate, current, verifyIntent } from './helpers/legacy-v0-first-generation-contract.mjs';
 import { challenge, inventory, invoke, openController, worker } from './helpers/legacy-v0-first-generation-controller.mjs';
-
-async function prepare(t, owner) {
-  const reviewer = await reviewLab(t);
-  const evidence = await assemble(t, reviewer);
-  const { request } = evidence;
-  await reviewer.record(request);
-  const review = await reviewer.lookup(request);
-  const pins = { ...reviewer.pins, owner: publicId(owner.publicKey), observed: await evidence.observe() };
-  const key = randomBytes(32);
-  t.after(() => key.fill(0));
-  const input = { request, review, candidate: sha(readFileSync(evidence.candidate)),
-    identity: [...scope, randomUUID(), randomUUID(), 'lab-v0-1'], keyHash: sha(key) };
-  function sign(authority) {
-    pins.authority = authority;
-    input.ownerSignature = signStatement(ownerBody(input, pins), owner.privateKey);
-    const intent = reviewer.sign(intentBody(input, pins));
-    input.intentSignature = intent.signature;
-    input.t = authenticate(pins.custodian, intent.body, intent.signature);
-    verifyIntent(input, pins);
-    return input;
-  }
-  return { pins, key, reviewer, evidence, sign };
-}
 
 // Corrupt independent test copies only. Exercise the *inner* verification
 // without depending on the external file digest or inode mismatch to refuse.

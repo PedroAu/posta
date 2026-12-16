@@ -1,5 +1,5 @@
 // Story 0.2.1. Ordered spool and MAIN are files. All identities and authorities
-// are synthetic. Recovery has neither a token resolver nor a listening socket.
+// are synthetic. Recovery receives no bearer or listening socket.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -47,11 +47,13 @@ os.execv(sys.argv[1], sys.argv[1:])
   );
   assert.ifError(child.error);
   assert.equal(child.signal, 'SIGKILL', child.stderr);
-  const { root, posts, status } = JSON.parse(child.stdout);
+  const { root, posts, status, evidencePin } = JSON.parse(child.stdout);
   assert.equal(dirname(realpathSync(root.dir)), dir);
   assert.equal(posts, 1);
   assert.equal(status, 503);
-  return root;
+  if (scenario.startsWith('evidence-')) assert.match(evidencePin, /^[a-f0-9]{64}$/);
+  else assert.equal(evidencePin, undefined);
+  return { root, evidencePin };
 }
 
 function checkMain(db, id) {
@@ -80,11 +82,25 @@ function checkMain(db, id) {
   );
 }
 
+function checkNotice(root) {
+  const ledger = new DatabaseSync(join(root.dir, 'notice.sqlite'), { readOnly: true });
+  try {
+    const row = ledger.prepare('SELECT * FROM veto').get();
+    assert.deepEqual(
+      { ...row },
+      { singleton: 1, generation: root.generation, pending: 1, attempt: null, phase: 'idle' },
+    );
+    assert.equal(existsSync(join(root.dir, 'unavailable')), false);
+  } finally {
+    ledger.close();
+  }
+}
+
 for (const scenario of ['manual', 'one-click', 'unconfirmed', 'contended', 'damaged']) {
   test('503 unsubscribe survives SIGKILL without another POST: ' + scenario, {
     skip: process.platform !== 'linux',
   }, async (t) => {
-    const root = crashAfterResponse(t, scenario === 'damaged' ? 'manual' : scenario);
+    const { root } = crashAfterResponse(t, scenario === 'damaged' ? 'manual' : scenario);
     if (scenario === 'damaged') {
       // Corrupt only the disposable copy after the HTTP client and writer died.
       const copy = new DatabaseSync(join(root.dir, 'spool.sqlite'));
@@ -109,22 +125,9 @@ for (const scenario of ['manual', 'one-click', 'unconfirmed', 'contended', 'dama
     const db = new DatabaseSync(join(root.dir, 'main.sqlite'));
     const spool = new DatabaseSync(f.spoolPath, { readOnly: true });
     const executor = createIngressMainExecutor(db, f, root.mainGenesis);
-    function checkNotice() {
-      const ledger = new DatabaseSync(join(root.dir, 'notice.sqlite'), { readOnly: true });
-      try {
-        const row = ledger.prepare('SELECT * FROM veto').get();
-        assert.deepEqual(
-          { ...row },
-          { singleton: 1, generation: root.generation, pending: 1, attempt: null, phase: 'idle' },
-        );
-        assert.equal(existsSync(join(root.dir, 'unavailable')), false);
-      } finally {
-        ledger.close();
-      }
-    }
     try {
       assert.equal(supervisorAllows(root), false);
-      checkNotice();
+      checkNotice(root);
       checkMain(db);
       const intents = () =>
         spool
@@ -169,7 +172,7 @@ for (const scenario of ['manual', 'one-click', 'unconfirmed', 'contended', 'dama
         assert.deepEqual(intents(), [{ id, kind: 'unsubscribe', state: 'pending' }]);
         checkMain(db);
         assert.equal(supervisorAllows(root), false);
-        checkNotice();
+        checkNotice(root);
         return;
       }
       for (const count of [missing ? 0 : 1, 0]) {
@@ -190,7 +193,7 @@ for (const scenario of ['manual', 'one-click', 'unconfirmed', 'contended', 'dama
           return supervisorAllows(root);
         }, f.scope.tenantId);
         assert.equal(allowed, false);
-        checkNotice();
+        checkNotice(root);
       }
     } finally {
       await f.close();
@@ -198,6 +201,96 @@ for (const scenario of ['manual', 'one-click', 'unconfirmed', 'contended', 'dama
       db.close();
       spool.close();
       await lock.close();
+    }
+  });
+}
+
+function reopen(installation, mode) {
+  const child = spawnSync(
+    process.execPath,
+    [fileURLToPath(new URL('./helpers/ingress-unsubscribe-503-reopen.mjs', import.meta.url)), mode],
+    {
+      input: JSON.stringify(installation),
+      env: { NODE_ENV: 'test' },
+      encoding: 'utf8',
+      timeout: 30000,
+    },
+  );
+  assert.ifError(child.error);
+  if (mode === 'admit') assert.equal(child.signal, 'SIGKILL', child.stderr);
+  else assert.equal(child.status, 0, child.stderr);
+  assert.equal(child.stdout, '');
+}
+
+for (const mode of ['manual', 'one-click', 'corrupt', 'wrong-pin', 'foreign']) {
+  test('contended 503 recovers from private evidence after SIGKILL: ' + mode, {
+    skip: process.platform !== 'linux',
+  }, (t) => {
+    const installation = crashAfterResponse(t, mode === 'one-click' ? 'evidence-one-click' : 'evidence-manual');
+    const { root } = installation;
+    if (mode === 'corrupt') {
+      const ledger = new DatabaseSync(join(root.dir, 'notice.sqlite'));
+      try {
+        const change = ledger.prepare('UPDATE evidence_capture SET ciphertext=zeroblob(length(ciphertext))');
+        assert.equal(change.run().changes, 1);
+      } finally {
+        ledger.close();
+      }
+    }
+    const main = new DatabaseSync(join(root.dir, 'main.sqlite'), { readOnly: true });
+    const spool = new DatabaseSync(join(root.dir, 'spool.sqlite'), { readOnly: true });
+    const authority = new DatabaseSync(join(root.dir, 'authority.sqlite'), { readOnly: true });
+    try {
+      const intents = () =>
+        spool
+          .prepare('SELECT id,kind,state FROM intake_spool_intents')
+          .all()
+          .map((row) => ({ ...row }));
+      const receipts = () =>
+        spool
+          .prepare('SELECT sequence,intent_id FROM intake_candidate_receipt_order')
+          .all()
+          .map((row) => ({ ...row }));
+      const confirmed = () =>
+        authority.prepare("SELECT operation_id FROM log WHERE phase='intent' AND state='CONFIRMED'").all();
+      checkNotice(root);
+      checkMain(main);
+      assert.deepEqual(intents(), []);
+      assert.deepEqual(receipts(), []);
+      if (mode === 'corrupt' || mode === 'wrong-pin' || mode === 'foreign') {
+        if (mode === 'wrong-pin') {
+          const pin = installation.evidencePin;
+          const changed = (pin.startsWith('0') ? '1' : '0') + pin.slice(1);
+          reopen({ root, evidencePin: changed }, 'corrupt');
+        } else reopen(installation, mode);
+        assert.deepEqual(intents(), []);
+        assert.deepEqual(receipts(), []);
+        checkMain(main);
+        checkNotice(root);
+        assert.equal(supervisorAllows(root), false);
+        return;
+      }
+      // Die a second time after recording the original intent but before
+      // replay. Repeat the same lookup in fresh processes before and after MAIN.
+      reopen(installation, 'admit');
+      const id = intents()[0]?.id;
+      const original = confirmed();
+      assert.ok(id && original.length === 1 && original[0].operation_id);
+      assert.deepEqual(intents(), [{ id, kind: 'unsubscribe', state: 'pending' }]);
+      checkMain(main);
+      checkNotice(root);
+      for (const step of ['apply', 'repeat']) {
+        reopen(installation, step);
+        assert.deepEqual(confirmed(), original);
+        assert.deepEqual(receipts(), [{ sequence: 1, intent_id: id }]);
+        assert.deepEqual(intents(), [{ id, kind: 'unsubscribe', state: 'applied' }]);
+        checkMain(main, id);
+        checkNotice(root);
+      }
+    } finally {
+      authority.close();
+      spool.close();
+      main.close();
     }
   });
 }

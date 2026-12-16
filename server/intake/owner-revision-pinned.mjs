@@ -10,6 +10,7 @@ import {assertMainCheckpointV2AnchorBinding,canonicalMainCheckpointV2AnchorBytes
   parseMainCheckpointAnchor} from './main-checkpoint-v2-anchor.mjs';
 import {assertClosedOwnerRevisionSelection} from './operational-owner-revision-scope.mjs';
 import {captureOwnerRevisionSelection} from './owner-revision-selection.mjs';
+import {assertOwnerRevisionMigrationFiles} from './owner-revision-provenance.mjs';
 import {verifyClosedOwnerRevisionOrigin} from './owner-revision-origin.mjs';
 
 const message = 'Cópias de revisão indisponíveis.';
@@ -29,15 +30,9 @@ function readOnly(fd) {
   if (!flags || (Number.parseInt(flags[1],8) & 0o10000003) !== 0) fail();
 }
 
-function pin(input, keys) {
-  const {fd,path,anchorBytes,integrityKey} = exact(input,['fd','path','anchorBytes','integrityKey']);
-  if (!Number.isSafeInteger(fd) || fd < 3 || typeof path !== 'string' || realpathSync(path) !== path ||
-      !Buffer.isBuffer(anchorBytes) || anchorBytes.length > 16384 ||
-      !Buffer.isBuffer(integrityKey) || integrityKey.length !== 32) fail();
-  const key = Buffer.from(integrityKey);
-  keys.push(key);
-  const bytes = Buffer.from(anchorBytes);
-  const anchor = parseMainCheckpointAnchor(bytes);
+function pinFile(input) {
+  const {fd,path} = exact(input,['fd','path']);
+  if (!Number.isSafeInteger(fd) || fd < 3 || typeof path !== 'string' || realpathSync(path) !== path) fail();
   const file = fstatSync(fd,big);
   const directory = dirname(path);
   const parent = lstatSync(directory,big);
@@ -46,23 +41,43 @@ function pin(input, keys) {
       !file.isFile() || file.size === 0n || file.nlink !== 1n || ![owner,0n].includes(file.uid) ||
       ![0o400n,0o440n].includes(file.mode & 0o7777n) ||
       (file.mode & 0o040n && file.gid !== BigInt(process.getegid())) ||
-      !canonicalMainCheckpointV2AnchorBytes(anchor).equals(bytes)) fail();
-  const snapshot = {integrityKey:key,anchorBytes:bytes,mainDev:String(file.dev),mainIno:String(file.ino)};
-  assertMainCheckpointV2AnchorBinding(anchor,snapshot);
-  readOnly(fd);
+      file.size > BigInt(Number.MAX_SAFE_INTEGER)) fail();
   function check() {
     if (!same(file,fstatSync(fd,big)) || !same(file,lstatSync(path,big)) ||
         !same(parent,lstatSync(directory,big))) fail();
-    if (sqliteFd !== undefined && !same(file,fstatSync(sqliteFd,big))) fail();
   }
-  let sqliteFd;
   function inspect() {
     check();
     if (realpathSync(path) !== path) fail();
+    readOnly(fd);
+  }
+  inspect();
+  return {check,inspect,fd,size:Number(file.size),file};
+}
+
+function pin(input, keys) {
+  const {fd,path,anchorBytes,integrityKey} = exact(input,['fd','path','anchorBytes','integrityKey']);
+  if (!Buffer.isBuffer(anchorBytes) || anchorBytes.length > 16384 ||
+      !Buffer.isBuffer(integrityKey) || integrityKey.length !== 32) fail();
+  const key = Buffer.from(integrityKey);
+  keys.push(key);
+  const bytes = Buffer.from(anchorBytes);
+  const anchor = parseMainCheckpointAnchor(bytes);
+  if (!canonicalMainCheckpointV2AnchorBytes(anchor).equals(bytes)) fail();
+  const pinned = pinFile({fd,path}), {file} = pinned;
+  const snapshot = {integrityKey:key,anchorBytes:bytes,mainDev:String(file.dev),mainIno:String(file.ino)};
+  assertMainCheckpointV2AnchorBinding(anchor,snapshot);
+  let sqliteFd;
+  function check() {
+    pinned.check();
+    if (sqliteFd !== undefined && !same(file,fstatSync(sqliteFd,big))) fail();
+  }
+  function inspect() {
+    pinned.inspect();
+    check();
     for (const suffix of ['-wal','-shm','-journal']) {
       if (lstatSync(path+suffix,{throwIfNoEntry:false})) fail();
     }
-    readOnly(fd);
     if (sqliteFd !== undefined) readOnly(sqliteFd);
   }
   // SQLite may resolve /proc/self/fd/N to a pathname before reopening it.
@@ -95,7 +110,7 @@ function pin(input, keys) {
     if (files.length !== 1 || files[0].name !== 'main' || files[0].file !== path) fail();
     return {...snapshot,db};
   }
-  return {check,inspect,open,snapshot};
+  return {...pinned,check,inspect,open,snapshot,anchor};
 }
 
 // Borrow caller descriptors without exposing a DB handle or retaining a key.
@@ -104,7 +119,11 @@ export async function verifyPinnedOwnerRevisionOrigin(session, client, input) {
   const databases = [], keys = [];
   try {
     if (process.platform !== 'linux') fail();
-    const data = exact(input,['selection','source','target','verifiedHandover','finalizationBytes','assertFence']);
+    const data = exact(input,['selection','source','target','verifiedHandover','finalizationBytes','assertFence','provenance']);
+    const provenance = exact(data.provenance,['link','seal']);
+    if (!Buffer.isBuffer(data.finalizationBytes) || data.finalizationBytes.length > 65536) fail();
+    const finalizationBytes = Buffer.from(data.finalizationBytes);
+    const verifiedHandover = data.verifiedHandover;
     const selection = captureOwnerRevisionSelection(data.selection);
     const guard = () => {
       requireSynchronousGuard(data.assertFence(),message,false);
@@ -112,23 +131,24 @@ export async function verifyPinnedOwnerRevisionOrigin(session, client, input) {
     };
     guard();
     const source = pin(data.source,keys), target = pin(data.target,keys);
-    if (source.snapshot.mainDev === target.snapshot.mainDev && source.snapshot.mainIno === target.snapshot.mainIno) fail();
+    const link = pinFile(provenance.link), seal = pinFile(provenance.seal);
+    const pinned = [source,target,link,seal];
+    if (new Set(pinned.map(({file}) => String(file.dev)+'/'+String(file.ino))).size !== pinned.length) fail();
     if (selection.mainDev !== target.snapshot.mainDev || selection.mainIno !== target.snapshot.mainIno ||
         selection.anchorSha256 !== createHash('sha256').update(target.snapshot.anchorBytes).digest('hex')) fail();
     function assertFence() {
       guard();
-      source.check();
-      target.check();
+      for (const pin of pinned) pin.check();
       return true;
     }
     assertFence();
-    const audit = {...data,selection,assertFence,source:source.open(databases),target:target.open(databases)};
+    assertOwnerRevisionMigrationFiles({source,target,link,seal,selection,verifiedHandover,finalizationBytes,assertFence});
+    const audit = {verifiedHandover,finalizationBytes,selection,assertFence,source:source.open(databases),target:target.open(databases)};
     assertFence();
     const report = await verifyClosedOwnerRevisionOrigin(session,client,audit);
     assertFence();
-    source.inspect();
-    target.inspect();
-    return Object.freeze({...report,descriptorsVerified:true});
+    for (const pin of pinned) pin.inspect();
+    return Object.freeze({...report,descriptorsVerified:true,migrationMaterialsVerified:true});
   } catch { fail(); }
   finally {
     let failed = false;

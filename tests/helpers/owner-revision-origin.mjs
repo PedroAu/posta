@@ -103,7 +103,7 @@ async function backendRole(task) {
   }
 }
 
-export async function createOwnerRevisionOrigin(t, {physical = false} = {}) {
+export async function createOwnerRevisionOrigin(t, {physical = false, changeProof} = {}) {
   assert.equal(process.argv[2], '--local-fd6');
   const {createOperationalV2FixtureState} = await import('./operational-v2-fixture-state.mjs');
   const {createOperationalV2InspectedDynamoAuthority} = await import('../../server/intake/inspected-dynamo-authority.mjs');
@@ -117,7 +117,7 @@ export async function createOwnerRevisionOrigin(t, {physical = false} = {}) {
     const {verifiedHandover} = artifacts;
     return {verifiedHandover, finalizationBytes:mainCheckpointHistoricalFinalizationFixture(verifiedHandover)};
   }});
-  if (physical) pair = await pinSnapshots(t, pair);
+  if (physical) pair = await pinSnapshots(t, pair, changeProof);
   const session = await negotiateSnapshotSelection(pair);
   const calls = [], responses = [];
   async function connect({mutateRows, mutateReply} = {}) {

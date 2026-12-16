@@ -9,6 +9,7 @@ import { DatabaseSync } from 'node:sqlite';
 
 import { fileURLToPath } from 'node:url';
 import { canonical, cutStatement, publicId, requireProof, sha, signStatement } from './legacy-v0-admin-contract.mjs';
+import { authenticate, intentBody, ownerBody, scope, verifyIntent } from './legacy-v0-first-generation-contract.mjs';
 import { openSyntheticConversionPlan } from './legacy-v0-conversion-seal.mjs';
 import { createConversionAttempt, runConversion } from './legacy-v0-materialization-fixture.mjs';
 
@@ -59,7 +60,7 @@ function identity(dir, file) {
   return sha(canonical([String(stat.dev), String(stat.ino), String(stat.size)]));
 }
 
-export async function assemble(t, authority) {
+async function assemble(t, authority, archiveKey) {
   const pair = createConversionAttempt(t);
   const { attempt, dir } = pair;
   const slot = authority.pins.slot;
@@ -80,19 +81,42 @@ export async function assemble(t, authority) {
   const archive = join(offline, 'history.gcm');
   const restored = join(offline, 'restored.sqlite');
   const restoration = randomUUID();
-  const key = await subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+  const key = archiveKey
+    ? await subtle.importKey('raw', archiveKey, 'AES-GCM', false, ['encrypt', 'decrypt'])
+    : await subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
   const additionalData = Buffer.from(canonical(['POSTA_TEST_RESTORE_V1', slot, attempt, at, sourceId, sourceHash, contract.sha256]));
   const iv = randomBytes(12);
   const encrypted = await subtle.encrypt({ name: 'AES-GCM', iv, additionalData }, key, file('source.sqlite'));
   writeFileSync(archive, Buffer.concat([iv, Buffer.from(encrypted)]), { flag: 'wx', mode: 0o400 });
+  const refs = { pair, offline, slot, at, sourceId, sourceHash, restoration };
+  const { recover, observe } = observer(refs, contract, key);
+  writeFileSync(restored, await recover(), { flag: 'wx', mode: 0o400 });
+  assert.equal((await runConversion(pair)).result, 'created');
+  const request = authority.sign(await observe());
+  return { request, observe, candidate: join(dir, 'candidate.sqlite'), refs: archiveKey ? refs : undefined };
+}
+
+// Recheck the exact same evidence after losing the entire custodian process.
+// The restored observer has neither a signing key nor a conversion entrypoint.
+export async function restoreObserver(refs, archiveKey) {
+  const key = await subtle.importKey('raw', archiveKey, 'AES-GCM', false, ['decrypt']);
+  const { observe } = observer(refs, await openSyntheticConversionPlan(), key);
+  return { observe };
+}
+
+function observer({ pair, offline, slot, at, sourceId, sourceHash, restoration }, contract, key) {
+  const { attempt, dir } = pair;
+  const file = name => readFileSync(join(dir, name));
+  const cutIntent = canonical(['POSTA_TEST_CAPTURE_V1', slot, attempt, at, contract.sha256]);
+  const marker = join(offline, 'cut-intent');
+  const archive = join(offline, 'history.gcm');
+  const restored = join(offline, 'restored.sqlite');
+  const additionalData = Buffer.from(canonical(['POSTA_TEST_RESTORE_V1', slot, attempt, at, sourceId, sourceHash, contract.sha256]));
   const recover = async () => {
     const image = readFileSync(archive);
     return Buffer.from(await subtle.decrypt({ name: 'AES-GCM', iv: image.subarray(0, 12), additionalData },
       key, image.subarray(12)));
   };
-  writeFileSync(restored, await recover(), { flag: 'wx', mode: 0o400 });
-  assert.equal((await runConversion(pair)).result, 'created');
-
   async function observe() {
     requireProof(readFileSync(marker, 'utf8') === cutIntent);
     requireProof(identity(dir, 'source.sqlite') === sourceId && sha(file('source.sqlite')) === sourceHash);
@@ -111,6 +135,28 @@ export async function assemble(t, authority) {
       preparedHash: sha(file('prepared.json')), verifiedHash: sha(file('verified.json')),
     });
   }
-  const request = authority.sign(await observe());
-  return { request, observe, candidate: join(dir, 'candidate.sqlite') };
+  return { recover, observe };
+}
+
+export async function prepare(t, owner, archiveKey) {
+  const reviewer = await reviewLab(t);
+  const evidence = await assemble(t, reviewer, archiveKey);
+  const { request } = evidence;
+  await reviewer.record(request);
+  const review = await reviewer.lookup(request);
+  const pins = { ...reviewer.pins, owner: publicId(owner.publicKey), observed: await evidence.observe() };
+  const key = randomBytes(32);
+  t.after(() => key.fill(0));
+  const input = { request, review, candidate: sha(readFileSync(evidence.candidate)),
+    identity: [...scope, randomUUID(), randomUUID(), 'lab-v0-1'], keyHash: sha(key) };
+  function sign(authority) {
+    pins.authority = authority;
+    input.ownerSignature = signStatement(ownerBody(input, pins), owner.privateKey);
+    const intent = reviewer.sign(intentBody(input, pins));
+    input.intentSignature = intent.signature;
+    input.t = authenticate(pins.custodian, intent.body, intent.signature);
+    verifyIntent(input, pins);
+    return input;
+  }
+  return { pins, key, reviewer, evidence, sign };
 }

@@ -102,6 +102,18 @@ export function registerNotice(root) {
   });
 }
 
+// Test-only receipt observer. Never commit the veto and the ordered notice
+// separately: an already-pending veto cannot count a second request.
+export function registerNoticeAndOccurrence(root, record) {
+  assert.equal(process.env.NODE_ENV,'test');
+  serialize(root, db => {
+    markPending(db,root);
+    assert.equal(record(db),true);
+    assert.equal(state(db,root).pending,1);
+    return true;
+  });
+}
+
 // Test-only. Record the veto even if the old sender cannot be contained.
 // Only a cut inside this transaction can precede this first notice. A later
 // retry cannot retroactively establish ordering for a prior commit.
