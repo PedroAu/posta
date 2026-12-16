@@ -7,7 +7,7 @@ import {campaignRevisionWriteOperation,captureCampaignRevisionWritePayload,campa
 import {campaignRevisionRequestWindowEndInTransaction,executeCampaignRevisionReceiptInTransaction,
   inspectCampaignRevisionReceiptInTransaction} from '../campaign-revision-receipts.mjs';
 import {operationalScheduleStore} from './operational-schedule-domain.mjs';
-import {createOwnerRevisionRpcPermit} from './owner-revision-rpc-scope.mjs';
+import {createOwnerRevisionRecoveryPermit,createOwnerRevisionRpcPermit} from './owner-revision-rpc-scope.mjs';
 import {bindOwnerAuthRequest,bindOwnerRevisionRequest} from './owner-revision-operation.mjs';
 import {abortOwnerRevisionWrite,assertOwnerRevisionScope,beginOwnerRevisionScope,endOwnerRevisionScope} from './operational-owner-revision-scope.mjs';
 import {dispatchOwnerRevisionRpc,inspectOperationalV2DispatchHandover} from './operational-v2-dispatch-client.mjs';
@@ -376,7 +376,7 @@ async function verifyPinned(session, client, input, live, inspection, revision, 
       assertFence();
       const version = active.db.prepare('PRAGMA main.data_version').get().data_version;
       if (recovery) {
-        const result = await recoverLogin(client,audit,target.anchor,active,version,liveSelection,authKey,recovery);
+        const result = await recoverOwnerOperation(session,client,audit,target.anchor,active,version,liveSelection,authKey,recovery);
         assertFence();
         for (const pin of pinned) pin.inspect();
         return result;
@@ -555,31 +555,41 @@ async function commitLogin(session,client,handover,selection,target,active,versi
 // No password, cookie or caller-provided "success" is part of the repair.
 // A prepared operation without this local effect needs a different protocol.
 export async function reconcilePinnedOwnerLogin(session,client,input,operation) {
-  return runLoginRecovery(session,client,input,operation,'confirm');
+  return runOwnerRecovery(session,client,input,operation,'confirm');
 }
 
 // Separate entry: a committed-login repair can never fall back to cancellation.
 export async function cancelPinnedOwnerLogin(session,client,input,operation) {
-  return runLoginRecovery(session,client,input,operation,'cancel');
+  return runOwnerRecovery(session,client,input,operation,'cancel');
 }
 
 // A terminal dispatch may already have taken effect. Never discover, claim,
 // confirm or cancel on this path. Require a read-only descriptor even when
 // observing a cancellation. The supervisor verifies the original dispatch.
 export async function observePinnedOwnerLoginTerminal(session,client,input,operation) {
-  return runLoginRecovery(session,client,input,operation,'terminal');
+  return runOwnerRecovery(session,client,input,operation,'terminal');
 }
 
-async function runLoginRecovery(session,client,input,operation,mode) {
+// Reconciliation is authorized by a new supervisor grant for the original
+// operation. It never accepts a browser session or a fresh campaign payload.
+export async function reconcilePinnedOwnerRevision(session,client,input,operation) {
+  return runOwnerRecovery(session,client,input,operation,'confirm',true);
+}
+
+export async function observePinnedOwnerRevisionTerminal(session,client,input,operation) {
+  return runOwnerRecovery(session,client,input,operation,'terminal',true);
+}
+
+async function runOwnerRecovery(session,client,input,operation,mode,campaign=false) {
   try {
     const intent = exact(operation,['operationUuid','operationId','requestDigest','operationKind']);
     const cancel = mode === 'terminal' ? intent.operationKind === 'reconcile-uncommitted' : mode === 'cancel';
     const kind = cancel ? 'reconcile-uncommitted' : 'reconcile-committed';
-    if (intent.operationKind !== kind || session.report.mode !== 'recovery') fail();
+    if ((campaign && cancel) || intent.operationKind !== kind || session.report.mode !== 'recovery') fail();
     const binding = Object.freeze({...intent,action:'reconcile'});
     const selection = captureOwnerRevisionLiveSelection(capturePlainData(input).selection);
     const scope = await beginOwnerRevisionScope(session,selection,binding);
-    const result = await verifyPinned(session,client,input,true,undefined,undefined,undefined,{scope,binding,cancel,mode});
+    const result = await verifyPinned(session,client,input,true,undefined,undefined,undefined,{scope,binding,cancel,mode,campaign});
     await endOwnerRevisionScope(session,scope,selection,binding);
     session.check();
     return result;
@@ -589,13 +599,16 @@ async function runLoginRecovery(session,client,input,operation,mode) {
   }
 }
 
-async function recoverLogin(client,audit,anchor,active,version,selection,authKey,{scope,binding,cancel,mode}) {
+async function recoverOwnerOperation(session,client,audit,anchor,active,version,selection,authKey,{scope,binding,cancel,mode,campaign}) {
   const {db} = active;
   const {operationId,operationUuid,requestDigest} = binding;
-  const expected = bindOwnerAuthRequest(selection,anchor,{
-    operation:'auth.login',operationId:operationUuid,session:'',payload:{email:anchor.ownerEmail},
-  });
-  if (expected.operationId !== operationId || expected.requestDigest !== requestDigest) fail();
+  const operationType = campaign ? 'campaign-revision' : 'auth-session';
+  if (!campaign) {
+    const expected = bindOwnerAuthRequest(selection,anchor,{
+      operation:'auth.login',operationId:operationUuid,session:'',payload:{email:anchor.ownerEmail},
+    });
+    if (expected.operationId !== operationId || expected.requestDigest !== requestDigest) fail();
+  }
   const fence = () => {
     audit.assertFence();
     active.inspect();
@@ -628,12 +641,21 @@ async function recoverLogin(client,audit,anchor,active,version,selection,authKey
       if (!seen) fail();
     }
     const last = head.last;
-    if (!last || last.operation_type !== (cancel ? 'cancel-auth-session' : 'auth-session') ||
+    if (!last || last.operation_type !== (cancel ? 'cancel-auth-session' : operationType) ||
         last.operation_id !== operationId ||
         last.position !== head.position ||
         last.version !== head.version || last.commitment !== head.commitment || last.snapshot !== head.snapshot ||
         BigInt(head.position) < 1n || BigInt(head.version) < 2n) fail();
     if (cancel) {
+      check();
+      return head;
+    }
+    if (campaign) {
+      const {actor,tenantId} = selection.archive;
+      const receipt = db.prepare(`SELECT action FROM main.campaign_revision_receipts
+        WHERE tenant=? AND actor=? AND campaign=? AND operation_id=? AND authority_id=? AND request_digest=?`)
+        .get(tenantId,actor,selection.archive.campaign,operationUuid,operationId,requestDigest);
+      if (!receipt || !['review','approve'].includes(receipt.action)) fail();
       check();
       return head;
     }
@@ -646,19 +668,25 @@ async function recoverLogin(client,audit,anchor,active,version,selection,authKey
     return head;
   }
   const head = await inspect();
+  // The login cancellation path also calls rpc() before returning.
+  // Initialize its dispatch context before either branch can run.
+  const permit = campaign ? createOwnerRevisionRecoveryPermit(session,scope,selection,binding,
+    {position:String(BigInt(head.position)-1n),version:String(BigInt(head.version)-2n),commitment:head.last.prior_commitment},
+    {position:head.position,version:head.version,commitment:head.commitment},mode === 'terminal') : undefined;
   if (mode === 'cancel') return cancelUncommittedLogin({active,anchor,operationId,integrityKey:audit.target.integrityKey,
     check,fence,inspect,rpc,head,advanceVersion() {
       const current = db.prepare('PRAGMA main.data_version').get().data_version;
       if (current === version) fail();
       version = current;
     }});
-  const base = Object.freeze({operationId,operationType:'auth-session',expectedVersion:String(BigInt(head.version)-2n),
+  const base = Object.freeze({operationId,operationType,expectedVersion:String(BigInt(head.version)-2n),
     previousCommitment:head.last.prior_commitment,previousPosition:String(BigInt(head.position)-1n)});
   const committed = Object.freeze({...base,position:head.position,nextCommitment:head.commitment});
   const successor = Object.freeze({expectedVersion:head.version,previousPosition:head.position,previousCommitment:head.commitment});
   async function rpc(method,payload,state) {
     check();
-    const observation = await client[method](payload);
+    const observation = permit && method !== 'observeHead' && method !== 'observeFinalization'
+      ? await dispatchOwnerRevisionRpc(client,permit,method,payload) : await client[method](payload);
     check();
     const states = Array.isArray(state) ? state : [state];
     if (observation.transport !== 'RESPONSE_RECEIVED' || !states.includes(observation.remoteState)) fail();

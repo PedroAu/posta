@@ -1,4 +1,4 @@
-"""In-process authorization for one normal V3 operation or login recovery. No transport or RPC parser.
+"""In-process authorization for one normal V3 operation or bound recovery. No transport or RPC parser.
 
 Only the trusted session owner may supply a verified authority anchor, predecessor,
 local commit and authenticated reply. They are independent of the RPC being checked.
@@ -81,7 +81,19 @@ def claim_owner_terminal(session, identity, selection, *, scope_id, binding, aut
     return _claim(session, identity, selection, scope_id, binding, authority, predecessor, 'terminal', successor)
 
 
-def _claim(session, identity, selection, scope_id, binding, authority, predecessor, flow, successor):
+def claim_owner_revision_recovery(session, identity, selection, *, scope_id, binding, authority, predecessor, successor):
+    """Confirm a journal-audited committed review or approval with no prior confirm attempt."""
+    return _claim(session, identity, selection, scope_id, binding, authority, predecessor,
+                  'reconcile-committed', successor, revision=True)
+
+
+def claim_owner_revision_terminal(session, identity, selection, *, scope_id, binding, authority, predecessor, successor):
+    """Observe an exact original campaign confirmation. Never send it again."""
+    return _claim(session, identity, selection, scope_id, binding, authority, predecessor,
+                  'terminal', successor, revision=True)
+
+
+def _claim(session, identity, selection, scope_id, binding, authority, predecessor, flow, successor, *, revision=False):
     mode = 'normal' if flow == 'normal' else 'recovery'
     _require(type(session) is OwnerRevisionWriteNegotiation)
     try:
@@ -99,8 +111,11 @@ def _claim(session, identity, selection, scope_id, binding, authority, predecess
             _require(pins[3] in ('reconcile-committed', 'reconcile-uncommitted'))
             flow = pins[3]
         if mode == 'recovery':
-            _require(pins[3:] == (flow, 'reconcile')
-                     and pins[0] == _authority_id(selection['archive'], 'auth.login', pins[1]))
+            # Review and approval have one ID namespace. The reserve seal
+            # supplies the original action before any recovery RPC is allowed.
+            action = 'review' if revision else 'auth.login'
+            _require((not revision or flow == 'reconcile-committed') and pins[3:] == (flow, 'reconcile')
+                     and pins[0] == _authority_id(selection['archive'], action, pins[1]))
         _fields(authority, *_AUTHORITY)
         for key in _AUTHORITY[:4]:
             _matches(authority[key], r'[A-Za-z0-9][A-Za-z0-9._:-]{0,127}')
@@ -113,7 +128,8 @@ def _claim(session, identity, selection, scope_id, binding, authority, predecess
         # A later scope in the same installation cannot silently select a
         # different authority root or rewind a previously confirmed head.
         _require(session._dispatch_origin is None or session._dispatch_origin == (authority, predecessor))
-        dispatch = _OwnerDispatch(session, scope_id, pins, authority, predecessor, successor, terminal=terminal)
+        dispatch = _OwnerDispatch(session, scope_id, pins, authority, predecessor, successor,
+                                  terminal=terminal, revision=revision)
         session._dispatch_operations.add(pins[0])
         session._dispatch = dispatch
         return dispatch
@@ -123,20 +139,20 @@ def _claim(session, identity, selection, scope_id, binding, authority, predecess
 
 
 class _OwnerDispatch:
-    def __init__(self, session, scope_id, pins, authority, head, successor, *, terminal):
+    def __init__(self, session, scope_id, pins, authority, head, successor, *, terminal, revision):
         self._session, self._scope_id, self._pins = session, scope_id, pins
         self._attached = None
         self._terminal = terminal
         self._authority = {key: authority[key] for key in _AUTHORITY}
         recovery = session._mode == 'recovery'
-        self._revision = not recovery and pins[3] == 'campaign-revision'
+        self._revision = revision or pins[3] == 'campaign-revision'
         self._cancellation = recovery and pins[3] == 'reconcile-uncommitted'
         self._steps = _RECOVERY_STEPS if recovery else _STEPS
         if self._cancellation:
             self._steps = _CANCELLATION_STEPS
         if terminal:
             self._steps = self._steps[-3:]
-        self._base = dict(operationId=pins[0], operationType='auth-session' if recovery else pins[3],
+        self._base = dict(operationId=pins[0], operationType='campaign-revision' if self._revision else 'auth-session',
                           expectedVersion=head['version'], previousCommitment=head['commitment'],
                           previousPosition=head['position'])
         self._payloads = {'base': self._base}
@@ -294,7 +310,8 @@ class OwnerLedgerDispatch:
             if self._dedicated:
                 from scripts.posta_supervisor_owner_binding import BoundOwnerLedgerDispatch
                 _require(type(self) is BoundOwnerLedgerDispatch
-                         and getattr(ledger, '_selection_hash', None) == capability._session._selection_hash)
+                         and getattr(ledger, '_selection_hash', None) == capability._session._selection_hash
+                         and ledger._revision_only == (capability._revision and capability._session._mode == 'recovery'))
             else:
                 _require(not capability._revision and type(ledger) is v2.DurableDispatchLedger)
             self._check_ledger()
@@ -416,7 +433,8 @@ class OwnerLedgerDispatch:
             self._check_ledger()
             _require(self._attempt is not None)
             token, method, request, body, entry = self._attempt
-            value = self._v2.capture_response(method, request, body, response)
+            capture = self._ledger._read_response if self._cap._revision else self._v2.capture_response
+            value = capture(method, request, body, response)
             self._dispatch(self._cap.accept, token, json.loads(response), identity, selection)
             finish = self._ledger._finish if self._dedicated else self._ledger.finish
             raw = finish(entry, value)

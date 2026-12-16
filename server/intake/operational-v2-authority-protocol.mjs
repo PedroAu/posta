@@ -11,7 +11,7 @@ import {
 	operationalAuthorityGenerationRecordBytes,
 } from "./operational-authority-handover-closed-contract.mjs";
 import { assertOperationalV2Bindings } from "./operational-v2-bindings-capability.mjs";
-import { assertOwnerRevisionRpcPermit } from "./owner-revision-rpc-scope.mjs";
+import { assertOwnerRevisionRpcMethod, assertOwnerRevisionRpcPermit } from "./owner-revision-rpc-scope.mjs";
 import { parseStrictJson } from "./strict-json.mjs";
 
 export const OPERATIONAL_V2_AUTHORITY_PROTOCOL = "POSTA_AUTHORITY_RPC_V2";
@@ -29,7 +29,9 @@ export const OPERATIONAL_V2_AUTHORITY_METHODS = Object.freeze([
 ]);
 
 const methodSet = new Set(OPERATIONAL_V2_AUTHORITY_METHODS);
-const ownerRevisionMethods = new Set(["reserve", "observe", "confirm"]);
+const ownerRevisionMethods = new Set([
+	"reserve", "observe", "confirm", "discoverPrepared", "observeFinalizationPrepared",
+]);
 const mutationMethods = new Set([
 	"reserve",
 	"confirm",
@@ -148,7 +150,7 @@ function uint64(value) {
 	return value;
 }
 
-function capturedPayload(method, value, identity, permit) {
+function capturedPayload(method, value, permit) {
 	if (!methodSet.has(method) ||
 		(permit !== undefined && !ownerRevisionMethods.has(method))) throw unavailable();
 	const noInput = method === "discoverPrepared";
@@ -183,8 +185,7 @@ function capturedPayload(method, value, identity, permit) {
 	}
 	const payload = Object.freeze({ ...result });
 	if (permit !== undefined) {
-		if (payload.operationType !== campaignRevisionFixtureKind ||
-			assertOwnerRevisionRpcPermit(permit, identity, payload) !== true) throw unavailable();
+		if (payload.operationType !== campaignRevisionFixtureKind) throw unavailable();
 	} else if (!operationTypes.has(payload.operationType) &&
 		!(campaignRevisionFixtureEnabled() && payload.operationType === campaignRevisionFixtureKind)) {
 		throw unavailable();
@@ -200,7 +201,9 @@ function capturedRequest(method, value, permit) {
 	)
 		throw unavailable();
 	const identity = captureIdentity(input.identity);
-	const payload = capturedPayload(method, input.payload, identity, permit);
+	const payload = capturedPayload(method, input.payload, permit);
+	if (permit !== undefined &&
+		assertOwnerRevisionRpcMethod(permit, identity, method, payload) !== true) throw unavailable();
 	return Object.freeze({
 		protocol: input.protocol,
 		requestId: input.requestId,
@@ -209,7 +212,7 @@ function capturedRequest(method, value, permit) {
 	});
 }
 
-function assertResult(method, value) {
+function assertResult(method, value, identity, permit) {
 	const fields = ["transport", "remoteState", "clean", "admission", "ack"];
 	const input = ownData(
 		value,
@@ -227,6 +230,7 @@ function assertResult(method, value) {
 	if (
 		!["UNKNOWN", "RESPONSE_RECEIVED"].includes(input.transport) ||
 		!allowedStates.has(input.remoteState) ||
+		(permit !== undefined && method === "discoverPrepared" && input.remoteState === "CANCELLING") ||
 		input.clean !== false ||
 		input.admission !== false ||
 		input.ack !== false
@@ -243,8 +247,12 @@ function assertResult(method, value) {
 			!["PREPARED", "CANCELLING"].includes(input.remoteState)
 		)
 			throw unavailable();
-		const operation = capturedPayload("reserve", input.operation);
-		if (Object.keys(operation).length !== baseFields.length)
+		// Discovery has an empty request. Bind the returned operation to
+		// the scoped predecessor before it can guide recovery.
+		const operation = capturedPayload("reserve", input.operation, permit);
+		if (Object.keys(operation).length !== baseFields.length ||
+			(permit !== undefined &&
+				assertOwnerRevisionRpcPermit(permit, identity, operation) !== true))
 			throw unavailable();
 		return Object.freeze({ ...input, operation });
 	}
@@ -410,7 +418,7 @@ export function buildOperationalV2AuthorityResponse(
 ) {
 	const capturedRequestValue = capturedRequest(method, request, permit);
 	const identity = capturedRequestValue.identity;
-	const capturedResult = assertResult(method, result);
+	const capturedResult = assertResult(method, result, identity, permit);
 	return Object.freeze({
 		protocol: OPERATIONAL_V2_AUTHORITY_PROTOCOL,
 		requestId: capturedRequestValue.requestId,
@@ -443,7 +451,7 @@ export function captureOperationalV2AuthorityResponse(
 		requestId: input.requestId,
 		requestDigest: input.requestDigest,
 		identity,
-		result: assertResult(method, input.result),
+		result: assertResult(method, input.result, identity, permit),
 	});
 }
 

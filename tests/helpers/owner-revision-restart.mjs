@@ -14,7 +14,7 @@ import {createOperationalV2WitnessChannelFixture} from '../../server/intake/oper
 import {createOperationalV2CoordinatorWitnessSessionFixture}
   from '../../server/intake/operational-v2-coordinator-witness-session.mjs';
 import {negotiateOwnerRevisionWrite,negotiateClosedOwnerRevisionLive} from '../../server/intake/operational-owner-revision-scope.mjs';
-import {writePinnedOwnerRevision,cancelPinnedOwnerLogin,loginPinnedOwnerRevision,observePinnedOwnerLoginTerminal,reconcilePinnedOwnerLogin} from '../../server/intake/owner-revision-pinned.mjs';
+import {reconcilePinnedOwnerRevision,observePinnedOwnerRevisionTerminal,writePinnedOwnerRevision,cancelPinnedOwnerLogin,loginPinnedOwnerRevision,observePinnedOwnerLoginTerminal,reconcilePinnedOwnerLogin} from '../../server/intake/owner-revision-pinned.mjs';
 
 const role = process.argv[2];
 let phase = 'init';
@@ -169,8 +169,9 @@ async function start(data) {
   assert.ok(size > 0 && size <= 4096);
   const handoff = JSON.parse(packet.subarray(0,size));
   assert.deepEqual(handoff.selection,data.selection);
-  const terminal = role === 'terminal', revision = role === 'revision';
-  const negotiate = role === 'writer' || role === 'recovery' || terminal || revision ? negotiateOwnerRevisionWrite : negotiateClosedOwnerRevisionLive;
+  const repair = role === 'revision-repair' || role === 'revision-terminal';
+  const terminal = role === 'terminal' || role === 'revision-terminal', revision = role === 'revision';
+  const negotiate = role === 'writer' || role === 'recovery' || terminal || revision || repair ? negotiateOwnerRevisionWrite : negotiateClosedOwnerRevisionLive;
   const session = await negotiate(handoff);
   const assertFence = () => { session.check(); return true; };
   const cancel = role === 'recovery' && data.recovery.operationKind === 'reconcile-uncommitted';
@@ -193,7 +194,7 @@ async function start(data) {
     const bindings = await witness.resolveBindings();
     const channel = createOperationalV2DispatchChannelFixture({
       async exchange(method,body,check,permit) {
-        if (!revision || !permit) return call('read',method,body);
+        if ((!revision && !repair) || !permit) return call('read',method,body);
         const {captureOperationalV2AuthorityRequest,buildOperationalV2AuthorityResponse} =
           await import('../../server/intake/operational-v2-authority-protocol.mjs');
         const {createRevisionBackend} = await import('./owner-revision-cas.mjs');
@@ -252,9 +253,11 @@ async function start(data) {
       }
       return {reply:await write()};
     }
-    if (role === 'recovery' || terminal) {
+    if (role === 'recovery' || terminal || repair) {
       phase = terminal ? 'observe terminal login' : cancel ? 'cancel pending login' : 'repair committed login';
-      const recover = terminal ? observePinnedOwnerLoginTerminal : cancel ? cancelPinnedOwnerLogin : reconcilePinnedOwnerLogin;
+      if (repair) phase = role;
+      const recover = repair ? (terminal ? observePinnedOwnerRevisionTerminal : reconcilePinnedOwnerRevision)
+        : terminal ? observePinnedOwnerLoginTerminal : cancel ? cancelPinnedOwnerLogin : reconcilePinnedOwnerLogin;
       assert.equal(data.login,undefined);
       assert.equal(session.report.mode,'recovery');
       if (data.refuse) {

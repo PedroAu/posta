@@ -45,6 +45,7 @@ async function run(role, data, handlers) {
     const ack = once(gate,'data');
     gate.write(JSON.stringify(frame)+'\n');
     const [bytes] = await Promise.race([ack,exit.then(() => { throw new Error('supervisor stopped'); })]);
+    if (bytes.toString() === 'terminal-refused\n') throw new Error('supervisor rejected pending authority');
     if (bytes.toString() === 'ledger-refused\n') throw new Error('ledger refused before dispatch');
     assert.equal(bytes.toString(),'ok\n');
   }
@@ -72,7 +73,7 @@ async function run(role, data, handlers) {
       child.send({id,reply});
     } catch (error) { stop(error); }
   });
-  child.stdio[4].end(JSON.stringify(['recovery','terminal'].includes(role) ? [data.selection,data.recovery] : data.selection));
+  child.stdio[4].end(JSON.stringify(['recovery','terminal','revision-repair','revision-terminal'].includes(role) ? [data.selection,data.recovery] : data.selection));
   child.send(data);
   const status = await exit;
   if (failure) throw failure;
@@ -178,7 +179,7 @@ function wire(pair,session,password,dispatch,restart,drop) {
     } finally { archive.close(); db.close(); }
   }
   const revisionCalls = [];
-  function revisionHandlers(request) {
+  function revisionHandlers(request,repairMode) {
     const {archive} = pair.selection;
     const binding = bindOwnerRevisionRequest(pair.selection,{
       installationId:archive.installationId,storeId:archive.storeId,tenant:archive.tenantId,actor:archive.actor,
@@ -188,17 +189,26 @@ function wire(pair,session,password,dispatch,restart,drop) {
     return {
       witness:value => restart.witness(value),
       observer:(url,body) => restart.observer(url,body),
-      read(method,body) {
+      async read(method,body,authorize) {
         assert.ok(['observeHead','observeFinalization'].includes(method));
-        return restart.read(method,body);
+        if (!repairMode) return restart.read(method,body);
+        await authorize({method,body});
+        revisionCalls.push(method);
+        const bytes = await restart.read(method,body);
+        await authorize({reply:JSON.parse(bytes)});
+        return bytes;
       },
       async authorizeRevision(method,body,authorize) {
         assert.equal(pending,undefined);
         const {payload} = JSON.parse(body);
-        assert.equal(payload.operationId,binding.operationId);
-        assert.equal(payload.operationType,'campaign-revision');
+        if (method === 'discoverPrepared') assert.deepEqual(payload,{});
+        else {
+          assert.equal(payload.operationId,binding.operationId);
+          assert.equal(payload.operationType,'campaign-revision');
+        }
+        const startRecovery = method === 'discoverPrepared' || (repairMode === 'terminal' && method === 'observe');
         const proof = {};
-        if (method === 'reserve' || method === 'confirm') {
+        if (method === 'reserve' || method === 'confirm' || startRecovery) {
           const db = new DatabaseSync(common.path,{readOnly:true});
           const sealed = new DatabaseSync('file:/proc/self/fd/'+pair.target.fd+'?mode=ro&immutable=1',{readOnly:true});
           try {
@@ -218,7 +228,11 @@ function wire(pair,session,password,dispatch,restart,drop) {
               const receipt = db.prepare('SELECT * FROM campaign_revision_receipts WHERE authority_id=?').get(binding.operationId);
               assert.equal(receipt.action,binding.action);
               assert.equal(receipt.request_digest,binding.requestDigest);
+              assert.equal(receipt.operation_id,binding.operationUuid);
               proof.successor = {position,version,commitment};
+              if (startRecovery) Object.assign(proof,storage,{authority:restart.authority,predecessor:{
+                version:String(BigInt(version)-2n),position:String(BigInt(position)-1n),commitment:head.last.prior_commitment,
+              }});
             }
           } finally { sealed.close(); db.close(); }
         }
@@ -617,7 +631,7 @@ test('pinned review rolls back when the trusted clock expires after the journal 
 
 test('a committed review without dispatch of confirm cannot be replayed as success after restart',
   {skip:process.platform !== 'linux' || process.getuid() === 0}, async t => {
-    if (isolateOwnerRevision(t,import.meta.url)) return;
+    if (isolateOwnerRevision(t,import.meta.url,120000)) return;
     const restart = {};
     const {pair,session,password,dispatch} = await setup(t,{revision:true,restart});
     const {common,login,handlers,revisionHandlers,revisionCalls} = wire(pair,session,password,dispatch,restart);
@@ -648,4 +662,116 @@ test('a committed review without dispatch of confirm cannot be replayed as succe
     assert.equal(denied.refused,true);
     assert.deepEqual(revisionCalls,['reserve','observe']);
     assert.deepEqual(committed(),journal);
+    const recovery = revisionRecovery(pair,request);
+    const repair = () => revisionHandlers(request,'repair');
+    const fake = {...recovery,requestDigest:'0'.repeat(64)};
+    const rejected = await run('revision-repair',{...common,backend:restart.backend,recovery:fake,refuse:true},repair());
+    assert.equal(rejected.refused,true);
+    assert.deepEqual(revisionCalls,['reserve','observe']);
+    await restart.reboot();
+    const repaired = await run('revision-repair',{...common,backend:restart.backend,recovery},repair());
+    assert.deepEqual(repaired.report,{reconciled:true,operationId:recovery.operationId,ack:false,admission:false,send:false});
+    assert.deepEqual(revisionCalls,['reserve','observe','discoverPrepared','observe','observeFinalizationPrepared',
+      'confirm','observe','observeHead','observeFinalization']);
+    assert.deepEqual(committed(),journal);
+    // Re-open the application after the repair. First retrieve the original
+    // receipt, then prove the ledger will allow a new, explicit approval.
+    await restart.reboot();
+    const replay = await run('revision',{...common,request,http:true,backend:restart.backend},revisionHandlers(request));
+    assert.equal(replay.http.status,201);
+    assert.equal(revisionCalls.length,9);
+    assert.deepEqual(committed(),journal);
+    const approval = {...request,operationId:randomUUID(),payload:{campaign:request.payload.campaign,
+      request:{action:'approve',revision:replay.http.body.id}}};
+    await restart.reboot();
+    const next = await run('revision',{...common,request:approval,http:true,backend:restart.backend},revisionHandlers(approval));
+    assert.equal(next.http.status,200);
+    assert.equal(next.http.body.revision,replay.http.body.id);
+    assert.deepEqual(revisionCalls.slice(9),['reserve','observe','confirm','observe']);
+  });
+
+function revisionRecovery(pair,request) {
+  const {archive} = pair.selection;
+  const {operationId,operationUuid,requestDigest} = bindOwnerRevisionRequest(pair.selection,{
+    installationId:archive.installationId,storeId:archive.storeId,tenant:archive.tenantId,actor:archive.actor,
+    campaign:request.payload.campaign,operationId:request.operationId,payload:request.payload.request,
+  });
+  return {operationUuid,operationId,requestDigest,operationKind:'reconcile-committed'};
+}
+
+test('terminal approval recovery observes the lost confirmation without another write',
+  {skip:process.platform !== 'linux' || process.getuid() === 0}, async t => {
+    if (isolateOwnerRevision(t,import.meta.url,120000)) return;
+    const restart = {};
+    const {pair,session,password,dispatch,revision} = await setup(t,{revision:true,restart});
+    const {common,login,handlers,revisionHandlers,revisionCalls} = wire(pair,session,password,dispatch,restart);
+    const logged = await run('writer',{...common,login},handlers);
+    const request = {operation:'campaign.revision.write',operationId:randomUUID(),session:logged.cookie.token,
+      payload:{campaign:pair.selection.archive.campaign,request:{action:'approve',revision:revision.id}}};
+    await restart.reboot();
+    const normal = revisionHandlers(request);
+    await assert.rejects(run('revision',{...common,request,backend:restart.backend},{
+      ...normal,
+      finishRevision(reply,authorize) {
+        if (revisionCalls.at(-1) === 'confirm') throw new Error('lost approval confirmation');
+        return normal.finishRevision(reply,authorize);
+      },
+    }),/lost approval confirmation/);
+    assert.deepEqual(revisionCalls,['reserve','observe','confirm']);
+    const recovery = revisionRecovery(pair,request);
+    await restart.reboot();
+    const before = readFileSync(restart.recordsPath);
+    const observed = await run('revision-terminal',{...common,backend:restart.backend,recovery},
+      revisionHandlers(request,'terminal'));
+    assert.deepEqual(observed.report,{reconciled:true,operationId:recovery.operationId,ack:false,admission:false,send:false});
+    assert.deepEqual(revisionCalls,['reserve','observe','confirm','observe','observeHead','observeFinalization']);
+    assert.ok(before.equals(readFileSync(restart.recordsPath)));
+    await restart.reboot();
+    const again = await run('revision',{...common,request,http:true,backend:restart.backend},revisionHandlers(request));
+    assert.equal(again.http.status,200);
+    assert.equal(again.http.body.revision,revision.id);
+    assert.equal(revisionCalls.length,6);
+    const db = new DatabaseSync(common.path,{readOnly:true});
+    try {
+      assert.equal(db.prepare('SELECT COUNT(*) n FROM campaign_revision_receipts').get().n,1);
+      assert.equal(db.prepare('SELECT COUNT(*) n FROM campaign_approvals').get().n,1);
+    } finally { db.close(); }
+  });
+
+test('a durable approval confirmation attempt with remote PREPARED never permits a second confirmation',
+  {skip:process.platform !== 'linux' || process.getuid() === 0}, async t => {
+    if (isolateOwnerRevision(t,import.meta.url,120000)) return;
+    const restart = {};
+    const {pair,session,password,dispatch,revision} = await setup(t,{revision:true,restart});
+    const {common,login,handlers,revisionHandlers,revisionCalls} = wire(pair,session,password,dispatch,restart);
+    const logged = await run('writer',{...common,login},handlers);
+    const request = {operation:'campaign.revision.write',operationId:randomUUID(),session:logged.cookie.token,
+      payload:{campaign:pair.selection.archive.campaign,request:{action:'approve',revision:revision.id}}};
+    await restart.reboot();
+    const normal = revisionHandlers(request);
+    await assert.rejects(run('revision',{...common,request,backend:restart.backend},{
+      ...normal,
+      async authorizeRevision(method,...args) {
+        const allowed = await normal.authorizeRevision(method,...args);
+        if (method === 'confirm') throw new Error('stopped before authority call');
+        return allowed;
+      },
+    }),/stopped before authority call/);
+    const recovery = revisionRecovery(pair,request);
+    await restart.reboot();
+    const before = readFileSync(restart.recordsPath);
+    await assert.rejects(run('revision-repair',{...common,backend:restart.backend,recovery},
+      revisionHandlers(request,'repair')),/ledger refused before dispatch/);
+    assert.deepEqual(revisionCalls,['reserve','observe','confirm']);
+    await restart.reboot();
+    const terminal = revisionHandlers(request,'terminal');
+    await assert.rejects(run('revision-terminal',{...common,backend:restart.backend,recovery},{
+      ...terminal,
+      finishRevision(reply,authorize) {
+        assert.equal(reply.result.remoteState,'PREPARED');
+        return terminal.finishRevision(reply,authorize);
+      },
+    }),/supervisor rejected pending authority/);
+    assert.deepEqual(revisionCalls,['reserve','observe','confirm','observe']);
+    assert.ok(before.equals(readFileSync(restart.recordsPath)));
   });

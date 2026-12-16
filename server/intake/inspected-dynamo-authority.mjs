@@ -4,7 +4,7 @@
 // Never use a successful result to grant production admission or HTTP ACK.
 import { capturePlainData } from '../plain-data.mjs';
 import { TransactGetItemsCommand } from '@aws-sdk/client-dynamodb';
-import { buildOperationalAuthorityCurrentGenerationV2Observation, matchesOperationalAuthorityCurrentGenerationV2Observation, buildOperationalAuthorityCurrentGenerationPreparedV2Observation, matchesOperationalAuthorityCurrentGenerationPreparedV2Observation } from './operational-authority-handover-finalization-v2.mjs';
+import { matchesOperationalAuthorityCurrentGenerationV2Records, buildOperationalAuthorityCurrentGenerationV2Observation, matchesOperationalAuthorityCurrentGenerationV2Observation, buildOperationalAuthorityCurrentGenerationPreparedV2Observation, matchesOperationalAuthorityCurrentGenerationPreparedV2Observation } from './operational-authority-handover-finalization-v2.mjs';
 import { createFreshnessDynamoClientCore, createOwnerRevisionDynamoClientCore } from './freshness-dynamo-client-core.mjs';
 import { captureFreshnessTableAnchor, inspectFreshnessTable } from './freshness-table-inspection.mjs';
 import { verifySignedAuthorityAnchor } from './signed-authority-anchor.mjs';
@@ -97,10 +97,10 @@ function createInspectedDynamoAuthorityCore({ client, identity, anchor, timeoutM
   if (boundIdentity.table !== boundAnchor.tableName) throw new Error('inspected authority unavailable');
   let closed = false, busy = false, poisoned = false, active, generationController;
   const pending = new Set();
-  let activePayload;
+  let activePayload, activeMethod;
   function checkDispatch() {
     requireSynchronousGuard(assertDispatchAllowed(), 'inspected authority unavailable');
-    if (revision) core.assertCurrent(activePayload);
+    if (revision) core.capture(activeMethod, activePayload);
   }
   if (!client || typeof client.send !== 'function' || typeof client.config?.retryStrategy !== 'function' || typeof assertDispatchAllowed !== 'function') throw new Error('inspected authority unavailable');
   const guardedClient = Object.freeze({ async send(command, options) {
@@ -132,7 +132,10 @@ function createInspectedDynamoAuthorityCore({ client, identity, anchor, timeoutM
     try {
       // No inspection or mutation may start with a different operation. Keep
       // the immutable copy across asynchronous inspections and retry checks.
-      if (revision) activePayload = core.capture(method, value);
+      if (revision) {
+        activeMethod = method;
+        activePayload = core.capture(method, value);
+      }
       // Bound the complete inspection/operation/inspection sequence, not just
       // each individual AWS request. A timed-out mutation may still commit;
       // close the core and preserve uncertainty instead of permitting a retry.
@@ -145,13 +148,15 @@ function createInspectedDynamoAuthorityCore({ client, identity, anchor, timeoutM
             if (!verifiedHandover || !bindingGuard) throw new Error('authority unavailable');
             const prepared = method === 'observeFinalizationPrepared';
             const fields = prepared ? ['operationId','operationType','expectedVersion','previousCommitment','previousPosition','position','nextCommitment'] : ['expectedVersion', 'previousPosition', 'previousCommitment'];
-            const payload = capturePlainData(value, fields);
+            const payload = revision ? activePayload : capturePlainData(value, fields);
             if (Object.keys(payload).length !== fields.length) throw new Error('authority unavailable');
             const request = prepared ? buildOperationalAuthorityCurrentGenerationPreparedV2Observation(verifiedHandover, payload.operationId) : buildOperationalAuthorityCurrentGenerationV2Observation(verifiedHandover);
             generationController = new AbortController();
             const observed = await guardedClient.send(new TransactGetItemsCommand(request), { abortSignal: generationController.signal });
             if (observed?.$metadata?.httpStatusCode !== 200) throw new Error('authority unavailable');
-            const matched = prepared ? matchesOperationalAuthorityCurrentGenerationPreparedV2Observation(verifiedHandover, payload, observed) : matchesOperationalAuthorityCurrentGenerationV2Observation(verifiedHandover, payload, observed);
+            const matched = revision ? matchesRevisionPrepared(verifiedHandover, core, payload, observed) :
+              prepared ? matchesOperationalAuthorityCurrentGenerationPreparedV2Observation(verifiedHandover, payload, observed) :
+                matchesOperationalAuthorityCurrentGenerationV2Observation(verifiedHandover, payload, observed);
             outcome = Object.freeze({ transport: 'RESPONSE_RECEIVED', remoteState: matched ? (prepared ? 'PREPARED' : 'CONFIRMED') : 'UNCERTAIN', clean: false, admission: false, ack: false });
           } else outcome = await core[method](revision ? activePayload : value);
           if (closed || poisoned || outcome?.transport !== 'RESPONSE_RECEIVED') throw new Error('authority uncertain');
@@ -168,7 +173,7 @@ function createInspectedDynamoAuthorityCore({ client, identity, anchor, timeoutM
       poisoned = true;
       core.close();
       return unknown();
-    } finally { clearTimeout(timer); activePayload = undefined; generationController = undefined; busy = false; active = undefined; finish(); }
+    } finally { clearTimeout(timer); activeMethod = activePayload = undefined; generationController = undefined; busy = false; active = undefined; finish(); }
   }
 
   function close() {
@@ -179,7 +184,6 @@ function createInspectedDynamoAuthorityCore({ client, identity, anchor, timeoutM
   }
 
   const authority = {
-    reserve: value => perform('reserve', value),
     confirm: value => perform('confirm', value),
     observe: value => perform('observe', value),
     status() { return Object.freeze({ closed, uncertain: poisoned, busy, pending: pending.size, clean: false, admission: false, ack: false }); },
@@ -193,6 +197,12 @@ function createInspectedDynamoAuthorityCore({ client, identity, anchor, timeoutM
       return Object.freeze({ closed: true, uncertain: poisoned, clean: false, admission: false, ack: false });
     },
   };
+  if (revision && core.discoverPrepared) return Object.freeze({
+    ...authority,
+    discoverPrepared: (value = {}) => perform('discoverPrepared', value),
+    observeFinalizationPrepared: value => perform('observeFinalizationPrepared', value),
+  });
+  authority.reserve = value => perform('reserve', value);
   if (revision) return Object.freeze(authority);
   return Object.freeze({
     ...authority,
@@ -203,4 +213,17 @@ function createInspectedDynamoAuthorityCore({ client, identity, anchor, timeoutM
     ...(verifiedHandover ? { observeFinalization: value => perform('observeFinalization', value), observeFinalizationPrepared: value => perform('observeFinalizationPrepared', value) } : {}),
     discoverPrepared: () => perform('discoverPrepared'),
   });
+}
+
+// Keep the seven-row finalization proof and genesis floor of the common
+// matcher. Only the STATE/OP interpretation uses the private revision grant.
+function matchesRevisionPrepared(handover, core, payload, response) {
+  const { newGenesis } = handover.payload;
+  const rows = response.Responses;
+  if (!Array.isArray(rows) || rows.length !== 7 ||
+      BigInt(payload.expectedVersion) < BigInt(newGenesis.version) ||
+      (payload.previousPosition === '0' && payload.previousCommitment !== newGenesis.commitment)) return false;
+  const lineage = { $metadata:response.$metadata, Responses:[rows[0], ...rows.slice(2)] };
+  return matchesOperationalAuthorityCurrentGenerationV2Records(handover, lineage) &&
+    core.inspectPrepared(payload, { Responses:rows.slice(0, 2) }).remoteState === 'PREPARED';
 }

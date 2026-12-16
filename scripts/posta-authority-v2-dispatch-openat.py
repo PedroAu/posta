@@ -264,7 +264,7 @@ def _request_parts(method, request, body):
     }
 
 
-def _capture_result(value, method):
+def _capture_result(value, method, parse_operation):
     fields = list(RESULT_FIELDS)
     if isinstance(value, dict) and "operation" in value:
         fields.append("operation")
@@ -285,7 +285,7 @@ def _capture_result(value, method):
             "PREPARED", "CANCELLING",
         ):
             raise _unavailable()
-        result["operation"] = _base_payload(value["operation"])
+        result["operation"] = parse_operation(value["operation"])
     elif method == "discoverPrepared" and value["remoteState"] in (
         "PREPARED", "CANCELLING"
     ):
@@ -294,6 +294,10 @@ def _capture_result(value, method):
 
 
 def capture_response(method, request, request_body, response_body):
+    return _capture_response(method, request, request_body, response_body, _base_payload)
+
+
+def _capture_response(method, request, request_body, response_body, parse_operation):
     value = _exact(
         _strict_json(response_body),
         ("protocol", "requestId", "requestDigest", "identity", "result"),
@@ -305,7 +309,7 @@ def capture_response(method, request, request_body, response_body):
         or _identity(value["identity"]) != request["identity"]
     ):
         raise _unavailable()
-    result = _capture_result(value["result"], method)
+    result = _capture_result(value["result"], method, parse_operation)
     if method in MUTATIONS and (
         result["transport"] != "RESPONSE_RECEIVED"
         or result["remoteState"] != "UNCERTAIN"
@@ -448,6 +452,7 @@ class DurableDispatchLedger:
         return edge
 
     _entry_payload = staticmethod(_payload)
+    _entry_operation = staticmethod(_base_payload)
 
     def _capture_entry(self, value):
         value = _exact(value, ENTRY_FIELDS)
@@ -512,7 +517,7 @@ class DurableDispatchLedger:
                     raise _unavailable()
                 response = {
                     **response,
-                    "operation": _base_payload(response["operation"]),
+                    "operation": self._entry_operation(response["operation"]),
                 }
         return {
             "sequence": value["sequence"],
@@ -917,8 +922,10 @@ class DurableDispatchLedger:
             raise _unavailable()
         return self._prepare(method, request, body)
 
+    _prepare_parts = staticmethod(_request_parts)
+
     def _prepare(self, method, request, body):
-        parts = _request_parts(method, request, body)
+        parts = self._prepare_parts(method, request, body)
         existing = self._find_exact(parts)
         if existing is not None:
             raise _unavailable()
@@ -1028,19 +1035,44 @@ class _OwnerRevisionLedger(DurableDispatchLedger):
     """Dedicated storage for the bound FD6 supervisor, never a transport."""
 
     @staticmethod
+    def _entry_operation(value):
+        return _base_payload(value, types=("auth-session", "campaign-revision"))
+
+    def _read_response(self, method, request, body, raw):
+        return _capture_response(method, request, body, raw, self._entry_operation)
+
+    @staticmethod
     def _entry_payload(method, value):
         if isinstance(value, dict) and value.get("operationType") == "campaign-revision":
-            if method not in ("reserve", "observe", "confirm"):
+            if method not in ("reserve", "observe", "confirm", "observeFinalizationPrepared"):
                 raise _unavailable()
-            confirmation = method == "confirm" or (method == "observe" and "position" in value)
+            confirmation = method in ("confirm", "observeFinalizationPrepared") or (method == "observe" and "position" in value)
             return _base_payload(value, confirmation, types=("campaign-revision",))
         if isinstance(value, dict) and value.get("operationType", "auth-session") != "auth-session":
             raise _unavailable()
         return _payload(method, value)
 
+    def _prepare_parts(self, method, request, body):
+        parts = _request_parts(method, request, body)
+        # Distinguish a terminal recovery read from the fourth normal RPC.
+        # Local MAC-covered metadata only. The RPC and common ledger stay exact.
+        if self._revision_only and method == "observe" and "position" in parts["payload"]:
+            parts["ownerRecovery"] = True
+        return parts
+
     def _capture_entry(self, value):
+        marked = isinstance(value, dict) and "ownerRecovery" in value
+        if marked:
+            value = value.copy()
+            if value.pop("ownerRecovery") is not True:
+                raise _unavailable()
         entry = super()._capture_entry(value)
         method = entry["method"]
+        if marked:
+            if (method != "observe" or "position" not in entry["payload"]
+                    or entry["payload"]["operationType"] != "campaign-revision"):
+                raise _unavailable()
+            entry["ownerRecovery"] = True
         request = dict(protocol=RPC_PROTOCOL, requestId=entry["requestId"],
                        identity=entry["identity"], payload=entry["payload"])
         body = json.dumps(request, separators=(",", ":"), ensure_ascii=True).encode("ascii")
@@ -1051,7 +1083,7 @@ class _OwnerRevisionLedger(DurableDispatchLedger):
         # read against its own exact bytes, not the mutation's request ID.
         if method in READS and entry["phase"] == "RESOLVED":
             response = entry["response"]
-            if capture_response(method, request, body, response["body"].encode("utf-8")) != response:
+            if self._read_response(method, request, body, response["body"].encode("utf-8")) != response:
                 raise _unavailable()
         return entry
 

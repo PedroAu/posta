@@ -82,51 +82,120 @@ def _read_binding(ledger, entry):
     return name, raw
 
 
-def _revision_history(ledger, reservation):
-    # There is no campaign recovery grant. Only a fully observed, contiguous
-    # reserve/confirm cycle can precede another operation after a restart.
-    start = reservation['sequence'] - 1
-    cycle = ledger.entries[start:start+4]
-    _require([e['method'] for e in cycle] == ['reserve', 'observe', 'confirm', 'observe'])
-    base, successor = reservation['payload'], cycle[2]['payload']
-    _require(cycle[1]['payload'] == base and cycle[3]['payload'] == successor
-             and cycle[0]['response'] == cycle[1]['response'] and cycle[2]['response'] == cycle[3]['response']
-             and all(successor[key] == value for key, value in base.items())
-             and int(successor['position']) == int(base['previousPosition']) + 1
-             and successor['nextCommitment'] != base['previousCommitment'])
-    for entry, state in zip(cycle, ('PREPARED', 'PREPARED', 'CONFIRMED', 'CONFIRMED')):
-        _require(entry['phase'] == 'RESOLVED' and entry['response']['transport'] == 'RESPONSE_RECEIVED'
-                 and entry['response']['remoteState'] == state)
-    return cycle[-1]['sequence']
+def _reads(entries, steps, base):
+    """Validate earlier read-only attempts. A restart always starts at step zero."""
+    progress = 0
+    for entry in entries:
+        if entry['method'] == steps[0][0]:
+            # A complete preflight can be interrupted just before confirm.
+            # A complete terminal verification has no further steps.
+            _require(progress < len(steps) or entry['method'] == 'discoverPrepared')
+            progress = 0
+        _require(progress < len(steps))
+        method, payload, state = steps[progress]
+        _require(entry['method'] == method and entry['payload'] == payload)
+        reply = entry['response']
+        if entry['phase'] == 'UNCERTAIN':
+            # On reopening, V2 converts an unanswered PREPARED read to UNKNOWN.
+            _require(reply['transport'] == 'UNKNOWN' and reply['remoteState'] == 'UNCERTAIN')
+            progress = 0
+            continue
+        _require(entry['phase'] == 'RESOLVED' and reply['transport'] == 'RESPONSE_RECEIVED'
+                 and reply['remoteState'] == state)
+        if method == 'discoverPrepared':
+            _require(reply['operation'] == base)
+        progress += 1
+    return progress == len(steps)
+
+
+def _revision_history(cycle, *, pending):
+    # The original reserve and observation precede the local commit. Later
+    # observations can replace the response stored in the V2 mutation row.
+    base = cycle[0]['payload']
+    _require(len(cycle) >= 2 and cycle[0]['phase'] == 'RESOLVED'
+             and _reads(cycle[1:2], [('observe', base, 'PREPARED')], base))
+    confirms = [i for i, e in enumerate(cycle) if e['method'] == 'confirm']
+    _require(len(confirms) <= 1)
+    index = confirms[0] if confirms else len(cycle)
+    before = cycle[2:index]
+    targets = [e['payload'] for e in cycle if e['method'] in ('confirm', 'observeFinalizationPrepared')]
+    target = targets[0] if targets else None
+    if target is not None:
+        _require(all(item == target for item in targets) and all(target[k] == v for k, v in base.items())
+                 and int(target['position']) == int(base['previousPosition']) + 1
+                 and target['nextCommitment'] != base['previousCommitment'])
+    ready = _reads(before, [('discoverPrepared', {}, 'PREPARED'), ('observe', base, 'PREPARED'),
+                            ('observeFinalizationPrepared', target, 'PREPARED')], base)
+    last = next(e for e in reversed(cycle[1:index]) if e['method'] == 'observe' and e['phase'] == 'RESOLVED')
+    _require(cycle[0]['response'] == last['response'])
+    if not confirms:
+        _require(pending)
+        return False, target
+
+    _require(not before or ready)
+    confirm = cycle[index]
+    tip = dict(expectedVersion=str(int(base['expectedVersion']) + 2),
+               previousPosition=target['position'], previousCommitment=target['nextCommitment'])
+    after = cycle[index+1:]
+    verified = _reads(after, [('observe', target, 'CONFIRMED'), ('observeHead', tip, 'CONFIRMED'),
+                              ('observeFinalization', tip, 'CONFIRMED')], base)
+    observed = next((e for e in reversed(after) if e['method'] == 'observe' and e['phase'] == 'RESOLVED'), None)
+    if observed is None:
+        _require(confirm['phase'] == 'UNCERTAIN' and confirm['response']['remoteState'] == 'UNCERTAIN')
+    else:
+        _require(confirm['phase'] == 'RESOLVED' and confirm['response'] == observed['response'])
+    # The uninterrupted normal flow ends with its first exact observation.
+    normal = not before and len(after) == 1 and observed is not None and 'ownerRecovery' not in observed
+    if not normal:
+        for i, entry in enumerate(after):
+            if entry['method'] == 'observe' and 'ownerRecovery' not in entry:
+                # A normal operation can also stop after sending its observation.
+                _require(not before and i == 0 and entry['phase'] == 'UNCERTAIN')
+    _require((verified or normal) != pending)
+    return True, target
 
 
 def _history(ledger):
     seals = {}
     head = None
-    through = 0
-    base = None
-    for entry in ledger.entries:
-        payload = entry['payload']
-        _require(entry['adoptionOf'] is None and entry['recoveryOf'] is None)
-        if entry['method'] == 'reserve':
-            name, raw = _read_binding(ledger, entry)
-            _require(name not in seals and (head is None or all(payload[k] == v for k, v in head.items())))
-            seals[name] = raw
-            base = payload
-            if payload['operationType'] == 'campaign-revision':
-                through = _revision_history(ledger, entry)
-        if 'operationType' in payload:
-            _require(base is not None and all(payload[k] == v for k, v in base.items()))
-        if payload.get('operationType') == 'campaign-revision':
-            _require(entry['sequence'] <= through)
-        if entry['method'] in ('confirm', 'finalizeCancellation') and entry['phase'] == 'RESOLVED':
-            head = dict(expectedVersion=str(int(payload['expectedVersion']) + 2),
-                        previousPosition=payload['position'], previousCommitment=payload['nextCommitment'])
+    ledger._pending = None
+    entries = ledger.entries
+    starts = [i for i, entry in enumerate(entries) if entry['method'] == 'reserve']
+    _require(not entries or (starts and starts[0] == 0))
+    for start, stop in zip(starts, starts[1:] + [len(entries)]):
+        cycle = entries[start:stop]
+        base = cycle[0]['payload']
+        name, raw = _read_binding(ledger, cycle[0])
+        _require(name not in seals and (start == 0 or (head and all(base[k] == v for k, v in head.items()))))
+        seals[name] = raw
+        pending = ledger._revision_only and stop == len(entries)
+        if base['operationType'] == 'campaign-revision':
+            terminal, target = _revision_history(cycle, pending=pending)
+            if pending:
+                ledger._pending = (json.loads(raw)['body']['binding'], terminal, target)
+        head = None
+        for entry in cycle:
+            payload = entry['payload']
+            _require(entry['adoptionOf'] is None and entry['recoveryOf'] is None)
+            if 'operationType' in payload:
+                _require(all(payload[k] == v for k, v in base.items()))
+            if entry['method'] in ('confirm', 'finalizeCancellation') and entry['phase'] == 'RESOLVED':
+                state = 'CONFIRMED' if entry['method'] == 'confirm' else 'CANCELLED'
+                _require(head is None and entry['response']['remoteState'] == state
+                         and int(payload['position']) == int(base['previousPosition']) + 1
+                         and payload['nextCommitment'] != base['previousCommitment'])
+                if stop < len(entries):
+                    _require(any(e['method'] == 'observe' and e['sequence'] > entry['sequence']
+                                 and e['phase'] == 'RESOLVED' and e['payload'] == payload
+                                 and e['response'] == entry['response'] for e in cycle))
+                head = dict(expectedVersion=str(int(payload['expectedVersion']) + 2),
+                            previousPosition=payload['position'], previousCommitment=payload['nextCommitment'])
+    _require(not ledger._revision_only or ledger._pending is not None)
     ledger._prior_seals = seals
     return head
 
 
-def _open(opener, path, anchor, key, selection):
+def _open(opener, path, anchor, key, selection, *, revision_only=False):
     digest = live_selection_sha256(selection)
     archive = selection['archive']
     _require(type(key) is bytes and len(key) == 32 and type(anchor) is dict and all(
@@ -136,6 +205,7 @@ def _open(opener, path, anchor, key, selection):
     scoped = hmac.digest(key, b'posta/owner-ledger/v1\0' + digest.encode('ascii'), 'sha256')
     ledger = opener(path, anchor, scoped)
     try:
+        ledger._revision_only = revision_only
         ledger._selection_hash = digest
         ledger._archive = archive.copy()
         _history(ledger)
@@ -156,26 +226,38 @@ class BoundOwnerLedgerDispatch(OwnerLedgerDispatch):
     def reopen(v2, path, anchor, key, selection):
         return _open(v2._OwnerRevisionLedger, path, anchor, key, selection)
 
+    @staticmethod
+    def reopen_revision(v2, path, anchor, key, selection):
+        """Open only a sealed pending campaign tail for one committed recovery."""
+        return _open(v2._OwnerRevisionLedger, path, anchor, key, selection, revision_only=True)
+
     def __init__(self, capability, v2, ledger):
         self._sealed = False
         super().__init__(capability, v2, ledger)
         try:
             op, uuid, digest, kind, action = capability._pins
+            if self._dedicated:
+                head = _history(ledger)
             if capability._session._mode == 'recovery':
-                # All recovery paths in this profile are limited to login.
-                kind, action = 'auth-session', 'auth.login'
+                if capability._revision:
+                    original, terminal, target = ledger._pending
+                    _require(terminal == capability._terminal
+                             and (target is None or target == capability._payloads['confirmation']))
+                    kind, action = 'campaign-revision', original['action']
+                else:
+                    kind, action = 'auth-session', 'auth.login'
             self._binding = dict(operationId=op, operationUuid=uuid, requestDigest=digest,
                                  operationKind=kind, action=action,
                                  selectionSha256=capability._session._selection_hash)
             # Match the authority namespace. Login and logout can share a
             # caller UUID, while review and approve share one authority ID.
             self._name = _name(ledger, op)
-            if self._dedicated:
-                head = _history(ledger)
-                if capability._session._mode == 'normal':
-                    _require(self._name not in ledger._prior_seals
-                             and (head is None or all(capability._base[k] == v for k, v in head.items())))
+            if self._dedicated and capability._session._mode == 'normal':
+                _require(self._name not in ledger._prior_seals
+                         and (not ledger.entries or (head and all(capability._base[k] == v for k, v in head.items()))))
             if capability._session._mode == 'recovery':
+                if capability._revision:
+                    _require(original == self._binding)
                 self._sealed = True
                 self._check_ledger()
         except BaseException:

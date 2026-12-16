@@ -101,7 +101,8 @@ export async function createRevisionBackend(data, verifiedHandover, call, permit
   });
   return Object.freeze({
     async rpc(method, payload) {
-      assert.ok(['reserve', 'observe', 'confirm'].includes(method));
+      assert.ok(['reserve', 'observe', 'confirm', 'discoverPrepared', 'observeFinalizationPrepared'].includes(method));
+      assert.ok(Object.hasOwn(authority, method));
       return backendRole(() => authority[method](payload));
     },
     close:() => authority.closeAndWait(),

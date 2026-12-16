@@ -1,5 +1,8 @@
 import { capturePlainData } from '../plain-data.mjs';
-import { assertOwnerRevisionRpcPermit } from './owner-revision-rpc-scope.mjs';
+import {
+  assertOwnerRevisionRpcPermit, assertOwnerRevisionRecoveryMethod,
+  isOwnerRevisionRecoveryPermit, ownerRevisionRecoveryBase,
+} from './owner-revision-rpc-scope.mjs';
 import {campaignRevisionFixtureKind, campaignRevisionFixtureEnabled} from './operational-campaign-revision-fixture.mjs';
 // Request construction for the candidate authority in ADR-018. This module is
 // deliberately not an AWS client, an attestor, a lock, or a source of truth.
@@ -223,7 +226,13 @@ export function createOwnerRevisionDynamoProtocol(identity, permit) {
     if (assertOwnerRevisionRpcPermit(permit, bound, payload) !== true) throw new Error("invalid authority request");
   }
   assertCurrent();
+  const recovery = isOwnerRevisionRecoveryPermit(permit);
   function capture(method, payload) {
+    if (recovery) {
+      const value = capturePlainData(payload, method === "discoverPrepared" ? [] : full);
+      if (assertOwnerRevisionRecoveryMethod(permit, bound, method, value) !== true) throw new Error("invalid authority request");
+      return value;
+    }
     const value = capturePlainData(payload, full);
     const size = Object.keys(value).length;
     if (value.operationType !== campaignRevisionFixtureKind ||
@@ -235,11 +244,19 @@ export function createOwnerRevisionDynamoProtocol(identity, permit) {
     return value;
   }
   const request = (method, payload) => ({ ...bound, ...capture(method, payload) });
-  return Object.freeze({
+  const common = {
     capture, assertCurrent,
-    reserve: value => reservation(request("reserve", value), true),
     confirm: value => confirmation(request("confirm", value), true),
     observe: value => snapshot(request("observe", value), true),
     inspect: (value, response) => inspectSnapshot(request("observe", value), response, true),
+  };
+  if (recovery) return Object.freeze({
+    ...common,
+    discovery(value) {
+      capture("discoverPrepared", value);
+      return ownerRevisionRecoveryBase(permit, bound);
+    },
+    inspectPrepared: (value, response) => inspectSnapshot(request("observeFinalizationPrepared", value), response, true),
   });
+  return Object.freeze({ ...common, reserve: value => reservation(request("reserve", value), true) });
 }

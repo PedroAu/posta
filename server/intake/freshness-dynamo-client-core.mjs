@@ -67,11 +67,14 @@ function createCore({ client, identity, timeoutMs }, revision) {
     }), timeoutMs, controller);
   }
 
-  async function readSnapshot(value, headOnly) {
+  async function readSnapshot(value, headOnly, discovery = false) {
     if (closed || busy) throw new Error("authority unavailable");
     if (value && types.isProxy(value)) throw new Error("invalid authority configuration");
     const fields = headOnly ? ["expectedVersion", "previousPosition", "previousCommitment"] : value && Object.hasOwn(value, "nextCommitment") ? [...operationFields, "position", "nextCommitment"] : operationFields;
-    const input = revision ? revision.capture("observe", value) : Object.freeze({ ...boundIdentity, ...copyFields(value, fields) });
+    // A committed recovery already knows its exact OP. Read STATE and that
+    // OP in one guarded transaction, never follow an arbitrary remote hint.
+    const input = discovery ? revision.discovery(value) : revision ? revision.capture("observe", value) :
+      Object.freeze({ ...boundIdentity, ...copyFields(value, fields) });
     const request = revision ? revision.observe(input) : headOnly ? buildFreshnessHeadObservation(input) : buildFreshnessSnapshot(input);
     busy = true;
     const controller = new AbortController();
@@ -83,6 +86,11 @@ function createCore({ client, identity, timeoutMs }, revision) {
       if (closed || response?.$metadata?.httpStatusCode !== 200) return result("UNKNOWN");
       if (headOnly) return result("RESPONSE_RECEIVED", matchesConfirmedFreshnessHead(input, response) ? "CONFIRMED" : "UNCERTAIN");
       const observed = revision ? revision.inspect(input, response) : inspectFreshnessSnapshot(input, response);
+      if (discovery) {
+        revision.capture("discoverPrepared", value);
+        if (observed.remoteState !== "PREPARED") return result("RESPONSE_RECEIVED");
+        return Object.freeze({ ...result("RESPONSE_RECEIVED", "PREPARED"), operation:input });
+      }
       return result("RESPONSE_RECEIVED", observed.remoteState);
     } catch { return result("UNKNOWN"); }
     finally { activeController = undefined; busy = false; }
@@ -145,11 +153,15 @@ function createCore({ client, identity, timeoutMs }, revision) {
   }
 
   const operations = {
-    reserve: (value) => transition("reserve", value),
     confirm: (value) => transition("confirm", value),
     observe: value => readSnapshot(value, false),
     close() { closed = true; activeController?.abort(); },
   };
+  if (revision?.discovery) return Object.freeze({
+    ...operations, capture:revision.capture, inspectPrepared:revision.inspectPrepared,
+    discoverPrepared: value => readSnapshot(value, false, true),
+  });
+  operations.reserve = value => transition("reserve", value);
   if (revision) return Object.freeze({ ...operations, capture: revision.capture, assertCurrent: revision.assertCurrent });
   return Object.freeze({
     ...operations,

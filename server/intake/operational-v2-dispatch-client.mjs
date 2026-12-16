@@ -22,7 +22,7 @@ import {
 	claimOperationalV2Bindings,
 	invalidateOperationalV2Bindings,
 } from "./operational-v2-bindings-capability.mjs";
-import { assertOwnerRevisionRpcPermit } from "./owner-revision-rpc-scope.mjs";
+import { assertOwnerRevisionRpcMethod } from "./owner-revision-rpc-scope.mjs";
 import { parseStrictJson } from "./strict-json.mjs";
 
 const unavailable = () =>
@@ -255,7 +255,7 @@ export function createOperationalV2DispatchClient(options, ...unexpected) {
 			if (closed || channelBroken) throw unavailable();
 			assertOperationalV2Bindings(input.bindings);
 			if (permit !== undefined &&
-				assertOwnerRevisionRpcPermit(permit, request.identity, request.payload) !== true) throw unavailable();
+				assertOwnerRevisionRpcMethod(permit, request.identity, method, request.payload) !== true) throw unavailable();
 		};
 		busy = true;
 		let finish;

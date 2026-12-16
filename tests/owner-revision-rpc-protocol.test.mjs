@@ -17,7 +17,7 @@ import {
   beginOwnerRevisionScope, endOwnerRevisionScope, negotiateOwnerRevisionWrite,
 } from '../server/intake/operational-owner-revision-scope.mjs';
 import { bindOwnerRevisionRequest } from '../server/intake/owner-revision-operation.mjs';
-import { createOwnerRevisionRpcPermit } from '../server/intake/owner-revision-rpc-scope.mjs';
+import { createOwnerRevisionRecoveryPermit, createOwnerRevisionRpcPermit } from '../server/intake/owner-revision-rpc-scope.mjs';
 import { createOperationalV2AuthorityFixture, operationalV2AuthorityFixtureIdentity } from './helpers/operational-v2-authority-fixture.mjs';
 
 const { installationId, storeId, generationId, epochId } = operationalV2AuthorityFixtureIdentity;
@@ -37,6 +37,10 @@ const refused = /unavailable/i;
 const responseResult = remoteState => ({
   transport: 'RESPONSE_RECEIVED', remoteState, clean: false, admission: false, ack: false,
 });
+const recoveryIntent = {
+  operationId: binding.operationId, operationUuid: binding.operationUuid, requestDigest: binding.requestDigest,
+  operationKind: 'reconcile-committed',
+};
 
 async function exercise() {
   const buffer = Buffer.alloc(4097);
@@ -118,8 +122,112 @@ async function exercise() {
   await client.closeAndWait();
 }
 
+async function exerciseRecovery(scenario) {
+  const buffer = Buffer.alloc(4097);
+  const session = await negotiateOwnerRevisionWrite(JSON.parse(buffer.subarray(0, readSync(8, buffer))));
+  process.env.AWS_LAMBDA_FUNCTION_NAME = 'posta-rpc-recovery-fixture';
+  const f = await createOperationalV2AuthorityFixture();
+  delete process.env.AWS_LAMBDA_FUNCTION_NAME;
+  const identity = deriveOperationalV2AuthorityIdentity(f);
+  const {version, position, commitment} = f.verifiedHandover.payload.newGenesis;
+  const predecessor = {version, position, commitment};
+  const successor = {version:String(BigInt(version) + 2n), position:String(BigInt(position) + 1n), commitment:'e'.repeat(64)};
+  const base = {operationId:binding.operationId, operationType:'campaign-revision',
+    expectedVersion:version, previousPosition:position, previousCommitment:commitment};
+  const full = {...base, position:successor.position, nextCommitment:successor.commitment};
+  const terminal = scenario === 'grant-recovery-rpc-terminal';
+  const badDiscovery = scenario === 'grant-recovery-rpc-bad-discovery';
+  const intent = {...recoveryIntent, action:'reconcile'};
+  const scope = await beginOwnerRevisionScope(session, selection, intent);
+  const permit = createOwnerRevisionRecoveryPermit(session, scope, selection, intent, predecessor, successor, terminal);
+  const calls = [];
+  process.env.NODE_ENV = 'test';
+  process.env.POSTA_TEST_SLICE = '1';
+  const channel = createOperationalV2DispatchChannelFixture({
+    async exchange(method, body, check, scopedPermit) {
+      calls.push(method);
+      const commonRead = ['observeFinalization','observeHead'].includes(method);
+      assert.equal(scopedPermit, commonRead ? undefined : permit);
+      check?.();
+      const request = captureOperationalV2AuthorityRequest(method, JSON.parse(body), scopedPermit);
+      let result;
+      if (method === 'discoverPrepared') {
+        assert.deepEqual(request.payload, {});
+        result = {...responseResult('PREPARED'), operation:base};
+      } else if (method === 'confirm') {
+        result = responseResult('UNCERTAIN');
+      } else if (method === 'observeFinalizationPrepared') {
+        result = responseResult('PREPARED');
+      } else {
+        result = responseResult(commonRead || 'position' in request.payload ? 'CONFIRMED' : 'PREPARED');
+      }
+      const reply = buildOperationalV2AuthorityResponse(method, request, body, result, scopedPermit);
+      if (badDiscovery) {
+        assert.equal(method, 'discoverPrepared');
+        return Buffer.from(JSON.stringify({...reply,result:{...result,operation:{...base,operationId:'f'.repeat(64)}}}));
+      }
+      return Buffer.from(JSON.stringify(reply));
+    },
+  });
+  process.env.NODE_ENV = 'production';
+  delete process.env.POSTA_TEST_SLICE;
+  const client = createOperationalV2DispatchClient({bindings:f.bindings, verifiedHandover:f.verifiedHandover, channel});
+  const dispatch = (method, value) => dispatchOwnerRevisionRpc(client, permit, method, value);
+  const observedHead = {expectedVersion:successor.version, previousPosition:successor.position, previousCommitment:successor.commitment};
+  await assert.rejects(dispatch('reserve', base), refused);
+  for (const method of ['observeHead','observeFinalization']) await assert.rejects(dispatch(method, observedHead), refused);
+  for (const method of ['claimCancellation','finalizeCancellation','installRecoveryBarrier'])
+    await assert.rejects(dispatch(method, base), refused);
+  await assert.rejects(dispatch('confirm', base), refused);
+  await assert.rejects(dispatch('observeFinalizationPrepared', base), refused);
+  await assert.rejects(dispatch('observe', {...full,nextCommitment:'f'.repeat(64)}), refused);
+  await assert.rejects(dispatch('discoverPrepared', base), refused);
+  assert.deepEqual(calls, []);
+  if (terminal) {
+    await assert.rejects(dispatch('discoverPrepared', {}), refused);
+    await assert.rejects(dispatch('observe', base), refused);
+    await assert.rejects(dispatch('observeFinalizationPrepared', full), refused);
+    await assert.rejects(dispatch('confirm', full), refused);
+    assert.deepEqual(await dispatch('observe', full), responseResult('CONFIRMED'));
+    assert.deepEqual(calls, ['observe']);
+  } else if (badDiscovery) {
+    assert.deepEqual(await dispatch('discoverPrepared', {}), {...responseResult('UNCERTAIN'),transport:'UNKNOWN'});
+    assert.equal(client.status().channelBroken, true);
+    await assert.rejects(dispatch('confirm', full), refused);
+    assert.deepEqual(calls, ['discoverPrepared']);
+  } else {
+    const request = buildOperationalV2AuthorityRequest({method:'discoverPrepared', identity, payload:{}}, permit);
+    const body = JSON.stringify(request);
+    const result = {...responseResult('PREPARED'), operation:base};
+    const reply = buildOperationalV2AuthorityResponse('discoverPrepared', request, body, result, permit);
+    assert.throws(() => captureOperationalV2AuthorityResponse('discoverPrepared', request, body, reply), refused);
+    for (const changed of [{operationType:'auth-session'}, {operationId:'f'.repeat(64)}, {previousPosition:'22'},
+      {expectedVersion:'0'}, {previousCommitment:'f'.repeat(64)}, {position:successor.position,nextCommitment:successor.commitment}]) {
+      const wrong = {...result,operation:{...base,...changed}};
+      assert.throws(() => buildOperationalV2AuthorityResponse('discoverPrepared', request, body, wrong, permit), refused);
+      assert.throws(() => captureOperationalV2AuthorityResponse('discoverPrepared', request, body, {...reply,result:wrong}, permit), refused);
+    }
+    assert.throws(() => buildOperationalV2AuthorityResponse('discoverPrepared', request, body,
+      {...result,remoteState:'CANCELLING'}, permit), refused);
+    assert.deepEqual(await dispatch('discoverPrepared', {}), result);
+    assert.deepEqual(await dispatch('observe', base), responseResult('PREPARED'));
+    assert.deepEqual(await dispatch('observeFinalizationPrepared', full), responseResult('PREPARED'));
+    assert.deepEqual(await dispatch('confirm', full), responseResult('UNCERTAIN'));
+    assert.deepEqual(await dispatch('observe', full), responseResult('CONFIRMED'));
+    assert.deepEqual(await client.observeHead(observedHead), responseResult('CONFIRMED'));
+    assert.deepEqual(await client.observeFinalization(observedHead), responseResult('CONFIRMED'));
+    assert.deepEqual(calls, ['discoverPrepared','observe','observeFinalizationPrepared','confirm','observe','observeHead','observeFinalization']);
+  }
+  await endOwnerRevisionScope(session, scope, selection, intent);
+  await client.closeAndWait();
+}
+
+const scenario = process.argv[2];
 if (process.argv[2] === 'grant-rpc-negative') {
   await exercise();
+  process.stdout.write('closed\n');
+} else if (scenario?.startsWith('grant-recovery-rpc')) {
+  await exerciseRecovery(scenario);
   process.stdout.write('closed\n');
 } else {
   test('four V2 entry points reject a campaign revision without an explicit permit in production', async () => {
@@ -146,17 +254,23 @@ if (process.argv[2] === 'grant-rpc-negative') {
       }
     }
   });
-  test('owner revision transport refuses misuse and discards a valid response after V3 scope ends', {
-    skip: process.platform !== 'linux' || process.getuid() === 0,
-  }, () => {
+  function run(scenario, input) {
     const launcher = fileURLToPath(new URL('./helpers/owner-revision-restart.py', import.meta.url));
     const run = spawnSync('/usr/bin/python3', ['-I', '-B', launcher, process.execPath, '--no-warnings',
-      fileURLToPath(import.meta.url), 'grant-rpc-negative'], {
+      fileURLToPath(import.meta.url), scenario], {
       env: { PATH: process.env.PATH, NODE_ENV: 'test', INVOCATION_ID: randomBytes(16).toString('hex') },
-      input: JSON.stringify(selection), timeout: 20000, encoding: 'utf8',
+      input: JSON.stringify(input), timeout: 20000, encoding: 'utf8',
     });
     assert.ifError(run.error);
     assert.equal(run.status, 0, run.stderr);
     assert.equal(run.stdout, 'closed\n');
-  });
+  }
+  const linux = { skip: process.platform !== 'linux' || process.getuid() === 0 };
+  test('owner revision transport refuses misuse and discards a valid response after V3 scope ends', linux,
+    () => run('grant-rpc-negative', selection));
+  for (const [scenario, title] of [
+    ['grant-recovery-rpc', 'committed recovery accepts only exact operation and scoped phases'],
+    ['grant-recovery-rpc-bad-discovery', 'discovery with a substituted operation invalidates the RPC client'],
+    ['grant-recovery-rpc-terminal', 'terminal recovery can only observe the pinned successor'],
+  ]) test(title, linux, () => run(scenario, [selection, recoveryIntent]));
 }

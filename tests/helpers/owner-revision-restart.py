@@ -50,8 +50,9 @@ def main():
     grant_test = scenario.startswith('grant-')
     with os.fdopen(0 if grant_test else 4, 'rb') as pins:
         selection = json.loads(pins.read(4097))
-    write = scenario in ('writer', 'recovery', 'terminal', 'revision') or grant_test
-    recovery = scenario in ('recovery', 'terminal') or scenario.startswith('grant-recovery')
+    revision_recovery = scenario in ('revision-repair', 'revision-terminal')
+    write = revision_recovery or scenario in ('writer', 'recovery', 'terminal', 'revision') or grant_test
+    recovery = revision_recovery or scenario in ('recovery', 'terminal') or scenario.startswith('grant-recovery')
     mode = dict(mode='normal', recoveryRequestSha256=None) if write else {}
     if recovery:
         from scripts.posta_supervisor_owner_revision import recovery_request_digest
@@ -76,7 +77,7 @@ def main():
         releaseSha256=hashlib.sha256(Path(__file__).read_bytes()).hexdigest())
     supervisor.settimeout(12)
 
-    bridge = os.fdopen(5, 'r+b', buffering=0) if scenario in ('writer', 'recovery', 'terminal', 'revision') else None
+    bridge = os.fdopen(5, 'r+b', buffering=0) if revision_recovery or scenario in ('writer', 'recovery', 'terminal', 'revision') else None
     scope_id = binding = dispatch = durable = ledger = None
 
     def authorize():
@@ -84,16 +85,25 @@ def main():
         frame = json.loads(bridge.readline(16385))
         if 'reply' in frame:
             response = json.dumps(frame['reply'], separators=(',', ':')).encode('ascii')
-            if durable.finish(response, identity, selection) != response:
+            try:
+                accepted = durable.finish(response, identity, selection)
+            except RuntimeError:
+                if scenario != 'revision-terminal' or frame['reply']['result']['remoteState'] != 'PREPARED':
+                    raise
+                owner.close()
+                bridge.write(b'terminal-refused\n')
+                return
+            if accepted != response:
                 raise RuntimeError('ledger response changed')
         else:
             method = frame['method']
-            terminal = scenario == 'terminal' and dispatch is None
+            terminal = scenario in ('terminal', 'revision-terminal') and dispatch is None
             if terminal:
                 if method != 'observe':
                     raise RuntimeError('expected terminal observation')
-                from scripts.posta_supervisor_owner_dispatch import claim_owner_terminal
-                dispatch = claim_owner_terminal(owner, identity, selection, scope_id=scope_id,
+                from scripts.posta_supervisor_owner_dispatch import claim_owner_terminal, claim_owner_revision_terminal
+                claim = claim_owner_revision_terminal if revision_recovery else claim_owner_terminal
+                dispatch = claim(owner, identity, selection, scope_id=scope_id,
                                                 binding=binding, authority=frame['authority'],
                                                 predecessor=frame['predecessor'], successor=frame['successor'])
             elif method == 'discoverPrepared' and binding['operationKind'] == 'reconcile-uncommitted':
@@ -102,8 +112,9 @@ def main():
                                                     binding=binding, authority=frame['authority'],
                                                     predecessor=frame['predecessor'])
             elif method == 'discoverPrepared':
-                from scripts.posta_supervisor_owner_dispatch import claim_owner_recovery
-                dispatch = claim_owner_recovery(owner, identity, selection, scope_id=scope_id,
+                from scripts.posta_supervisor_owner_dispatch import claim_owner_recovery, claim_owner_revision_recovery
+                claim = claim_owner_revision_recovery if revision_recovery else claim_owner_recovery
+                dispatch = claim(owner, identity, selection, scope_id=scope_id,
                                                 binding=binding, authority=frame['authority'],
                                                 predecessor=frame['predecessor'], successor=frame['successor'])
             if method == 'reserve':
@@ -122,7 +133,8 @@ def main():
                 # to the Node coordinator, or derive a filename from an RPC.
                 settings = (Path(frame['journal']), dict(anchor(), **frame['authority']),
                             bytes.fromhex(frame['labKey']))
-                opener = (BoundOwnerLedgerDispatch.reopen if recovery or scenario == 'revision'
+                opener = (BoundOwnerLedgerDispatch.reopen_revision if revision_recovery else
+                          BoundOwnerLedgerDispatch.reopen if recovery or scenario == 'revision'
                           else BoundOwnerLedgerDispatch.provision)
                 try:
                     ledger = opener(v2, *settings, selection)
