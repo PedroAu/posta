@@ -38,6 +38,19 @@ class ApplicationReleaseTest(unittest.TestCase):
         self.assertNotIn('node:sqlite', PACKAGE.REQUIRE_BUILTINS)
         self.assertNotIn('node:child_process', PACKAGE.REQUIRE_BUILTINS)
 
+    def test_selected_login_uses_only_the_application_policy(self):
+        with tempfile.TemporaryDirectory() as work:
+            entry = Path(work) / 'login.mjs'
+            module = ROOT / 'server' / 'operational-application.mjs'
+            entry.write_text('export {createOwnerLoginApplication} from ' + json.dumps(str(module)) + ';')
+            entry.chmod(0o444)
+            bundle, loader = PACKAGE._bundle_entry(entry, os.geteuid(), Path(work))
+        self.assertIn(b'createOwnerLoginApplication', bundle)
+        self.assertIn(b'POSTA_LOGIN_LIMIT_V1', bundle)
+        self.assertNotIn(b'createOwnerLoginLimitFixture', bundle)
+        self.assertNotIn(b'node:sqlite', loader)
+        self.assertNotIn(b'node:child_process', loader)
+
     def test_metadata_rejects_external_modules_and_dynamic_output(self):
         for item in (
             {'path': 'node:child_process', 'kind': 'require-call', 'external': True},

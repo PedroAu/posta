@@ -53,10 +53,11 @@ try {
   } else {
     phase = 'application';
     app = fork(new URL('./owner-revision-http-child.mjs',import.meta.url),[profile],{
-      stdio:['ignore','ignore','pipe','ipc','ignore','ignore','ignore',27],
+      stdio:['ignore','ignore','pipe','ipc','ignore','ignore','ignore',27,...(profile === 'login' ? ['ignore',37] : [])],
       env:{NODE_ENV:'production',PATH:process.env.PATH},timeout:30000,killSignal:'SIGKILL',
     });
     closeSync(27);
+    if (profile === 'login') closeSync(37);
     const exit = once(app,'exit');
     const incoming = once(app,'message');
     app.stderr.resume();

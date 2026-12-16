@@ -137,10 +137,11 @@ async function inspect(session,client,pair,request) {
 async function httpWrite(session,client,pair,request,login=false) {
   const {runPinnedOwnerLogin,runPinnedOwnerRevisionWrite} = await import('../../server/intake/owner-revision-coordinator.mjs');
   const app = fork(new URL('./owner-revision-http-child.mjs',import.meta.url),[login ? 'login' : 'revision'],{
-    stdio:['ignore','ignore','pipe','ipc','ignore','ignore','ignore',27],
+    stdio:['ignore','ignore','pipe','ipc','ignore','ignore','ignore',27,...(login ? ['ignore',37] : [])],
     env:{NODE_ENV:'production',PATH:process.env.PATH},timeout:45000,killSignal:'SIGKILL',
   });
   closeSync(27);
+  if (login) closeSync(37);
   const exit = once(app,'exit');
   const incoming = once(app,'message');
   app.stderr.resume();

@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {spawn,execFileSync} from 'node:child_process';
 import {createHash,randomBytes,randomUUID} from 'node:crypto';
 import {once} from 'node:events';
-import {join} from 'node:path';
+import {dirname,join} from 'node:path';
 import {serveOwnerRevision} from './helpers/owner-revision-authority-peer.mjs';
 import {chmodSync,closeSync,copyFileSync,mkdtempSync,readdirSync,readSync,rmSync,writeSync,fstatSync,readFileSync,statSync,unlinkSync} from 'node:fs';
 import {DatabaseSync} from 'node:sqlite';
@@ -48,6 +48,7 @@ function serve(socket,maximum,handle,stop) {
 }
 
 async function run(role, data, handlers) {
+  const selection = role === 'writer' && data.http ? [data.selection,handlers.limitFile()] : data.selection;
   const packaged = !!data.packaged;
   const direct = packaged || role === 'coordinator' || (role === 'writer' && data.http);
   const scenario = packaged ? 'packaged-'+role : direct && role === 'writer' ? 'http-writer' : role;
@@ -134,8 +135,8 @@ async function run(role, data, handlers) {
     } catch (error) { stop(error); }
   });
   child.stdio[4].end(JSON.stringify(packaged ?
-    [data.selection,createHash('sha256').update(readFileSync(data.packaged)).digest('hex')] :
-    ['recovery','terminal','revision-repair','revision-terminal'].includes(role) ? [data.selection,data.recovery] : data.selection));
+    [selection,createHash('sha256').update(readFileSync(data.packaged)).digest('hex')] :
+    ['recovery','terminal','revision-repair','revision-terminal'].includes(role) ? [data.selection,data.recovery] : selection));
   child.send(data);
   const status = await exit;
   if (failure) throw failure;
@@ -322,7 +323,17 @@ function wire(pair,session,password,dispatch,restart,drop) {
       },
     };
   }
+  let limitFile;
   const handlers = {
+    limitFile() {
+      if (!limitFile) {
+        const path = join(dirname(restart.credentials.directory),'login-limit.sqlite');
+        execFileSync('python3',['-B','-c',
+          'import sys; from scripts.posta_owner_login_limiter import provision; provision(sys.argv[1])',path]);
+        limitFile = path;
+      }
+      return limitFile;
+    },
     witness:request => restart.witness(request),
     async read(method,body,authorize) {
       if (['observeHead','observeFinalization'].includes(method)) return restart.read(method,body);

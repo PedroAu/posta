@@ -47,6 +47,7 @@ def main():
     if sys.platform != 'linux' or os.geteuid() == 0 or os.environ.get('NODE_ENV') != 'test':
         raise RuntimeError('isolated test required')
     scenario = sys.argv[-1]
+    login_http = scenario in ('http-writer', 'packaged-writer')
     packaged = scenario.startswith('packaged-')
     if packaged:
         scenario = scenario.removeprefix('packaged-')
@@ -75,6 +76,14 @@ def main():
     digest = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
     if packaged:
         selection, digest = selection
+    limiter = None
+    if login_http:
+        selection, limit_path = selection
+        application_limit, limiter = pair(socket.SOCK_STREAM)
+        application_limit.setblocking(False)
+        os.dup2(application_limit.fileno(), 37)
+        application_limit.close()
+        channels += (37,)
     revision_recovery = scenario in ('revision-repair', 'revision-terminal')
     write = revision_recovery or scenario in ('writer', 'recovery', 'terminal', 'revision') or grant_test
     recovery = revision_recovery or scenario in ('recovery', 'terminal') or scenario.startswith('grant-recovery')
@@ -86,6 +95,9 @@ def main():
         mode = dict(mode='recovery', recoveryRequestSha256=stamp)
         owner = OwnerRevisionWriteNegotiation(selection, mode='recovery', recovery=operation,
                                               recovery_request_sha256=stamp)
+    elif login_http:
+        owner = OwnerRevisionWriteNegotiation.for_http_login(
+            selection, clock_sampler=TestClock(), channel=limiter, limit_path=limit_path)
     elif write:
         owner = OwnerRevisionWriteNegotiation(selection, mode='normal', clock_sampler=TestClock())
     else:
@@ -238,8 +250,16 @@ def main():
             check_pair()
             respond()
             watched = [monitor, supervisor, sender] + ([bridge] if bridge else [])
+            if limiter:
+                watched.append(limiter)
             while True:
                 ready, _, _ = select.select(watched, [], [], 0.05)
+                if limiter in ready:
+                    check_pair()
+                    watched.remove(limiter)
+                    with limiter:
+                        owner.charge_http_login(identity, selection)
+                    continue
                 if bridge in ready:
                     check_pair()
                     if revoke_read:

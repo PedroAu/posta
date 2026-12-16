@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
 import test from 'node:test';
+import {createOwnerLoginLimitFixture} from '../server/owner-login-limit.mjs';
 import { createOperationalDomainChannelFixture } from '../server/intake/operational-domain-channel.mjs';
 import {
   createOperationalApplication, createOwnerLoginApplication, createOwnerRevisionWriteApplication, createRevisionInspectionApplication,
@@ -37,13 +38,14 @@ function fixture(t, reply) {
     },
     close() {},
   });
+  const limitFixture = createOwnerLoginLimitFixture();
   process.env.NODE_ENV = 'production';
   delete process.env.POSTA_TEST_SLICE;
-  return {channel,calls};
+  return {channel,calls,limitFixture};
 }
 
 async function listen(t, {factory = createOwnerLoginApplication, reply = allowed, appUrl} = {}) {
-  const {channel,calls} = fixture(t,reply);
+  const {channel,calls,limitFixture} = fixture(t,reply);
   const server = createServer();
   server.listen(0,'127.0.0.1');
   await once(server,'listening');
@@ -53,7 +55,7 @@ async function listen(t, {factory = createOwnerLoginApplication, reply = allowed
   }));
   const endpoint = 'http://127.0.0.1:' + server.address().port;
   const origin = appUrl ?? endpoint;
-  server.on('request',factory({channel,appUrl:origin}));
+  server.on('request',factory({channel,appUrl:origin,limitFixture}));
   async function request({method = 'POST', route = path, data = body, includeId = true, includeOrigin = true, headers = {}} = {}) {
     const response = await fetch(endpoint + route,{
       method, redirect:'error', signal:AbortSignal.timeout(5000),

@@ -12,6 +12,7 @@ import {randomUUID,createHash} from "node:crypto";
 import express from "express";
 import helmet from "helmet";
 import rateLimit from "express-rate-limit";
+import {ownerLoginLimitOptions} from "./owner-login-limit.mjs";
 import { requestOperationalDomainOperation } from "./intake/operational-domain-channel.mjs";
 
 export function createOperationalApplication(options) {
@@ -34,8 +35,8 @@ function sessionCookie(req) {
   return value;
 }
 
-function authLimiter() {
-  return rateLimit({windowMs:900000, limit:30, standardHeaders:'draft-8', legacyHeaders:false,
+function authLimiter(options) {
+  return rateLimit({...options,windowMs:900000, limit:30, standardHeaders:'draft-8', legacyHeaders:false,
     message:{error:'Muitas tentativas. Tente novamente mais tarde.'}});
 }
 
@@ -144,7 +145,9 @@ export function createOwnerLoginApplication(options) {
       const operationId = req.headers['x-posta-operation-id'];
       if (validAuthOperationId(operationId)) res.set('X-Posta-Operation-Id', operationId);
       next();
-    }, authLimiter(), context.checkOrigin, revisionJson(8192),
+    }, authLimiter(ownerLoginLimitOptions(options.limitFixture)),
+    (_error,_req,res,_next) => res.status(503).json({error:'Autenticação indisponível.'}),
+    context.checkOrigin, revisionJson(8192),
     authRoute('auth.login', {...context, ownerLogin:true}));
   });
 }

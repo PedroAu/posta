@@ -300,6 +300,32 @@ class OwnerRevisionWriteNegotiation(OwnerRevisionLiveNegotiation):
         self._dispatch_requests = set()
         self._active = None
         self._last_ns = 0
+        self._login_peer = None
+        self._login_admitted = False
+
+    @classmethod
+    def for_http_login(cls, selection, *, clock_sampler, channel, limit_path):
+        """The launcher pins this pair before the handoff. FD6 cannot opt in."""
+        owner = cls(selection, mode='normal', clock_sampler=clock_sampler)
+        _require(channel is not None and limit_path is not None)
+        owner._login_peer = (channel, limit_path)
+        return owner
+
+    def charge_http_login(self, identity, selection):
+        """Consume the sole FD9 request for this monitored application generation."""
+        from scripts.posta_owner_login_limiter import serve_once
+        try:
+            _require(self._next == 'monitor' and self._login_peer is not None
+                     and self._active is None and not self._login_admitted)
+            self._next = 'validating'
+            self._monitor(self._observe(identity, selection))
+            self._login_admitted = serve_once(*self._login_peer) is True
+            self._monitor(self._observe(identity, selection))
+            self._advance('monitor' if self._login_admitted else 'spent')
+            return self._login_admitted
+        except BaseException:
+            self.close()
+            raise
 
     def __reduce_ex__(self, protocol):
         raise TypeError('live owner session cannot be copied')
@@ -335,6 +361,9 @@ class OwnerRevisionWriteNegotiation(OwnerRevisionLiveNegotiation):
         pins = _operation_pins(request)
         kind, action = request['operationKind'], request['action']
         _require(self._active is None)
+        if self._login_peer is not None:
+            _require(self._login_admitted and kind == 'auth-session' and action == 'auth.login')
+            self._login_admitted = False
         self._start_ns = self._tick()
         clock = None
         if self._mode == 'normal':
@@ -391,7 +420,8 @@ class OwnerRevisionWriteNegotiation(OwnerRevisionLiveNegotiation):
                 result = self._operation(request.copy(), observed, selection)
                 # Keep monitoring the pair while the client verifies the last
                 # recovery receipt. No further request is valid in this phase.
-                self._advance('spent' if self._mode == 'recovery' and result['op'] == 'end' else 'monitor')
+                single = self._mode == 'recovery' or self._login_peer is not None
+                self._advance('spent' if single and result['op'] == 'end' else 'monitor')
             else:
                 result = _write_hello(request, phase, observed, self._selection_hash,
                                       self._launcher_hash, self._mode, self._recovery_hash)
