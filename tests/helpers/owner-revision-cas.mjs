@@ -31,7 +31,7 @@ async function backendRole(task) {
   }
 }
 
-async function resolve({ artifacts, environment }, send) {
+export async function resolveRevisionWitnessBindings({ artifacts, environment }, send) {
   const previous = globalThis.fetch;
   const opened = [];
   const bytes = key => Buffer.from(artifacts[key]);
@@ -85,7 +85,7 @@ export async function createRevisionBackend(data, verifiedHandover, call, permit
   }
   const authority = await backendRole(async () => {
     guard();
-    const bindings = await resolve(data, send);
+    const bindings = await resolveRevisionWitnessBindings(data, send);
     guard();
     return createOwnerRevisionDynamoAuthority({
       bindings, verifiedHandover, assertDispatchAllowed:guard, timeoutMs:5000,

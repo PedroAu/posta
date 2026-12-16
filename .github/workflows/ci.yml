@@ -221,6 +221,16 @@ jobs:
               for file in "${baseline_followup_tests[@]}"; do
                 run_tests "$uid" "$gid" "$file"
               done
+              # The root driver installs only the synthetic credential pin.
+              # All Node processes, including the packager caller, run as UID 1001.
+              docker run --rm --network none --read-only --cap-drop ALL \
+                --cap-add SETGID --cap-add SETUID --cap-add CHOWN --user 0:0 \
+                --security-opt no-new-privileges --entrypoint /usr/bin/python3 \
+                --tmpfs /run:rw,nosuid,nodev,noexec,mode=0755,size=16m \
+                --tmpfs /fixture:rw,nosuid,nodev,exec,mode=0700,uid=1001,gid=1001,size=512m \
+                --tmpfs /tmp:rw,nosuid,nodev,noexec,mode=1777,size=64m \
+                --mount "type=bind,src=$GITHUB_WORKSPACE,dst=/posta,readonly" \
+                "$image" -I -B /posta/tests/linux/run-owner-revision-runtime.py
               ;;
             receipt-approval) run_tests 0 0 --test-name-pattern="$approval" "$receipts" ;;
             receipt-preparation) run_tests 0 0 --test-name-pattern="$preparation" "$receipts" ;;

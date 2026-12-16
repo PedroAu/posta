@@ -7,7 +7,7 @@ import { constants, fstatSync, readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { loginOwnerSession, run } from '../../scripts/campaign-approval-cli.mjs';
 import { campaignRevisionWriteOperation, captureCampaignRevisionWritePayload } from '../../server/campaign-revision-write-contract.mjs';
-import { createOwnerLoginApplication, createOwnerRevisionWriteApplication } from '../../server/operational-application.mjs';
+import { createRevisionInspectionApplication, createOwnerLoginApplication, createOwnerRevisionWriteApplication } from '../../server/operational-application.mjs';
 import { capturePlainData } from '../../server/plain-data.mjs';
 import {
   closeOperationalDomainChannel,
@@ -24,7 +24,8 @@ const flags = /^flags:\s+([0-7]+)$/m.exec(readFileSync('/proc/self/fdinfo/7', 'a
 assert.ok(flags && (Number.parseInt(flags[1], 8) & constants.O_NONBLOCK));
 // The launch harness chooses an entry before accepting any HTTP data.
 const login = process.argv[2] === 'login';
-assert.ok(login || process.argv[2] === 'revision');
+const inspect = process.argv[2] === 'inspection';
+assert.ok(login || inspect || process.argv[2] === 'revision');
 process.argv.splice(1);
 process.env.POSTA_INTAKE_ROLE = 'application';
 process.env.SYSTEMD_EXEC_PID = String(process.pid);
@@ -66,6 +67,21 @@ async function loginViaCli(origin, input) {
   }
 }
 
+async function inspectViaCli(origin, {request}) {
+  let status;
+  const body = await run(['inspect',origin,request.payload.campaign,request.payload.revision],
+    {session:request.session},async (target,options) => {
+      assert.equal(options.method,'GET');
+      assert.equal(target.origin,origin);
+      assert.equal(status,undefined);
+      const response = await fetch(target,options);
+      assert.equal(response.headers.get('cache-control'),'no-store');
+      status = response.status;
+      return response;
+    });
+  return {status,result:{inspection:JSON.stringify(body)}};
+}
+
 async function writeViaCli(origin, input) {
   let args, sessionInput;
   try {
@@ -105,10 +121,10 @@ try {
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   const origin = 'http://127.0.0.1:' + server.address().port;
-  const application = login ? createOwnerLoginApplication : createOwnerRevisionWriteApplication;
+  const application = login ? createOwnerLoginApplication : inspect ? createRevisionInspectionApplication : createOwnerRevisionWriteApplication;
   server.on('request', application({channel, appUrl:origin}));
   const [input] = await incoming;
-  const result = await (login ? loginViaCli : writeViaCli)(origin, input);
+  const result = await (login ? loginViaCli : inspect ? inspectViaCli : writeViaCli)(origin, input);
   await new Promise((resolve, reject) => process.send(result, error => error ? reject(error) : resolve()));
 } finally {
   server.close();

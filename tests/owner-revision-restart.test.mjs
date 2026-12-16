@@ -1,10 +1,12 @@
 // Linux socketpairs only. The synthetic authority can be rebuilt from its persisted rows.
 // Credentials and the synthetic login cookie travel on private IPC, never argv.
 import assert from 'node:assert/strict';
-import {spawn} from 'node:child_process';
-import {randomBytes,randomUUID} from 'node:crypto';
+import {spawn,execFileSync} from 'node:child_process';
+import {createHash,randomBytes,randomUUID} from 'node:crypto';
 import {once} from 'node:events';
-import {fstatSync,readFileSync,statSync,unlinkSync} from 'node:fs';
+import {join} from 'node:path';
+import {serveOwnerRevision} from './helpers/owner-revision-authority-peer.mjs';
+import {chmodSync,closeSync,copyFileSync,mkdtempSync,readdirSync,readSync,rmSync,writeSync,fstatSync,readFileSync,statSync,unlinkSync} from 'node:fs';
 import {DatabaseSync} from 'node:sqlite';
 import {parseStrictJson} from '../server/intake/strict-json.mjs';
 import {fileURLToPath} from 'node:url';
@@ -15,11 +17,13 @@ import {bindOwnerRevisionRequest,bindOwnerAuthRequest} from '../server/intake/ow
 import {inspectOwnerRevisionHead} from '../server/intake/owner-revision-catalogue.mjs';
 import {captureOperationalV2AuthorityRequest,buildOperationalV2AuthorityResponse} from '../server/intake/operational-v2-authority-protocol.mjs';
 
+const runtimeChild = fileURLToPath(new URL('./helpers/owner-revision-runtime-child.mjs',import.meta.url));
 const worker = fileURLToPath(new URL('./helpers/owner-revision-restart.mjs',import.meta.url));
 const launcher = fileURLToPath(new URL('./helpers/owner-revision-restart.py',import.meta.url));
 
 // A peer for the coordinator's real FD23/24 loaders. Only synthetic
 // authority rows and signed observations are served in this lab.
+const withholdReply = Symbol('stalled FD23 read');
 function serve(socket,maximum,handle,stop) {
   let pending = Buffer.alloc(0),busy = false;
   socket.on('error',stop);
@@ -35,6 +39,7 @@ function serve(socket,maximum,handle,stop) {
       pending = Buffer.alloc(0);
       busy = true;
       const reply = await handle(frame);
+      if (reply === withholdReply) return;
       if (!Buffer.isBuffer(reply) || reply.includes(10) || reply.length+1 > maximum) throw new Error('invalid peer reply');
       busy = false;
       socket.write(Buffer.concat([reply,Buffer.from('\n')]));
@@ -43,9 +48,10 @@ function serve(socket,maximum,handle,stop) {
 }
 
 async function run(role, data, handlers) {
-  const direct = role === 'coordinator' || (role === 'writer' && data.http);
-  const scenario = direct && role === 'writer' ? 'http-writer' : role;
-  const child = spawn('python3',['-I','-B',launcher,process.execPath,'--no-warnings',worker,scenario],{
+  const packaged = !!data.packaged;
+  const direct = packaged || role === 'coordinator' || (role === 'writer' && data.http);
+  const scenario = packaged ? 'packaged-'+role : direct && role === 'writer' ? 'http-writer' : role;
+  const child = spawn('python3',['-I','-B',launcher,process.execPath,'--no-warnings',packaged ? runtimeChild : worker,scenario],{
     env:{PATH:process.env.PATH,NODE_ENV:'test',POSTA_TEST_SLICE:'1',INVOCATION_ID:randomBytes(16).toString('hex')},
     stdio:['ignore','pipe','pipe','ipc','pipe','pipe',...(direct ? ['pipe','pipe'] : [])],serialization:'advanced',detached:true,
   });
@@ -83,6 +89,18 @@ async function run(role, data, handlers) {
       if (frame.protocol !== 'POSTA_AUTHORITY_V2_DISPATCH_FRAME_V1' ||
           Object.keys(frame).length !== 3 || typeof frame.body !== 'string') throw new Error('invalid dispatch');
       queries++;
+      if (packaged && role === 'revoke-read') {
+        assert.equal(queries,1);
+        assert.equal(frame.method,'observeHead');
+        // Never answer this RPC. Ask the Python peer to disconnect FD6.
+        const deadline = setTimeout(() => stop(new Error('revocation stalled')),5000);
+        child.once('close',() => clearTimeout(deadline));
+        gate.write('revoke\n');
+        return withholdReply;
+      }
+      if (packaged && role === 'revision' && ['reserve','observe','confirm'].includes(frame.method)) {
+        return serveOwnerRevision(frame.method,frame.body,handlers,authorize);
+      }
       return handlers.read(frame.method,frame.body,authorize);
     },stop);
     serve(child.stdio[7],32768,frame => {
@@ -115,14 +133,17 @@ async function run(role, data, handlers) {
       child.send({id,reply});
     } catch (error) { stop(error); }
   });
-  child.stdio[4].end(JSON.stringify(['recovery','terminal','revision-repair','revision-terminal'].includes(role) ? [data.selection,data.recovery] : data.selection));
+  child.stdio[4].end(JSON.stringify(packaged ?
+    [data.selection,createHash('sha256').update(readFileSync(data.packaged)).digest('hex')] :
+    ['recovery','terminal','revision-repair','revision-terminal'].includes(role) ? [data.selection,data.recovery] : data.selection));
   child.send(data);
   const status = await exit;
   if (failure) throw failure;
   assert.deepEqual(status,[0,null],role+' supervisor '+trace.join(' '));
   assert.equal(output,false);
   if (direct) {
-    assert.ok(queries >= 2);
+    if (role === 'revoke-read') assert.equal(queries,1);
+    else assert.ok(queries >= 2);
     assert.deepEqual(witnessKinds,new Set(['main','dlq']));
   }
   assert.equal(result.supervisor,child.pid);
@@ -233,6 +254,7 @@ function wire(pair,session,password,dispatch,restart,drop) {
     });
     let pending;
     return {
+      backend:restart.backend,
       witness:value => restart.witness(value),
       observer:(url,body) => restart.observer(url,body),
       async read(method,body,authorize) {
@@ -612,9 +634,40 @@ test('terminal login observation refuses a local commit without dispatch of conf
 test('pinned review and approval share one verified journal across supervisor restarts',
   {skip:process.platform !== 'linux' || process.getuid() === 0}, async t => {
     if (isolateOwnerRevision(t,import.meta.url,120000)) return;
+    await approvalFlow(t,false);
+  });
+
+test('packaged owner runtime authenticates, inspects and approves once across restarts',
+  {skip:process.argv[3] !== '--packaged-owner' || process.platform !== 'linux' || process.getuid() !== 1001},
+  async t => {
+    assert.equal(process.argv[2],'--local-fd6');
+    await approvalFlow(t,true);
+  });
+
+function preparePackage(t,{directory,pin}) {
+  const workspace = mkdtempSync('/fixture/owner-');
+  t.after(() => rmSync(workspace,{recursive:true,force:true}));
+  execFileSync('python3',['-I','-B','tests/helpers/package-owner-runtime.py',workspace]);
+  const dest = '/run/credentials/posta-intake-coordinator.service';
+  assert.deepEqual(readdirSync(dest),[]);
+  for (const name of readdirSync(directory)) copyFileSync(join(directory,name),join(dest,name));
+  chmodSync(dest,0o500);
+  const reply = Buffer.alloc(3);
+  assert.equal(writeSync(9,readFileSync(pin)),65);
+  assert.equal(readSync(9,reply,0,3,null),3);
+  assert.equal(reply.toString(),'ok\n');
+  closeSync(9);
+  return join(workspace,'bundle.mjs');
+}
+
+async function approvalFlow(t,packaged) {
     const restart = {};
     const {pair,session,password,dispatch} = await setup(t,{revision:true,restart});
     const {common,login,handlers,writes,revisionHandlers,revisionCalls} = wire(pair,session,password,dispatch,restart);
+    if (packaged) {
+      common.packaged = preparePackage(t,common.credentials);
+      delete common.credentials;
+    }
     const {http:logged} = await run('writer',{...common,login,http:true},handlers);
     assert.equal(logged.status,200);
     assert.deepEqual(writes,['reserve','observe','confirm','observe']);
@@ -622,7 +675,7 @@ test('pinned review and approval share one verified journal across supervisor re
       session:logged.cookie.token,payload:{campaign:pair.selection.archive.campaign,request:payload}});
     async function write(request) {
       await restart.reboot();
-      const response = await run('revision',{...common,request,http:true,backend:restart.backend},revisionHandlers(request));
+      const response = await run('revision',{...common,request,http:true,...(packaged ? {} : {backend:restart.backend})},revisionHandlers(request));
       return response.http;
     }
     const review = make({action:'review',purpose:'Cursos',windowStart:new Date(Date.now()-30000).toISOString(),
@@ -630,6 +683,11 @@ test('pinned review and approval share one verified journal across supervisor re
     const created = await write(review);
     assert.equal(created.status,201);
     await restart.reboot();
+    if (packaged) {
+      const closed = await run('revoke-read',common,{witness:restart.witness});
+      assert.equal(closed.revoked,true);
+      await restart.reboot();
+    }
     const inspected = await run('coordinator',{
       ...common,request:inspectRequest(logged.cookie,created.body),
     },{witness:restart.witness,read:restart.read});
@@ -651,7 +709,7 @@ test('pinned review and approval share one verified journal across supervisor re
       assert.deepEqual(db.prepare('SELECT operation_type FROM posta_freshness_log ORDER BY position').all()
         .map(r => r.operation_type),['auth-session','campaign-revision','campaign-revision']);
     } finally { db.close(); }
-  });
+}
 
 test('pinned review rolls back when the trusted clock expires after the journal update',
   {skip:process.platform !== 'linux' || process.getuid() === 0}, async t => {

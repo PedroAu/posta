@@ -11,7 +11,15 @@ import {abortOwnerRevisionWrite,assertClosedOwnerRevisionLiveSelection} from './
 import {captureOwnerRevisionLiveSelection} from './owner-revision-selection.mjs';
 import {inspectPinnedOwnerRevision,loginPinnedOwnerRevision,verifyPinnedOwnerRevisionLive,writePinnedOwnerRevision} from './owner-revision-pinned.mjs';
 
-export async function runPinnedOwnerRevisionRequests(channel, session, client, input) {
+export function runPinnedOwnerRevisionRequests(channel,session,client,input) {
+  return runInspection(channel,session,client,input,runGuardedOperationalDomainRequestLoop);
+}
+
+export function runPinnedOwnerRevisionInspectionOnce(channel,session,client,input) {
+  return runInspection(channel,session,client,input,runGuardedOperationalDomainRequestOnce);
+}
+
+async function runInspection(channel,session,client,input,run) {
   let watch;
   try {
     const data = capturePlainData(input);
@@ -33,7 +41,7 @@ export async function runPinnedOwnerRevisionRequests(channel, session, client, i
         closeOperationalDomainChannel(channel);
       }
     },25);
-    await runGuardedOperationalDomainRequestLoop(channel,request => {
+    await run(channel,request => {
       if (request.operation !== campaignRevisionInspectOperation) throw consentDomainFailure(403);
       return inspectPinnedOwnerRevision(session,client,pair,request);
     },check);
@@ -47,6 +55,11 @@ export async function runPinnedOwnerRevisionRequests(channel, session, client, i
 // connection and witness bindings, even if the first result was lost.
 export function runPinnedOwnerRevisionWrite(channel,session,client,input) {
   return runMutation(channel,session,client,input,runGuardedOperationalDomainRequestLoop,
+    campaignRevisionWriteOperation,writePinnedOwnerRevision);
+}
+
+export function runPinnedOwnerRevisionWriteOnce(channel,session,client,input) {
+  return runMutation(channel,session,client,input,runGuardedOperationalDomainRequestOnce,
     campaignRevisionWriteOperation,writePinnedOwnerRevision);
 }
 

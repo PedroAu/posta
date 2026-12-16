@@ -122,6 +122,21 @@ async function backendRole(task) {
   }
 }
 
+// Only the current, in-process FD23 peer can use this verified handover.
+// Serialized fixture material and references retained across reboot fail.
+const peerHandovers = new WeakMap();
+export async function withOwnerRevisionBackend(backend, task) {
+  assert.equal(process.argv[2], '--local-fd6');
+  assert.equal(process.env.NODE_ENV, 'test');
+  assert.equal(process.env.POSTA_TEST_SLICE, '1');
+  assert.equal(process.env.AWS_LAMBDA_FUNCTION_NAME, undefined);
+  const handover = peerHandovers.get(backend);
+  assert.ok(handover);
+  const result = await backendRole(() => task(handover));
+  assert.ok(peerHandovers.get(backend) === handover);
+  return result;
+}
+
 export async function createOwnerRevisionOrigin(t, {physical = false, changeProof, live, restart} = {}) {
   assert.equal(process.argv[2], '--local-fd6');
   const {createOperationalV2FixtureState} = await import('./operational-v2-fixture-state.mjs');
@@ -205,6 +220,11 @@ export async function createOwnerRevisionOrigin(t, {physical = false, changeProo
         return table.client.send(new sdk[name](input));
       },
     });
+    if (restart) {
+      const peer = Object.freeze(restart.backend);
+      peerHandovers.set(peer, fixture.verifiedHandover);
+      current.close.push(() => peerHandovers.delete(peer));
+    }
     const channel = createOperationalV2DispatchChannelFixture(transport);
     const client = createOperationalV2DispatchClient({bindings, verifiedHandover:artifacts.verifiedHandover, channel});
     if (restart) restart.authority = assertOperationalV2DispatchClient(client, "host");

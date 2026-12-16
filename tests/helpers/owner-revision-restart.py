@@ -47,8 +47,14 @@ def main():
     if sys.platform != 'linux' or os.geteuid() == 0 or os.environ.get('NODE_ENV') != 'test':
         raise RuntimeError('isolated test required')
     scenario = sys.argv[-1]
+    packaged = scenario.startswith('packaged-')
+    if packaged:
+        scenario = scenario.removeprefix('packaged-')
+    revoke_read = packaged and scenario == 'revoke-read'
+    if revoke_read:
+        scenario = 'coordinator'
     channels = ()
-    if scenario in ('http-writer', 'coordinator'):
+    if packaged or scenario in ('http-writer', 'coordinator'):
         # These independent stream sockets lead only to the local test peer.
         # Reserve their launcher numbers before installing the FD6/7 pair.
         channels = (23, 24)
@@ -58,9 +64,17 @@ def main():
             os.close(source)
         if scenario == 'http-writer':
             scenario = 'writer'
+    if packaged:
+        pin = os.open('/run/credentials/owner-pin.sha256', os.O_RDONLY | os.O_NOFOLLOW)
+        os.dup2(pin, 25)
+        os.close(pin)
+        channels += (25,)
     grant_test = scenario.startswith('grant-')
     with os.fdopen(0 if grant_test else 4, 'rb') as pins:
         selection = json.loads(pins.read(4097))
+    digest = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
+    if packaged:
+        selection, digest = selection
     revision_recovery = scenario in ('revision-repair', 'revision-terminal')
     write = revision_recovery or scenario in ('writer', 'recovery', 'terminal', 'revision') or grant_test
     recovery = revision_recovery or scenario in ('recovery', 'terminal') or scenario.startswith('grant-recovery')
@@ -85,10 +99,10 @@ def main():
         supervisorInvocationId=secrets.token_hex(16), senderInvocationId=secrets.token_hex(16),
         coordinatorInvocationId=os.environ['INVOCATION_ID'], scopeInode=os.fstat(scope.fileno()).st_ino,
         coordinatorInode=os.fstat(inert.fileno()).st_ino, senderInode=os.fstat(sender.fileno()).st_ino,
-        releaseSha256=hashlib.sha256(Path(__file__).read_bytes()).hexdigest())
+        releaseSha256=digest)
     supervisor.settimeout(12)
 
-    bridge = os.fdopen(5, 'r+b', buffering=0) if revision_recovery or scenario in ('writer', 'recovery', 'terminal', 'revision') else None
+    bridge = os.fdopen(5, 'r+b', buffering=0) if revoke_read or revision_recovery or scenario in ('writer', 'recovery', 'terminal', 'revision') else None
     scope_id = binding = dispatch = durable = ledger = None
 
     def authorize():
@@ -206,7 +220,11 @@ def main():
     # alive after exec. The worker never owns the issuing end of FD6.
     passed = tuple(clients) if grant_test else (3, *clients, *channels)
     environment = os.environ.copy()
-    if grant_test:
+    if packaged:
+        environment.update(POSTA_INTAKE_ROLE='coordinator', POSTA_WITNESS_OBSERVE_FD='24',
+                           POSTA_AUTHORITY_V2_CHANNEL='1', POSTA_COORDINATOR_ANCHOR_FD='25',
+                           CREDENTIALS_DIRECTORY='/run/credentials/posta-intake-coordinator.service')
+    if grant_test or packaged:
         environment.update(NODE_ENV='production')
         environment.pop('POSTA_TEST_SLICE', None)
     with subprocess.Popen(sys.argv[1:], pass_fds=passed, env=environment) as worker:
@@ -224,6 +242,12 @@ def main():
                 ready, _, _ = select.select(watched, [], [], 0.05)
                 if bridge in ready:
                     check_pair()
+                    if revoke_read:
+                        if bridge.readline(8) != b'revoke\n':
+                            raise RuntimeError('unexpected lab request')
+                        supervisor.shutdown(socket.SHUT_WR)
+                        watched.remove(bridge)
+                        continue
                     authorize()
                     continue
                 if monitor in ready and not monitor.recv(1):

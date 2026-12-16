@@ -135,6 +135,7 @@ class IntakeReleaseTest(unittest.TestCase):
         # Retain its exports explicitly so tree shaking cannot hide a failure.
         entry = self.root / "owner-entry.mjs"
         modules = {
+            "owner-revision-runtime": ("runOwnerLoginRuntime", "runOwnerReviewRuntime", "runOwnerInspectionRuntime"),
             "owner-revision-coordinator": ("runPinnedOwnerLogin", "runPinnedOwnerRevisionRequests",
                                            "runPinnedOwnerRevisionWrite"),
             "owner-revision-pinned": ("reconcilePinnedOwnerRevision", "observePinnedOwnerRevisionTerminal",
