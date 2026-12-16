@@ -1,18 +1,22 @@
-# Posta | Plano do goal para o primeiro envio em produção
+# Posta | Implantar em produção e confirmar o primeiro envio interno
 
-**15/12/2026 · Story 1.1 · Goal ativado às 15h44 de Brasília.** Prioridade de hoje para as quatro frentes. O prazo depende das provas de segurança e de recuperação. Nenhuma campanha será ativada.
+**Goal ativo · Atualizado em 16/12/2026 por solicitação de Pedro · Story 1.1**
 
-## Objetivo e critério de conclusão
+## Objetivo vigente
 
-Implantar a revisão validada do Posta e realizar uma única tentativa interna pelo aplicativo, de e para `pedro@rhcursos.com.br`, com o rascunho aprovado. Registrar separadamente a tentativa persistida, a aceitação pelo Amazon SES, o evento de entrega e a confirmação de recebimento de Pedro. Se o resultado for incerto, consultar os registros e reconciliar sem reenviar. Manter o goal pendente até confirmar a entrega real.
+Concluir a implementação do Posta, corrigir as falhas de integração, fazer commit e push, implantar a mesma revisão validada em produção e confirmar a entrega do primeiro e-mail interno pelo aplicativo. Priorizar a liberação hoje e prosseguir até comprovar o resultado.
 
-## Consumo semanal e parada
+## Execução sem limite próprio de consumo
 
-- **Sem teto de tokens por goal.** O Codex confirmou o goal ativo sem orçamento de tokens definido. Continuam valendo os limites da conta.
-- **Parar ao detectar uso semanal total maior ou igual a 27%.** A consulta de 15/12 registrou 8% de uso na janela semanal do Codex. Restavam 19 pontos percentuais até a parada. O percentual inclui outros projetos e subagentes. Manter o limiar absoluto de 27% em cada retomada.
-- **Orion controla o consumo.** Consultar a janela semanal de 10.080 minutos antes de iniciar, antes e depois de cada lote, delegação ou operação externa e a cada 50 mil tokens agregados, quando possível. Registrar horário, uso e resultado de cada lote. Reduzir o tamanho dos lotes ao se aproximar de 27%. Se a leitura ficar indisponível, suspender trabalho novo até conseguir verificá-la.
-- **Ao atingir o limiar**, interromper subagentes, não iniciar novas tarefas, commits, pushes, deploys ou envios. Executar apenas a limpeza indispensável para manter os dados e serviços seguros, incluindo a remoção de acessos temporários. Registrar a última revisão, operações externas em andamento e pendências de reconciliação. Pausar o goal e informar Pedro. Não retomar automaticamente.
-- A verificação é periódica. O consumo pode ultrapassar 27% entre consultas. Antes de iniciar uma operação de produção, conferir se é possível parar em segurança e concluir a limpeza.
+Pedro retirou a parada semanal. Executar sem teto de tokens, sem percentual de interrupção e sem prazo de expiração definido pelo projeto. Essa decisão substitui a regra de 27% do texto inicial do goal e das retomadas anteriores. Percentuais no histórico documentam apenas o que ocorreu. Os limites da plataforma continuam aplicáveis.
+
+Orion coordena em paralelo as quatro frentes abaixo. Distribuir o trabalho por complexidade, validar cada entrega e resolver os bloqueios que puderem ser tratados com as autorizações vigentes. Preservar a instalação e os dados atuais até demonstrar recuperação e reversão. Antes da troca real, confirmar com Pedro a cópia identificada e a janela de pausa das gravações. Respeitar o escopo dos acessos e descartar permissões temporárias ao final de cada operação.
+
+## Critério de conclusão
+
+Após conferir a revisão instalada, os serviços, a aprovação do rascunho, a elegibilidade atual, os descadastros, as supressões e o processamento de eventos, executar uma única tentativa pelo Posta, de e para `pedro@rhcursos.com.br`. Manter as campanhas desativadas. Se o resultado for incerto, reconciliar a tentativa original sem reenviar.
+
+Registrar separadamente a tentativa persistida, a aceitação pelo Amazon SES, o evento de entrega e a confirmação de recebimento de Pedro. Concluir somente com a entrega real e a confirmação do titular.
 
 ## Revisão verificada na ativação
 
@@ -110,3 +114,9 @@ O objetivo exclui disparos para a base, agendamentos, automações, relatórios 
 | 10h15 | 26% | Pedro aprovou aviso e repetição manual no descadastro sem confirmação e as diretrizes de planejamento para as evidências. Os [testes do perfil fechado](stories/0.2.1.story.md) passaram 39/39 em Linux isolado. QA independente aprovou os dois recortes para integração. |
 | 10h17 | 26% | Doze testes de empacotamento passaram. No Chromium local com largura de 360 px, duas ações manuais produziram dois POSTs vazios ao receptor experimental, ambos em 503. A segunda requisição não transmitiu Referer. Sem token no HTML ou repetição durante a observação de 1,1 s após cada resposta. |
 | 10h20 | 26% | [CI do lote K](https://github.com/PedroAu/posta/actions/runs/49803529954) aprovado em 14/14. Lote L local com 2.324 aprovações, 300 omissões e zero falhas no Node após o ajuste HTTP. Lint, tipos, build, denylist, actionlint e diff passaram. Sem alteração de infraestrutura, deploy ou envio. |
+| 10h21 | 26% | Publicado [cf573c1](https://github.com/PedroAu/posta/commit/cf573c148aa2e6c92555f067b6969c62205a310d). O aviso de descadastro mantém o HTTP 503. As verificações de cobertura usam dados sintéticos. |
+| 10h23 | 27% | Pausa pela regra anterior. Sete casos novos de transporte ficaram locais e as suítes em andamento. |
+
+## Retomada em 16/12 sem parada por consumo
+
+Pedro reativou o goal e retirou os limites de consumo do projeto. Na retomada, conferidos os resultados finais do [lote M](stories/0.2.1.story.md). O Node passou com 2.324 aprovações e 307 omissões. O Python passou com 828 aprovações e 215 omissões. Os testes do transporte Unix passaram em 12/12 com cada um dos dois usuários Linux. A contenção do canal real ainda precisa ser demonstrada. Nenhum deploy ou envio ocorreu nesta etapa.

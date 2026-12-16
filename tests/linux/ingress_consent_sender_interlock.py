@@ -20,6 +20,9 @@ GATE = Path('sender.lock')
 GLOBAL = Path('posta-maintenance.lock')
 POISON = Path('unavailable')
 DB = Path('notice.sqlite')
+REFUSALS = ('wrong-generation', 'wrong-attempt', 'repeated', 'new-nonce', 'old-response')
+REPEATS = ('repeated', 'new-nonce')
+INTERRUPTIONS = ('replaced', 'disconnected')
 
 
 def lock(fd, kind):
@@ -53,16 +56,33 @@ def channel(fd):
     return sock
 
 
-def coordinator(sender_fd, supervisor_fd):
+def coordinator(case, sender_fd, supervisor_fd):
     sender, supervisor = channel(sender_fd), channel(supervisor_fd)
     with GLOBAL.open('rb') as fence:
         fcntl.flock(fence, fcntl.LOCK_EX | fcntl.LOCK_NB)
         reply('global')
         challenge = sender.recv(256)
-        assert challenge
-        supervisor.sendall(challenge)
+        assert len(challenge) == 88  # two UUID strings and a 16-byte challenge
+        forwarded = challenge
+        if case == 'wrong-generation':
+            forwarded = str(uuid4()).encode() + challenge[36:]
+        elif case == 'wrong-attempt':
+            forwarded = challenge[:36] + str(uuid4()).encode() + challenge[72:]
+        supervisor.sendall(forwarded)
         answer = supervisor.recv(256)
-        assert answer.startswith(challenge)
+        if case in REPEATS:
+            # Drop the original clear before the sender receives it. Ask again
+            # on the same session with either the same or a fresh nonce.
+            assert answer == challenge + b'clear'
+            forwarded = challenge if case == 'repeated' else challenge[:-16] + uuid4().bytes
+            supervisor.sendall(forwarded)
+            answer = supervisor.recv(256)
+        assert answer in (forwarded + b'clear', forwarded + b'veto')
+        if case == 'old-response':
+            # Fault injected downstream from the supervisor. The sender must
+            # reject even a clear bound to the same generation and attempt.
+            assert answer == challenge + b'clear'
+            answer = challenge[:-16] + uuid4().bytes + b'clear'
         sender.sendall(answer)
         outcome = sender.recv(256)
         if not outcome:
@@ -75,7 +95,7 @@ def coordinator(sender_fd, supervisor_fd):
         assert sender.recv(1) == b''
 
 
-def sender(gate, control_fd, output_fd):
+def sender(generation, gate, control_fd, output_fd):
     gate = int(gate)
     control, output = channel(control_fd), channel(output_fd)
     assert fcntl.fcntl(gate, fcntl.F_GETFL) & os.O_ACCMODE == os.O_RDONLY
@@ -83,7 +103,7 @@ def sender(gate, control_fd, output_fd):
     reply('received')
     assert input() == 'resume'
     lock(gate, fcntl.F_RDLCK)
-    challenge = job + uuid4().bytes
+    challenge = generation.encode() + job + uuid4().bytes
     control.sendall(challenge)
     answer = control.recv(256)
     outcome = b'refused'
@@ -91,10 +111,18 @@ def sender(gate, control_fd, output_fd):
         # Only a scheduling barrier. Never release/reacquire or delegate the write.
         reply('observed')
         assert input() == 'resume'
-        assert output.sendmsg([job], [], socket.MSG_DONTWAIT | socket.MSG_NOSIGNAL) == len(job)
-        reply('written')
-        assert input() == 'resume'
-        outcome = b'written'
+        # Only catches faults visible at this instant. No open/close of the
+        # gate inode here: closing a second fd could release the process lock.
+        if select.select([control], [], [], 0)[0]:
+            # EOF or unsolicited data after a clear. Abort without a result.
+            output.close()
+            reply('aborted')
+            return
+        if os.path.samestat(os.fstat(gate), GATE.lstat()):
+            assert output.sendmsg([job], [], socket.MSG_DONTWAIT | socket.MSG_NOSIGNAL) == len(job)
+            reply('written')
+            assert input() == 'resume'
+            outcome = b'written'
     control.sendall(challenge + outcome)
     lock(gate, fcntl.F_UNLCK)
     reply('released')
@@ -130,14 +158,18 @@ def supervisor(pid, generation, attempt, peer=None):
         db.execute("UPDATE veto SET phase='armed',attempt=?", (attempt,))
     lock(gate, fcntl.F_UNLCK)
     reply('armed')
+    observed = False
     for command in sys.stdin:
         command = command.strip()
         if command == 'observe':
             challenge = control.recv(256)
-            assert challenge[:-16] == attempt.encode()
+            bound = len(challenge) == 88 and challenge[:-16] == (generation + attempt).encode()
             writer_blocked_by(gate, int(pid))
             assert not select.select([pidfd], [], [], 0)[0]
-            clear = state(db) == expected and not POISON.exists()
+            # One observation per armed attempt in this live supervisor. On
+            # restart the durable armed state already forbids a new session.
+            clear = bound and not observed and state(db) == expected and not POISON.exists()
+            observed = True
             control.sendall(challenge + (b'clear' if clear else b'veto'))
             reply('clear' if clear else 'veto')
         elif command == 'contend':
@@ -186,7 +218,8 @@ def global_busy():
 
 
 def run(case, generation, attempt):
-    assert case in ('before', 'after', 'queued', 'stopped', 'leaked')
+    assert case in ('before', 'after', 'queued', 'stopped', 'leaked', *REFUSALS, *INTERRUPTIONS)
+    refused = case == 'before' or case in REFUSALS
     assert LOCK.size == 32 and struct.calcsize('P') == 8
     GLOBAL.touch(exist_ok=False)
     GATE.touch(exist_ok=False)
@@ -214,10 +247,10 @@ def run(case, generation, attempt):
         user, relay = pair()
         authority, link = pair()
         with GATE.open('rb') as read_only:
-            writer = launch('sender', fds=(read_only.fileno(), user.fileno(), output.fileno()))
+            writer = launch('sender', generation, fds=(read_only.fileno(), user.fileno(), output.fileno()))
         output.close()
         user.close()
-        root = launch('coordinator', fds=(relay.fileno(), link.fileno()))
+        root = launch('coordinator', case, fds=(relay.fileno(), link.fileno()))
         relay.close()
         link.close()
         expect(root, 'global')
@@ -246,13 +279,41 @@ def run(case, generation, attempt):
             command(owner, 'notice', 'notice')
             assert state(db) == (generation, attempt, 'armed', 1)
         command(writer, 'resume')
-        command(owner, 'observe', 'veto' if case == 'before' else 'clear')
-        if case != 'before':
+        if case in REPEATS:
+            command(owner, 'observe', 'clear')
+        supervisor_denies = refused and case != 'old-response'
+        command(owner, 'observe', 'veto' if supervisor_denies else 'clear')
+        if not refused:
             expect(writer, 'observed')
             paused()
             assert not select.select([sink], [], [], 0)[0]
 
-        if case in ('stopped', 'leaked'):
+        if case in INTERRUPTIONS:
+            if case == 'replaced':
+                replacement = Path('replacement.lock')
+                replacement.touch(exist_ok=False)
+                replacement.replace(GATE)
+                # The path now names an independently lockable inode, while
+                # the old descriptor remains held by the designated sender.
+                with GATE.open('r+b') as fresh:
+                    lock(fresh.fileno(), fcntl.F_WRLCK)
+                    writer_blocked_by(gate.fileno(), writer.pid)
+                    command(writer, 'resume', 'released')
+                    expect(root, 'refused')
+                    global_busy()
+                    command(writer, 'close')
+                assert writer.wait(5) == 0
+                command(root, 'drained')
+                assert root.wait(5) == 0
+            else:
+                kill(root)
+                writer_blocked_by(gate.fileno(), writer.pid)
+                command(writer, 'resume', 'aborted')
+                assert writer.wait(5) == 0
+            assert sink.recv(128) == b''
+            owner.stdin.close()
+            assert owner.wait(5) == 0
+        elif case in ('stopped', 'leaked'):
             os.kill(writer.pid, signal.SIGSTOP)
             assert os.WIFSTOPPED(os.waitpid(writer.pid, os.WUNTRACED)[1])
             kill(owner)
@@ -277,7 +338,7 @@ def run(case, generation, attempt):
                     packet(os.getpid())
             assert sink.recv(128) == b''
         else:
-            if case != 'before':
+            if not refused:
                 command(writer, 'resume', 'written')
                 paused()
                 if case == 'after':
@@ -291,9 +352,9 @@ def run(case, generation, attempt):
                 if case == 'after':
                     command(writer, 'resume')
                 expect(writer, 'released')
-                expect(root, 'refused' if case == 'before' else 'written')
+                expect(root, 'refused' if refused else 'written')
                 global_busy()
-            if case != 'before':
+            if not refused:
                 command(owner, 'notice', 'notice')
                 assert state(db) == (generation, attempt, 'armed', 1)
                 if case == 'queued':

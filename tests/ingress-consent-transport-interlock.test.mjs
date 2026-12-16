@@ -10,7 +10,17 @@ import {fileURLToPath} from 'node:url';
 import {initializeSupervisor,supervisorAllows} from './helpers/ingress-consent-supervisor.mjs';
 
 const fixture = fileURLToPath(new URL('./linux/ingress_consent_sender_interlock.py',import.meta.url));
+const refusals = {
+  replaced:'visible arbitration file replacement prevents the first packet',
+  disconnected:'coordinator exit after clear aborts before the first packet',
+  'wrong-generation':'another generation cannot clear the active attempt',
+  'wrong-attempt':'another attempt cannot clear the active generation',
+  repeated:'replayed challenge after a lost clear receives a veto',
+  'new-nonce':'fresh challenge cannot reopen the same armed attempt',
+  'old-response':'sender rejects a clear for a different nonce before writing',
+};
 const cases = {
+  ...refusals,
   before:'confirmed notice prevents first packet',
   after:'sender PID blocks notice across sendmsg and global stays locked through drain',
   queued:'packet received after notice with result lost remains uncertain',
@@ -31,7 +41,7 @@ for (const [mode,label] of Object.entries(cases)) {
     assert.equal(run.status,0,run.stderr);
     const unknown = mode === 'stopped' || mode === 'leaked';
     assert.deepEqual(JSON.parse(run.stdout),[
-      root.generation,id,mode === 'after'?'started':'armed',Number(!unknown),unknown,
+      root.generation,id,mode === 'after'?'started':'armed',Number(!unknown && !Object.hasOwn(refusals,mode)),unknown,
     ]);
     assert.equal(supervisorAllows(root),false);
   });
