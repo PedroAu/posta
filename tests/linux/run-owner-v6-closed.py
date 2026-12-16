@@ -36,9 +36,13 @@ CASES = ('normal', 'pin', 'missing', 'remap', 'duplicate', 'foreign', 'copy', 'r
 REVISION_JS = HERE.with_name('owner-revision-closed-runtime.mjs')
 REVISION_CASES = ('revision-normal','revision-disconnect','revision-copy','revision-actor',
                   'revision-catalogue','revision-handoff','revision-grant','revision-v6','revision-monitor')
+LIVE_CASES = ('revision-live','revision-live-inode','revision-live-downgrade','revision-live-monitor')
+REVISION_CASES += LIVE_CASES
 CASES += REVISION_CASES
 # Synthetic pins only. Neither component opens a MAIN or accepts an operation.
-def selection():
+def selection(case):
+    if case in LIVE_CASES:
+        return dict(archive=selection('revision-normal'), activeMainDev='0', activeMainIno='9007199254740994')
     return dict(installationId='lab',tenantId='tenant',generationId='generation',epochId='epoch',
                 policyVersion='v1',storeId='main',mainDev='0',mainIno='9007199254740993',
                 actor='owner',campaign='review-only',schemaVersion='0019',checkpointVersion=2,
@@ -138,8 +142,8 @@ def prepare():
 def program(identity, case, handoff=None):
     if case in REVISION_CASES:
         require(handoff is not None, 'launcher handoff missing')
-        pins = dict(identity=identity, selection=selection(), **handoff)
-        return REVISION_JS.read_text() + '\nawait negotiate(' + json.dumps(pins,sort_keys=True) + ');'
+        pins = dict(identity=identity, selection=selection(case), **handoff)
+        return REVISION_JS.read_text() + '\nawait negotiate(' + json.dumps(pins,sort_keys=True) + ',' + json.dumps(case in LIVE_CASES) + ');'
     protocol = 'POSTA_SUPERVISOR_OPERATION_SCOPE_' + (case.upper() if case in ('v4', 'v5') else 'V1')
     return JS.read_text() + '\nawait negotiate(' + json.dumps(identity,sort_keys=True) + ',' + json.dumps(protocol) + ');'
 
@@ -177,7 +181,8 @@ def coordinator_program():
                     and identity['bootId']==Path('/proc/sys/kernel/random/boot_id').read_text().strip()
                     and info.st_uid==0 and info.st_mode==stat.S_IFREG|0o444 and info.st_nlink==1
                     and stamp.read_text()==identity['releaseSha256'], 'untrusted launcher identity')
-            digest = verifier.validate_launcher(request,response,selection())
+            validate = verifier.validate_live_launcher if case in LIVE_CASES else verifier.validate_launcher
+            digest = validate(request,response,selection(case))
             handoff = dict(launcherSha256=digest, launcherRequestId=request['requestId'])
         expected = response if handoff else reply(request,identity)
         require(raw == base._canonical(expected)
@@ -308,7 +313,9 @@ def supervisor():
     profile = ClosedRoles()
     owner = None
     if profile.case in REVISION_CASES:
-        owner = module('posta_supervisor_owner_revision').OwnerRevisionNegotiation(selection())
+        verifier = module('posta_supervisor_owner_revision')
+        negotiation = verifier.OwnerRevisionLiveNegotiation if profile.case in LIVE_CASES else verifier.OwnerRevisionNegotiation
+        owner = negotiation(selection(profile.case))
 
     class ClosedScope(scope.OperationScopeServer):
         # Reuse the listener, peer credentials, path pins, exact frame parser
@@ -325,8 +332,10 @@ def supervisor():
                     and value['phase']==phase,'mode out of order')
             identity = profile.validate(phase,self.peer)
             if owner is not None:
-                pins = selection()
+                pins = selection(profile.case)
                 if phase=='runtime':
+                    if profile.case=='revision-live-inode':
+                        pins['activeMainIno']='9007199254740995'
                     if profile.case=='revision-actor':
                         pins['actor']='another'
                     if profile.case=='revision-catalogue':
@@ -335,8 +344,10 @@ def supervisor():
                 if phase=='launcher':
                     profile.handoff = dict(launcherSha256=F.digest(F.encoded(response)),
                                            launcherRequestId=value['requestId'])
-                elif profile.case in ('revision-handoff','revision-grant','revision-v6'):
-                    if profile.case=='revision-handoff':
+                elif profile.case in ('revision-handoff','revision-grant','revision-v6','revision-live-downgrade'):
+                    if profile.case=='revision-live-downgrade':
+                        response['protocol']='POSTA_SUPERVISOR_OPERATION_SCOPE_OWNER_REVISION_V1'
+                    elif profile.case=='revision-handoff':
                         response['launcherSha256']='0'*64
                     elif profile.case=='revision-grant':
                         response['grant']=True
@@ -358,9 +369,11 @@ def supervisor():
             require(self.mode_phase=='runtime','scope not converged')
             identity = profile.validate('monitor',self.peer)
             if owner is not None:
-                pins = selection()
+                pins = selection(profile.case)
                 if profile.case=='revision-monitor' and MONITOR_CHANGE.exists():
                     pins['campaign']='changed'
+                if profile.case=='revision-live-monitor' and MONITOR_CHANGE.exists():
+                    pins['activeMainDev']='1'
                 require(owner.check(identity,pins), 'negotiation lost')
             return identity
 
@@ -416,7 +429,7 @@ def driver(case):
     try:
         run('systemctl','start',S)
         live = case in ('normal','copy','pin','restart','disconnect',
-                        'revision-normal','revision-disconnect','revision-copy','revision-monitor')
+                        'revision-normal','revision-disconnect','revision-copy','revision-monitor','revision-live','revision-live-monitor')
         wait(lambda: any(row['phase'] in ('monitored','revoked') for row in rows()))
         if live:
             require([row['phase'] for row in rows()]==['launcher','observed','runtime','monitored'],'did not converge')
@@ -431,7 +444,7 @@ def driver(case):
                 run('systemctl','restart',S)
             elif case in ('disconnect','revision-disconnect'):
                 os.kill(coordinator,signal.SIGUSR2)
-            elif case=='revision-monitor':
+            elif case in ('revision-monitor','revision-live-monitor'):
                 F.write(MONITOR_CHANGE,b'change',0o600)
             elif case=='pin':
                 pin.write_bytes(b'0'*64+b'\n')
@@ -447,7 +460,7 @@ def driver(case):
             return run('journalctl','--no-pager','-o','cat',
                        '_SYSTEMD_INVOCATION_ID='+launch['identity']['coordinatorInvocationId'])
         marker = None
-        if case in ('revision-grant','revision-handoff','revision-v6'):
+        if case in ('revision-grant','revision-handoff','revision-v6','revision-live-downgrade'):
             marker = 'revision-refused'
         elif case in ('disconnect','revision-disconnect'):
             marker = 'scope-disconnected'
@@ -457,7 +470,7 @@ def driver(case):
             wait(lambda: marker in journal())
         entries = journal()
         require(('closed-runtime' in entries)==live, 'unexpected runtime status')
-        if case in ('revision-actor','revision-catalogue','revision-monitor'):
+        if case in ('revision-actor','revision-catalogue','revision-monitor','revision-live-inode','revision-live-monitor'):
             require(proof[-1]['cause']=='owner revision negotiation unavailable','unexpected refusal')
         if case=='revision-disconnect':
             cause = proof[-1]['cause']

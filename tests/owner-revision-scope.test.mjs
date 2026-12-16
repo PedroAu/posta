@@ -2,7 +2,10 @@ import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import test from 'node:test';
-import {assertClosedOwnerRevisionSelection, verifyOwnerRevisionTranscript as verify} from '../server/intake/operational-owner-revision-scope.mjs';
+import {isolateOwnerRevision, negotiateSnapshotSelection} from './helpers/owner-revision-origin.mjs';
+import {captureOwnerRevisionLiveSelection} from '../server/intake/owner-revision-selection.mjs';
+import {assertClosedOwnerRevisionSelection, assertClosedOwnerRevisionLiveSelection,
+  verifyOwnerRevisionLiveTranscript, verifyOwnerRevisionTranscript as verify} from '../server/intake/operational-owner-revision-scope.mjs';
 
 // Use the synthetic boundary values from the Python tests and the actual
 // supervisor serializer. Neither endpoint opens a socket or selects a service.
@@ -135,3 +138,56 @@ test('a transcript or a caller-supplied check cannot stand in for the live FD6 s
   }
   assert.equal(invoked, false);
 });
+
+test('V2 binds the active inode and the frozen archive without upgrading a V1 transcript', () => {
+  const selected = {activeMainDev:'0',activeMainIno:'18446744073709551614',archive:pin.selection};
+  const protocol = 'POSTA_SUPERVISOR_OPERATION_SCOPE_OWNER_REVISION_V2';
+  const selectionSha256 = sha(frame(selected));
+  const launcherSha256 = sha(frame({...JSON.parse(launchBytes),protocol,selectionSha256}));
+  const input = {...pin, selection:selected, launcherSha256};
+  const reply = frame({...JSON.parse(runtimeBytes),protocol,selectionSha256,launcherSha256});
+  const report = verifyOwnerRevisionLiveTranscript(input,runtimeId,reply);
+  assert.deepEqual(report,{mode:'closed',grant:false,send:false,ack:false,deletePermitted:false,selectionSha256});
+  assert.throws(() => assertClosedOwnerRevisionLiveSelection({report,check() {}},selected));
+  assert.throws(() => verify(input,runtimeId,reply));
+  assert.throws(() => verifyOwnerRevisionLiveTranscript(pin,runtimeId,runtimeBytes));
+  assert.throws(() => verifyOwnerRevisionLiveTranscript(input,runtimeId,runtimeBytes));
+  const verifyChange = change => verifyOwnerRevisionLiveTranscript(
+    {...input,selection:{...selected,...change}},runtimeId,reply);
+  assert.throws(() => verifyChange({activeMainIno:'18446744073709551613'}));
+  assert.throws(() => verifyChange({archive:{...pin.selection,campaign:'other'}}));
+});
+
+test('the live selection rejects an alias, ambiguous numeric identities and nested accessors', () => {
+  const selected = {activeMainDev:'0',activeMainIno:'1',archive:{...pin.selection}};
+  const frozen = captureOwnerRevisionLiveSelection(selected);
+  selected.archive.actor = 'different';
+  assert.equal(frozen.archive.actor,pin.selection.actor);
+  assert.ok(Object.isFrozen(frozen) && Object.isFrozen(frozen.archive));
+  for (const change of [{activeMainIno:pin.selection.mainIno}, {activeMainDev:0}, {activeMainIno:'0'},
+    {activeMainDev:'01'}, {activeMainIno:'18446744073709551616'}, {archive:undefined},
+    {archive:{...pin.selection,extra:1}}, {extra:true}]) {
+    assert.throws(() => captureOwnerRevisionLiveSelection({...selected,...change}));
+  }
+  let accessed = false;
+  const archive = {...pin.selection, get campaign() { accessed = true; return 'camp:1'; }};
+  assert.throws(() => captureOwnerRevisionLiveSelection({...selected,archive}));
+  assert.equal(accessed,false);
+});
+
+for (const active of [false, true]) {
+  test('FD6 refuses '+(active ? 'a different active MAIN' : 'an archive-only upgrade')+' until restart',
+    {skip:process.platform !== 'linux' || process.getuid() === 0}, async t => {
+      if (isolateOwnerRevision(t,import.meta.url)) return;
+      const archive = pin.selection;
+      const live = {archive,activeMainDev:'0',activeMainIno:'42'};
+      const session = await negotiateSnapshotSelection({active,selection:active ? live : archive});
+      assertClosedOwnerRevisionSelection(session,archive);
+      if (active) assertClosedOwnerRevisionLiveSelection(session,live);
+      const changed = active ? {...live,activeMainIno:'43'} : live;
+      assert.throws(() => assertClosedOwnerRevisionLiveSelection(session,changed));
+      assert.throws(session.check);
+      assert.throws(() => assertClosedOwnerRevisionSelection(session,archive));
+      assert.throws(() => assertClosedOwnerRevisionLiveSelection(session,live));
+    });
+}

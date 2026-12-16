@@ -2,6 +2,7 @@ import unittest
 
 from scripts.posta_supervisor_owner_revision import (
     OwnerRevisionNegotiation, selection_sha256, validate_launcher,
+    OwnerRevisionLiveNegotiation, live_selection_sha256, validate_live_launcher,
 )
 
 
@@ -176,3 +177,52 @@ class OwnerRevisionTest(unittest.TestCase):
             validate_launcher(RUNTIME, REPLY, SELECTION)
         with self.assertRaises(RuntimeError):
             validate_launcher(LAUNCH, REPLY, dict(SELECTION, tenantId='other'))
+
+
+LIVE = dict(archive=SELECTION, activeMainDev='0', activeMainIno='18446744073709551614')
+
+
+class OwnerRevisionLiveTest(unittest.TestCase):
+    def test_both_files_are_pinned_and_version_is_explicit(self):
+        session = OwnerRevisionLiveNegotiation(LIVE)
+        first = session.respond(LAUNCH, IDENTITY, LIVE)
+        self.assertEqual(first, dict(REPLY, protocol='POSTA_SUPERVISOR_OPERATION_SCOPE_OWNER_REVISION_V2',
+                                     selectionSha256=live_selection_sha256(LIVE)))
+        handoff = validate_live_launcher(LAUNCH, first, LIVE)
+        second = session.respond(RUNTIME, IDENTITY, dict(reversed(list(LIVE.items()))))
+        self.assertEqual(second, dict(first, phase='runtime', requestId=RUNTIME['requestId'],
+                                      launcherSha256=handoff, pairVerified=True))
+        self.assertTrue(session.check(IDENTITY, LIVE))
+        with self.assertRaises(RuntimeError):
+            validate_launcher(LAUNCH, first, SELECTION)
+        with self.assertRaises(RuntimeError):
+            validate_live_launcher(LAUNCH, REPLY, LIVE)
+        with self.assertRaises(RuntimeError):
+            OwnerRevisionNegotiation(LIVE)
+
+    def test_no_alias_or_ambiguous_selection(self):
+        for bad in (SELECTION, dict(LIVE, extra=False), dict(LIVE, activeMainDev=0),
+                    dict(LIVE, activeMainIno=SELECTION['mainIno']), dict(LIVE, activeMainIno='0'),
+                    dict(LIVE, activeMainIno='01'), dict(LIVE, activeMainDev=str(2**64)),
+                    dict(LIVE, archive=dict(SELECTION, schemaVersion='0018'))):
+            with self.subTest(selection=bad), self.assertRaises(RuntimeError):
+                OwnerRevisionLiveNegotiation(bad)
+
+    def test_drift_of_either_file_is_terminal(self):
+        for change in (dict(activeMainDev='1'), dict(activeMainIno='1'),
+                       dict(archive=dict(SELECTION, mainIno='1')),
+                       dict(archive=dict(SELECTION, tenantId='other'))):
+            for monitor in (False, True):
+                session = OwnerRevisionLiveNegotiation(LIVE)
+                session.respond(LAUNCH, IDENTITY, LIVE)
+                if monitor:
+                    session.respond(RUNTIME, IDENTITY, LIVE)
+                with self.assertRaises(RuntimeError):
+                    if monitor:
+                        session.check(IDENTITY, dict(LIVE, **change))
+                    else:
+                        session.respond(RUNTIME, IDENTITY, dict(LIVE, **change))
+                with self.assertRaises(RuntimeError):
+                    session.check(IDENTITY, LIVE)
+                with self.assertRaises(RuntimeError):
+                    session.respond(RUNTIME, IDENTITY, LIVE)

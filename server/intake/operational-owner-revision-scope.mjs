@@ -3,9 +3,10 @@
 import {createHash, randomBytes} from 'node:crypto';
 import {fstatSync, readSync, writeSync} from 'node:fs';
 import {capturePlainData} from '../plain-data.mjs';
-import {captureOwnerRevisionSelection} from './owner-revision-selection.mjs';
+import {captureOwnerRevisionSelection,captureOwnerRevisionLiveSelection} from './owner-revision-selection.mjs';
 
-const protocol = 'POSTA_SUPERVISOR_OPERATION_SCOPE_OWNER_REVISION_V1';
+const archiveProtocol = 'POSTA_SUPERVISOR_OPERATION_SCOPE_OWNER_REVISION_V1';
+const liveProtocol = 'POSTA_SUPERVISOR_OPERATION_SCOPE_OWNER_REVISION_V2';
 const requestProtocol = 'POSTA_SUPERVISOR_OPERATION_SCOPE_V1';
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const hash = /^[0-9a-f]{64}$/;
@@ -40,10 +41,12 @@ const frame = value => Buffer.from(JSON.stringify(ordered(value))+'\n');
 const digest = value => createHash('sha256').update(frame(value)).digest('hex');
 const denied = Object.freeze({grant:false,send:false,ack:false,deletePermitted:false});
 
-function pin(input) {
+function pin(input,live) {
   const data = exact(input,['identity','selection','launcherRequestId','launcherSha256']);
   const identity = inventory(data.identity);
-  const selectionSha256 = digest(captureOwnerRevisionSelection(data.selection));
+  const protocol = live ? liveProtocol : archiveProtocol;
+  const selection = live ? captureOwnerRevisionLiveSelection(data.selection) : captureOwnerRevisionSelection(data.selection);
+  const selectionSha256 = digest(selection);
   const {launcherRequestId,launcherSha256} = data;
   const launcher = {
     protocol,op:'mode',phase:'launcher',requestId:launcherRequestId,mode:'closed',profile:'owner-test-v1',
@@ -51,7 +54,7 @@ function pin(input) {
   };
   if (!matches(launcherRequestId,invocation) || !matches(launcherSha256,hash) ||
       digest(launcher) !== launcherSha256) fail();
-  return Object.freeze({...launcher,launcherSha256});
+  return {launcher:Object.freeze({...launcher,launcherSha256}), archiveSha256:live ? digest(selection.archive) : selectionSha256};
 }
 
 function accept(launcher,requestId,bytes) {
@@ -63,7 +66,11 @@ function accept(launcher,requestId,bytes) {
 
 // For independent transcript verification only. No session or capability.
 export function verifyOwnerRevisionTranscript(input,requestId,bytes) {
-  return accept(pin(input),requestId,bytes);
+  return accept(pin(input,false).launcher,requestId,bytes);
+}
+
+export function verifyOwnerRevisionLiveTranscript(input,requestId,bytes) {
+  return accept(pin(input,true).launcher,requestId,bytes);
 }
 
 function inspect(identity) {
@@ -87,16 +94,30 @@ const sessions = new WeakMap();
 export function assertClosedOwnerRevisionSelection(session, selection) {
   const validate = sessions.get(session);
   if (!validate) fail();
-  validate(selection);
+  validate(selection,false);
+}
+
+export function assertClosedOwnerRevisionLiveSelection(session, selection) {
+  const validate = sessions.get(session);
+  if (!validate) fail();
+  validate(selection,true);
 }
 
 let attempted = false;
 // The pinned launcher passes a nonblocking FD6. FD34 is inspected, never used.
 // The caller must terminate the generation on refusal, disconnect or drift.
-export async function negotiateClosedOwnerRevision(input) {
+export function negotiateClosedOwnerRevision(input) {
+  return negotiate(input,false);
+}
+
+export function negotiateClosedOwnerRevisionLive(input) {
+  return negotiate(input,true);
+}
+
+async function negotiate(input,live) {
   if (process.platform !== 'linux' || attempted) fail();
   attempted = true;
-  const launcher = pin(input);
+  const {launcher,archiveSha256} = pin(input,live);
   const buffer = Buffer.alloc(4097);
   let revoked = false;
   function check() {
@@ -120,9 +141,12 @@ export async function negotiateClosedOwnerRevision(input) {
       const report = accept(launcher,requestId,buffer.subarray(0,size));
       check();
       const session = Object.freeze({report,check});
-      sessions.set(session, selection => {
+      sessions.set(session, (selection,requireLive) => {
         try {
-          if (digest(captureOwnerRevisionSelection(selection)) !== launcher.selectionSha256) fail();
+          // A live selection can revalidate its own archive, never the reverse.
+          if (requireLive) {
+            if (!live || digest(captureOwnerRevisionLiveSelection(selection)) !== launcher.selectionSha256) fail();
+          } else if (digest(captureOwnerRevisionSelection(selection)) !== archiveSha256) fail();
           check();
         } catch {
           revoked = true;

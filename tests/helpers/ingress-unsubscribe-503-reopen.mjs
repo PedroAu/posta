@@ -1,4 +1,4 @@
-// Reconstruct one closed admission in a process with no HTTP listener, bearer
+// Reconstruct closed admissions in a process with no HTTP listener, bearer
 // or URL. Only the original cooperative lock can enter the private resolver.
 import assert from 'node:assert/strict';
 import { createHmac, randomUUID } from 'node:crypto';
@@ -20,15 +20,16 @@ assert.equal(process.env.NODE_ENV, 'test');
 assert.equal(process.platform, 'linux');
 const mode = process.argv[2];
 assert.ok(['admit', 'apply', 'repeat', 'corrupt', 'foreign'].includes(mode));
-const { root, evidencePin } = JSON.parse(readFileSync(0, 'utf8'));
+const { root, evidencePin, modes } = JSON.parse(readFileSync(0, 'utf8'));
 assert.equal(realpathSync(root.dir), root.dir);
 assert.match(root.dir, /^\/tmp\/posta-503-[a-zA-Z0-9]+\/posta-async-coordinator-[a-zA-Z0-9]+$/);
 assert.match(evidencePin, /^[a-f0-9]{64}$/);
+assert.ok(Array.isArray(modes) && modes.length > 0 && modes.length <= 2);
+assert.ok(modes.every((mode) => mode === 'manual' || mode === 'one-click'));
 const lock = createExperimentalCooperativeGlobalLock({ directory: root.dir });
-let held, failed, deliveryId;
+let held, lookup, failed, deliveryId;
 // This one-use local handle only selects the private lookup. Never treat a
 // supplied token, pin or payload as an authenticated unsubscribe reference.
-let handle = randomUUID();
 const withGlobalLock = (fn) =>
   lock.withGlobalLock(async (capability) => {
     held = capability;
@@ -39,12 +40,14 @@ const withGlobalLock = (fn) =>
     }
   });
 function resolveToken(candidate) {
-  if (!handle || candidate !== handle) throw Error('foreign lookup');
-  handle = undefined;
+  if (!lookup || candidate !== lookup.handle) throw Error('foreign lookup');
+  const { sequence } = lookup;
+  lookup = undefined;
   held.assertHeld();
   assert.equal(supervisorAllows(root), false);
   try {
-    const entry = recoverEvidence(root, evidencePin);
+    const entry = recoverEvidence(root, evidencePin, sequence, modes[sequence - 1]);
+    if (deliveryId !== undefined) assert.equal(entry.deliveryId, deliveryId);
     deliveryId = entry.deliveryId;
     return entry;
   } catch (error) {
@@ -56,24 +59,31 @@ function resolveToken(candidate) {
 }
 const f = privateIntakeFixture({ ordered: true, withGlobalLock, resolveToken }, root);
 try {
-  const result = f.coordinator.submitUnsubscribe(mode === 'foreign' ? randomUUID() : handle);
   if (mode === 'corrupt' || mode === 'foreign') {
+    lookup = { handle: randomUUID(), sequence: 1 };
+    const result = f.coordinator.submitUnsubscribe(mode === 'foreign' ? randomUUID() : lookup.handle);
     if (mode === 'corrupt') {
       await assert.rejects(result, (error) => error instanceof Error && error === failed);
-      assert.equal(handle, undefined);
+      assert.equal(lookup, undefined);
     } else {
       await assert.rejects(result, /foreign lookup/);
-      assert.ok(handle);
+      assert.ok(lookup);
     }
     assert.equal(f.spool.status().uncertain, true);
     assert.equal(f.external.prepare('SELECT count(*) n FROM log').get().n, 0);
   } else {
-    assert.deepEqual(await result, {
-      status: mode === 'admit' ? 'persisted' : 'duplicate',
-      clean: false,
-      httpAcknowledgementPermitted: false,
-    });
-    assert.equal(handle, undefined);
+    // The first process admits only the first occurrence and dies before MAIN.
+    // A fresh process reconciles both occurrences in their original order.
+    const count = mode === 'admit' ? 1 : modes.length;
+    for (let sequence = 1; sequence <= count; sequence++) {
+      lookup = { handle: randomUUID(), sequence };
+      assert.deepEqual(await f.coordinator.submitUnsubscribe(lookup.handle), {
+        status: mode === 'admit' ? 'persisted' : 'duplicate',
+        clean: false,
+        httpAcknowledgementPermitted: false,
+      });
+      assert.equal(lookup, undefined);
+    }
     // The private handle changes on restart. Only the authenticated delivery
     // identity is allowed into the existing spool's deduplication key.
     const { installationId, tenantId } = f.scope;
@@ -83,8 +93,9 @@ try {
       .digest();
     const read = new DatabaseSync(f.spoolPath, { readOnly: true });
     try {
-      const row = read.prepare('SELECT delivery FROM intake_spool_intents').get();
+      const [row, extra] = read.prepare('SELECT delivery FROM intake_spool_intents LIMIT 2').all();
       assert.ok(expected.equals(row.delivery));
+      assert.equal(extra, undefined);
     } finally {
       read.close();
     }

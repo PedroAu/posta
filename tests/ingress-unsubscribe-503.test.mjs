@@ -47,13 +47,15 @@ os.execv(sys.argv[1], sys.argv[1:])
   );
   assert.ifError(child.error);
   assert.equal(child.signal, 'SIGKILL', child.stderr);
-  const { root, posts, status, evidencePin } = JSON.parse(child.stdout);
+  const { root, posts, statuses, evidencePin } = JSON.parse(child.stdout);
+  const modes = scenario === 'evidence-pair' ? ['manual', 'one-click']
+    : [scenario.endsWith('one-click') ? 'one-click' : 'manual'];
   assert.equal(dirname(realpathSync(root.dir)), dir);
-  assert.equal(posts, 1);
-  assert.equal(status, 503);
+  assert.equal(posts, modes.length);
+  assert.deepEqual(statuses, modes.map(() => 503));
   if (scenario.startsWith('evidence-')) assert.match(evidencePin, /^[a-f0-9]{64}$/);
   else assert.equal(evidencePin, undefined);
-  return { root, evidencePin };
+  return { root, evidencePin, modes };
 }
 
 function checkMain(db, id) {
@@ -222,11 +224,11 @@ function reopen(installation, mode) {
   assert.equal(child.stdout, '');
 }
 
-for (const mode of ['manual', 'one-click', 'corrupt', 'wrong-pin', 'foreign']) {
+for (const mode of ['manual', 'one-click', 'pair', 'corrupt', 'wrong-pin', 'foreign']) {
   test('contended 503 recovers from private evidence after SIGKILL: ' + mode, {
     skip: process.platform !== 'linux',
   }, (t) => {
-    const installation = crashAfterResponse(t, mode === 'one-click' ? 'evidence-one-click' : 'evidence-manual');
+    const installation = crashAfterResponse(t, ['one-click', 'pair'].includes(mode) ? 'evidence-' + mode : 'evidence-manual');
     const { root } = installation;
     if (mode === 'corrupt') {
       const ledger = new DatabaseSync(join(root.dir, 'notice.sqlite'));
@@ -240,6 +242,7 @@ for (const mode of ['manual', 'one-click', 'corrupt', 'wrong-pin', 'foreign']) {
     const main = new DatabaseSync(join(root.dir, 'main.sqlite'), { readOnly: true });
     const spool = new DatabaseSync(join(root.dir, 'spool.sqlite'), { readOnly: true });
     const authority = new DatabaseSync(join(root.dir, 'authority.sqlite'), { readOnly: true });
+    const ledger = new DatabaseSync(join(root.dir, 'notice.sqlite'), { readOnly: true });
     try {
       const intents = () =>
         spool
@@ -261,7 +264,7 @@ for (const mode of ['manual', 'one-click', 'corrupt', 'wrong-pin', 'foreign']) {
         if (mode === 'wrong-pin') {
           const pin = installation.evidencePin;
           const changed = (pin.startsWith('0') ? '1' : '0') + pin.slice(1);
-          reopen({ root, evidencePin: changed }, 'corrupt');
+          reopen({ ...installation, evidencePin: changed }, 'corrupt');
         } else reopen(installation, mode);
         assert.deepEqual(intents(), []);
         assert.deepEqual(receipts(), []);
@@ -270,6 +273,21 @@ for (const mode of ['manual', 'one-click', 'corrupt', 'wrong-pin', 'foreign']) {
         assert.equal(supervisorAllows(root), false);
         return;
       }
+      const occurrences = () => ledger.prepare(
+        'SELECT seq,id,signature,mode,nonce,ciphertext,tag FROM evidence_notice JOIN evidence_capture USING(seq) ORDER BY seq',
+      ).all();
+      const originalOccurrences = occurrences();
+      assert.deepEqual(
+        originalOccurrences.map(({ seq, mode }) => ({ seq, mode })),
+        installation.modes.map((mode, index) => ({ seq: index + 1, mode })),
+      );
+      if (mode === 'pair') {
+        const [manual, oneClick] = originalOccurrences;
+        assert.notEqual(manual.id, oneClick.id);
+        assert.notEqual(manual.signature, oneClick.signature);
+        assert.notDeepEqual(manual.nonce, oneClick.nonce);
+        assert.notDeepEqual(manual.ciphertext, oneClick.ciphertext);
+      }
       // Die a second time after recording the original intent but before
       // replay. Repeat the same lookup in fresh processes before and after MAIN.
       reopen(installation, 'admit');
@@ -277,17 +295,20 @@ for (const mode of ['manual', 'one-click', 'corrupt', 'wrong-pin', 'foreign']) {
       const original = confirmed();
       assert.ok(id && original.length === 1 && original[0].operation_id);
       assert.deepEqual(intents(), [{ id, kind: 'unsubscribe', state: 'pending' }]);
+      assert.deepEqual(occurrences(), originalOccurrences);
       checkMain(main);
       checkNotice(root);
       for (const step of ['apply', 'repeat']) {
         reopen(installation, step);
         assert.deepEqual(confirmed(), original);
+        assert.deepEqual(occurrences(), originalOccurrences);
         assert.deepEqual(receipts(), [{ sequence: 1, intent_id: id }]);
         assert.deepEqual(intents(), [{ id, kind: 'unsubscribe', state: 'applied' }]);
         checkMain(main, id);
         checkNotice(root);
       }
     } finally {
+      ledger.close();
       authority.close();
       spool.close();
       main.close();

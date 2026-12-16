@@ -9,6 +9,7 @@ import { pathToFileURL } from 'node:url';
 import { canonical, sha, publicId, requireProof, signStatement } from './legacy-v0-admin-contract.mjs';
 import { authenticate, current, image, verifyFile, verifyIntent, scope } from './legacy-v0-first-generation-contract.mjs';
 import { projectFixture, installFixture } from './legacy-v0-first-generation-checkpoint.mjs';
+import { checkTarget, retired, transfer } from './legacy-v0-first-generation-restore.mjs';
 import { sealClone, writePhase } from './legacy-v0-first-generation-local.mjs';
 
 function init(reviews) {
@@ -20,6 +21,7 @@ function init(reviews) {
   const db = new DatabaseSync('record.sqlite');
   try {
     db.exec('CREATE TABLE binding(scope TEXT PRIMARY KEY, revision INTEGER NOT NULL, t TEXT NOT NULL, f TEXT NOT NULL)');
+    db.exec('CREATE TABLE effects(writer TEXT NOT NULL, nonce TEXT PRIMARY KEY)');
     db.prepare("INSERT INTO binding VALUES(?,0,'-','-')").run(canonical(scope));
   } finally { db.close(); }
   const { dev, ino } = lstatSync('record.sqlite', { bigint: true });
@@ -27,7 +29,8 @@ function init(reviews) {
   return { authority };
 }
 
-function registry({ action, input, nonce, crash }) {
+function registry(request) {
+  const { action, input, nonce, crash } = request;
   const registryPins = JSON.parse(readFileSync('pins', 'utf8'));
   const review = registryPins.reviews.find(p => p.observed === input?.request?.body);
   const pins = { ...review, authority: registryPins.authority };
@@ -39,7 +42,22 @@ function registry({ action, input, nonce, crash }) {
     db.exec('PRAGMA synchronous=FULL; BEGIN IMMEDIATE');
     const key = canonical(scope);
     const read = () => db.prepare('SELECT revision,t,f FROM binding WHERE scope=?').get(key);
+    function commit(revision, body) {
+      if (revision === 3) checkTarget(request.change);
+      if (crash === 'before-commit') process.exit(42);
+      db.exec('COMMIT');
+      if (crash === 'after-commit') process.exit(42);
+      if (revision === 3) checkTarget(request.change);
+      if (body === null) return { recorded:true };
+      const role = createPrivateKey({ key: readFileSync('role'), format: 'der', type: 'pkcs8' });
+      return { revision, signature: signStatement(body, role) };
+    }
     const prior = read();
+    if (['replace', 'inspect-replacement', 'probe-write'].includes(action)) {
+      const body = transfer(db, prior, pins, request);
+      return commit(read().revision, body);
+    }
+    requireProof(!retired());
     current(nonce, prior.revision, prior.t, prior.f);
     if (action === 'reserve') {
       verifyIntent(input, pins);
@@ -52,12 +70,7 @@ function registry({ action, input, nonce, crash }) {
         .run(input.f, key, input.t).changes === 1);
     } else requireProof(action === 'observe');
     const { revision, t, f } = read();
-    if (crash === 'before-commit') process.exit(42);
-    db.exec('COMMIT');
-    if (crash === 'after-commit') process.exit(42);
-    const body = current(nonce, revision, t, f);
-    const role = createPrivateKey({ key: readFileSync('role'), format: 'der', type: 'pkcs8' });
-    return { revision, signature: signStatement(body, role) };
+    return commit(revision, current(nonce, revision, t, f));
   } finally { db.close(); }
 }
 

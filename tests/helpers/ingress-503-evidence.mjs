@@ -156,7 +156,7 @@ export function captureEvidence(root,token,mode) {
   prepared.set(root,{digest:state.digest,count:state.count+1,pin});
   return pin;
 }
-export function recoverEvidence(root,expected,sequence=1) {
+export function recoverEvidence(root,expected,sequence=1,expectedMode) {
   requireState(isDigest(expected) && Number.isSafeInteger(sequence) && sequence >= 1);
   return withLedger(root,1,db => {
     const {row,digest} = frozen(db,root);
@@ -167,6 +167,7 @@ export function recoverEvidence(root,expected,sequence=1) {
       saved = decrypt(root,'index',row.id,row);
       const capture = rows[sequence-1];
       requested = decrypt(root,'capture',capture.id,capture);
+      requireState(expectedMode === undefined || capture.mode === expectedMode);
       return matchUnsubscribeEvidence(requested,[{pair:saved.subarray(0,64),
         deliveryId:hex(saved.subarray(64,96)),reference:saved.subarray(96)}]);
     } finally { saved?.fill(0); requested?.fill(0); }

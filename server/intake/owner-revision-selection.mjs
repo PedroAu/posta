@@ -26,3 +26,16 @@ export function captureOwnerRevisionSelection(input) {
   }
   return Object.freeze(Object.fromEntries(fields.map(key => [key, value[key]])));
 }
+
+// The sealed destination remains evidence. Its inode must never become the
+// mutable WAL database. The selection itself does not prove file ownership.
+export function captureOwnerRevisionLiveSelection(input) {
+  const {archive, activeMainDev, activeMainIno} =
+    capturePlainData(input, ['archive', 'activeMainDev', 'activeMainIno']);
+  const sealed = captureOwnerRevisionSelection(archive);
+  if (!uint64(activeMainDev) || !uint64(activeMainIno) || activeMainIno === '0' ||
+      (activeMainDev === sealed.mainDev && activeMainIno === sealed.mainIno)) {
+    throw new Error('Identidade física do MAIN ativo inválida.');
+  }
+  return Object.freeze({archive:sealed, activeMainDev, activeMainIno});
+}

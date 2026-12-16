@@ -24,11 +24,12 @@ assert.equal(process.env.NODE_ENV, 'test');
 assert.equal(process.platform, 'linux');
 assert.match(realpathSync(tmpdir()), /^\/tmp\/posta-503-[a-zA-Z0-9]+$/);
 const scenario = process.argv[2];
-const evidence = scenario === 'evidence-manual' || scenario === 'evidence-one-click';
+const evidence = ['evidence-manual', 'evidence-one-click', 'evidence-pair'].includes(scenario);
 assert.ok(evidence || ['manual', 'one-click', 'unconfirmed', 'contended'].includes(scenario));
-const automatic = scenario === 'one-click' || scenario === 'evidence-one-click';
+const modes = scenario === 'evidence-pair' ? ['manual', 'one-click']
+  : [scenario.endsWith('one-click') ? 'one-click' : 'manual'];
 const token = evidence ? randomBytes(32).toString('hex') : 'fixture-secret-token';
-const route = '/u/' + token + (automatic ? '/one-click' : '');
+const route = (mode) => '/u/' + token + (mode === 'one-click' ? '/one-click' : '');
 const seed = privateIntakeFixture({ ordered: true });
 const dir = dirname(seed.spoolPath);
 const main = new DatabaseSync(join(dir, 'main.sqlite'));
@@ -78,11 +79,11 @@ let posts = 0, observedMode;
 // Fixture supervisor only. Persist refusal before allowing the HTTP listener
 // to pass bytes to FD33, even if the coordinator cannot take the lock.
 server.prependListener('request', (req) => {
-  assert.ok(req.url === route && req.method === 'POST');
-  assert.equal(++posts, 1);
+  assert.ok(posts < modes.length && req.url === route(modes[posts]) && req.method === 'POST');
+  posts++;
   if (evidence) {
     observedMode = req.url.endsWith('/one-click') ? 'one-click' : 'manual';
-    ledger.reserveEvidenceNotice(root);
+    ledger.reserveEvidenceNotice(root, evidencePin);
   } else registerNotice(root);
 });
 const socketPath = join(dir, 'receiver.sock');
@@ -114,12 +115,13 @@ async function receive(held) {
   await finishOperationalIngressStagingClosed(coordinator, stage);
 }
 
-async function postOnce() {
+async function postOnce(mode) {
+  const automatic = mode === 'one-click';
   const req = request({
     socketPath,
     method: 'POST',
     agent: false,
-    path: route,
+    path: route(mode),
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
   });
   const response = once(req, 'response');
@@ -138,8 +140,13 @@ async function postOnce() {
 }
 
 async function crash(held) {
-  const [, status] = await Promise.all([receive(held), postOnce()]);
-  const proof = JSON.stringify({ root, posts, status, evidencePin });
+  const statuses = [];
+  // FD32/33 serializes exchanges. Keep one competing lock across both clients.
+  for (const mode of modes) {
+    const [, status] = await Promise.all([receive(held), postOnce(mode)]);
+    statuses.push(status);
+  }
+  const proof = JSON.stringify({ root, posts, statuses, evidencePin });
   if (evidence) {
     held.assertHeld();
     assert.equal(proof.includes(token), false);

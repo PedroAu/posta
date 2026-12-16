@@ -6,7 +6,7 @@ import { chmodSync, closeSync, fstatSync, mkdirSync, mkdtempSync, openSync, read
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { negotiateClosedOwnerRevision } from '../../server/intake/operational-owner-revision-scope.mjs';
+import { negotiateClosedOwnerRevision, negotiateClosedOwnerRevisionLive } from '../../server/intake/operational-owner-revision-scope.mjs';
 import { createOperationalV2DispatchChannelFixture, createOperationalV2DispatchClient } from '../../server/intake/operational-v2-dispatch-client.mjs';
 import { buildOperationalV2AuthorityResponse, captureOperationalV2AuthorityRequest } from '../../server/intake/operational-v2-authority-protocol.mjs';
 import { loadOperationalV2CoordinatorArtifactsFixture } from '../../server/intake/operational-v2-coordinator-artifact-loader-engine.mjs';
@@ -40,6 +40,7 @@ os.environ['INVOCATION_ID'] = '5' * 32
 os.execv(sys.argv[1], sys.argv[1:])
 `, process.execPath, `--test-name-pattern=^${pattern}$`, fileURLToPath(fileURL), '--local-fd6'],
   {encoding:'utf8', timeout:60000});
+  if (child.error) throw child.error;
   assert.equal(child.status, 0, child.stderr + child.stdout);
   assert.match(child.stdout, /isolated owner session completed/);
   return true;
@@ -54,13 +55,14 @@ export async function negotiateSnapshotSelection(pair) {
   };
   const frame = value => Buffer.from(JSON.stringify(value, (_, item) =>
     item && typeof item === 'object' ? Object.fromEntries(Object.entries(item).sort(([a], [b]) => a < b ? -1 : 1)) : item) + '\n');
+  const negotiate = pair.active ? negotiateClosedOwnerRevisionLive : negotiateClosedOwnerRevision;
   const launcher = {
-    protocol:'POSTA_SUPERVISOR_OPERATION_SCOPE_OWNER_REVISION_V1', op:'mode', phase:'launcher', requestId:'d'.repeat(32),
+    protocol:pair.active ? 'POSTA_SUPERVISOR_OPERATION_SCOPE_OWNER_REVISION_V2' : 'POSTA_SUPERVISOR_OPERATION_SCOPE_OWNER_REVISION_V1', op:'mode', phase:'launcher', requestId:'d'.repeat(32),
     mode:'closed', profile:'owner-test-v1', identity, pairVerified:false, grant:false, ack:false, deletePermitted:false,
     send:false, selectionSha256:sha(frame(pair.selection)), launcherSha256:null,
   };
   const launcherSha256 = sha(frame(launcher));
-  const pending = negotiateClosedOwnerRevision({selection:pair.selection, identity, launcherRequestId:launcher.requestId, launcherSha256});
+  const pending = negotiate({selection:pair.selection, identity, launcherRequestId:launcher.requestId, launcherSha256});
   const packet = Buffer.alloc(4097);
   const request = JSON.parse(packet.subarray(0, readSync(7, packet)));
   assert.deepEqual(request, {protocol:'POSTA_SUPERVISOR_OPERATION_SCOPE_V1',op:'mode',phase:'runtime',requestId:request.requestId});
@@ -103,12 +105,12 @@ async function backendRole(task) {
   }
 }
 
-export async function createOwnerRevisionOrigin(t, {physical = false, changeProof} = {}) {
+export async function createOwnerRevisionOrigin(t, {physical = false, changeProof, live} = {}) {
   assert.equal(process.argv[2], '--local-fd6');
   const {createOperationalV2FixtureState} = await import('./operational-v2-fixture-state.mjs');
   const {createOperationalV2InspectedDynamoAuthority} = await import('../../server/intake/inspected-dynamo-authority.mjs');
   let fixture, artifacts;
-  let pair = await snapshots(t, {useV2Identity:true, async authorityFactory({oldHead, newRoot, targetKey}) {
+  let pair = await snapshots(t, {useV2Identity:true, mutate:live?.seed, async authorityFactory({oldHead, newRoot, targetKey}) {
     fixture = await backendRole(() => createOperationalV2AuthorityFixture({
       handoverOverrides:{oldHead, newGenesis:{position:'0', version:'42', commitment:'0'.repeat(64), snapshot:newRoot}},
       genesisIntegrityKey:targetKey,
@@ -117,7 +119,9 @@ export async function createOwnerRevisionOrigin(t, {physical = false, changeProo
     const {verifiedHandover} = artifacts;
     return {verifiedHandover, finalizationBytes:mainCheckpointHistoricalFinalizationFixture(verifiedHandover)};
   }});
-  if (physical) pair = await pinSnapshots(t, pair, changeProof);
+  if (physical || live) pair = await pinSnapshots(t, pair, changeProof);
+  if (live) pair = live.open(t, pair);
+  const sharedTable = live && createOperationalV2FixtureState(fixture);
   const session = await negotiateSnapshotSelection(pair);
   const calls = [], responses = [];
   async function connect({mutateRows, mutateReply} = {}) {
@@ -132,7 +136,7 @@ export async function createOwnerRevisionOrigin(t, {physical = false, changeProo
     }));
     t.after(() => witness.close());
     const bindings = await witness.resolveBindings();
-    const table = createOperationalV2FixtureState(fixture);
+    const table = sharedTable ?? createOperationalV2FixtureState(fixture);
     let method;
     const backend = await backendRole(() => createOperationalV2InspectedDynamoAuthority({
       bindings:fixture.bindings, verifiedHandover:fixture.verifiedHandover, timeoutMs:2000, assertDispatchAllowed:() => true,
@@ -158,6 +162,18 @@ export async function createOwnerRevisionOrigin(t, {physical = false, changeProo
     const client = createOperationalV2DispatchClient({bindings, verifiedHandover:artifacts.verifiedHandover, channel});
     t.after(() => client.closeAndWait());
     return client;
+  }
+  if (live) {
+    const writer = await backendRole(() => createOperationalV2InspectedDynamoAuthority({
+      bindings:fixture.bindings, verifiedHandover:fixture.verifiedHandover, timeoutMs:2000,
+      assertDispatchAllowed:() => true, client:sharedTable.client,
+    }));
+    t.after(() => writer.closeAndWait());
+    live.attach((method, payload) => {
+      assert.ok(['reserve','observe','confirm'].includes(method));
+      assert.equal(payload.operationType,'auth-session');
+      return backendRole(() => writer[method](payload));
+    });
   }
   return {pair, session, client:await connect(), calls, responses, connect};
 }

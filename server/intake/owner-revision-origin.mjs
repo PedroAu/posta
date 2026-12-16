@@ -1,10 +1,11 @@
-// Closed genesis observation only. The caller owns pinned connections, host
+// Closed point-in-time observation only. The caller owns pinned connections, host
 // artifacts and continuous exclusion. No reservation or recovery is attempted.
 import { capturePlainData } from '../plain-data.mjs';
 import { requireSynchronousGuard } from './guard-result.mjs';
 import { inspectOperationalV2DispatchHandover } from './operational-v2-dispatch-client.mjs';
-import { assertClosedOwnerRevisionSelection } from './operational-owner-revision-scope.mjs';
-import { captureOwnerRevisionSelection, verifyClosedOwnerRevisionCatalogue } from './owner-revision-catalogue.mjs';
+import { assertClosedOwnerRevisionSelection, assertClosedOwnerRevisionLiveSelection } from './operational-owner-revision-scope.mjs';
+import { captureOwnerRevisionLiveSelection } from './owner-revision-selection.mjs';
+import { captureOwnerRevisionSelection, verifyClosedOwnerRevisionCatalogue, inspectOwnerRevisionLoginHead } from './owner-revision-catalogue.mjs';
 
 const message = 'Origem da revisão do titular indisponível.';
 const fail = () => { throw new Error(message); };
@@ -26,30 +27,50 @@ function version(db) {
 // The V2 client authenticates a new request UUID, body digest, identity and
 // reply for each RPC. Never accept a caller-provided result or reuse a report.
 export async function verifyClosedOwnerRevisionOrigin(session, client, input) {
+  return observeOrigin(session, client, input, false);
+}
+
+// Internal logical audit only. The caller checks the active DB handle, sidecars
+// and authentication key, and must hold the same fence across both RPCs.
+export async function verifyClosedOwnerRevisionLiveOrigin(session, client, input) {
+  return observeOrigin(session, client, input, true);
+}
+
+async function observeOrigin(session, client, input, live) {
   try {
-    const data = exact(input, fields);
-    const selection = captureOwnerRevisionSelection(data.selection);
+    const {activeDb, ...data} = exact(input, live ? [...fields, 'activeDb'] : fields);
+    const liveSelection = live && captureOwnerRevisionLiveSelection(data.selection);
+    const selection = live ? liveSelection.archive : captureOwnerRevisionSelection(data.selection);
     const source = exact(data.source, snapshotFields), target = exact(data.target, snapshotFields);
     const catalogue = {...data, selection, source, target};
     const check = () => {
       requireSynchronousGuard(data.assertFence(), message, false);
-      assertClosedOwnerRevisionSelection(session, selection);
+      if (live) assertClosedOwnerRevisionLiveSelection(session, liveSelection);
+      else assertClosedOwnerRevisionSelection(session, selection);
       const handover = inspectOperationalV2DispatchHandover(client, 'host');
       const status = client.status();
       if (handover !== data.verifiedHandover || handover.digest !== selection.originSha256 ||
           status.busy || status.uncertain || status.closed || status.channelBroken) fail();
     };
     check();
-    const before = [version(source.db), version(target.db)];
+    const databases = [source.db, target.db];
+    if (live) databases.push(activeDb);
+    const before = databases.map(version);
     const stable = () => {
       check();
-      if (version(source.db) !== before[0] || version(target.db) !== before[1]) fail();
+      if (databases.some((db, i) => version(db) !== before[i])) fail();
     };
     // This audit authenticates the physical journal at the signed genesis.
     // No SQLite transaction spans a dispatch await.
     verifyClosedOwnerRevisionCatalogue(session, catalogue);
     stable();
-    const head = data.verifiedHandover.payload.newGenesis;
+    const auditLive = () => inspectOwnerRevisionLoginHead(target, activeDb, selection, () => {
+      requireSynchronousGuard(data.assertFence(), message, false);
+      assertClosedOwnerRevisionLiveSelection(session, liveSelection);
+      return true;
+    });
+    const head = live ? await auditLive() : data.verifiedHandover.payload.newGenesis;
+    stable();
     const payload = {expectedVersion:head.version, previousPosition:head.position, previousCommitment:head.commitment};
     for (const observe of [client.observeHead, client.observeFinalization]) {
       const outcome = await observe(payload);
@@ -58,7 +79,13 @@ export async function verifyClosedOwnerRevisionOrigin(session, client, input) {
     }
     const report = verifyClosedOwnerRevisionCatalogue(session, catalogue);
     stable();
+    if (live) {
+      const current = await auditLive();
+      stable();
+      if (['version','position','commitment','snapshot'].some(field => current[field] !== head[field])) fail();
+    }
     // Point-in-time observations do not grant ongoing authority or admission.
-    return Object.freeze({...report, authorityHeadObserved:true, finalizationObserved:true});
+    const observed = {...report, authorityHeadObserved:true, finalizationObserved:true};
+    return Object.freeze(live ? {...observed, genesisOnly:false, headPosition:head.position, headVersion:head.version} : observed);
   } catch { fail(); }
 }

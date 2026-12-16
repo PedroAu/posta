@@ -151,3 +151,23 @@ test('notice insertion failure rolls back the pending bit and leaves an independ
   } finally { db.close(); }
 });
 }
+
+for (const statement of ['UPDATE ON veto', 'INSERT ON evidence_notice']) {
+  test('ignored write cannot count a second occurrence with the veto already pending: ' + statement, t => {
+    process.env.NODE_ENV = 'test';
+    const root = lab(t);
+    const pin = captureEvidence(root,input.token,'manual');
+    const db = new DatabaseSync(join(root.dir,'notice.sqlite'));
+    try {
+      const readNotices = () => db.prepare('SELECT * FROM evidence_notice ORDER BY seq').all();
+      const original = readNotices();
+      db.exec(`CREATE TRIGGER ignore_second BEFORE ${statement} BEGIN SELECT RAISE(IGNORE); END`);
+      assert.throws(() => reserveEvidenceNotice(root,pin));
+      assert.equal(db.prepare('SELECT pending FROM veto').get().pending,1);
+      assert.deepEqual(readNotices(),original);
+      assert.equal(readFileSync(join(root.dir,'unavailable')).length,0);
+      assert.equal(supervisorAllows(root),false);
+      assert.throws(() => recoverEvidence(root,pin));
+    } finally { db.close(); }
+  });
+}

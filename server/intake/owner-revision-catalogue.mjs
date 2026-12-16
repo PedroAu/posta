@@ -8,7 +8,7 @@ import { assertClosedOwnerRevisionSelection } from './operational-owner-revision
 import { requireSynchronousGuard } from './guard-result.mjs';
 import { FRESHNESS_JOURNAL_SCHEMA } from './journal-schema.mjs';
 import { authenticateMainCheckpointV2JournalHead, closeFreshnessJournalVerifier,
-  createMainCheckpointV2JournalHeadVerifier } from './freshness-journal-verifier.mjs';
+  createMainCheckpointV2JournalHeadVerifier, createMainCheckpointV2JournalVerifier, inspectFreshnessJournal } from './freshness-journal-verifier.mjs';
 import { assertMainCheckpointV2AnchorBinding, canonicalMainCheckpointV2AnchorBytes,
   parseMainCheckpointAnchor } from './main-checkpoint-v2-anchor.mjs';
 import { inspectMainCheckpointV2Catalogue, scanMainCheckpointV2Table } from './main-checkpoint-v2.mjs';
@@ -115,6 +115,20 @@ function bindOrigin(selection, source, target, verifiedHandover, finalizationByt
   return p;
 }
 
+function auditGateway(config, anchor, head) {
+  const {db} = config;
+  const gateway = openMainCheckpointV2Gateway({...config, expectedRoot:head.snapshot});
+  try {
+    if (!equal(describeMainCheckpointV2Gateway(gateway), anchor.checkpoint, ['schemaHash', 'indexCatalogHash']) ||
+        db.prepare('PRAGMA main.foreign_key_check').get()) fail();
+    checkLedger(db);
+    return gateway;
+  } catch (error) {
+    closeMainCheckpointV2Gateway(gateway);
+    throw error;
+  }
+}
+
 function withSnapshot({anchor, config}, expectedHead, businessHash, inspect) {
   const {db, assertFence} = config;
   const verifier = createMainCheckpointV2JournalHeadVerifier(config);
@@ -125,10 +139,7 @@ function withSnapshot({anchor, config}, expectedHead, businessHash, inspect) {
     const head = authenticateMainCheckpointV2JournalHead(verifier);
     if (!equal(head, expectedHead, headFields) || head.journalVerified !== true ||
         checkpointBusinessCatalogueHashV2(db) !== businessHash) fail();
-    gateway = openMainCheckpointV2Gateway({...config, expectedRoot:head.snapshot});
-    if (!equal(describeMainCheckpointV2Gateway(gateway), anchor.checkpoint, ['schemaHash', 'indexCatalogHash']) ||
-        db.prepare('PRAGMA main.foreign_key_check').get()) fail();
-    checkLedger(db);
+    gateway = auditGateway(config, anchor, head);
     inspect(inspectMainCheckpointV2Catalogue(config).tables, head);
     assertFence();
     if (!equal(authenticateMainCheckpointV2JournalHead(verifier), expectedHead, headFields)) fail();
@@ -142,11 +153,7 @@ function withSnapshot({anchor, config}, expectedHead, businessHash, inspect) {
   }
 }
 
-function checkPreservation(source, before, target, after, selection) {
-  const tables = new Map(after.map(table => [table.name, table]));
-  if (tables.size !== before.length + 1 || !tables.has('campaign_revision_receipts') ||
-      target.db.prepare('SELECT 1 FROM main.campaign_revision_receipts LIMIT 1').get() ||
-      target.db.prepare('SELECT 1 FROM main.campaign_schedule_stage_scope UNION ALL SELECT 1 FROM main.campaign_schedule_publish_scope LIMIT 1').get()) fail();
+function checkRows(source, before, target, tables) {
   // Compare typed rows, preserving duplicates without assuming rowid order.
   const rows = (config, table) => Array.from(scanMainCheckpointV2Table(config.db, table), row => {
     config.assertFence();
@@ -158,6 +165,14 @@ function checkPreservation(source, before, target, after, selection) {
     const left = rows(source, table), right = rows(target, copy);
     if (left.length !== right.length || left.some((value, i) => value !== right[i])) fail();
   }
+}
+
+function checkPreservation(source, before, target, after, selection) {
+  const tables = new Map(after.map(table => [table.name, table]));
+  if (tables.size !== before.length + 1 || !tables.has('campaign_revision_receipts') ||
+      target.db.prepare('SELECT 1 FROM main.campaign_revision_receipts LIMIT 1').get() ||
+      target.db.prepare('SELECT 1 FROM main.campaign_schedule_stage_scope UNION ALL SELECT 1 FROM main.campaign_schedule_publish_scope LIMIT 1').get()) fail();
+  checkRows(source, before, target, tables);
   const bound = target.db.prepare(`SELECT 1 FROM main.users u JOIN main.tenants t ON t.id=u.tenant
     JOIN main.entities e ON e.tenant=t.id WHERE t.demo=0 AND t.id=? AND u.id=?
     AND typeof(u.email)='text' AND CAST(lower(u.email) AS BLOB)=CAST(? AS BLOB) AND e.kind='campaigns' AND e.id=?`);
@@ -205,4 +220,48 @@ export function verifyClosedOwnerRevisionCatalogue(session, input) {
     check();
     return true;
   }});
+}
+
+// Internal second stage after the sealed pair audit. The V4 anchor belongs to
+// the archive. The separate active inode must be bound by the live FD6 pin.
+// This stage supports only the login/logout interval before the first review.
+export async function inspectOwnerRevisionLoginHead(target, db, selection, assertFence) {
+  const sealed = captureSnapshot(target, assertFence);
+  const {anchor} = sealed;
+  const config = {...sealed.config, db};
+  const bootstrap = createMainCheckpointV2JournalHeadVerifier(config);
+  let gateway, verifier;
+  try {
+    db.exec('BEGIN');
+    const head = authenticateMainCheckpointV2JournalHead(bootstrap);
+    if (head.journalVerified !== true || checkpointBusinessCatalogueHashV2(db) !== selection.catalogueSha256 ||
+        db.prepare("SELECT 1 FROM main.posta_freshness_log WHERE operation_type NOT IN ('auth-session','cancel-auth-session') LIMIT 1").get()) fail();
+    gateway = auditGateway(config, anchor, head);
+    const authTables = new Set(['sessions','login_operations','logout_operations','logout_operation_keys']);
+    const tables = inspectMainCheckpointV2Catalogue(config).tables;
+    target.db.exec('BEGIN');
+    try {
+      const before = inspectMainCheckpointV2Catalogue(sealed.config).tables;
+      if (tables.length !== before.length) fail();
+      checkRows(sealed.config, before.filter(table => !authTables.has(table.name)), config,
+        new Map(tables.map(table => [table.name, table])));
+    } finally { target.db.exec('ROLLBACK'); }
+    if (db.prepare(`SELECT 1 FROM logout_operations o LEFT JOIN logout_operation_keys k ON k.operation_id=o.operation_id
+        WHERE k.key_id IS NULL OR k.key_id!=? OR k.state!='confirmed'
+        UNION ALL SELECT 1 FROM logout_operation_keys k LEFT JOIN logout_operations o ON o.operation_id=k.operation_id
+        WHERE o.operation_id IS NULL LIMIT 1`).get(anchor.authFingerprintKeyId)) fail();
+    db.exec('ROLLBACK');
+    verifier = createMainCheckpointV2JournalVerifier(config, gateway);
+    db.exec('BEGIN');
+    const full = await inspectFreshnessJournal(verifier);
+    assertFence();
+    if (!equal(head, full, headFields) || full.journalVerified !== true || full.snapshotVerified !== true) fail();
+    return full;
+  } finally {
+    try {
+      if (verifier) closeFreshnessJournalVerifier(verifier);
+      if (gateway) closeMainCheckpointV2Gateway(gateway);
+      closeFreshnessJournalVerifier(bootstrap);
+    } finally { if (db.isTransaction) db.exec('ROLLBACK'); }
+  }
 }

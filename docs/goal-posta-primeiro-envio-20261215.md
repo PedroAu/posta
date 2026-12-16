@@ -4,7 +4,9 @@
 
 ## Objetivo vigente
 
-Trabalhar exclusivamente no Posta até comprovar a entrega do primeiro teste interno em produção. Priorizar a liberação hoje e continuar sem teto de tokens, sem pausa por consumo semanal e sem prazo de expiração do projeto. Esta instrução substitui a parada em 27% do texto original do goal. Os limites da plataforma continuam aplicáveis.
+Implantar em produção a versão validada do Posta e confirmar com Pedro o recebimento do primeiro teste interno. Trabalhar exclusivamente no Posta, com prioridade para hoje, até cumprir esse objetivo.
+
+**Execução sem limite de consumo ou de duração definido pelo projeto.** Manter o goal ativo sem teto de tokens, sem pausa por uso semanal e sem data de expiração. Esta orientação substitui todas as regras anteriores de orçamento e pausa por consumo. Aplicam-se os limites da plataforma.
 
 Orion coordena quatro frentes em paralelo, com modelos adequados à complexidade de cada tarefa. A equipe deve concluir o motor e a recuperação, preparar a migração preservando o histórico, proteger os descadastros e eventos e validar a instalação. Corrigir as falhas de integração, obter revisão independente, fazer commit e push e implantar a mesma revisão aprovada pelo CI.
 
@@ -22,8 +24,8 @@ Orion integra a frente 4 e distribui as outras três entre subagentes. Cada arqu
 
 | Frente e responsável | Próxima entrega | Critério de aceite |
 | --- | --- | --- |
-| 1. Motor e recuperação · @dev · [1.1](stories/1.1.story.md) e [1.1.1](stories/1.1.1.story.md) | Vincular à [origem conferida](architecture/owner-revision-provenance-20261216.md) a base ativa da mesma geração. Provar login, reinício e inspeção em 0019, depois revisão e aprovação por operação. | Confirmar cada operação uma vez. Demonstrar que repetição, reinício ou confirmação perdida não duplicam efeitos. |
-| 2. Migração · @data-engineer · [1.1.2](stories/1.1.2.story.md) | Definir e conferir a sucessão do vínculo se a restauração substituir o arquivo físico. Provar contenção da instalação antiga e recuperação após perda do servidor. | Comprovar recuperação, reversão e preservação de contatos, consentimentos, supressões e fila. Demonstrar que senha, sessões e chave antigas não funcionam. |
+| 1. Motor e recuperação · @dev · [1.1](stories/1.1.story.md) e [1.1.1](stories/1.1.1.story.md) | Integrar a [reabertura do banco ativo](architecture/owner-revision-provenance-20261216.md) ao coordenador e ao supervisor. Provar login, reinício dos processos e inspeção em 0019, depois revisão e aprovação por operação. | Confirmar cada operação uma vez. Demonstrar que repetição, reinício ou confirmação perdida não duplicam efeitos. |
+| 2. Migração · @data-engineer · [1.1.2](stories/1.1.2.story.md) | Revisar a [sucessão de arquivo](architecture/proposta-restauracao-inode-v0-20261216.md). Provar contenção dos escritores da instalação antiga e recuperação após perda do servidor. | Comprovar recuperação, reversão e preservação de contatos, consentimentos, supressões e fila. Demonstrar que senha, sessões e chave antigas não funcionam. |
 | 3. Eventos e descadastros · @architect com @dev · [0.2](stories/0.2.story.md) e [0.2.1](stories/0.2.1.story.md) | Validar a recuperação de vários pedidos simultâneos após 503, a cobertura das fontes e o veto no transporte real. | Confirmar eventos só após gravação durável. Garantir que um aviso recebido antes da transmissão impeça o envio, inclusive após reinício. |
 | 4. Instalação e aceite · Orion com @devops e @qa | Conferir o pacote e os serviços, conter gravações da instalação antiga e ensaiar a reversão. @devops executa commit, push e deploy. | Obter CI aprovado e revisão independente. Verificar a mesma revisão em execução no servidor e a saúde dos serviços. |
 
@@ -137,3 +139,11 @@ Pedro reativou o goal e retirou os limites de consumo do projeto. Na retomada, c
 - **11h34.** O lote Q passou nas 13 verificações físicas da [procedência experimental](architecture/owner-revision-provenance-20261216.md). A [recuperação da migração](stories/1.1.2.story.md) passou nos três testes em Linux e macOS após perda dos processos, com a custódia externa de laboratório e os arquivos preservados. Nenhuma instalação foi ativada.
 - **11h39.** Após a revisão da [recuperação de descadastro](stories/0.2.1.story.md), a verificação recusa colisões em todo o índice fornecido e a transação registra o veto e a ocorrência juntos. O Linux passou nos 42 casos finais, inclusive abortar e ignorar a inserção. O caminho HTTP ainda cobre um pedido por instalação sintética. A verificação de duas ocorrências cobre o registro isolado. A publicação do código não autoriza remover o bloqueio de envio.
 - **11h40.** O [CI do lote P](https://github.com/PedroAu/posta/actions/runs/49819590586) passou em 14/14. O Node local do lote Q passou com 2.376 aprovações e 345 omissões. Durante a suíte, o recorte de evidência foi ampliado. A versão final desses arquivos passou nos 42 casos Linux e nos sete testes portáveis dirigidos. Python com 836 aprovações e 215 omissões. Lint com seis informes, tipos, build, denylist, actionlint e diff aprovados.
+
+### 16/12 · Lote R · Reabertura em 0019
+
+- A [Story 1.1](stories/1.1.story.md) distingue a origem histórica do arquivo ativo. O laboratório reconheceu a sessão no WAL e após incorporar as alterações ao arquivo principal. Recusou confirmação pendente, retorno a estado antigo, cookie de outra sessão e login sem a operação correspondente. A [negociação do supervisor](qa/owner-revision-live-closed-20261216.json) passou em 26/26 cenários separados. O reinício conjunto dos processos e a inspeção operacional da revisão continuam pendentes.
+- Na [Story 1.1.2](stories/1.1.2.story.md), o ensaio de troca de arquivo manteve o escritor antigo bloqueado. Após a revisão de QA, o verificador usa o mesmo descritor para ler e identificar a cópia. A garantia se restringe aos participantes do protocolo de teste.
+- Na [Story 0.2.1](stories/0.2.1.story.md), dois pedidos sequenciais de descadastro receberam 503 sob a mesma disputa. Após duas interrupções, as ocorrências foram recuperadas em ordem com uma única revogação. Faltam recepção simultânea, custódia operacional e contenção no transporte real.
+- O conjunto Linux passou em 71/71 com usuário sem privilégios e sem rede. O Python passou com 839 aprovações e 215 omissões. Lint, tipos, build, denylist, actionlint e conferência do diff passaram. QA aprovou o recorte local. Sem alteração na AWS, implantação ou envio.
+- O Node local passou com 2.383 aprovações e 348 omissões. A suíte já estava em execução quando foram adicionados os testes de WAL e de restauração. A rodada Linux acima incluiu as duas suítes novas.

@@ -1,0 +1,174 @@
+// Story 1.1.2 AC4. Offline, disposable, and strictly synthetic.
+import assert from 'node:assert/strict';
+import { generateKeyPairSync } from 'node:crypto';
+import { lstatSync, readFileSync, renameSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
+import { basename, join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import test from 'node:test';
+import { pathToFileURL } from 'node:url';
+import { publicId, signStatement } from './helpers/legacy-v0-admin-contract.mjs';
+import { verifyInstalled } from './helpers/legacy-v0-first-generation-checkpoint.mjs';
+import { authenticate, image } from './helpers/legacy-v0-first-generation-contract.mjs';
+import { challenge, inventory, invoke, openController } from './helpers/legacy-v0-first-generation-controller.mjs';
+import { custodyBody, probeBody, restored, restoreBody } from './helpers/legacy-v0-first-generation-restore.mjs';
+import { directory, prepare } from './helpers/legacy-v0-first-generation-review.mjs';
+
+async function fixture(t) {
+  const owner = generateKeyPairSync('ed25519');
+  const { pins, key, reviewer, evidence, sign } = await prepare(t, owner);
+  const authority = directory(t, 'posta-v0-first-authority-');
+  const clone = directory(t, 'posta-v0-first-clone-');
+  const { authority:id } = invoke(authority, { action:'init', pins:[pins] });
+  const lab = openController({ pins, key, reviewer, evidence, initial:sign(id), authority, clone });
+  t.after(lab.close);
+  const intent = lab.load();
+  lab.observe(0, intent);
+  assert.ok(lab.call('reserve', intent));
+  const input = (await lab.build())();
+  assert.ok(lab.call('bind', input));
+  lab.observe(2, input);
+  const source = join(clone, 'main.sqlite');
+  const bytes = readFileSync(source);
+  function authorize() {
+    const dir = directory(t, 'posta-v0-first-clone-');
+    const path = join(dir, 'main.sqlite');
+    writeFileSync(path, bytes, { flag:'wx', mode:0o400, flush:true });
+    const url = pathToFileURL(path);
+    const file = image(url);
+    const db = new DatabaseSync(path, { readOnly:true });
+    const secret = Buffer.from(key);
+    try {
+      db.exec('PRAGMA trusted_schema=OFF; PRAGMA foreign_keys=ON; PRAGMA recursive_triggers=ON');
+      verifyInstalled(db, input, secret, () => {
+        const stat = lstatSync(path, { bigint:true });
+        return stat.isFile() && stat.nlink === 1n && String(stat.dev) === file[0] && String(stat.ino) === file[1];
+      });
+      assert.deepEqual(image(url), file);
+    } finally { secret.fill(0); db.close(); }
+    const writer = generateKeyPairSync('ed25519');
+    const change = { target:basename(dir), file, signer:publicId(writer.publicKey) };
+    const body = restoreBody(input, change);
+    change.owner = signStatement(body, owner.privateKey);
+    const approval = custodyBody(body, change.owner);
+    change.custodian = reviewer.sign(approval).signature;
+    const receipt = authenticate(pins.custodian, approval, change.custodian);
+    const nonce = challenge();
+    const signature = signStatement(probeBody(nonce, receipt), writer.privateKey);
+    return { path, change, receipt, probe:{ action:'probe-write', writer:receipt, nonce, signature, change } };
+  }
+  const call = request => invoke(authority, { input, nonce:challenge(), ...request });
+  const old = { action:'probe-write', writer:input.f };
+  const database = () => new DatabaseSync(join(authority, 'record.sqlite'));
+  function effects() {
+    const db = database();
+    try { return db.prepare('SELECT writer FROM effects').all().map(row => row.writer); }
+    finally { db.close(); }
+  }
+  return { lab, input, authority, clone, id, authorize, call, old, database, effects };
+}
+
+test('AC4 restore: both original roles must authorize the exact successor, including inode and signer', async t => {
+  const { input, authority, clone, authorize, call, lab, effects } = await fixture(t);
+  const { change, path } = authorize();
+  const other = authorize();
+  const inspect = () => [authority, clone].map(inventory);
+  const before = inspect();
+  for (const invalid of [undefined, { ...change, extra:true }, { ...change, owner:undefined },
+    { ...change, custodian:other.change.custodian }, { ...change, signer:other.change.signer },
+    { ...change, file:input.file }, { ...change, owner:input.ownerSignature }]) {
+    assert.equal(call({ action:'replace', change:invalid }), null);
+  }
+  renameSync(path, path + '.original');
+  symlinkSync(path + '.original', path);
+  assert.equal(call({ action:'replace', change }), null);
+  unlinkSync(path);
+  writeFileSync(path, readFileSync(path + '.original'), { flag:'wx', mode:0o400 });
+  assert.equal(call({ action:'replace', change }), null);
+  renameSync(path + '.original', path);
+  writeFileSync(path + '-wal', 'synthetic WAL', { flag:'wx' });
+  assert.equal(call({ action:'replace', change }), null);
+  assert.deepEqual(inspect(), before);
+  lab.observe(2, input);
+  assert.deepEqual(effects(), []);
+});
+
+test('AC4 restore: in-flight writer excludes replacement, lost commit reply fences old writers and replays', async t => {
+  const { input, authority, clone, lab, id, authorize, call, old, database, effects } = await fixture(t);
+  const { path, change, receipt, probe } = authorize();
+  const other = authorize();
+  const before = inventory(clone);
+  const db = database();
+  try {
+    db.exec('BEGIN IMMEDIATE');
+    db.prepare('INSERT INTO effects(writer,nonce) VALUES(?,?)').run(input.f, challenge());
+    assert.equal(call({ action:'replace', change }), null);
+    db.exec('ROLLBACK');
+  } finally { db.close(); }
+  lab.observe(2, input);
+  call({ action:'replace', change, crash:'after-commit' });
+  const nonce = challenge();
+  const reply = call({ action:'inspect-replacement', change, nonce });
+  assert.equal(reply.revision, 3);
+  authenticate(id, restored(nonce, input, receipt), reply.signature);
+  assert.throws(() => authenticate(id, restored(challenge(), input, receipt), reply.signature));
+  assert.equal(call({ action:'replace', change }), null);
+  assert.equal(call({ action:'replace', change:other.change }), null);
+  assert.equal(call({ action:'inspect-replacement', change:other.change }), null);
+  assert.throws(() => lab.observe(2, input));
+  await assert.rejects(lab.reopen(input));
+  assert.equal(lab.call('bind', input), null);
+  assert.equal(call(old), null);
+  assert.equal(call({ ...old, change }), null);
+  assert.equal(call({ ...probe, signature:other.probe.signature }), null);
+  assert.deepEqual(effects(), []);
+  renameSync(path, path + '.original');
+  writeFileSync(path, readFileSync(path + '.original'), { flag:'wx', mode:0o400 });
+  assert.equal(call({ action:'inspect-replacement', change }), null);
+  assert.equal(call(probe), null);
+  renameSync(path + '.original', path);
+  const marker = join(authority, 'retired');
+  renameSync(marker, marker + '.offline');
+  assert.equal(call(probe), null);
+  assert.equal(call(old), null);
+  renameSync(marker + '.offline', marker);
+  assert.deepEqual(call(probe), { recorded:true });
+  assert.equal(call(probe), null);
+  assert.equal(call(old), null);
+  assert.deepEqual(effects(), [receipt]);
+  assert.deepEqual(inventory(clone), before);
+
+  // An old BOUND row restored on the very same registry inode cannot override
+  // the surviving retirement marker, even if the effects table also regresses.
+  const rollback = database();
+  try {
+    rollback.exec('BEGIN IMMEDIATE; DELETE FROM effects');
+    assert.equal(rollback.prepare('UPDATE binding SET revision=2,f=? WHERE revision=3').run(input.f).changes, 1);
+    rollback.exec('COMMIT');
+  } finally { rollback.close(); }
+  assert.throws(() => lab.observe(2, input));
+  assert.equal(call(old), null);
+  assert.equal(call(probe), null);
+  assert.equal(call({ action:'replace', change }), null);
+  assert.deepEqual(effects(), []);
+});
+
+test('AC4 restore: committed prior effect blocks handoff of a stale snapshot', async t => {
+  const { authorize, call, old, input, lab, effects } = await fixture(t);
+  const { change } = authorize();
+  assert.deepEqual(call(old), { recorded:true });
+  assert.equal(call({ action:'replace', change }), null);
+  lab.observe(2, input);
+  assert.deepEqual(effects(), [input.f]);
+});
+
+test('AC4 restore: interruption after retirement but before commit keeps both writers closed', async t => {
+  const { authorize, call, old, input, lab, effects } = await fixture(t);
+  const { change, probe } = authorize();
+  call({ action:'replace', change, crash:'before-commit' });
+  assert.throws(() => lab.observe(2, input));
+  assert.equal(call({ action:'inspect-replacement', change }), null);
+  assert.equal(call({ action:'replace', change }), null);
+  assert.equal(call(old), null);
+  assert.equal(call(probe), null);
+  assert.deepEqual(effects(), []);
+});

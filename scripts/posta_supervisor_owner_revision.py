@@ -10,6 +10,7 @@ import re
 
 _REQUEST = 'POSTA_SUPERVISOR_OPERATION_SCOPE_V1'
 _RESPONSE = 'POSTA_SUPERVISOR_OPERATION_SCOPE_OWNER_REVISION_V1'
+_LIVE_RESPONSE = 'POSTA_SUPERVISOR_OPERATION_SCOPE_OWNER_REVISION_V2'
 _PLAN = 'c629cc6c706cb25253a7a64a17f87d23cec6403c2341ab43aad4a235aa2ec068'
 _CATALOGUE = 'f4b3ee8336e76a7fded887699c9716589c6de3ccf6950dc7b92ebbef38bc7084'
 _UUID4 = r'[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}'
@@ -59,6 +60,20 @@ def selection_sha256(selection):
     return _digest(selection)
 
 
+def live_selection_sha256(selection):
+    """Bind a distinct active MAIN to the exact historical selection."""
+    _fields(selection, 'archive', 'activeMainDev', 'activeMainIno')
+    archive = selection['archive']
+    selection_sha256(archive)
+    for key in ('activeMainDev', 'activeMainIno'):
+        _matches(selection[key], r'0|[1-9][0-9]{0,19}')
+        _require(int(selection[key]) < 2**64)
+    _require(selection['activeMainIno'] != '0')
+    _require((selection['activeMainDev'], selection['activeMainIno']) !=
+             (archive['mainDev'], archive['mainIno']))
+    return _digest(selection)
+
+
 def _identity(identity):
     _fields(identity, 'localGeneration', 'bootId', *_INVOCATIONS, *_INODES, 'releaseSha256')
     for key in ('localGeneration', 'bootId'):
@@ -82,8 +97,8 @@ def _request_id(request, phase):
     return request['requestId']
 
 
-def _reply(phase, request_id, identity, selection_hash, launcher_hash):
-    return dict(protocol=_RESPONSE, op='mode', phase=phase, requestId=request_id,
+def _reply(protocol, phase, request_id, identity, selection_hash, launcher_hash):
+    return dict(protocol=protocol, op='mode', phase=phase, requestId=request_id,
                 mode='closed', profile='owner-test-v1', identity=identity,
                 pairVerified=phase == 'runtime', grant=False, ack=False,
                 deletePermitted=False, send=False, selectionSha256=selection_hash,
@@ -92,10 +107,18 @@ def _reply(phase, request_id, identity, selection_hash, launcher_hash):
 
 def validate_launcher(request, response, selection):
     """Validate the decoded launcher frame. Local FD and host checks remain mandatory."""
+    return _validate_launcher(request, response, selection_sha256(selection), _RESPONSE)
+
+
+def validate_live_launcher(request, response, selection):
+    return _validate_launcher(request, response, live_selection_sha256(selection), _LIVE_RESPONSE)
+
+
+def _validate_launcher(request, response, selection_hash, protocol):
     request_id = _request_id(request, 'launcher')
     _require(type(response) is dict)
-    expected = _reply('launcher', request_id, _identity(response.get('identity')),
-                      selection_sha256(selection), None)
+    expected = _reply(protocol, 'launcher', request_id, _identity(response.get('identity')),
+                      selection_hash, None)
     _fields(response, *expected)
     # Python treats 0 and False as equal, unlike the wire protocol.
     _require(all(type(response[key]) is type(value) and response[key] == value
@@ -106,8 +129,11 @@ def validate_launcher(request, response, selection):
 class OwnerRevisionNegotiation:
     """Single serialized FD6 connection. Any error permanently ends negotiation."""
 
+    _protocol = _RESPONSE
+    _selection_digest = staticmethod(selection_sha256)
+
     def __init__(self, selection):
-        self._selection_hash = selection_sha256(selection)
+        self._selection_hash = self._selection_digest(selection)
         self._next = 'launcher'
         self._identity_hash = self._launcher_id = self._launcher_hash = None
 
@@ -115,7 +141,7 @@ class OwnerRevisionNegotiation:
         self._next = None
 
     def _observe(self, identity, selection):
-        _require(selection_sha256(selection) == self._selection_hash)
+        _require(self._selection_digest(selection) == self._selection_hash)
         observed = _identity(identity)
         digest = _digest(observed)
         if self._identity_hash is None:
@@ -130,7 +156,7 @@ class OwnerRevisionNegotiation:
         request_id = _request_id(request, phase)
         _require(request_id != self._launcher_id)
         observed = self._observe(identity, selection)
-        response = _reply(phase, request_id, observed, self._selection_hash, self._launcher_hash)
+        response = _reply(self._protocol, phase, request_id, observed, self._selection_hash, self._launcher_hash)
         if phase == 'launcher':
             self._launcher_id = request_id
             self._launcher_hash = _digest(response)
@@ -146,3 +172,10 @@ class OwnerRevisionNegotiation:
         self._observe(identity, selection)
         self._next = 'monitor'
         return True
+
+
+class OwnerRevisionLiveNegotiation(OwnerRevisionNegotiation):
+    """Explicit V2 only. The client cannot negotiate a downgrade to archive mode."""
+
+    _protocol = _LIVE_RESPONSE
+    _selection_digest = staticmethod(live_selection_sha256)

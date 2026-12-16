@@ -61,7 +61,7 @@ export async function snapshots(t, {mutate, withReceipts = true, useV2Identity =
       generationId:config.generationId, epochId:config.epochId, policyVersion:'policy',
       mainDev:'0', mainIno, mainPath:'/var/lib/posta-intake-coordinator/main.sqlite', integrityKeySha256:sha(integrityKey),
       genesis, maxRows:config.maxRows, maxBytes:config.maxBytes, maxJournalEntries:100, ownerEmail:'owner@example.invalid',
-      authFingerprintKeyId:'auth-key', authFingerprintKeySha256:'f'.repeat(64),
+      authFingerprintKeyId:'auth-key', authFingerprintKeySha256:sha(Buffer.alloc(32,33)),
       checkpoint:{protocol:'POSTA_MAIN_MERKLE_V2', genesisRoot:built.root, schemaHash:built.schema,
         indexCatalogHash:built.indexCatalogHash, migrationSealSha256:'c'.repeat(64), migrationLinkSha256:'d'.repeat(64)},
     });
