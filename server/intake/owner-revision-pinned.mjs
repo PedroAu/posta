@@ -6,6 +6,9 @@ import {dirname} from 'node:path';
 import {DatabaseSync} from 'node:sqlite';
 import {capturePlainData} from '../plain-data.mjs';
 import {captureOperationalAuthRequest,inspectOperationalAuthRequest,operationalAuthAuthorityId} from './operational-auth-domain.mjs';
+import {campaignRevisionInspectOperation} from '../campaign-approval-inspection-contract.mjs';
+import {consentDomainFailure} from './operational-consent-domain.mjs';
+import {captureOperationalQueueRequest,inspectOperationalQueueRequest} from './operational-queue-domain.mjs';
 import {requireSynchronousGuard} from './guard-result.mjs';
 import {assertMainCheckpointV2AnchorBinding,canonicalMainCheckpointV2AnchorBytes,
   parseMainCheckpointAnchor} from './main-checkpoint-v2-anchor.mjs';
@@ -194,11 +197,36 @@ export async function verifyPinnedOwnerRevisionSession(session, client, input, r
   return verifyPinned(session, client, input, true, inspection);
 }
 
-function verifyLogin(db,anchor,selection,inspection,version) {
+// Only a completed, authenticated observation may release a projection or a
+// scoped 401/403/404. Never forward status or text from a caller-supplied guard.
+export async function inspectPinnedOwnerRevision(session, client, input, request) {
+  let revision;
+  try { revision = captureOperationalQueueRequest(request); }
+  catch { throw consentDomainFailure(400); }
+  if (revision.operation !== campaignRevisionInspectOperation) throw consentDomainFailure(403);
+  if (!/^[0-9a-f]{64}$/.test(revision.session)) throw consentDomainFailure(401);
+  const inspection = captureOperationalAuthRequest({
+    operation:'auth.inspect',session:revision.session,operationId:revision.operationId,payload:{},
+  });
+  let outcome;
+  try {
+    outcome = await verifyPinned(session,client,input,true,inspection,revision);
+  } catch { throw consentDomainFailure(503); }
+  if (outcome.status !== 200) throw consentDomainFailure(outcome.status);
+  return outcome.result;
+}
+
+function verifyLogin(db,anchor,selection,inspection,version,revision) {
   db.exec('BEGIN');
   try {
     if (db.prepare('PRAGMA main.data_version').get().data_version !== version) fail();
-    const {user} = inspectOperationalAuthRequest(db,anchor,inspection);
+    let user;
+    try { ({user} = inspectOperationalAuthRequest(db,anchor,inspection)); }
+    catch (error) {
+      if (revision && error.status === 403) return {status:403};
+      fail();
+    }
+    if (!user && revision) return {status:401};
     if (!user || user.id !== selection.actor || user.tenant !== selection.tenantId || user.demo) fail();
     const fingerprint = createHash('sha256').update(JSON.stringify(['posta/login-request/v1',anchor.ownerEmail])).digest('hex');
     const login = db.prepare(`SELECT o.operation_id FROM main.login_operations o
@@ -210,10 +238,19 @@ function verifyLogin(db,anchor,selection,inspection,version) {
     if (!login || !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(login.operation_id)) fail();
     const id = operationalAuthAuthorityId(anchor,{operation:'auth.login',operationId:login.operation_id});
     if (!db.prepare("SELECT 1 FROM main.posta_freshness_log WHERE operation_type='auth-session' AND operation_id=?").get(id)) fail();
+    if (!revision) return;
+    if (revision.payload.campaign !== selection.campaign) return {status:403};
+    try {
+      const result = inspectOperationalQueueRequest(db,anchor,revision);
+      return {status:200,result:Object.freeze(result)};
+    } catch (error) {
+      if ([401,403,404].includes(error.status)) return {status:error.status};
+      fail();
+    }
   } finally { db.exec('ROLLBACK'); }
 }
 
-async function verifyPinned(session, client, input, live, inspection) {
+async function verifyPinned(session, client, input, live, inspection, revision) {
   const databases = [], keys = [];
   try {
     if (process.platform !== 'linux') fail();
@@ -246,7 +283,7 @@ async function verifyPinned(session, client, input, live, inspection) {
     assertOwnerRevisionMigrationFiles({source,target,link,seal,selection,verifiedHandover,finalizationBytes,assertFence});
     const audit = {verifiedHandover,finalizationBytes,selection,assertFence,source:source.open(databases),target:target.open(databases)};
     assertFence();
-    let report;
+    let report, outcome;
     if (live) {
       const key = data.authFingerprintKey;
       if (!Buffer.isBuffer(key) || key.length !== 32 ||
@@ -261,12 +298,13 @@ async function verifyPinned(session, client, input, live, inspection) {
       report = {...report,activeWalVerified:true};
       if (inspection) {
         assertFence();
-        verifyLogin(active.db,target.anchor,selection,inspection,version);
+        outcome = verifyLogin(active.db,target.anchor,selection,inspection,version,revision);
         report.ownerSessionVerified = true;
       }
     } else report = await verifyClosedOwnerRevisionOrigin(session,client,audit);
     assertFence();
     for (const pin of pinned) pin.inspect();
+    if (revision) return outcome;
     return Object.freeze({...report,descriptorsVerified:true,migrationMaterialsVerified:true});
   } catch { fail(); }
   finally {

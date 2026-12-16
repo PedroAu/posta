@@ -13,13 +13,13 @@ const input = {installationId:'i',tenantId:'t',lookupKey:Buffer.alloc(32,31),pro
 const value = {deliveryId:'e'.repeat(64),reference:fixtureReference()};
 const code = () => unsubscribeEvidencePair(input);
 
-function lab(t) {
+function lab(t,mode='manual') {
   const dir = mkdtempSync(join(realpathSync(tmpdir()),'posta-evidence-'));
   t.after(() => rmSync(dir,{recursive:true,force:true}));
   const root = initializeSupervisor({dir});
   prepareEvidence(root,input.token,value);
-  reserveEvidenceNotice(root);
-  return root;
+  const occurrence = reserveEvidenceNotice(root,mode);
+  return {root,occurrence};
 }
 
 test('503 evidence uses two independently framed HMACs for exact bearer bytes',() => {
@@ -66,23 +66,24 @@ test('503 evidence refuses ambiguous references, digest collisions and cross-ten
 test('lost capture, different bearer and cross-generation proof retain the independent veto',t => {
   process.env.NODE_ENV = 'test';
   const first = lab(t), next = lab(t);
-  const good = captureEvidence(first,input.token,'manual');
-  assert.throws(() => recoverEvidence(next,good));
-  assert.throws(() => reserveEvidenceNotice(first));
-  assert.throws(() => captureEvidence(first,input.token,'manual'));
-  const miss = captureEvidence(next,'c'.repeat(64),'manual');
-  assert.throws(() => recoverEvidence(next,miss));
-  assert.throws(() => recoverEvidence(next,good));
-  assert.throws(() => recoverEvidence(first,miss));
-  assert.deepEqual(recoverEvidence(first,good),value);
-  assert.equal(supervisorAllows(first),false);
-  assert.equal(supervisorAllows(next),false);
+  const good = captureEvidence(first.root,input.token,first.occurrence);
+  assert.throws(() => recoverEvidence(next.root,good,first.occurrence.signature));
+  assert.throws(() => reserveEvidenceNotice(first.root,'manual'));
+  assert.throws(() => captureEvidence(first.root,input.token,first.occurrence));
+  const miss = captureEvidence(next.root,'c'.repeat(64),next.occurrence);
+  assert.throws(() => recoverEvidence(next.root,miss,next.occurrence.signature));
+  assert.throws(() => recoverEvidence(next.root,good,next.occurrence.signature));
+  assert.throws(() => recoverEvidence(first.root,miss,first.occurrence.signature));
+  assert.deepEqual(recoverEvidence(first.root,good,first.occurrence.signature),value);
+  assert.equal(supervisorAllows(first.root),false);
+  assert.equal(supervisorAllows(next.root),false);
 });
 
 test('recovery authenticates the frozen index, notice, mode and terminal pin before revealing a reference',t => {
   process.env.NODE_ENV = 'test';
-  const root = lab(t);
-  const pin = captureEvidence(root,input.token,'one-click');
+  const {root,occurrence} = lab(t,'one-click');
+  const pin = captureEvidence(root,input.token,occurrence);
+  assert.throws(() => recoverEvidence(root,pin,'0'.repeat(64)));
   const path = join(root.dir,'notice.sqlite');
   const bytes = readFileSync(path);
   for (const field of [input.token,value.reference,value.deliveryId,'person@example.invalid']) {
@@ -91,32 +92,32 @@ test('recovery authenticates the frozen index, notice, mode and terminal pin bef
   const db = new DatabaseSync(path);
   try {
     for (const [table,column] of [['evidence_index','ciphertext'],['evidence_index','tag'],
-      ['evidence_index','nonce'],['evidence_notice','id'],['evidence_notice','signature'],
+      ['evidence_index','nonce'],['evidence_notice','id'],['evidence_notice','signature'],['evidence_notice','observed_mode'],
       ['evidence_capture','mode'],['evidence_capture','tag'],['evidence_capture','nonce']]) {
       const original = db.prepare('SELECT '+column+' AS v FROM '+table).get().v;
       const update = db.prepare('UPDATE '+table+' SET '+column+'=?');
       update.run(typeof original === 'string' ? 'manual' : Buffer.alloc(original.length));
-      assert.throws(() => recoverEvidence(root,pin));
+      assert.throws(() => recoverEvidence(root,pin,occurrence.signature));
       assert.equal(supervisorAllows(root),false);
       update.run(original);
-      assert.deepEqual(recoverEvidence(root,pin),value);
+      assert.deepEqual(recoverEvidence(root,pin,occurrence.signature),value);
     }
   } finally { db.close(); }
 });
 
 test('repeated requests share one historical reference but not a nonce or occurrence',t => {
   process.env.NODE_ENV = 'test';
-  const root = lab(t);
-  const first = captureEvidence(root,input.token,'manual');
-  assert.throws(() => reserveEvidenceNotice(root,'0'.repeat(64)));
-  reserveEvidenceNotice(root,first);
+  const {root,occurrence} = lab(t);
+  const first = captureEvidence(root,input.token,occurrence);
+  assert.throws(() => reserveEvidenceNotice(root,'one-click','0'.repeat(64)));
+  const second = reserveEvidenceNotice(root,'one-click',first);
   // An earlier valid pin cannot attest an incomplete later notice.
-  assert.throws(() => recoverEvidence(root,first));
-  const final = captureEvidence(root,input.token,'one-click');
+  assert.throws(() => recoverEvidence(root,first,second.signature));
+  const final = captureEvidence(root,input.token,second);
   assert.notEqual(final,first);
-  assert.throws(() => recoverEvidence(root,first));
-  for (const seq of [1,2]) assert.deepEqual(recoverEvidence(root,final,seq),value);
-  assert.throws(() => recoverEvidence(root,final,3));
+  assert.throws(() => recoverEvidence(root,first,second.signature));
+  for (const seq of [1,2]) assert.deepEqual(recoverEvidence(root,final,second.signature,seq),value);
+  assert.throws(() => recoverEvidence(root,final,second.signature,3));
   const db = new DatabaseSync(join(root.dir,'notice.sqlite'));
   try {
     assert.equal(db.prepare('SELECT count(DISTINCT nonce) AS n FROM evidence_capture').get().n,2);
@@ -125,8 +126,42 @@ test('repeated requests share one historical reference but not a nonce or occurr
       const {nonce,ciphertext,tag} = rows[1-i];
       db.prepare('UPDATE evidence_capture SET nonce=?,ciphertext=?,tag=? WHERE seq=?').run(nonce,ciphertext,tag,i+1);
     }
-    assert.throws(() => recoverEvidence(root,final,1));
-    assert.throws(() => recoverEvidence(root,final,2));
+    assert.throws(() => recoverEvidence(root,final,second.signature,1));
+    assert.throws(() => recoverEvidence(root,final,second.signature,2));
+    assert.equal(supervisorAllows(root),false);
+  } finally { db.close(); }
+});
+
+test('two uncaptured notices retain their modes and ordered captures reject truncation and swapping',t => {
+  process.env.NODE_ENV = 'test';
+  const {root,occurrence} = lab(t);
+  const second = reserveEvidenceNotice(root,'one-click');
+  assert.throws(() => captureEvidence(root,input.token,second));
+  assert.throws(() => captureEvidence(root,input.token,{...occurrence,mode:'one-click'}));
+  const firstPin = captureEvidence(root,input.token,occurrence);
+  assert.throws(() => recoverEvidence(root,firstPin,second.signature));
+  const final = captureEvidence(root,input.token,second);
+  assert.deepEqual(recoverEvidence(root,final,second.signature,1,'manual'),value);
+  assert.deepEqual(recoverEvidence(root,final,second.signature,2,'one-click'),value);
+  assert.throws(() => recoverEvidence(root,final,second.signature,1,'one-click'));
+  assert.throws(() => recoverEvidence(root,final,second.signature,2,'manual'));
+  const db = new DatabaseSync(join(root.dir,'notice.sqlite'));
+  try {
+    const notices = db.prepare('SELECT * FROM evidence_notice ORDER BY seq').all();
+    const insert = db.prepare('INSERT INTO evidence_notice VALUES(?,?,?,?)');
+    db.exec('BEGIN; DELETE FROM evidence_notice');
+    for (const [index,{id,signature,observed_mode}] of notices.toReversed().entries()) {
+      insert.run(index+1,id,signature,observed_mode);
+    }
+    db.exec('COMMIT');
+    assert.throws(() => recoverEvidence(root,final,second.signature,1));
+    db.exec('BEGIN; DELETE FROM evidence_notice');
+    for (const {seq,id,signature,observed_mode} of notices) insert.run(seq,id,signature,observed_mode);
+    db.exec('COMMIT');
+    assert.deepEqual(recoverEvidence(root,final,second.signature,1),value);
+    db.exec('BEGIN; DELETE FROM evidence_capture WHERE seq=2; DELETE FROM evidence_notice WHERE seq=2; COMMIT');
+    assert.throws(() => recoverEvidence(root,final,second.signature,1));
+    assert.throws(() => recoverEvidence(root,firstPin,second.signature,1));
     assert.equal(supervisorAllows(root),false);
   } finally { db.close(); }
 });
@@ -143,11 +178,11 @@ test('notice insertion failure rolls back the pending bit and leaves an independ
     db.exec(`CREATE TRIGGER fail_notice BEFORE INSERT ON evidence_notice
       WHEN (SELECT pending FROM veto WHERE singleton=1)=1
       BEGIN SELECT RAISE(${fault}); END`);
-    assert.throws(() => reserveEvidenceNotice(root));
+    assert.throws(() => reserveEvidenceNotice(root,'manual'));
     assert.equal(db.prepare('SELECT pending FROM veto').get().pending,0);
     assert.equal(db.prepare('SELECT count(*) AS n FROM evidence_notice').get().n,0);
     assert.equal(supervisorAllows(root),false);
-    assert.throws(() => recoverEvidence(root,'0'.repeat(64)));
+    assert.throws(() => recoverEvidence(root,'0'.repeat(64),'0'.repeat(64)));
   } finally { db.close(); }
 });
 }
@@ -155,19 +190,19 @@ test('notice insertion failure rolls back the pending bit and leaves an independ
 for (const statement of ['UPDATE ON veto', 'INSERT ON evidence_notice']) {
   test('ignored write cannot count a second occurrence with the veto already pending: ' + statement, t => {
     process.env.NODE_ENV = 'test';
-    const root = lab(t);
-    const pin = captureEvidence(root,input.token,'manual');
+    const {root,occurrence} = lab(t);
+    const pin = captureEvidence(root,input.token,occurrence);
     const db = new DatabaseSync(join(root.dir,'notice.sqlite'));
     try {
       const readNotices = () => db.prepare('SELECT * FROM evidence_notice ORDER BY seq').all();
       const original = readNotices();
       db.exec(`CREATE TRIGGER ignore_second BEFORE ${statement} BEGIN SELECT RAISE(IGNORE); END`);
-      assert.throws(() => reserveEvidenceNotice(root,pin));
+      assert.throws(() => reserveEvidenceNotice(root,'one-click',pin));
       assert.equal(db.prepare('SELECT pending FROM veto').get().pending,1);
       assert.deepEqual(readNotices(),original);
       assert.equal(readFileSync(join(root.dir,'unavailable')).length,0);
       assert.equal(supervisorAllows(root),false);
-      assert.throws(() => recoverEvidence(root,pin));
+      assert.throws(() => recoverEvidence(root,pin,occurrence.signature));
     } finally { db.close(); }
   });
 }

@@ -14,6 +14,7 @@ import {
 	loadOperationalDomainCoordinatorChannel,
 	requestOperationalDomainOperation,
 	runOperationalDomainRequestLoop,
+	runGuardedOperationalDomainRequestLoop,
 } from "../server/intake/operational-domain-channel.mjs";
 
 test("domain frame parser rejects duplicate keys, trailing frames, noncanonical bytes and overlimit payloads", () => {
@@ -225,4 +226,52 @@ test("inspection cap uses bytes, preserves channel on overflow and keeps small r
 	assert.equal((await client.request()).result.inspection, "small");
 	assert.ok((await client.request()).result.inspection === large);
 	assert.equal(client.closed(), 0);
+});
+
+test("guarded FD7 rejects revoked reads and stops a multipart transfer before its next frame", async (t) => {
+	const previous = process.env.POSTA_TEST_SLICE;
+	process.env.POSTA_TEST_SLICE = "1";
+	t.after(() => {
+		if (previous === undefined) delete process.env.POSTA_TEST_SLICE;
+		else process.env.POSTA_TEST_SLICE = previous;
+	});
+	for (const fault of ["async", "absent", "reading", "handling", "partial", "next"]) {
+		let valid = true, closed = 0, read = 0, handled = 0;
+		const frames = [];
+		const channel = createOperationalDomainChannelFixture({
+			role: "coordinator",
+			read() {
+				assert.equal(++read, 1);
+				if (fault === "reading") valid = false;
+				return {...inspect, protocol: "POSTA_DOMAIN_OPERATION_V1", sequence: 1};
+			},
+			write(frame, maximum, end, retryGuard) {
+				assert.equal(maximum, 4096);
+				assert.equal(typeof retryGuard, "function");
+				valid = false;
+				if (fault === "partial") retryGuard();
+				frames.push(frame);
+			},
+			close() { closed++; },
+		});
+		const handle = async () => {
+			handled++;
+			if (fault === "handling") valid = false;
+			return {inspection: "x".repeat(10000)};
+		};
+		const guard = () => {
+			if (fault === "async") return Promise.resolve(true);
+			if (fault === "absent") return undefined;
+			return valid;
+		};
+		await assert.rejects(runGuardedOperationalDomainRequestLoop(channel, handle, guard), /unavailable/);
+		assert.equal(closed, 1);
+		assert.equal(read, ["async", "absent"].includes(fault) ? 0 : 1);
+		assert.equal(handled, ["handling", "partial", "next"].includes(fault) ? 1 : 0);
+		assert.equal(frames.length, fault === "next" ? 1 : 0);
+		if (frames.length) {
+			assert.equal(frames[0].index, 0);
+			assert.equal(frames[0].total, 5);
+		}
+	}
 });

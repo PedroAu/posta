@@ -2,6 +2,7 @@ import {campaignRevisionInspectOperation, campaignRevisionInspectionMaximum, cam
 import { createHash } from "node:crypto";
 import { closeSync, fstatSync, readSync, writeSync } from "node:fs";
 import { capturePlainData } from "../plain-data.mjs";
+import { requireSynchronousGuard } from "./guard-result.mjs";
 import { parseStrictJson } from "./strict-json.mjs";
 
 const responseMaximum = 4096;
@@ -79,22 +80,26 @@ function socket(fd) {
 			}
 			throw unavailable();
 		},
-		async write(value, maximum, end = Infinity) {
+		async write(value, maximum, end = Infinity, check) {
 			const bytes = encodeOperationalDomainFrame(value, maximum);
 			const deadline = Math.min(end, performance.now() + 5000);
 			let offset = 0;
-			while (!closed && offset < bytes.length && performance.now() < deadline) {
-				try {
-					const count = writeSync(fd, bytes, offset, bytes.length - offset);
-					if (count <= 0) throw unavailable();
-					offset += count;
-				} catch (error) {
-					if (!["EAGAIN", "EWOULDBLOCK"].includes(error.code)) throw error;
+			try {
+				while (!closed && offset < bytes.length && performance.now() < deadline) {
+					check?.();
+					try {
+						const count = writeSync(fd, bytes, offset, bytes.length - offset);
+						if (count <= 0) throw unavailable();
+						offset += count;
+					} catch (error) {
+						if (!["EAGAIN", "EWOULDBLOCK"].includes(error.code)) throw error;
+					}
+					if (offset < bytes.length) await delay();
 				}
-				if (offset < bytes.length) await delay();
+				if (closed || offset < bytes.length) throw unavailable();
+			} finally {
+				bytes.fill(0);
 			}
-			bytes.fill(0);
-			if (closed || offset < bytes.length) throw unavailable();
 		},
 	};
 }
@@ -193,6 +198,18 @@ async function readInspection(transport, first, sequence, operationId, end) {
 }
 
 export async function runOperationalDomainRequestLoop(channel, handle) {
+	return runLoop(channel, handle);
+}
+
+// Separate opt-in for a pinned read. Check before dispatch, before each
+// frame and again on a partial socket write after backpressure.
+export async function runGuardedOperationalDomainRequestLoop(channel, handle, guard) {
+	if (typeof guard !== "function") throw unavailable();
+	const check = () => requireSynchronousGuard(guard(), "operational domain channel unavailable", false);
+	return runLoop(channel, handle, check);
+}
+
+async function runLoop(channel, handle, check) {
 	const state = channels.get(channel);
 	if (
 		!state ||
@@ -203,8 +220,15 @@ export async function runOperationalDomainRequestLoop(channel, handle) {
 	)
 		throw unavailable();
 	state.busy = true;
+	const output = check ? {
+		write(frame, maximum, end) {
+			check();
+			return state.transport.write(frame, maximum, end, check);
+		},
+	} : state.transport;
 	try {
 		while (!state.closed) {
+			check?.();
 			const request = exact(await state.transport.read(16384, true), [
 				"protocol",
 				"sequence",
@@ -219,6 +243,7 @@ export async function runOperationalDomainRequestLoop(channel, handle) {
 				request.sequence !== state.sequence + 1
 			)
 				throw unavailable();
+			check?.();
 			state.sequence = request.sequence;
 			let result, status;
 			try {
@@ -243,10 +268,10 @@ export async function runOperationalDomainRequestLoop(channel, handle) {
 				result,
 			};
 			if (request.operation === campaignRevisionInspectOperation && status === 200) {
-				await writeInspection(state.transport, response);
+				await writeInspection(output, response);
 				continue;
 			}
-			await state.transport.write(response, responseMaximum);
+			await output.write(response, responseMaximum);
 			if (status === 503) throw unavailable();
 		}
 	} finally {

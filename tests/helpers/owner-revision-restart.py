@@ -1,0 +1,113 @@
+"""Synthetic Linux launcher. Keep the Python end of FD6 out of the Node worker."""
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import secrets
+import select
+import socket
+import subprocess
+import sys
+import uuid
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+from scripts.posta_supervisor_operation_scope import _canonical
+from scripts.posta_supervisor_owner_revision import OwnerRevisionLiveNegotiation, validate_live_launcher
+
+
+def pair(kind):
+    # Keep all original endpoints above the fixed numbers used at exec.
+    endpoints = []
+    for original in socket.socketpair(socket.AF_UNIX, kind):
+        endpoints.append(socket.socket(fileno=fcntl.fcntl(original, fcntl.F_DUPFD_CLOEXEC, 64)))
+        original.close()
+    return endpoints
+
+
+def main():
+    if sys.platform != 'linux' or os.geteuid() == 0 or os.environ.get('NODE_ENV') != 'test':
+        raise RuntimeError('isolated test required')
+    with os.fdopen(4, 'rb') as pins:
+        selection = json.loads(pins.read(4097))
+    owner = OwnerRevisionLiveNegotiation(selection)
+    scope, supervisor = pair(socket.SOCK_SEQPACKET)
+    inert, sender = pair(socket.SOCK_SEQPACKET)
+    control, monitor = pair(socket.SOCK_SEQPACKET)
+    domain, application = pair(socket.SOCK_STREAM)
+    identity = dict(
+        localGeneration=str(uuid.uuid4()), bootId=Path('/proc/sys/kernel/random/boot_id').read_text().strip(),
+        supervisorInvocationId=secrets.token_hex(16), senderInvocationId=secrets.token_hex(16),
+        coordinatorInvocationId=os.environ['INVOCATION_ID'], scopeInode=os.fstat(scope.fileno()).st_ino,
+        coordinatorInode=os.fstat(inert.fileno()).st_ino, senderInode=os.fstat(sender.fileno()).st_ino,
+        releaseSha256=hashlib.sha256(Path(__file__).read_bytes()).hexdigest())
+    supervisor.settimeout(12)
+
+    def respond():
+        raw = supervisor.recv(4097)
+        request = json.loads(raw)
+        if len(raw) > 4096 or raw != _canonical(request):
+            raise RuntimeError('bad frame')
+        supervisor.sendall(_canonical(owner.respond(request, identity, selection)))
+
+    # Exercise the actual launcher validator, preserving its handoff over a
+    # private packet socket. The inventory is synthetic, not a systemd release.
+    request = dict(protocol='POSTA_SUPERVISOR_OPERATION_SCOPE_V1', op='mode',
+                   phase='launcher', requestId=secrets.token_hex(16))
+    scope.sendall(_canonical(request))
+    respond()
+    raw = scope.recv(4097)
+    reply = json.loads(raw)
+    if raw != _canonical(reply):
+        raise RuntimeError('noncanonical handoff')
+    stamp = validate_live_launcher(request, reply, selection)
+    monitor.sendall(_canonical(dict(identity=identity, selection=selection, launcherSha256=stamp,
+                                    launcherRequestId=request['requestId'])))
+    clients = {6:scope, 7:domain, 8:control, 27:application, 34:inert}
+    for fd, client in clients.items():
+        client.setblocking(False)
+        os.dup2(client.fileno(), fd)
+        client.close()
+    # FD3 is the Node test runner's private IPC. No second copy may keep it
+    # alive after exec. The worker never owns the issuing end of FD6.
+    with subprocess.Popen(sys.argv[1:], pass_fds=(3, *clients)) as worker:
+        try:
+            for fd in (3, *clients):
+                os.close(fd)
+            def check_pair():
+                for fd, key in ((6, 'scopeInode'), (34, 'coordinatorInode')):
+                    if os.stat(f'/proc/{worker.pid}/fd/{fd}').st_ino != identity[key]:
+                        raise RuntimeError('worker descriptor drift')
+            check_pair()
+            respond()
+            while True:
+                ready, _, _ = select.select([monitor, supervisor, sender], [], [], 0.05)
+                if monitor in ready and not monitor.recv(1):
+                    break
+                if supervisor in ready and not supervisor.recv(1):
+                    break
+                if sender in ready and not sender.recv(1) and worker.wait(timeout=0.5) == 0:
+                    break
+                if ready:
+                    raise RuntimeError('unexpected command')
+                try:
+                    check_pair()
+                except FileNotFoundError:
+                    # Exit may close the worker's FDs just after the poll.
+                    # A live worker with an incomplete pair is still rejected.
+                    if worker.wait(timeout=0.5) == 0:
+                        break
+                    raise
+                owner.check(identity, selection)
+            owner.close()
+            supervisor.close()
+            if worker.wait(timeout=10) != 0:
+                raise RuntimeError('worker failed')
+        finally:
+            if worker.poll() is None:
+                worker.kill()
+
+
+if __name__ == '__main__':
+    main()

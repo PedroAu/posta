@@ -1,0 +1,193 @@
+// Private synthetic child processes for the FD6 / FD7 restart test.
+import assert from 'node:assert/strict';
+import {fork} from 'node:child_process';
+import {randomUUID} from 'node:crypto';
+import {once} from 'node:events';
+import {closeSync,constants,fstatSync,openSync,readSync} from 'node:fs';
+import {closeOperationalDomainChannel,loadOperationalDomainSocketFixture,requestOperationalDomainOperation}
+  from '../../server/intake/operational-domain-channel.mjs';
+import {createOperationalV2DispatchChannelFixture,createOperationalV2DispatchClient}
+  from '../../server/intake/operational-v2-dispatch-client.mjs';
+import {loadOperationalV2CoordinatorArtifactsFixture}
+  from '../../server/intake/operational-v2-coordinator-artifact-loader-engine.mjs';
+import {createOperationalV2WitnessChannelFixture} from '../../server/intake/operational-v2-witness-channel.mjs';
+import {createOperationalV2CoordinatorWitnessSessionFixture}
+  from '../../server/intake/operational-v2-coordinator-witness-session.mjs';
+import {negotiateClosedOwnerRevisionLive} from '../../server/intake/operational-owner-revision-scope.mjs';
+import {login} from './owner-revision-live.mjs';
+
+const role = process.argv[2];
+let phase = 'init';
+const descriptors = [];
+function open(path) {
+  const fd = openSync(path,constants.O_RDONLY | constants.O_NOFOLLOW);
+  descriptors.push(fd);
+  return {fd,path};
+}
+
+async function application(request) {
+  const {createRevisionInspectionApplication} = await import('../../server/operational-application.mjs');
+  const {run} = await import('../../scripts/campaign-approval-cli.mjs');
+  const channel = loadOperationalDomainSocketFixture('application');
+  const appUrl = 'http://127.0.0.1';
+  const server = createRevisionInspectionApplication({channel,appUrl}).listen(0,'127.0.0.1');
+  try {
+    await once(server,'listening');
+    const base = appUrl+':'+server.address().port+'/api/campaigns/'+encodeURIComponent(request.payload.campaign);
+    const url = base+'/revisions/'+encodeURIComponent(request.payload.revision);
+    const headers = {cookie:'posta_session='+encodeURIComponent(request.session)};
+    async function get() {
+      const result = await fetch(url,{headers,redirect:'error',signal:AbortSignal.timeout(15000)});
+      assert.equal(result.headers.get('cache-control'),'no-store');
+      return {status:result.status,body:await result.json()};
+    }
+    // Even an authenticated read outside this coordinator's one operation
+    // must be refused without ending the selected revision channel.
+    const refused = await requestOperationalDomainOperation(channel,{
+      operation:'auth.inspect',operationId:randomUUID(),session:request.session,payload:{},
+    });
+    assert.deepEqual(refused,{status:403,result:{error:'Operação indisponível.'}});
+    const denied = await fetch(base+'/revision-operations/'+randomUUID(), {
+      method:'POST',headers:{...headers,origin:appUrl,'content-type':'application/json'},body:'{}',
+      redirect:'error',signal:AbortSignal.timeout(5000),
+    });
+    assert.equal(denied.status,503);
+    assert.deepEqual(await denied.json(),{error:'Operação indisponível.'});
+    const invalid = await fetch(url,{headers:{cookie:'posta_session='+'0'.repeat(64)},
+      redirect:'error',signal:AbortSignal.timeout(15000)});
+    assert.equal(invalid.status,401);
+    assert.deepEqual(await invalid.json(),{error:'Operação indisponível.'});
+    let status;
+    const body = await run(['inspect',new URL(url).origin,request.payload.campaign,request.payload.revision],
+      {session:request.session},async (target,options) => {
+        assert.equal(target.href,url);
+        assert.equal(options.method,'GET');
+        assert.equal(status,undefined);
+        const result = await fetch(target,options);
+        assert.equal(result.headers.get('cache-control'),'no-store');
+        status = result.status;
+        return result;
+      });
+    assert.equal(status,200);
+    const response = {status,result:{inspection:JSON.stringify(body)}};
+    const next = once(process,'message');
+    process.send({response});
+    await next;
+    assert.deepEqual(await get(),{status:503,body:{error:'Operação indisponível.'}});
+    await assert.rejects(requestOperationalDomainOperation(channel,{...request,operationId:randomUUID()}),/operational domain channel unavailable/);
+    process.send({revoked:true});
+  } finally {
+    server.close();
+    server.closeAllConnections();
+    closeOperationalDomainChannel(channel);
+  }
+}
+
+async function inspect(session,client,pair,request) {
+  const {runPinnedOwnerRevisionRequests} = await import('../../server/intake/owner-revision-coordinator.mjs');
+  const channel = loadOperationalDomainSocketFixture('coordinator');
+  const app = fork(new URL(import.meta.url),['application'],{
+    stdio:['ignore','ignore','ignore','ipc','ignore','ignore','ignore',27],timeout:25000,killSignal:'SIGKILL',
+  });
+  closeSync(27);
+  const exit = once(app,'exit');
+  const message = () => Promise.race([once(app,'message'),exit.then(() => { throw new Error('application stopped'); })]);
+  let stopped = false;
+  const loop = runPinnedOwnerRevisionRequests(channel,session,client,pair)
+    .then(() => false,() => true).finally(() => { stopped = true; });
+  try {
+    phase = 'FD7 inspection';
+    const first = message();
+    app.send(request);
+    const [{response}] = await first;
+    assert.equal(response.status,200);
+    phase = 'FD6 revocation';
+    assert.equal(stopped,false);
+    session.check();
+    closeSync(8);
+    assert.equal(await loop,true);
+    assert.throws(session.check);
+    const last = message();
+    app.send('retry');
+    const [{revoked}] = await last;
+    assert.deepEqual(await exit,[0,null]);
+    return {application:app.pid,response,revoked};
+  } finally {
+    closeOperationalDomainChannel(channel);
+    if (app.exitCode === null) app.kill('SIGKILL');
+  }
+}
+
+async function start(data) {
+  let sequence = 0;
+  const pending = new Map();
+  process.on('message',({id,reply}) => {
+    pending.get(id)(reply);
+    pending.delete(id);
+  });
+  function call(method,...args) {
+    return new Promise(resolve => {
+      const id = ++sequence;
+      pending.set(id,resolve);
+      process.send({id,method,args});
+    });
+  }
+  phase = 'FD6 negotiation';
+  const packet = Buffer.alloc(4097);
+  const size = readSync(8,packet);
+  assert.ok(size > 0 && size <= 4096);
+  const handoff = JSON.parse(packet.subarray(0,size));
+  assert.deepEqual(handoff.selection,data.selection);
+  const session = await negotiateClosedOwnerRevisionLive(handoff);
+  const assertFence = () => { session.check(); return true; };
+  const active = open(data.path);
+  const target = {...data.target,...open(data.target.path)};
+  if (role === 'writer') {
+    phase = 'synthetic login';
+    const {cookie,commitment,confirm} = await login({pair:{active,target,assertFence},password:data.password,
+      dispatch:(...args) => call('write',...args)});
+    await confirm();
+    session.check();
+    return {cookie,commitment};
+  }
+  assert.equal(role,'coordinator');
+  phase = 'reload pinned credentials';
+  const {directory,pin} = data.credentials;
+  const artifacts = loadOperationalV2CoordinatorArtifactsFixture({
+    directory,pinFd:open(pin).fd,uid:process.getuid(),gid:process.getgid(),
+  });
+  const {verifiedHandover} = artifacts;
+  const pair = {active,target,assertFence,verifiedHandover,source:{...data.source,...open(data.source.path)},
+    selection:data.selection,provenance:{link:open(data.link),seal:open(data.seal)},
+    finalizationBytes:data.finalizationBytes,authFingerprintKey:data.authFingerprintKey};
+  phase = 'fresh witness';
+  const witness = createOperationalV2CoordinatorWitnessSessionFixture(artifacts,
+    createOperationalV2WitnessChannelFixture({exchange:request => call('witness',request),async close() {}}));
+  let client;
+  try {
+    const bindings = await witness.resolveBindings();
+    const channel = createOperationalV2DispatchChannelFixture({exchange:(...args) => call('read',...args)});
+    client = createOperationalV2DispatchClient({bindings,verifiedHandover,channel});
+    phase = 'start coordinator';
+    return await inspect(session,client,pair,data.request);
+  } finally {
+    await client?.closeAndWait();
+    await witness.close();
+  }
+}
+
+try {
+  assert.equal(process.env.POSTA_TEST_SLICE,'1');
+  const [data] = await once(process,'message');
+  if (role === 'application') await application(data);
+  else {
+    const result = await start(data);
+    process.send({result:{...result,pid:process.pid,supervisor:process.ppid,scope:fstatSync(6).ino}});
+  }
+} catch {
+  process.send({failure:phase});
+  process.exitCode = 1;
+} finally {
+  for (const fd of descriptors) closeSync(fd);
+  process.disconnect();
+}

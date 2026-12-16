@@ -1,4 +1,4 @@
-// The writer and its only HTTP client die together. No runtime entry point.
+// The writer and the HTTP clients die together. No runtime entry point.
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { once } from 'node:events';
@@ -24,9 +24,11 @@ assert.equal(process.env.NODE_ENV, 'test');
 assert.equal(process.platform, 'linux');
 assert.match(realpathSync(tmpdir()), /^\/tmp\/posta-503-[a-zA-Z0-9]+$/);
 const scenario = process.argv[2];
-const evidence = ['evidence-manual', 'evidence-one-click', 'evidence-pair'].includes(scenario);
+const serializeRequests = scenario === 'evidence-serial-dispatch';
+const overlapping = serializeRequests || scenario === 'evidence-busy';
+const evidence = overlapping || ['evidence-manual', 'evidence-one-click', 'evidence-pair'].includes(scenario);
 assert.ok(evidence || ['manual', 'one-click', 'unconfirmed', 'contended'].includes(scenario));
-const modes = scenario === 'evidence-pair' ? ['manual', 'one-click']
+const modes = overlapping || scenario === 'evidence-pair' ? ['manual', 'one-click']
   : [scenario.endsWith('one-click') ? 'one-click' : 'manual'];
 const token = evidence ? randomBytes(32).toString('hex') : 'fixture-secret-token';
 const route = (mode) => '/u/' + token + (mode === 'one-click' ? '/one-click' : '');
@@ -75,22 +77,44 @@ const server = createOperationalClosedIntakeServer({
   headersTimeoutMs: 3000,
   bodyTimeoutMs: 3000,
 });
-let posts = 0, observedMode;
+let posts = 0, firstResponse, dispatchSecond;
+const occurrences = [];
+const secondArrived = Promise.withResolvers();
+if (serializeRequests) {
+  // Lab-only, one waiting request. The request stream stays with Node and
+  // Express performs its own validation when the first exchange is complete.
+  const [dispatch, extra] = server.listeners('request');
+  assert.equal(extra, undefined);
+  server.off('request', dispatch);
+  server.on('request', (req, res) => {
+    if (posts === 1) dispatch(req, res);
+    else {
+      assert.equal(dispatchSecond, undefined);
+      dispatchSecond = () => dispatch(req, res);
+    }
+  });
+}
 // Fixture supervisor only. Persist refusal before allowing the HTTP listener
 // to pass bytes to FD33, even if the coordinator cannot take the lock.
-server.prependListener('request', (req) => {
+server.prependListener('request', (req, res) => {
   assert.ok(posts < modes.length && req.url === route(modes[posts]) && req.method === 'POST');
   posts++;
   if (evidence) {
-    observedMode = req.url.endsWith('/one-click') ? 'one-click' : 'manual';
-    ledger.reserveEvidenceNotice(root, evidencePin);
+    const mode = req.url.endsWith('/one-click') ? 'one-click' : 'manual';
+    occurrences.push(ledger.reserveEvidenceNotice(root, mode, evidencePin));
   } else registerNotice(root);
+  if (overlapping && posts === 1) firstResponse = res;
+  if (overlapping && posts === 2) {
+    assert.equal(firstResponse.headersSent, false);
+    assert.ok(firstResponse.socket && req.socket !== firstResponse.socket);
+    secondArrived.resolve();
+  }
 });
 const socketPath = join(dir, 'receiver.sock');
 server.listen(socketPath);
 await once(server, 'listening');
 
-async function receive(held) {
+async function receive(held, sequence, { beforeCapture, beforeFinish } = {}) {
   const stage = await readOperationalIngressStaging(coordinator);
   const { kind, body } = takeOperationalIngressStagedBody(coordinator, stage);
   assert.equal(kind, 'unsubscribe');
@@ -99,7 +123,12 @@ async function receive(held) {
   const submit = () => f.coordinator.submitUnsubscribe(received);
   if (evidence) {
     held.assertHeld();
-    evidencePin = ledger.captureEvidence(root, received, observedMode);
+    const occurrence = occurrences[sequence - 1];
+    assert.equal(occurrence.seq, sequence);
+    assert.equal(occurrence.mode, modes[sequence - 1]);
+    await beforeCapture?.();
+    held.assertHeld();
+    evidencePin = ledger.captureEvidence(root, received, occurrence);
     assert.match(evidencePin, /^[a-f0-9]{64}$/);
     await assert.rejects(submit(), /em uso/);
     held.assertHeld();
@@ -112,6 +141,7 @@ async function receive(held) {
   } else {
     assert.deepEqual(await submit(), { status: 'persisted', clean: false, httpAcknowledgementPermitted: false });
   }
+  await beforeFinish?.();
   await finishOperationalIngressStagingClosed(coordinator, stage);
 }
 
@@ -139,14 +169,59 @@ async function postOnce(mode) {
   return res.statusCode;
 }
 
+async function postOverlapping(held) {
+  let second;
+  // Both clients arrive while FD33 still awaits the first result.
+  // With serial dispatch, both notices exist before the first capture.
+  const [, first] = await Promise.all([
+    receive(held, 1, serializeRequests ? {
+      beforeCapture: async () => {
+        second = postOnce('one-click');
+        await Promise.race([secondArrived.promise, second]);
+        assert.equal(typeof dispatchSecond, 'function');
+        assert.equal(evidencePin, undefined);
+        assert.deepEqual(occurrences.map(({ seq, mode }) => ({ seq, mode })), [
+          { seq: 1, mode: 'manual' },
+          { seq: 2, mode: 'one-click' },
+        ]);
+        const notices = new DatabaseSync(join(dir, 'notice.sqlite'), { readOnly: true });
+        try {
+          assert.equal(notices.prepare('SELECT count(*) n FROM evidence_notice').get().n, 2);
+          assert.equal(notices.prepare('SELECT count(*) n FROM evidence_capture').get().n, 0);
+          assert.equal(supervisorAllows(root), false);
+        } finally {
+          notices.close();
+        }
+      },
+    } : {
+      beforeFinish: async () => {
+        second = postOnce('one-click');
+        assert.equal(await second, 503);
+        assert.equal(firstResponse.headersSent, false);
+      },
+    }),
+    postOnce('manual'),
+  ]);
+  if (!serializeRequests) return [first, await second];
+  const staged = receive(held, 2);
+  dispatchSecond();
+  const [, next] = await Promise.all([staged, second]);
+  return [first, next];
+}
+
 async function crash(held) {
-  const statuses = [];
-  // FD32/33 serializes exchanges. Keep one competing lock across both clients.
-  for (const mode of modes) {
-    const [, status] = await Promise.all([receive(held), postOnce(mode)]);
-    statuses.push(status);
+  let statuses;
+  if (overlapping) statuses = await postOverlapping(held);
+  else {
+    statuses = [];
+    // FD32/33 serializes exchanges. Keep one competing lock across both clients.
+    for (const [index, mode] of modes.entries()) {
+      const [, status] = await Promise.all([receive(held, index + 1), postOnce(mode)]);
+      statuses.push(status);
+    }
   }
-  const proof = JSON.stringify({ root, posts, statuses, evidencePin });
+  const noticePin = occurrences.at(-1)?.signature;
+  const proof = JSON.stringify({ root, posts, statuses, evidencePin, noticePin });
   if (evidence) {
     held.assertHeld();
     assert.equal(proof.includes(token), false);

@@ -71,7 +71,7 @@ export async function negotiateSnapshotSelection(pair) {
 }
 
 // Materialize test credentials with the same byte pins as the host loader.
-function pinnedAuthority(t, fixture) {
+function pinnedAuthority(t, fixture, restart) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'posta-revision-origin-')));
   const directory = join(root, 'credentials');
   mkdirSync(directory, {mode:0o700});
@@ -86,6 +86,7 @@ function pinnedAuthority(t, fixture) {
   writeFileSync(join(directory, 'posta-authority-v2-anchor.json'), bytes, {mode:0o400});
   writeFileSync(pin, sha(bytes)+'\n', {mode:0o444});
   chmodSync(directory, 0o500);
+  if (restart) restart.credentials = {directory,pin};
   const pinFd = openSync(pin, 'r');
   t.after(() => closeSync(pinFd));
   return loadOperationalV2CoordinatorArtifactsFixture({directory, pinFd, uid:process.getuid(), gid:process.getgid()});
@@ -105,7 +106,7 @@ async function backendRole(task) {
   }
 }
 
-export async function createOwnerRevisionOrigin(t, {physical = false, changeProof, live} = {}) {
+export async function createOwnerRevisionOrigin(t, {physical = false, changeProof, live, restart} = {}) {
   assert.equal(process.argv[2], '--local-fd6');
   const {createOperationalV2FixtureState} = await import('./operational-v2-fixture-state.mjs');
   const {createOperationalV2InspectedDynamoAuthority} = await import('../../server/intake/inspected-dynamo-authority.mjs');
@@ -115,7 +116,7 @@ export async function createOwnerRevisionOrigin(t, {physical = false, changeProo
       handoverOverrides:{oldHead, newGenesis:{position:'0', version:'42', commitment:'0'.repeat(64), snapshot:newRoot}},
       genesisIntegrityKey:targetKey,
     }));
-    artifacts = pinnedAuthority(t, fixture);
+    artifacts = pinnedAuthority(t, fixture, restart);
     const {verifiedHandover} = artifacts;
     return {verifiedHandover, finalizationBytes:mainCheckpointHistoricalFinalizationFixture(verifiedHandover)};
   }});
@@ -125,7 +126,7 @@ export async function createOwnerRevisionOrigin(t, {physical = false, changeProo
   const session = await negotiateSnapshotSelection(pair);
   const calls = [], responses = [];
   async function connect({mutateRows, mutateReply} = {}) {
-    const witness = createOperationalV2CoordinatorWitnessSessionFixture(artifacts, createOperationalV2WitnessChannelFixture({
+    const witnessTransport = {
       async exchange(request) {
         const {protocol, id, op, kind} = request;
         const observation = await fixture.observerFetch(fixture.environment[`${kind}WitnessEndpoint`],
@@ -133,7 +134,9 @@ export async function createOwnerRevisionOrigin(t, {physical = false, changeProo
         return Buffer.from(JSON.stringify({protocol, id, op, kind, signedObservation:await observation.json()}));
       },
       async close() {},
-    }));
+    };
+    const witness = createOperationalV2CoordinatorWitnessSessionFixture(artifacts,
+      createOperationalV2WitnessChannelFixture(witnessTransport));
     t.after(() => witness.close());
     const bindings = await witness.resolveBindings();
     const table = sharedTable ?? createOperationalV2FixtureState(fixture);
@@ -148,7 +151,7 @@ export async function createOwnerRevisionOrigin(t, {physical = false, changeProo
       }},
     }));
     t.after(() => backend.closeAndWait());
-    const channel = createOperationalV2DispatchChannelFixture({async exchange(operation, body) {
+    const transport = {async exchange(operation, body) {
       method = operation;
       const request = captureOperationalV2AuthorityRequest(method, JSON.parse(body));
       calls.push({method, request});
@@ -158,7 +161,11 @@ export async function createOwnerRevisionOrigin(t, {physical = false, changeProo
       const bytes = Buffer.from(JSON.stringify(reply));
       responses.push(bytes);
       return mutateReply ? mutateReply(method, bytes) : bytes;
-    }});
+    }};
+    // Only wire exchanges and paths cross into the restart harness. Each new
+    // process must re-load artifacts, verify witness replies and bind a client.
+    if (restart) Object.assign(restart,{witness:witnessTransport.exchange, read:transport.exchange});
+    const channel = createOperationalV2DispatchChannelFixture(transport);
     const client = createOperationalV2DispatchClient({bindings, verifiedHandover:artifacts.verifiedHandover, channel});
     t.after(() => client.closeAndWait());
     return client;

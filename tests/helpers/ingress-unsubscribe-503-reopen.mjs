@@ -20,10 +20,11 @@ assert.equal(process.env.NODE_ENV, 'test');
 assert.equal(process.platform, 'linux');
 const mode = process.argv[2];
 assert.ok(['admit', 'apply', 'repeat', 'corrupt', 'foreign'].includes(mode));
-const { root, evidencePin, modes } = JSON.parse(readFileSync(0, 'utf8'));
+const { root, evidencePin, noticePin, modes } = JSON.parse(readFileSync(0, 'utf8'));
 assert.equal(realpathSync(root.dir), root.dir);
 assert.match(root.dir, /^\/tmp\/posta-503-[a-zA-Z0-9]+\/posta-async-coordinator-[a-zA-Z0-9]+$/);
 assert.match(evidencePin, /^[a-f0-9]{64}$/);
+assert.match(noticePin, /^[a-f0-9]{64}$/);
 assert.ok(Array.isArray(modes) && modes.length > 0 && modes.length <= 2);
 assert.ok(modes.every((mode) => mode === 'manual' || mode === 'one-click'));
 const lock = createExperimentalCooperativeGlobalLock({ directory: root.dir });
@@ -46,7 +47,7 @@ function resolveToken(candidate) {
   held.assertHeld();
   assert.equal(supervisorAllows(root), false);
   try {
-    const entry = recoverEvidence(root, evidencePin, sequence, modes[sequence - 1]);
+    const entry = recoverEvidence(root, evidencePin, noticePin, sequence, modes[sequence - 1]);
     if (deliveryId !== undefined) assert.equal(entry.deliveryId, deliveryId);
     deliveryId = entry.deliveryId;
     return entry;

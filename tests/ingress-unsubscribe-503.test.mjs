@@ -47,15 +47,18 @@ os.execv(sys.argv[1], sys.argv[1:])
   );
   assert.ifError(child.error);
   assert.equal(child.signal, 'SIGKILL', child.stderr);
-  const { root, posts, statuses, evidencePin } = JSON.parse(child.stdout);
-  const modes = scenario === 'evidence-pair' ? ['manual', 'one-click']
+  const { root, posts, statuses, evidencePin, noticePin } = JSON.parse(child.stdout);
+  const paired = ['evidence-pair', 'evidence-busy', 'evidence-serial-dispatch'].includes(scenario);
+  const modes = paired ? ['manual', 'one-click']
     : [scenario.endsWith('one-click') ? 'one-click' : 'manual'];
   assert.equal(dirname(realpathSync(root.dir)), dir);
   assert.equal(posts, modes.length);
   assert.deepEqual(statuses, modes.map(() => 503));
-  if (scenario.startsWith('evidence-')) assert.match(evidencePin, /^[a-f0-9]{64}$/);
-  else assert.equal(evidencePin, undefined);
-  return { root, evidencePin, modes };
+  for (const pin of [evidencePin, noticePin]) {
+    if (scenario.startsWith('evidence-')) assert.match(pin, /^[a-f0-9]{64}$/);
+    else assert.equal(pin, undefined);
+  }
+  return { root, evidencePin, noticePin, modes };
 }
 
 function checkMain(db, id) {
@@ -224,11 +227,15 @@ function reopen(installation, mode) {
   assert.equal(child.stdout, '');
 }
 
-for (const mode of ['manual', 'one-click', 'pair', 'corrupt', 'wrong-pin', 'foreign']) {
-  test('contended 503 recovers from private evidence after SIGKILL: ' + mode, {
+for (const mode of ['manual', 'one-click', 'pair', 'serial-dispatch', 'busy', 'corrupt', 'wrong-pin', 'foreign']) {
+  const name = mode === 'busy'
+    ? 'overlapping POST gets 503 with an evidence gap when FD33 is busy'
+    : 'contended 503 recovery from private evidence after SIGKILL: ' + mode;
+  test(name, {
     skip: process.platform !== 'linux',
   }, (t) => {
-    const installation = crashAfterResponse(t, ['one-click', 'pair'].includes(mode) ? 'evidence-' + mode : 'evidence-manual');
+    const scenario = ['one-click', 'pair', 'serial-dispatch', 'busy'].includes(mode) ? mode : 'manual';
+    const installation = crashAfterResponse(t, 'evidence-' + scenario);
     const { root } = installation;
     if (mode === 'corrupt') {
       const ledger = new DatabaseSync(join(root.dir, 'notice.sqlite'));
@@ -260,6 +267,39 @@ for (const mode of ['manual', 'one-click', 'pair', 'corrupt', 'wrong-pin', 'fore
       checkMain(main);
       assert.deepEqual(intents(), []);
       assert.deepEqual(receipts(), []);
+      if (mode === 'busy') {
+        const readLedger = () => ledger.prepare(
+          'SELECT seq,id,signature,observed_mode,mode,nonce,ciphertext,tag FROM evidence_notice LEFT JOIN evidence_capture USING(seq) ORDER BY seq',
+        ).all();
+        const original = readLedger();
+        assert.deepEqual(original.map(({ seq, observed_mode, mode }) => ({ seq, observed_mode, mode })), [
+          { seq: 1, observed_mode: 'manual', mode: 'manual' },
+          { seq: 2, observed_mode: 'one-click', mode: null },
+        ]);
+        assert.notEqual(original[0].id, original[1].id);
+        assert.notEqual(original[0].signature, original[1].signature);
+        assert.equal(original[1].signature, installation.noticePin);
+        assert.ok(original[0].ciphertext.length > 0);
+        reopen(installation, 'corrupt');
+        assert.deepEqual(readLedger(), original);
+        // The first capture still matches its pin after this rollback.
+        // The independently pinned second notice must still prevent recovery.
+        const copy = new DatabaseSync(join(root.dir, 'notice.sqlite'));
+        try {
+          assert.equal(copy.prepare('DELETE FROM evidence_notice WHERE seq=2').run().changes, 1);
+        } finally {
+          copy.close();
+        }
+        reopen(installation, 'corrupt');
+        assert.deepEqual(readLedger(), original.slice(0, 1));
+        assert.deepEqual(intents(), []);
+        assert.deepEqual(receipts(), []);
+        assert.deepEqual(confirmed(), []);
+        assert.equal(supervisorAllows(root), false);
+        checkNotice(root);
+        checkMain(main);
+        return;
+      }
       if (mode === 'corrupt' || mode === 'wrong-pin' || mode === 'foreign') {
         if (mode === 'wrong-pin') {
           const pin = installation.evidencePin;
@@ -274,14 +314,14 @@ for (const mode of ['manual', 'one-click', 'pair', 'corrupt', 'wrong-pin', 'fore
         return;
       }
       const occurrences = () => ledger.prepare(
-        'SELECT seq,id,signature,mode,nonce,ciphertext,tag FROM evidence_notice JOIN evidence_capture USING(seq) ORDER BY seq',
+        'SELECT seq,id,signature,observed_mode,mode,nonce,ciphertext,tag FROM evidence_notice JOIN evidence_capture USING(seq) ORDER BY seq',
       ).all();
       const originalOccurrences = occurrences();
       assert.deepEqual(
-        originalOccurrences.map(({ seq, mode }) => ({ seq, mode })),
-        installation.modes.map((mode, index) => ({ seq: index + 1, mode })),
+        originalOccurrences.map(({ seq, observed_mode, mode }) => ({ seq, observed_mode, mode })),
+        installation.modes.map((mode, index) => ({ seq: index + 1, observed_mode: mode, mode })),
       );
-      if (mode === 'pair') {
+      if (installation.modes.length === 2) {
         const [manual, oneClick] = originalOccurrences;
         assert.notEqual(manual.id, oneClick.id);
         assert.notEqual(manual.signature, oneClick.signature);
