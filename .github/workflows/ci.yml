@@ -164,13 +164,19 @@ jobs:
           publication=tests/schedule-publish-0018-operational.test.mjs
           receipts=tests/main-checkpoint-receipt-migration-materializer.test.mjs
           root_tests=("${administrative_tests[@]}" "${release_tests[@]}" "$batch" "$publication" "$receipts")
-          for file in "${root_tests[@]}"; do
+          # These non-root suites share the receipt-baseline worker after its proof.
+          baseline_followup_tests=(
+            tests/legacy-v0-first-generation.test.mjs
+            tests/owner-revision-*.test.mjs
+          )
+          non_ordinary_tests=("${root_tests[@]}" "${baseline_followup_tests[@]}")
+          for file in "${non_ordinary_tests[@]}"; do
             test -f "$file"
           done
           ordinary_tests=()
           for file in tests/*.test.mjs; do
-            for administrative_file in "${root_tests[@]}"; do
-              if [[ "$file" == "$administrative_file" ]]; then
+            for assigned_file in "${non_ordinary_tests[@]}"; do
+              if [[ "$file" == "$assigned_file" ]]; then
                 continue 2
               fi
             done
@@ -207,7 +213,15 @@ jobs:
               run_tests 0 0 "$publication"
               ;;
             release) run_tests 0 0 "${release_tests[@]}" ;;
-            receipt-baseline) run_tests 0 0 --test-skip-pattern="$approval|$preparation|$writes" "$receipts" ;;
+            receipt-baseline)
+              run_tests 0 0 --test-skip-pattern="$approval|$preparation|$writes" "$receipts"
+              uid="$(id -u)"
+              gid="$(id -g)"
+              test "$uid" -ne 0
+              for file in "${baseline_followup_tests[@]}"; do
+                run_tests "$uid" "$gid" "$file"
+              done
+              ;;
             receipt-approval) run_tests 0 0 --test-name-pattern="$approval" "$receipts" ;;
             receipt-preparation) run_tests 0 0 --test-name-pattern="$preparation" "$receipts" ;;
             receipt-write) run_tests 0 0 --test-name-pattern="$writes" "$receipts" ;;

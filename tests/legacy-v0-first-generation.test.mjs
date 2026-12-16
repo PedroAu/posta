@@ -1,54 +1,18 @@
 // Story 1.1.2 AC4. Only disposable synthetic files. Nothing is selected.
 import assert from 'node:assert/strict';
-import { spawn, spawnSync } from 'node:child_process';
+import { fork, spawn } from 'node:child_process';
 import { generateKeyPairSync, randomBytes, randomUUID } from 'node:crypto';
-import { chmodSync, closeSync, constants, openSync, lstatSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { chmodSync, lstatSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
-import { fileURLToPath, pathToFileURL } from 'node:url';
-import { canonical, publicId, requireProof, sha, signStatement } from './helpers/legacy-v0-admin-contract.mjs';
+import { fileURLToPath } from 'node:url';
+import { publicId, requireProof, sha, signStatement } from './helpers/legacy-v0-admin-contract.mjs';
 import { assemble, directory, reviewLab } from './helpers/legacy-v0-first-generation-review.mjs';
-import { confirmPhase, sealClone, writePhase } from './helpers/legacy-v0-first-generation-local.mjs';
-import { auditFirstGeneration } from './helpers/legacy-v0-first-generation-oracle.mjs';
-import { installFixture, sourceBags, verifyInstalled } from './helpers/legacy-v0-first-generation-checkpoint.mjs';
-import { authenticate, current, fileBody, image, intentBody, ownerBody, scope, verifyFile, verifyIntent } from './helpers/legacy-v0-first-generation-contract.mjs';
-
-const worker = fileURLToPath(new URL('./helpers/legacy-v0-first-generation-worker.mjs', import.meta.url));
-const challenge = () => randomBytes(32).toString('hex');
-
-function invoke(cwd, data, candidateFd) {
-  const child = spawnSync(process.execPath, ['--no-warnings', worker], {
-    cwd, input: JSON.stringify(data), encoding: 'utf8', env: { TMPDIR: tmpdir() },
-    stdio: candidateFd === undefined ? 'pipe' : ['pipe', 'pipe', 'pipe', candidateFd],
-    timeout: 30_000, killSignal: 'SIGKILL',
-  });
-  assert.ifError(child.error);
-  requireProof(child.stderr === '' && child.stdout.length <= 1024);
-  if (data.crash) {
-    requireProof(child.status === 42 && child.stdout === '');
-    return null;
-  }
-  requireProof(child.status === 0);
-  return JSON.parse(child.stdout);
-}
-
-function inventory(dir) {
-  return readdirSync(dir).sort().map(name => {
-    const path = join(dir, name);
-    const { dev, ino, mode, ctimeNs } = lstatSync(path, { bigint: true });
-    return [name, dev, ino, mode, ctimeNs, sha(readFileSync(path))];
-  });
-}
-
-class UncertainPhase extends Error {
-  constructor(phase) {
-    super(phase);
-    this.name = 'UncertainPhase';
-    this.state = 'UNKNOWN';
-  }
-}
+import { verifyInstalled } from './helpers/legacy-v0-first-generation-checkpoint.mjs';
+import { authenticate, current, intentBody, ownerBody, scope, verifyIntent } from './helpers/legacy-v0-first-generation-contract.mjs';
+import { challenge, inventory, invoke, openController, worker } from './helpers/legacy-v0-first-generation-controller.mjs';
 
 async function prepare(t, owner) {
   const reviewer = await reviewLab(t);
@@ -115,197 +79,9 @@ async function controller(t, failures = {}) {
   const authority = directory(t, 'posta-v0-first-authority-');
   const clone = directory(t, 'posta-v0-first-clone-');
   const { authority: id } = invoke(authority, { action: 'init', pins: [pins] });
-  // Cooperative laboratory exclusion, held by the surviving controller. The
-  // same fixed database is used across local writer failure and recovery.
-  const lockPath=join(clone,'controller.lock');
-  const lock=new DatabaseSync(lockPath);
-  lock.exec('CREATE TABLE guard(id INTEGER PRIMARY KEY); BEGIN EXCLUSIVE');
-  t.after(()=>lock.close());
-  const pinned=lstatSync(lockPath,{bigint:true});
-  const held=()=>{
-    const now=lstatSync(lockPath,{bigint:true});
-    return lock.isTransaction && now.isFile() && now.nlink===1n && now.dev===pinned.dev && now.ino===pinned.ino;
-  };
-  const assertExcluded=()=>{
-    requireProof(held());
-    const contender=new DatabaseSync(lockPath);
-    try {
-      contender.exec('PRAGMA busy_timeout=0');
-      assert.throws(()=>contender.exec('BEGIN EXCLUSIVE'),{errcode:5});
-    } finally {contender.close();}
-  };
-  assertExcluded();
-  const initial = sign(id);
-
-  let latest = {revision:-1};
-  let stopped;
-  function call(action, packet, crash) {
-    requireProof(held() && !stopped);
-    return invoke(authority, { action, input: packet, nonce: challenge(), crash });
-  }
-  function observe(revision, packet) {
-    requireProof(held());
-    const nonce = challenge();
-    const { signature } = invoke(authority, { action: 'observe', nonce });
-    const intent = revision ? packet.t : '-';
-    const file = revision === 2 ? packet.f : '-';
-    authenticate(pins.authority, current(nonce, revision, intent, file), signature);
-    requireProof(revision >= latest.revision && (latest.revision < 1 || latest.intent === intent) &&
-      (latest.revision < 2 || latest.file === file));
-    latest = {revision,intent,file};
-    return { nonce, signature };
-  }
-
-  const path = join(clone, 'main.sqlite');
-  const file = pathToFileURL(path);
-  const records = new Map();
-  const interrupted = [];
-  function reconcile(phase) {
-    interrupted.push(phase);
-    const before = inventory(clone);
-    assertExcluded();
-    observe(phase === 'intent' ? 0 : 1, initial);
-    // A clone cannot be adopted on the strength of its contents alone.
-    // Even an absent path is ambiguous once clone creation was attempted.
-    const missingIdentity = phase === 'main.sqlite' && !records.has('created');
-    const sidecar = readdirSync(clone).some(name => name.startsWith('main.sqlite-'));
-    const ready = [...records].every(([name, digest]) => confirmPhase(clone, name, digest, 0o400));
-    if (!ready || missingIdentity || sidecar) {
-      stopped = before;
-      throw new UncertainPhase(phase);
-    }
-    assert.deepEqual(inventory(clone), before);
-  }
-
-  function persist(phase, value) {
-    const bytes = phase === 'main.sqlite' ? value : Buffer.from(JSON.stringify(value));
-    const digest = sha(bytes);
-    const crash = failures[phase];
-    if (phase !== 'main.sqlite') records.set(phase, digest);
-    if (crash) {
-      if (phase === 'main.sqlite') {
-        // Keep the synchronous control pipe small. Transfer only an open
-        // read-only handle to the same verified synthetic candidate.
-        const fd = openSync(evidence.candidate, constants.O_RDONLY | constants.O_NOFOLLOW);
-        try {
-          invoke(clone, { action: 'interrupt-write', phase, digest, size: bytes.length, crash }, fd);
-        } finally { closeSync(fd); }
-      } else {
-        invoke(clone, { action: 'interrupt-write', phase, body: bytes.toString('base64'), crash });
-      }
-      // Independent fault check: prove the process exited at the intended write.
-      const target = join(clone, phase);
-      if (crash === 'before') assert.equal(lstatSync(target, { throwIfNoEntry: false }), undefined);
-      else {
-        const expected = crash === 'partial' ? bytes.subarray(0, Math.floor(bytes.length / 2)) : bytes;
-        assert.equal(sha(readFileSync(target)), sha(expected));
-      }
-      reconcile(phase);
-    } else writePhase(clone, phase, bytes);
-    return () => {
-      const saved = readFileSync(join(clone, phase));
-      requireProof(sha(saved) === digest);
-      return JSON.parse(saved);
-    };
-  }
-  let readIntent;
-  function load() {
-    requireProof(!stopped);
-    readIntent ??= persist('intent', initial);
-    return readIntent();
-  }
-
-  function verifyCommit(packet, fence) {
-    const recovered = new DatabaseSync(path, { readOnly: true });
-    const copy = Buffer.from(key);
-    try {
-      recovered.exec('PRAGMA trusted_schema=OFF; PRAGMA foreign_keys=ON; PRAGMA recursive_triggers=ON');
-      packet.genesis = {...recovered.prepare('SELECT position,version,commitment,snapshot FROM posta_freshness_head WHERE singleton=1').get()};
-      verifyInstalled(recovered,packet,copy,fence);
-    } finally { copy.fill(0); recovered.close(); }
-  }
-
-  async function build(interrupt=false) {
-    const packet = load();
-    verifyIntent(packet, pins);
-    observe(1, packet);
-    requireProof(await evidence.observe() === pins.observed);
-    const bytes = readFileSync(evidence.candidate);
-    requireProof(sha(bytes) === packet.candidate);
-    persist('creating',[packet.t,packet.candidate]);
-    persist('main.sqlite', bytes);
-    const { dev, ino } = lstatSync(path, { bigint: true });
-    const created=persist('created', [packet.t, String(dev), String(ino)]);
-    const fence = () => {
-      const now = lstatSync(path, { bigint: true });
-      return held() && now.isFile() && now.nlink === 1n && now.dev === dev && now.ino === ino;
-    };
-    requireProof(fence() && confirmPhase(clone,'main.sqlite',packet.candidate,0o600));
-    const copy = Buffer.from(key);
-    try {
-      if (interrupt || failures.commit) {
-        const source=new DatabaseSync(path,{readOnly:true});
-        try { packet.bags=sourceBags(source,packet,copy,fence); } finally { source.close(); }
-        const proof=observe(1,packet);
-        invoke(clone,{action:'interrupt-commit',input:packet,pins,...proof,secret:key.toString('hex'),
-          created:created(),crash:failures.commit ?? 'after-commit'});
-        reconcile('commit');
-        requireProof(fence() && await evidence.observe()===pins.observed);
-        verifyCommit(packet, fence);
-      } else {
-        const db = new DatabaseSync(path);
-        try { Object.assign(packet, await installFixture(db, packet, copy, fence)); }
-        finally { db.close(); }
-      }
-    } finally { copy.fill(0); }
-    requireProof(fence() && await evidence.observe()===pins.observed);
-    observe(1, packet);
-    if (failures.seal) {
-      const digest = sha(readFileSync(path));
-      invoke(clone, {action:'interrupt-seal', dev:String(dev), ino:String(ino), digest, crash:failures.seal});
-      assert.equal(lstatSync(path).mode & 0o777, failures.seal === 'before' ? 0o600 : 0o400);
-      reconcile('seal');
-      requireProof(fence() && sha(readFileSync(path)) === digest);
-      verifyCommit(packet, fence);
-      if ((lstatSync(path).mode & 0o777) === 0o600) sealClone(clone);
-      requireProof(confirmPhase(clone, 'main.sqlite', digest, 0o400));
-    } else sealClone(clone);
-    packet.file = image(file);
-    const receipt = reviewer.sign(fileBody(packet));
-    packet.fileSignature = receipt.signature;
-    packet.f = authenticate(pins.custodian, receipt.body, receipt.signature);
-    verifyFile(packet, pins);
-    const read = persist('sealed', packet);
-    const saved = read();
-    verifyFile(saved,pins);
-    requireProof(fence() && canonical(image(file)) === canonical(saved.file));
-    return read;
-  }
-
-  async function reopen(packet) {
-    requireProof(!stopped);
-    verifyFile(packet, pins);
-    const proof = observe(2, packet);
-    requireProof(await evidence.observe() === pins.observed && canonical(image(file)) === canonical(packet.file));
-    auditFirstGeneration({packet,pins,key,path,proof});
-    const report = invoke(clone, { action: 'reopen', input: packet, pins, ...proof, secret: key.toString('hex') });
-    requireProof(report?.result === 'synthetic_projection_0019');
-    observe(2, packet);
-    requireProof(await evidence.observe() === pins.observed && canonical(image(file)) === canonical(packet.file));
-    return report;
-  }
-  async function assertStopped(revision) {
-    assertExcluded();
-    observe(revision, initial);
-    assert.throws(load);
-    assert.throws(() => call('reserve', initial));
-    assert.throws(() => call('bind', initial));
-    await assert.rejects(build());
-    await assert.rejects(reopen(initial));
-    assert.deepEqual(inventory(clone), stopped);
-    assert.ok(await evidence.observe() === pins.observed);
-  }
-  return { load, build, call, observe, reopen, pins, clone, authority, interrupted, assertStopped, checkCorruption:packet=>checkCorruption(t,path,packet,key) };
+  const lab = openController({ pins, key, reviewer, evidence, initial: sign(id), authority, clone, failures });
+  t.after(lab.close);
+  return { ...lab, pins, clone, authority, checkCorruption: packet => checkCorruption(t,join(clone,'main.sqlite'),packet,key) };
 }
 
 test('AC4: reject invalid owner, reconcile lost replies and project the exact sealed 0018 in a fresh process', async t => {
@@ -462,3 +238,141 @@ for (const [phase, crashes] of [
     });
   }
 }
+
+// Keep only the independent custody service alive. The actual lock holder,
+// local phase map and last verified authority response die with the child.
+async function interruptController(t, boundary) {
+  const { pins, key, reviewer, evidence, sign } = await prepare(t, generateKeyPairSync('ed25519'));
+  const authority = directory(t, 'posta-v0-first-authority-');
+  const clone = directory(t, 'posta-v0-first-clone-');
+  const { authority: id } = invoke(authority, { action: 'init', pins: [pins] });
+  const initial = sign(id);
+  const lock = join(clone, 'controller.lock');
+  let checkpoint, expected;
+  async function launch(mode, overrides = {}) {
+    const child = fork(fileURLToPath(new URL('./helpers/legacy-v0-first-generation-restart.mjs', import.meta.url)), [], {
+      cwd: clone, env: { TMPDIR: tmpdir() }, execArgv: ['--no-warnings'], serialization: 'advanced',
+      silent: true, timeout: 30_000, killSignal: 'SIGKILL',
+    });
+    let output = false, stopped = false, result, failure;
+    child.stdout.on('data', () => { output = true; });
+    child.stderr.on('data', () => { output = true; });
+    const closed = new Promise((resolve, reject) => {
+      child.once('error', reject);
+      child.once('close', (code, signal) => resolve({ code, signal }));
+    });
+    child.on('message', async ({ action, payload }) => {
+      try {
+        if (action === 'result') { result = payload; return; }
+        if (action === 'observe') { child.send(await evidence.observe()); return; }
+        if (action === 'sign') {
+          const body = JSON.parse(payload);
+          requireProof(body[0] === 'POSTA_TEST_V0_FILE_V1' && body[7] === initial.t);
+          child.send(reviewer.sign(payload));
+          return;
+        }
+        requireProof(action === 'save' || action === 'lost-reply');
+        if (action === 'save') {
+          checkpoint = payload;
+          expected = sha(JSON.stringify(checkpoint));
+        }
+        if (mode === 'start' && (action === 'save' ? payload.phase : action) === boundary) {
+          // Prove the killed process held exclusion, not merely a local writer.
+          const contender = new DatabaseSync(lock);
+          try {
+            contender.exec('PRAGMA busy_timeout=0');
+            assert.throws(() => contender.exec('BEGIN EXCLUSIVE'), { errcode: 5 });
+          } finally { contender.close(); }
+          stopped = child.kill('SIGKILL');
+        } else child.send(true);
+      } catch (error) { failure = error; child.kill('SIGKILL'); }
+    });
+    child.send({ mode, key, pins, authority, source: dirname(evidence.candidate),
+      ...(mode === 'start' ? { initial, lostReply: boundary === 'lost-reply' } : { checkpoint, expected }),
+      ...overrides });
+    const exit = await closed;
+    if (failure) throw failure;
+    assert.equal(output, false);
+    if (mode === 'start') {
+      assert.ok(stopped, boundary);
+      assert.deepEqual(exit, { code: null, signal: 'SIGKILL' });
+      assert.equal(result, undefined);
+    } else {
+      assert.deepEqual(exit, { code: 0, signal: null });
+      assert.ok(result);
+      return result;
+    }
+  }
+  await launch('start');
+  assert.equal(await evidence.observe(), pins.observed);
+  return { clone, authority, lock, checkpoint, recover: overrides => launch('recover', overrides) };
+}
+
+for (const phase of ['committed', 'sealed', 'lost-reply', 'bound']) {
+  test(`AC4: replace killed controller after ${phase} and reconcile the original reservation`, async t => {
+    const lab = await interruptController(t, phase);
+    const before = inventory(lab.clone);
+    const { boundHere, report } = await lab.recover();
+    assert.equal(boundHere, phase === 'committed' || phase === 'sealed');
+    assert.deepEqual(report, {
+      result: 'synthetic_projection_0019', state: 'UNKNOWN', receiptCount: 0, candidateOnly: true,
+      authorityVerified: false, activationPermitted: false, migrationSourceEligible: false,
+      selection: false, ack: false, send: false,
+    });
+    const after = inventory(lab.clone);
+    if (phase === 'committed') {
+      const original = before.find(([name]) => name === 'main.sqlite');
+      const final = after.find(([name]) => name === 'main.sqlite');
+      assert.deepEqual(final.slice(1,3), original.slice(1,3));
+      assert.equal(final[5], original[5]);
+      assert.equal(final[3] & 0o777n, 0o400n);
+    } else assert.deepEqual(after, before);
+  });
+}
+
+test('AC4: killed controller cannot resume without independent custody, original lock and authority', async t => {
+  const lab = await interruptController(t, 'sealed');
+  async function refuse(overrides) {
+    const before = inventory(lab.clone);
+    const registry = inventory(lab.authority);
+    assert.deepEqual(await lab.recover(overrides), { state: 'UNKNOWN', selection: false, ack: false, send: false });
+    assert.deepEqual(inventory(lab.clone), before);
+    assert.deepEqual(inventory(lab.authority), registry);
+  }
+  await refuse({ checkpoint: undefined });
+  await refuse({ expected: undefined });
+  await refuse({ pins: undefined });
+  await refuse({ checkpoint: { ...lab.checkpoint, records: [] } });
+  await refuse({ key: undefined });
+  await refuse({ key: randomBytes(32) });
+  const other = new DatabaseSync(lab.lock);
+  try {
+    other.exec('BEGIN EXCLUSIVE');
+    await refuse();
+  } finally { other.close(); }
+  const offline = directory(t, 'posta-v0-first-offline-');
+  for (const path of [lab.lock, join(lab.authority, 'record.sqlite'), join(lab.clone, 'sealed'), join(lab.clone, 'main.sqlite')]) {
+    const original = join(offline, 'original');
+    renameSync(path, original);
+    await refuse();
+    const mode = lstatSync(original).mode & 0o777;
+    const bytes = readFileSync(original);
+    writeFileSync(path, path.endsWith('sealed') ? bytes.subarray(0, 100) : bytes, { flag: 'wx', mode });
+    await refuse();
+    renameSync(original, path);
+  }
+  // Prove these refusals came from the individual changes, not a dead fixture.
+  assert.equal((await lab.recover()).boundHere, true);
+});
+
+test('AC4: fresh RESERVED signature after killed controller saw BOUND cannot authorize a second binding', async t => {
+  const lab = await interruptController(t, 'bound');
+  const db = new DatabaseSync(join(lab.authority, 'record.sqlite'));
+  try { assert.equal(db.prepare("UPDATE binding SET revision=1,f='-' WHERE revision=2").run().changes, 1); }
+  finally { db.close(); }
+  const before = inventory(lab.clone);
+  const registry = inventory(lab.authority);
+  assert.deepEqual(await lab.recover(), { state: 'UNKNOWN', selection: false, ack: false, send: false });
+  assert.deepEqual(inventory(lab.clone), before);
+  assert.deepEqual(inventory(lab.authority), registry);
+});

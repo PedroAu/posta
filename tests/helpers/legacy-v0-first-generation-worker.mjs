@@ -57,7 +57,7 @@ function registry({ action, input, nonce, crash }) {
     if (crash === 'after-commit') process.exit(42);
     const body = current(nonce, revision, t, f);
     const role = createPrivateKey({ key: readFileSync('role'), format: 'der', type: 'pkcs8' });
-    return { signature: signStatement(body, role) };
+    return { revision, signature: signStatement(body, role) };
   } finally { db.close(); }
 }
 
