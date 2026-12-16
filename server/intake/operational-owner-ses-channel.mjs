@@ -168,6 +168,15 @@ function assertChannel(channel, config, role) {
 export const assertOwnerSesCoordinatorChannel = (channel, config) => assertChannel(channel, config, 'coordinator');
 export const assertOwnerSesServiceChannel = (channel, config) => assertChannel(channel, config, 'owner-ses');
 
+// The same channel remains pinned after handing off its single request.
+export function assertOwnerSesServiceHandoff(channel, config) {
+  const state = channels.get(channel);
+  if (state?.role !== 'owner-ses' || !state.used || !state.pinned ||
+      digest(captureOwnerSesConfig(config)) !== state.configHash) throw unavailable();
+  check(state);
+  return true;
+}
+
 // Burn the capability before the first asynchronous step, including on failure.
 // The service challenge binds even an identical job to this particular pair.
 export async function requestOwnerSesDelivery(channel, job, attemptId, beforeHandoff) {

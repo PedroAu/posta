@@ -71,6 +71,16 @@ def claim_owner_cancellation(session, identity, selection, *, scope_id, binding,
     return _claim(session, identity, selection, scope_id, binding, authority, predecessor, 'reconcile-uncommitted', None)
 
 
+def claim_owner_terminal(session, identity, selection, *, scope_id, binding, authority, predecessor, successor):
+    """Read back one attempted login terminal mutation, never retry it.
+
+    The supervisor first audits both journal heads and the entry between them:
+    auth-session for committed or cancel-auth-session for uncommitted recovery.
+    Both use the original auth-session reservation on the authority wire.
+    """
+    return _claim(session, identity, selection, scope_id, binding, authority, predecessor, 'terminal', successor)
+
+
 def _claim(session, identity, selection, scope_id, binding, authority, predecessor, flow, successor):
     mode = 'normal' if flow == 'normal' else 'recovery'
     _require(type(session) is OwnerRevisionWriteNegotiation)
@@ -84,6 +94,10 @@ def _claim(session, identity, selection, scope_id, binding, authority, predecess
         _require(session._mode == mode and session._active == (pins[0], scope_id)
                  and session._active_binding == pins and session._dispatch is None
                  and pins[0] not in session._dispatch_operations)
+        terminal = flow == 'terminal'
+        if terminal:
+            _require(pins[3] in ('reconcile-committed', 'reconcile-uncommitted'))
+            flow = pins[3]
         if mode == 'recovery':
             _require(pins[3:] == (flow, 'reconcile')
                      and pins[0] == _authority_id(selection['archive'], 'auth.login', pins[1]))
@@ -99,7 +113,7 @@ def _claim(session, identity, selection, scope_id, binding, authority, predecess
         # A later scope in the same installation cannot silently select a
         # different authority root or rewind a previously confirmed head.
         _require(session._dispatch_origin is None or session._dispatch_origin == (authority, predecessor))
-        dispatch = _OwnerDispatch(session, scope_id, pins, authority, predecessor, successor)
+        dispatch = _OwnerDispatch(session, scope_id, pins, authority, predecessor, successor, terminal=terminal)
         session._dispatch_operations.add(pins[0])
         session._dispatch = dispatch
         return dispatch
@@ -109,22 +123,25 @@ def _claim(session, identity, selection, scope_id, binding, authority, predecess
 
 
 class _OwnerDispatch:
-    def __init__(self, session, scope_id, pins, authority, head, successor):
+    def __init__(self, session, scope_id, pins, authority, head, successor, *, terminal):
         self._session, self._scope_id, self._pins = session, scope_id, pins
         self._attached = None
+        self._terminal = terminal
         self._authority = {key: authority[key] for key in _AUTHORITY}
         recovery = session._mode == 'recovery'
         self._cancellation = recovery and pins[3] == 'reconcile-uncommitted'
         self._steps = _RECOVERY_STEPS if recovery else _STEPS
         if self._cancellation:
             self._steps = _CANCELLATION_STEPS
+        if terminal:
+            self._steps = self._steps[-3:]
         self._base = dict(operationId=pins[0], operationType='auth-session' if recovery else pins[3],
                           expectedVersion=head['version'], previousCommitment=head['commitment'],
                           previousPosition=head['position'])
         self._payloads = {'base': self._base}
         if recovery:
             self._payloads['empty'] = {}
-            if not self._cancellation:
+            if terminal or not self._cancellation:
                 self._pin_successor(successor)
         self._step = 0
         self._pending = None
@@ -134,7 +151,13 @@ class _OwnerDispatch:
 
     @property
     def complete(self):
-        return self._step == len(self._steps) and self._pending is None
+        if self._step != len(self._steps) or self._pending is not None:
+            return False
+        if self._terminal and not self._attached._dispatching:
+            # Keep the same exclusive ledger through the supervisor's end.
+            _require(self._attached._attempt is None)
+            self._attached._check_ledger()
+        return True
 
     @contextmanager
     def _guard(self, identity, selection, *, pin=False):
@@ -142,8 +165,8 @@ class _OwnerDispatch:
         try:
             _require(owner._dispatch_pid == os.getpid())
             owner.check(identity, selection)
-            if self._cancellation:
-                _require(self._attached is not None and (pin or self._attached._dispatching))
+            if self._terminal or self._cancellation:
+                _require(self._attached is not None and (self._attached._dispatching or (pin and not self._terminal)))
             _require(owner._dispatch is self and owner._active == (self._pins[0], self._scope_id)
                      and owner._active_binding == self._pins and not self.complete)
             yield
@@ -257,6 +280,7 @@ class OwnerLedgerDispatch:
         self._cap = capability
         self._v2 = v2
         self._ledger = ledger
+        self._terminal_digest = None
         self._attempt = None
         self._dispatching = False
         try:
@@ -264,7 +288,9 @@ class OwnerLedgerDispatch:
                      and capability._step == 0 and capability._pending is None
                      and type(ledger) is v2.DurableDispatchLedger)
             self._check_ledger()
-            if capability._cancellation:
+            if capability._terminal:
+                self._require_terminal_history()
+            elif capability._cancellation:
                 self._require_local_reserve()
             capability._attached = self
         except BaseException:
@@ -286,14 +312,58 @@ class OwnerLedgerDispatch:
         if len(own) == 2 or own[0]['response']['remoteState'] == 'CANCELLING':
             self._cap._steps = _RESUME_STEPS
 
-    def _check_ledger(self):
+    def _require_terminal_history(self):
+        # Discovery or a matching successor alone cannot prove local dispatch.
+        # Check the original wire digests too: the ledger retains parsed payloads.
+        cap = self._cap
+        base, confirmation = cap._base, cap._payloads['confirmation']
+        entries = self._ledger.entries
+        mutations = [e for e in entries if e['method'] in self._v2.MUTATIONS]
+        own = [e for e in mutations if e['payload']['operationId'] == base['operationId']]
+        methods = [e['method'] for e in own]
+        if cap._cancellation:
+            _require(methods in (['reserve', 'claimCancellation', 'finalizeCancellation'],
+                                 ['reserve', 'finalizeCancellation']))
+        else:
+            _require(methods == ['reserve', 'confirm'])
+        _require(own == mutations[-len(own):])
+        expected = cap._steps[0][2]
+        for entry in entries:
+            same = entry['payload'].get('operationId') == base['operationId']
+            if same or entry['sequence'] >= own[0]['sequence']:
+                _require(entry['adoptionOf'] is None)
+            if same and entry['method'] == 'observe' and entry['response'] is not None:
+                state = entry['response']['remoteState']
+                if state in self._v2.OPERATION_TERMINAL:
+                    _require(state == expected and entry['payload'] == confirmation
+                             and entry['sequence'] > own[-1]['sequence'])
+        for entry in own:
+            payload = confirmation if entry is own[-1] else base
+            body = _wire(dict(protocol=_PROTOCOL, requestId=entry['requestId'], identity=cap._authority, payload=payload))
+            _require(entry['payload'] == payload and entry['bodySha256'] == hashlib.sha256(body).hexdigest()
+                     and entry['requestDigest'] == hashlib.sha256(entry['method'].encode('ascii') + b'\0' + body).hexdigest())
+        # A resumed cancellation can already be CANCELLING on the local reserve.
+        for entry in own[:-1]:
+            state = 'CANCELLING' if cap._cancellation and entry is own[-2] else 'PREPARED'
+            _require(entry['phase'] == 'RESOLVED' and entry['response']['remoteState'] == state)
+        last = own[-1]
+        if last['response'] is not None:
+            state = expected if last['phase'] == 'RESOLVED' else 'UNCERTAIN'
+            _require(last['response']['remoteState'] == state)
+
+    def _check_ledger(self, *, advanced=False):
         _require(self._ledger.lock_fd >= 0 and all(
             self._ledger.anchor[key] == value for key, value in self._cap._authority.items()))
         self._ledger._validate_directory()
         _require(self._ledger._load() == self._ledger.entries)
+        if self._cap._terminal:
+            # Only this gate may change the exclusive ledger between reads.
+            digest = hashlib.sha256(_wire(self._ledger.entries)).digest()
+            _require(advanced or self._terminal_digest in (None, digest))
+            self._terminal_digest = digest
 
     def _dispatch(self, stage, *args):
-        # The cancellation capability cannot dispatch outside these ledger calls.
+        # Cancellation and terminal capabilities cannot dispatch outside these calls.
         _require(not self._dispatching)
         self._dispatching = True
         try:
@@ -309,8 +379,9 @@ class OwnerLedgerDispatch:
             request = self._v2.capture_request(method, body)
             token = self._dispatch(self._cap.prepare, method, request['requestId'], body, identity, selection)
             entry, allowed = self._ledger.prepare(method, request, body)
-            _require(allowed is True and (not self._cap._cancellation or entry['adoptionOf'] is None))
-            self._check_ledger()
+            _require(allowed is True and (not (self._cap._cancellation or self._cap._terminal)
+                                          or entry['adoptionOf'] is None))
+            self._check_ledger(advanced=True)
             self._attempt = (token, method, request, body, entry)
             return self._dispatch(self._cap.consume, token, method, body, identity, selection)
         except BaseException:
@@ -326,7 +397,7 @@ class OwnerLedgerDispatch:
             value = self._v2.capture_response(method, request, body, response)
             self._dispatch(self._cap.accept, token, json.loads(response), identity, selection)
             raw = self._ledger.finish(entry, value)
-            self._check_ledger()
+            self._check_ledger(advanced=True)
             self._cap._session.check(identity, selection)
             self._attempt = None
             return raw

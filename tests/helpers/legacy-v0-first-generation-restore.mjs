@@ -72,7 +72,7 @@ export function retired() {
   return lstatSync('retired', { throwIfNoEntry: false });
 }
 
-export function transfer(db, prior, pins, { action, input, change, nonce, writer, signature }) {
+export function transfer(db, prior, pins, { action, input, change, nonce, writer, signature }, revoke) {
   verifyFile(input, pins);
   requireProof(db.isTransaction && prior.t === input.t && (prior.revision === 2 || prior.revision === 3));
   const key = canonical(scope);
@@ -83,6 +83,7 @@ export function transfer(db, prior, pins, { action, input, change, nonce, writer
     restored(nonce, input, receipt);
     // A partial retirement, including a crash before SQLite COMMIT, must never
     // be interpreted as permission to resume the previous writer.
+    revoke(receipt);
     writeFileSync('retired', receipt, { flag:'wx', mode:0o400, flush:true });
     const fd = openSync('.', 'r');
     try { fsyncSync(fd); } finally { closeSync(fd); }

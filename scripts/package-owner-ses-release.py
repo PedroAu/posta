@@ -31,6 +31,7 @@ def _external_imports(raw):
     meta = json.loads(raw.decode('utf8'), object_pairs_hook=BUILD._pairs)
     names = tuple('/' + name for name in meta['inputs'])
     for path in ('/server/delivery-core.mjs', '/server/intake/operational-owner-ses-channel.mjs',
+                 '/server/intake/operational-owner-ses-first-write.mjs',
                  '/server/intake/operational-owner-ses-material.mjs', '/scripts/owner-ses-runtime.mjs'):
         BUILD._require(any(name.endswith(path) for name in names))
     for name in names:

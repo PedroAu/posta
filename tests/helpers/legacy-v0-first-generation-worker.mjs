@@ -10,9 +10,12 @@ import { canonical, sha, publicId, requireProof, signStatement } from './legacy-
 import { authenticate, current, image, verifyFile, verifyIntent, scope } from './legacy-v0-first-generation-contract.mjs';
 import { projectFixture, installFixture } from './legacy-v0-first-generation-checkpoint.mjs';
 import { checkTarget, retired, transfer } from './legacy-v0-first-generation-restore.mjs';
+import { checkRevocation, initRevocation } from './legacy-v0-first-generation-revocation.mjs';
 import { sealClone, writePhase } from './legacy-v0-first-generation-local.mjs';
 
-function init(reviews) {
+const restoreLab = /^posta-v0-first-restore-[a-z0-9]{6}$/i.test(basename(process.cwd()));
+
+function init(reviews, witnessDirectory) {
   requireProof(!readdirSync('.').length);
   const { publicKey, privateKey } = generateKeyPairSync('ed25519');
   const authority = publicId(publicKey);
@@ -25,13 +28,17 @@ function init(reviews) {
     db.prepare("INSERT INTO binding VALUES(?,0,'-','-')").run(canonical(scope));
   } finally { db.close(); }
   const { dev, ino } = lstatSync('record.sqlite', { bigint: true });
-  save('pins', JSON.stringify({ reviews, authority, dev: String(dev), ino: String(ino) }));
+  const revocation = restoreLab ? initRevocation(witnessDirectory, authority) : undefined;
+  save('pins', JSON.stringify({ reviews, authority, revocation, dev: String(dev), ino: String(ino) }));
   return { authority };
 }
 
 function registry(request) {
   const { action, input, nonce, crash } = request;
   const registryPins = JSON.parse(readFileSync('pins', 'utf8'));
+  const { revocation } = registryPins;
+  requireProof(restoreLab === (revocation !== undefined));
+  if (restoreLab) requireProof(revocation.authority === registryPins.authority);
   const review = registryPins.reviews.find(p => p.observed === input?.request?.body);
   const pins = { ...review, authority: registryPins.authority };
   requireProof(action === 'observe' || review);
@@ -42,19 +49,33 @@ function registry(request) {
     db.exec('PRAGMA synchronous=FULL; BEGIN IMMEDIATE');
     const key = canonical(scope);
     const read = () => db.prepare('SELECT revision,t,f FROM binding WHERE scope=?').get(key);
+    const prior = read();
+    const role = createPrivateKey({ key: readFileSync('role'), format: 'der', type: 'pkcs8' });
+    function check({revision,t,f}, signer) {
+      if (!restoreLab) return;
+      requireProof([0,1,2,3].includes(revision));
+      const state = revision < 2 ? ['0','-','-','-'] : revision === 2 ? ['2',t,f,'-'] : ['3',t,input.f,f];
+      checkRevocation(revocation, state, signer);
+    }
+    check(prior);
     function commit(revision, body) {
+      const committed = restoreLab ? read() : prior;
+      check(committed, revision === 2 && prior.revision === 1 ? role : undefined);
       if (revision === 3) checkTarget(request.change);
       if (crash === 'before-commit') process.exit(42);
       db.exec('COMMIT');
       if (crash === 'after-commit') process.exit(42);
+      check(committed);
       if (revision === 3) checkTarget(request.change);
       if (body === null) return { recorded:true };
-      const role = createPrivateKey({ key: readFileSync('role'), format: 'der', type: 'pkcs8' });
       return { revision, signature: signStatement(body, role) };
     }
-    const prior = read();
     if (['replace', 'inspect-replacement', 'probe-write'].includes(action)) {
-      const body = transfer(db, prior, pins, request);
+      requireProof(restoreLab);
+      const body = transfer(db, prior, pins, request, receipt => {
+        check({ revision:3, t:prior.t, f:receipt }, role);
+        if (crash === 'after-revocation') process.exit(42);
+      });
       return commit(read().revision, body);
     }
     requireProof(!retired());
@@ -148,8 +169,8 @@ try {
     requireProof(data.action === 'reopen');
     result = await reopen(data);
   } else {
-    requireProof(/^posta-v0-first-authority-[a-z0-9]{6}$/i.test(basename(root)));
-    result = data.action === 'init' ? init(data.pins) : registry(data);
+    requireProof(restoreLab || /^posta-v0-first-authority-[a-z0-9]{6}$/i.test(basename(root)));
+    result = data.action === 'init' ? init(data.pins, data.witnessDirectory) : registry(data);
   }
   process.stdout.write(JSON.stringify(result));
 } catch {

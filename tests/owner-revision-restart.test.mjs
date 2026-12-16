@@ -72,7 +72,7 @@ async function run(role, data, handlers) {
       child.send({id,reply});
     } catch (error) { stop(error); }
   });
-  child.stdio[4].end(JSON.stringify(role === 'recovery' ? [data.selection,data.recovery] : data.selection));
+  child.stdio[4].end(JSON.stringify(['recovery','terminal'].includes(role) ? [data.selection,data.recovery] : data.selection));
   child.send(data);
   const status = await exit;
   if (failure) throw failure;
@@ -200,20 +200,22 @@ function wire(pair,session,password,dispatch,restart,drop) {
       }
       await authorize({method,body,...proof});
       const outcome = await dispatch(method,request.payload);
+      if (method === 'confirm' && drop === 'terminal-confirm') throw new Error('kill after remote confirm');
       const reply = buildOperationalV2AuthorityResponse(method,request,body,outcome);
       await authorize({reply});
-      if (drop === method || (method === 'reserve' && ['cancel-before-finalize','cancel-before-local'].includes(drop))) return Buffer.from('{}');
+      if (drop === method || (method === 'reserve' && ['cancel-before-finalize','cancel-before-local','terminal-cancel'].includes(drop))) return Buffer.from('{}');
       return Buffer.from(JSON.stringify(reply));
     },
   };
   const repairs = [],forwarded = [];
   const cancelIntent = {...recovery,operationKind:'reconcile-uncommitted'};
-  const recoveryChannel = cancelling => ({
+  const recoveryChannel = (cancelling,terminal = false) => ({
     witness:request => restart.witness(request),
     async read(method,body,authorize) {
       repairs.push(method);
       const request = captureOperationalV2AuthorityRequest(method,JSON.parse(body));
-      const proof = method === 'discoverPrepared' ? await auditCommit(cancelling) : {};
+      if (terminal) assert.ok(['observe','observeHead','observeFinalization'].includes(method));
+      const proof = method === (terminal ? 'observe' : 'discoverPrepared') ? await auditCommit(cancelling) : {};
       if (method === 'finalizeCancellation') {
         proof.successor = (await auditCommit(true)).successor;
         assert.equal(request.payload.nextCommitment,proof.successor.commitment);
@@ -230,6 +232,9 @@ function wire(pair,session,password,dispatch,restart,drop) {
         return bytes;
       }
       const result = await (cancelling ? restart.cancel : restart.recover)(method,request.payload);
+      if (drop === 'terminal-cancel' && method === 'finalizeCancellation') {
+        throw new Error('kill after remote cancellation');
+      }
       const reply = buildOperationalV2AuthorityResponse(method,request,body,result);
       await authorize({reply});
       if (drop === 'cancel-before-local' && method === 'observe' && forwarded.length === 4) {
@@ -239,6 +244,7 @@ function wire(pair,session,password,dispatch,restart,drop) {
     },
   });
   return {common,login,handlers,writes,confirmed:() => commitment,recovery,repair:recoveryChannel(false),
+    terminal:recoveryChannel(false,true),cancelTerminal:recoveryChannel(true,true),
     cancel:recoveryChannel(true),cancelIntent,repairs,forwarded,journal:storage.journal};
 }
 
@@ -422,3 +428,60 @@ for (const [drop,scenario] of [
       } finally { db.close(); }
     });
 }
+
+for (const cancelling of [false,true]) {
+  const name = cancelling ? 'cancel' : 'confirm';
+  test('terminal login observation after process death at '+name+' never repeats a mutation',
+    {skip:process.platform !== 'linux' || process.getuid() === 0}, async t => {
+      if (isolateOwnerRevision(t,import.meta.url)) return;
+      const restart = {};
+      const {pair,session,password,dispatch} = await setup(t,{revision:true,restart});
+      const fixture = wire(pair,session,password,dispatch,restart,'terminal-'+name);
+      const {common,login,handlers,writes,forwarded,cancel,cancelIntent,repairs} = fixture;
+      const recovery = cancelling ? cancelIntent : fixture.recovery;
+      const terminal = cancelling ? fixture.cancelTerminal : fixture.terminal;
+      if (cancelling) {
+        const refused = await run('writer',{...common,login,refuse:true},handlers);
+        assert.equal(refused.refused,true);
+        await restart.reboot();
+        await assert.rejects(run('recovery',{...common,recovery},cancel),/kill after remote cancellation/);
+        assert.deepEqual(forwarded,['discoverPrepared','observe','claimCancellation','observe','finalizeCancellation']);
+      } else {
+        await assert.rejects(run('writer',{...common,login},handlers),/kill after remote confirm/);
+      }
+      const prior = [...forwarded];
+      const paths = [common.path,common.path+'-wal',restart.recordsPath];
+      const before = paths.map(path => readFileSync(path));
+      await restart.reboot();
+      // A grant for the opposite direction cannot relabel the local effect.
+      const wrong = cancelling ? fixture.recovery : cancelIntent;
+      const attempts = repairs.length;
+      const denied = await run('terminal',{...common,recovery:wrong,refuse:true},terminal);
+      assert.equal(denied.refused,true);
+      assert.equal(repairs.length,attempts);
+      const reads = ['observe','observeHead','observeFinalization'];
+      for (let i=0; i<2; i++) {
+        await restart.reboot();
+        const result = await run('terminal',{...common,recovery},terminal);
+        assert.deepEqual(result.report,{reconciled:true,operationId:recovery.operationId,
+          ...(cancelling ? {cancelled:true} : {}),admission:false,send:false,ack:false});
+        prior.push(...reads);
+        assert.deepEqual(forwarded,prior);
+        assert.deepEqual(writes,cancelling ? ['reserve'] : ['reserve','observe','confirm']);
+        for (const [j,path] of paths.entries()) assert.ok(before[j].equals(readFileSync(path)));
+      }
+    });
+}
+
+test('terminal login observation refuses a local commit without dispatch of confirm',
+  {skip:process.platform !== 'linux' || process.getuid() === 0}, async t => {
+    if (isolateOwnerRevision(t,import.meta.url)) return;
+    const restart = {};
+    const {pair,session,password,dispatch} = await setup(t,{revision:true,restart});
+    const {common,login,handlers,recovery,terminal,forwarded} =
+      wire(pair,session,password,dispatch,restart,'before-confirm');
+    await assert.rejects(run('writer',{...common,login},handlers),/kill before remote confirmation/);
+    await restart.reboot();
+    await assert.rejects(run('terminal',{...common,recovery},terminal),/ledger refused before dispatch/);
+    assert.deepEqual(forwarded,[]);
+  });

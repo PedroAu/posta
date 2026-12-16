@@ -6,7 +6,8 @@ import {captureAttemptDelivery} from '../server/attempt-delivery-binding.mjs';
 import {createDeliveryCore} from '../server/delivery-core.mjs';
 import {singleAttemptRetryStrategy} from '../server/intake/single-attempt-retry.mjs';
 import {captureOwnerSesConfig, captureOwnerSesJob, captureOwnerSesAttemptId} from '../server/intake/owner-ses-contract.mjs';
-import {assertOwnerSesServiceChannel, closeOwnerSesChannel, runOwnerSesServiceLoop, waitForOwnerSesShutdown} from '../server/intake/operational-owner-ses-channel.mjs';
+import {assertOwnerSesServiceChannel, assertOwnerSesServiceHandoff, closeOwnerSesChannel, runOwnerSesServiceLoop, waitForOwnerSesShutdown} from '../server/intake/operational-owner-ses-channel.mjs';
+import {createOwnerSesFirstWriteHandler} from '../server/intake/operational-owner-ses-first-write.mjs';
 
 const unavailable = () => new Error('owner SES service unavailable');
 const sendBudget = 12000;
@@ -47,18 +48,18 @@ function verifyPrincipal(result, config) {
 }
 
 const runtimes = new WeakSet();
-export async function runOwnerSesRuntime(channel, material, factories, signal) {
+export async function runOwnerSesRuntime(channel, material, factories, signal, firstWriteFixture) {
   if (!channel || typeof channel !== 'object' || runtimes.has(channel)) throw unavailable();
   runtimes.add(channel);
   try {
-    try { await runOnce(channel,material,factories,signal); }
+    try { await runOnce(channel,material,factories,signal,firstWriteFixture); }
     finally { await waitForOwnerSesShutdown(channel,signal); }
   } catch { throw unavailable(); }
   finally { closeOwnerSesChannel(channel); }
 }
 
-async function runOnce(channel, material, factories, signal) {
-  let sts, ses;
+async function runOnce(channel, material, factories, signal, firstWriteFixture) {
+  let sts, ses, handler;
   try {
     const config = captureOwnerSesConfig(material.config);
     assertOwnerSesServiceChannel(channel,config);
@@ -79,17 +80,24 @@ async function runOnce(channel, material, factories, signal) {
     signal.throwIfAborted();
     assertValid();
     assertOwnerSesServiceChannel(channel,config);
-    ses = factories.createSes(options('email'));
-    // The coordinator already checked live FD8 diagnostics, quota and intake
-    // under its fence. This local budget is only the single-use FD34 permit.
-    let permit = false, consumed = false;
+    // The FD34 permit authorizes serialization. The first-write handler also
+    // needs a fresh proof from a live coverage channel.
+    let permit, consumed = false;
+    handler = createOwnerSesFirstWriteHandler(policy.region, () => {
+      if (!permit || !consumed) throw unavailable();
+      assertValid();
+      signal.throwIfAborted();
+      assertOwnerSesServiceHandoff(channel,config);
+      return permit;
+    }, firstWriteFixture);
+    ses = factories.createSes({...options('email'),requestHandler:handler});
     const authorization = {
-      mode:'ses', owner:policy.ownerEmail, remaining:() => Number(permit && !consumed),
+      mode:'ses', owner:policy.ownerEmail, remaining:() => Number(!!permit && !consumed),
       refresh() { throw unavailable(); },
       status(user) {
         assertValid();
         signal.throwIfAborted();
-        return {ready:false, testReady:permit && !consumed && user.email === policy.ownerEmail};
+        return {ready:false, testReady:!!permit && !consumed && user.email === policy.ownerEmail};
       },
     };
     const delivery = createDeliveryCore({
@@ -111,11 +119,14 @@ async function runOnce(channel, material, factories, signal) {
       const attempt = captureOwnerSesAttemptId(id);
       assertValid();
       signal.throwIfAborted();
-      permit = true;
+      permit = Object.freeze({installationId:policy.installationId,generationId:policy.generationId,
+        epochId:policy.epochId,attemptId:attempt,jobId:captured.id});
       try { return await delivery.sendV2(captureAttemptDelivery(captured,attempt)); }
-      finally { permit = false; }
+      finally { permit = undefined; }
     });
   } finally {
-    try { ses?.destroy(); } finally { sts?.destroy(); }
+    try { ses?.destroy(); } finally {
+      try { handler?.destroy(); } finally { sts?.destroy(); }
+    }
   }
 }

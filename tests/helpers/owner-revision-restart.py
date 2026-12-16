@@ -50,8 +50,8 @@ def main():
     grant_test = scenario.startswith('grant-')
     with os.fdopen(0 if grant_test else 4, 'rb') as pins:
         selection = json.loads(pins.read(4097))
-    write = scenario in ('writer', 'recovery') or grant_test
-    recovery = scenario == 'recovery' or scenario.startswith('grant-recovery')
+    write = scenario in ('writer', 'recovery', 'terminal') or grant_test
+    recovery = scenario in ('recovery', 'terminal') or scenario.startswith('grant-recovery')
     mode = dict(mode='normal', recoveryRequestSha256=None) if write else {}
     if recovery:
         from scripts.posta_supervisor_owner_revision import recovery_request_digest
@@ -76,7 +76,7 @@ def main():
         releaseSha256=hashlib.sha256(Path(__file__).read_bytes()).hexdigest())
     supervisor.settimeout(12)
 
-    bridge = os.fdopen(5, 'r+b', buffering=0) if scenario in ('writer', 'recovery') else None
+    bridge = os.fdopen(5, 'r+b', buffering=0) if scenario in ('writer', 'recovery', 'terminal') else None
     scope_id = binding = dispatch = durable = ledger = None
 
     def authorize():
@@ -88,7 +88,15 @@ def main():
                 raise RuntimeError('ledger response changed')
         else:
             method = frame['method']
-            if method == 'discoverPrepared' and binding['operationKind'] == 'reconcile-uncommitted':
+            terminal = scenario == 'terminal' and dispatch is None
+            if terminal:
+                if method != 'observe':
+                    raise RuntimeError('expected terminal observation')
+                from scripts.posta_supervisor_owner_dispatch import claim_owner_terminal
+                dispatch = claim_owner_terminal(owner, identity, selection, scope_id=scope_id,
+                                                binding=binding, authority=frame['authority'],
+                                                predecessor=frame['predecessor'], successor=frame['successor'])
+            elif method == 'discoverPrepared' and binding['operationKind'] == 'reconcile-uncommitted':
                 from scripts.posta_supervisor_owner_dispatch import claim_owner_cancellation
                 dispatch = claim_owner_cancellation(owner, identity, selection, scope_id=scope_id,
                                                     binding=binding, authority=frame['authority'],
@@ -107,9 +115,9 @@ def main():
             if method == 'confirm' and not recovery:
                 dispatch.pin_commit(binding, frame['successor'], identity, selection)
             body = frame['body'].encode('ascii')
-            if method in ('reserve', 'discoverPrepared'):
+            if terminal or method in ('reserve', 'discoverPrepared'):
                 from tests.posta_authority_v2_dispatch_openat_test import MODULE as v2, anchor
-                from scripts.posta_supervisor_owner_dispatch import OwnerLedgerDispatch
+                from scripts.posta_supervisor_owner_binding import BoundOwnerLedgerDispatch
                 # Only the parent has this lab link. Never send ledger material
                 # to the Node coordinator, or derive a filename from an RPC.
                 settings = (Path(frame['journal']), dict(anchor(), **frame['authority']),
@@ -117,11 +125,11 @@ def main():
                 opener = v2.DurableDispatchLedger if recovery else v2.DurableDispatchLedger.provision
                 try:
                     ledger = opener(*settings)
+                    durable = BoundOwnerLedgerDispatch(dispatch, v2, ledger)
                 except RuntimeError:
                     owner.close()
                     bridge.write(b'ledger-refused\n')
                     return
-                durable = OwnerLedgerDispatch(dispatch, v2, ledger)
             if durable.authorize(method, body, identity, selection) is not True:
                 raise RuntimeError('ledger refused dispatch')
         bridge.write(b'ok\n')

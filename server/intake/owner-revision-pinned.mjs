@@ -360,7 +360,7 @@ async function verifyPinned(session, client, input, live, inspection, revision, 
           key.equals(source.snapshot.integrityKey) || key.equals(target.snapshot.integrityKey)) fail();
       const authKey = Buffer.from(key);
       keys.push(authKey);
-      const active = openActive(data.active,liveSelection,databases,!!login || recovery?.cancel === true);
+      const active = openActive(data.active,liveSelection,databases,!!login || recovery?.mode === 'cancel');
       pinned.push(active);
       assertFence();
       const version = active.db.prepare('PRAGMA main.data_version').get().data_version;
@@ -538,23 +538,31 @@ async function commitLogin(session,client,handover,selection,target,active,versi
 // No password, cookie or caller-provided "success" is part of the repair.
 // A prepared operation without this local effect needs a different protocol.
 export async function reconcilePinnedOwnerLogin(session,client,input,operation) {
-  return runLoginRecovery(session,client,input,operation,false);
+  return runLoginRecovery(session,client,input,operation,'confirm');
 }
 
 // Separate entry: a committed-login repair can never fall back to cancellation.
 export async function cancelPinnedOwnerLogin(session,client,input,operation) {
-  return runLoginRecovery(session,client,input,operation,true);
+  return runLoginRecovery(session,client,input,operation,'cancel');
 }
 
-async function runLoginRecovery(session,client,input,operation,cancel) {
+// A terminal dispatch may already have taken effect. Never discover, claim,
+// confirm or cancel on this path. Require a read-only descriptor even when
+// observing a cancellation. The supervisor verifies the original dispatch.
+export async function observePinnedOwnerLoginTerminal(session,client,input,operation) {
+  return runLoginRecovery(session,client,input,operation,'terminal');
+}
+
+async function runLoginRecovery(session,client,input,operation,mode) {
   try {
     const intent = exact(operation,['operationUuid','operationId','requestDigest','operationKind']);
+    const cancel = mode === 'terminal' ? intent.operationKind === 'reconcile-uncommitted' : mode === 'cancel';
     const kind = cancel ? 'reconcile-uncommitted' : 'reconcile-committed';
     if (intent.operationKind !== kind || session.report.mode !== 'recovery') fail();
     const binding = Object.freeze({...intent,action:'reconcile'});
     const selection = captureOwnerRevisionLiveSelection(capturePlainData(input).selection);
     const scope = await beginOwnerRevisionScope(session,selection,binding);
-    const result = await verifyPinned(session,client,input,true,undefined,undefined,undefined,{scope,binding,cancel});
+    const result = await verifyPinned(session,client,input,true,undefined,undefined,undefined,{scope,binding,cancel,mode});
     await endOwnerRevisionScope(session,scope,selection,binding);
     session.check();
     return result;
@@ -564,7 +572,7 @@ async function runLoginRecovery(session,client,input,operation,cancel) {
   }
 }
 
-async function recoverLogin(client,audit,anchor,active,version,selection,authKey,{scope,binding,cancel}) {
+async function recoverLogin(client,audit,anchor,active,version,selection,authKey,{scope,binding,cancel,mode}) {
   const {db} = active;
   const {operationId,operationUuid,requestDigest} = binding;
   const expected = bindOwnerAuthRequest(selection,anchor,{
@@ -596,14 +604,22 @@ async function recoverLogin(client,audit,anchor,active,version,selection,authKey
       if (db.prepare('SELECT 1 FROM main.login_operations WHERE operation_id=?').get(operationUuid)) fail();
       const seen = db.prepare('SELECT operation_type FROM main.posta_freshness_log WHERE operation_id=?').get(operationId);
       if (seen && (seen.operation_type !== 'cancel-auth-session' || head.last?.operation_id !== operationId)) fail();
-      check();
-      return head;
+      if (mode !== 'terminal') {
+        check();
+        return head;
+      }
+      if (!seen) fail();
     }
     const last = head.last;
-    if (!last || last.operation_type !== 'auth-session' || last.operation_id !== operationId ||
+    if (!last || last.operation_type !== (cancel ? 'cancel-auth-session' : 'auth-session') ||
+        last.operation_id !== operationId ||
         last.position !== head.position ||
         last.version !== head.version || last.commitment !== head.commitment || last.snapshot !== head.snapshot ||
         BigInt(head.position) < 1n || BigInt(head.version) < 2n) fail();
+    if (cancel) {
+      check();
+      return head;
+    }
     const row = db.prepare(`SELECT 1 FROM main.login_operations o JOIN main.sessions s
       ON o.session_token=s.token AND o.user_id=s.user AND o.expires=s.expires
       WHERE o.operation_id=? AND o.request_fingerprint=? AND o.state='active' AND o.user_id=? AND o.tenant=?`)
@@ -613,7 +629,7 @@ async function recoverLogin(client,audit,anchor,active,version,selection,authKey
     return head;
   }
   const head = await inspect();
-  if (cancel) return cancelUncommittedLogin({active,anchor,operationId,integrityKey:audit.target.integrityKey,
+  if (mode === 'cancel') return cancelUncommittedLogin({active,anchor,operationId,integrityKey:audit.target.integrityKey,
     check,fence,inspect,rpc,head,advanceVersion() {
       const current = db.prepare('PRAGMA main.data_version').get().data_version;
       if (current === version) fail();
@@ -631,21 +647,24 @@ async function recoverLogin(client,audit,anchor,active,version,selection,authKey
     if (observation.transport !== 'RESPONSE_RECEIVED' || !states.includes(observation.remoteState)) fail();
     return observation;
   }
-  const {operation} = await rpc('discoverPrepared',{},'PREPARED');
-  if (!operation || Object.keys(base).some(field => operation[field] !== base[field])) fail();
-  await rpc('observe',base,'PREPARED');
-  await rpc('observeFinalizationPrepared',committed,'PREPARED');
   const sameHead = async () => {
     const current = await inspect();
     if (['version','position','commitment','snapshot'].some(k => current[k] !== head[k])) fail();
   };
-  await sameHead();
-  await rpc('confirm',committed,'UNCERTAIN');
-  await rpc('observe',committed,'CONFIRMED');
+  if (mode !== 'terminal') {
+    const {operation} = await rpc('discoverPrepared',{},'PREPARED');
+    if (!operation || Object.keys(base).some(field => operation[field] !== base[field])) fail();
+    await rpc('observe',base,'PREPARED');
+    await rpc('observeFinalizationPrepared',committed,'PREPARED');
+    await sameHead();
+    await rpc('confirm',committed,'UNCERTAIN');
+  }
+  await rpc('observe',committed,cancel ? 'CANCELLED' : 'CONFIRMED');
   await rpc('observeHead',successor,'CONFIRMED');
   await rpc('observeFinalization',successor,'CONFIRMED');
   await sameHead();
-  return Object.freeze({reconciled:true,operationId,ack:false,send:false,admission:false});
+  return Object.freeze({reconciled:true,operationId,...(cancel ? {cancelled:true} : {}),
+    ack:false,send:false,admission:false});
 }
 
 // Both the authority reservation and the selected local predecessor must

@@ -21,7 +21,7 @@ class OwnerSesReleaseTest(unittest.TestCase):
                 ROOT / 'scripts/posta-operational-owner-ses.mjs', os.geteuid(), Path(directory)
             )
         for marker in (b'runOwnerSesRuntime', b'runOwnerSesServiceLoop', b'GetCallerIdentityCommand',
-                       b'SendEmailCommand', b'posta-owner-ses-credentials'):
+                       b'SendEmailCommand', b'posta-owner-ses-credentials', b'createOwnerSesFirstWriteHandler'):
             self.assertIn(marker, bundle, marker)
         for marker in (b'posta-provider-diagnostics-credentials', b'createOperationalApplication',
                        b'runOperationalDomainRequests', b'createOperationalProviderDiagnostics'):
@@ -36,9 +36,10 @@ class OwnerSesReleaseTest(unittest.TestCase):
                                'outputs': {'bundle.mjs': {'imports': []}}}).encode()
 
         required = ['server/delivery-core.mjs', 'server/intake/operational-owner-ses-channel.mjs',
+                    'server/intake/operational-owner-ses-first-write.mjs',
                     'server/intake/operational-owner-ses-material.mjs', 'scripts/owner-ses-runtime.mjs']
         self.assertEqual(PACKAGE._external_imports(meta(required)), ())
-        for names in (required[:-1], required + ['tests/fixtures.mjs'],
+        for names in (required[:-1], required[:2] + required[3:], required + ['tests/fixtures.mjs'],
                       required + ['server/intake/operational-domain-coordinator.mjs'],
                       required + ['server/operational-provider-diagnostics.mjs']):
             with self.subTest(names=names), self.assertRaises(RuntimeError):

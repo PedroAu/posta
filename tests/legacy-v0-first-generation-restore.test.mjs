@@ -11,14 +11,16 @@ import { verifyInstalled } from './helpers/legacy-v0-first-generation-checkpoint
 import { authenticate, image } from './helpers/legacy-v0-first-generation-contract.mjs';
 import { challenge, inventory, invoke, openController } from './helpers/legacy-v0-first-generation-controller.mjs';
 import { custodyBody, probeBody, restored, restoreBody } from './helpers/legacy-v0-first-generation-restore.mjs';
+import { readRevocation, verifyRevocation } from './helpers/legacy-v0-first-generation-revocation.mjs';
 import { directory, prepare } from './helpers/legacy-v0-first-generation-review.mjs';
 
 async function fixture(t) {
   const owner = generateKeyPairSync('ed25519');
   const { pins, key, reviewer, evidence, sign } = await prepare(t, owner);
-  const authority = directory(t, 'posta-v0-first-authority-');
+  const authority = directory(t, 'posta-v0-first-restore-');
+  const witness = directory(t, 'posta-v0-first-revocation-');
   const clone = directory(t, 'posta-v0-first-clone-');
-  const { authority:id } = invoke(authority, { action:'init', pins:[pins] });
+  const { authority:id } = invoke(authority, { action:'init', pins:[pins], witnessDirectory:basename(witness) });
   const lab = openController({ pins, key, reviewer, evidence, initial:sign(id), authority, clone });
   t.after(lab.close);
   const intent = lab.load();
@@ -64,7 +66,7 @@ async function fixture(t) {
     try { return db.prepare('SELECT writer FROM effects').all().map(row => row.writer); }
     finally { db.close(); }
   }
-  return { lab, input, authority, clone, id, authorize, call, old, database, effects };
+  return { lab, input, authority, clone, witness, id, authorize, call, old, database, effects };
 }
 
 test('AC4 restore: both original roles must authorize the exact successor, including inode and signer', async t => {
@@ -171,4 +173,91 @@ test('AC4 restore: interruption after retirement but before commit keeps both wr
   assert.equal(call(old), null);
   assert.equal(call(probe), null);
   assert.deepEqual(effects(), []);
+});
+
+function witnessOf(authority) {
+  return JSON.parse(readFileSync(join(authority, 'pins'), 'utf8')).revocation;
+}
+
+function refuseBoth({ call, old, effects, input, lab }, { change, probe }) {
+  assert.throws(() => lab.observe(2, input));
+  assert.equal(lab.call('bind', input), null);
+  assert.equal(call({ action:'inspect-replacement', change }), null);
+  assert.equal(call({ action:'replace', change }), null);
+  assert.equal(call(old), null);
+  assert.equal(call(probe), null);
+  assert.deepEqual(effects(), []);
+}
+
+test('AC4 revocation: new challenges and two receipts survive a joint authority rollback', async t => {
+  const lab = await fixture(t);
+  const { input, authority, call, witness, effects } = lab;
+  const next = lab.authorize();
+  const pin = witnessOf(authority);
+  const before = challenge();
+  const old = readRevocation(pin, before);
+  const bound = ['2', input.t, input.f, '-'];
+  verifyRevocation(pin, before, bound, old);
+  assert.throws(() => verifyRevocation(pin, challenge(), bound, old));
+  const path = join(authority, 'record.sqlite');
+  const previous = readFileSync(path);
+  const inode = lstatSync(path, { bigint:true }).ino;
+  assert.equal(call({ action:'replace', change:next.change }).revision, 3);
+  const current = ['3', input.t, input.f, next.receipt];
+  const nonce = challenge();
+  const reply = readRevocation(pin, nonce);
+  verifyRevocation(pin, nonce, current, reply);
+  assert.throws(() => verifyRevocation(pin, nonce, current, old));
+  assert.throws(() => verifyRevocation(pin, nonce, bound, { ...reply, state:bound }));
+  assert.deepEqual(call(next.probe), { recorded:true });
+  assert.deepEqual(effects(), [next.receipt]);
+  // Restore all changed authority files to their pre-handoff contents. Keep
+  // the old registry inode and the same pins, so neither check can detect it.
+  const independent = inventory(witness);
+  writeFileSync(path, previous, { flush:true });
+  unlinkSync(join(authority, 'retired'));
+  assert.equal(lstatSync(path, { bigint:true }).ino, inode);
+  assert.deepEqual(readFileSync(path), previous);
+  refuseBoth(lab, next);
+  const fresh = challenge();
+  verifyRevocation(pin, fresh, current, readRevocation(pin, fresh));
+  assert.deepEqual(inventory(witness), independent);
+});
+
+test('AC4 revocation: loss of the witness blocks both bindings without recreating its record', async t => {
+  const lab = await fixture(t);
+  const { authority, witness, call } = lab;
+  const next = lab.authorize();
+  const pin = witnessOf(authority);
+  const path = join(witness, 'revocation.sqlite');
+  const offline = path + '.offline';
+  for (const revision of [2, 3]) {
+    if (revision === 3) assert.equal(call({ action:'replace', change:next.change }).revision, 3);
+    renameSync(path, offline);
+    const before = inventory(witness);
+    assert.throws(() => readRevocation(pin, challenge()));
+    refuseBoth(lab, next);
+    assert.deepEqual(inventory(witness), before);
+    writeFileSync(path, readFileSync(offline), { flag:'wx', mode:0o600 });
+    assert.throws(() => readRevocation(pin, challenge()));
+    assert.equal(call(revision === 2 ? lab.old : next.probe), null);
+    unlinkSync(path);
+    renameSync(offline, path);
+  }
+  assert.equal(call({ action:'inspect-replacement', change:next.change }).revision, 3);
+  assert.deepEqual(call(next.probe), { recorded:true });
+});
+
+test('AC4 revocation: loss after independent retirement and before the local marker requires reconciliation', async t => {
+  const lab = await fixture(t);
+  const { authority, input, call } = lab;
+  const next = lab.authorize();
+  const before = inventory(authority);
+  call({ action:'replace', change:next.change, crash:'after-revocation' });
+  assert.deepEqual(inventory(authority), before);
+  const pin = witnessOf(authority);
+  const nonce = challenge();
+  verifyRevocation(pin, nonce, ['3', input.t, input.f, next.receipt], readRevocation(pin, nonce));
+  refuseBoth(lab, next);
+  assert.deepEqual(inventory(authority), before);
 });
