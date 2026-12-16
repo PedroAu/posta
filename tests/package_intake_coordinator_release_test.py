@@ -138,7 +138,9 @@ class IntakeReleaseTest(unittest.TestCase):
             "owner-revision-runtime": ("runOwnerLoginRuntime", "runOwnerReviewRuntime", "runOwnerInspectionRuntime"),
             "owner-revision-coordinator": ("runPinnedOwnerLogin", "runPinnedOwnerRevisionRequests",
                                            "runPinnedOwnerRevisionWrite"),
-            "owner-revision-pinned": ("reconcilePinnedOwnerRevision", "observePinnedOwnerRevisionTerminal",
+            "owner-session-profile": ("openOwnerSessionProfile", "closeOwnerSessionProfile"),
+            "owner-session-domain": ("prepareOwnerLogin", "applyOwnerLogin", "applyOwnerLogout", "requireOwnerSession"),
+            "owner-revision-pinned": ("verifyPinnedOwnerSessionLive", "reconcilePinnedOwnerRevision", "observePinnedOwnerRevisionTerminal",
                                       "reconcilePinnedOwnerLogin", "observePinnedOwnerLoginTerminal",
                                       "cancelPinnedOwnerLogin"),
         }

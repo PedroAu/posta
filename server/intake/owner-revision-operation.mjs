@@ -6,6 +6,7 @@ import {describeCampaignRevisionReceiptRequest} from '../campaign-revision-recei
 import {campaignRevisionOperationIdValid} from '../campaign-revision-write-contract.mjs';
 import {captureOwnerRevisionLiveSelection} from './owner-revision-selection.mjs';
 import {operationalAuthAuthorityId,operationalLogoutFingerprint} from './operational-auth-domain.mjs';
+import {ownerSessionContext,ownerSessionReference} from './owner-session-profile.mjs';
 import {validOperationalOwnerEmail} from './operational-consent-domain.mjs';
 
 const fail = () => { throw new Error('Owner operation unavailable.'); };
@@ -28,6 +29,18 @@ export function bindOwnerRevisionRequest(selection,input) {
 // Login is captured only after password verification and password disposal.
 // For logout, derive the same keyed fingerprint as the persistent tombstone.
 export function bindOwnerAuthRequest(selection,anchor,input,logoutKey) {
+  if (anchor?.protocol === 'POSTA_INTAKE_MAIN_ANCHOR_V5') fail();
+  return authPins(selection,anchor,input,logoutKey);
+}
+
+// V5 login still binds the normalized e-mail, never the persisted session
+// fingerprint. For logout, only the profile can derive the receipt reference.
+export function bindOwnerSessionRequest(profile,input) {
+  const {selection,anchor} = ownerSessionContext(profile);
+  return authPins(selection,anchor,input,undefined,profile);
+}
+
+function authPins(selection,anchor,input,logoutKey,profile) {
   const {archive} = captureOwnerRevisionLiveSelection(selection);
   const request = exact(input,['operation','operationId','session','payload']);
   if (!campaignRevisionOperationIdValid(request.operationId) ||
@@ -41,10 +54,13 @@ export function bindOwnerAuthRequest(selection,anchor,input,logoutKey) {
     requestDigest = createHash('sha256').update(JSON.stringify(['posta/login-request/v1',email])).digest('hex');
   } else if (request.operation === 'auth.logout') {
     exact(request.payload,[]);
-    if (typeof request.session !== 'string' || !/^[a-f0-9]{64}$/.test(request.session) ||
-        !Buffer.isBuffer(logoutKey) || logoutKey.length !== 32 ||
-        createHash('sha256').update(logoutKey).digest('hex') !== anchor.authFingerprintKeySha256) fail();
-    requestDigest = operationalLogoutFingerprint(request,anchor.authFingerprintKeyId,logoutKey).value;
+    if (typeof request.session !== 'string' || !/^[a-f0-9]{64}$/.test(request.session)) fail();
+    if (profile) requestDigest = ownerSessionReference(profile,request.session);
+    else {
+      if (!Buffer.isBuffer(logoutKey) || logoutKey.length !== 32 ||
+          createHash('sha256').update(logoutKey).digest('hex') !== anchor.authFingerprintKeySha256) fail();
+      requestDigest = operationalLogoutFingerprint(request,anchor.authFingerprintKeyId,logoutKey).value;
+    }
   } else fail();
   return Object.freeze({operationKind:'auth-session',action:request.operation,
     operationId:operationalAuthAuthorityId(anchor,request),operationUuid:request.operationId,requestDigest});

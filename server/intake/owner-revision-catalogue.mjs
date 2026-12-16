@@ -3,7 +3,8 @@
 import { createHash } from 'node:crypto';
 import { capturePlainData } from '../plain-data.mjs';
 import { REVISION_IDENTITY_SCHEMA_PINS } from '../campaign-revision-identity-schema-compiled.mjs';
-import { verifyOwnerRevisionHistory } from './owner-revision-history.mjs';
+import {assertOwnerSessionSelection,bindOwnerSessionSnapshot,requireEmptyOwnerSessionGenesis} from './owner-session-snapshot.mjs';
+import { verifyOwnerRevisionHistory, verifyOwnerSessionHistory } from './owner-revision-history.mjs';
 import { captureOwnerRevisionSelection } from './owner-revision-selection.mjs';
 import { assertClosedOwnerRevisionSelection } from './operational-owner-revision-scope.mjs';
 import { requireSynchronousGuard } from './guard-result.mjs';
@@ -81,26 +82,30 @@ function checkLedger(db) {
       hash(metadata) !== 'e15df36bcd08b7bcc33dfb8759533cac39bac3b0b55756f5db18a0a642d62dfc') fail();
 }
 
-function captureSnapshot(input, assertFence) {
+function captureSnapshot(input, assertFence, profile) {
   const data = exact(input, ['db', 'anchorBytes', 'integrityKey', ...fileFields]);
   const {db, anchorBytes, integrityKey} = data;
   if (!Buffer.isBuffer(anchorBytes) || db.isTransaction !== false ||
       db.prepare('PRAGMA query_only').get().query_only !== 1) fail();
-  const anchor = parseMainCheckpointAnchor(anchorBytes);
-  if (!canonicalMainCheckpointV2AnchorBytes(anchor).equals(anchorBytes) ||
-      !equal(anchor, data, fileFields) || anchor.mainIno === '0') fail();
-  assertMainCheckpointV2AnchorBinding(anchor, data);
+  const anchor = profile ? bindOwnerSessionSnapshot(profile,anchorBytes,data) : parseMainCheckpointAnchor(anchorBytes);
+  if (!equal(anchor, data, fileFields) || anchor.mainIno === '0') fail();
+  if (!profile) {
+    if (!canonicalMainCheckpointV2AnchorBytes(anchor).equals(anchorBytes)) fail();
+    assertMainCheckpointV2AnchorBinding(anchor, data);
+  }
   const config = Object.fromEntries([...identity, 'genesis', 'maxRows', 'maxBytes', 'maxJournalEntries']
     .map(key => [key, anchor[key]]));
   return {anchor, digest:sha(anchorBytes), config:{...config, db, integrityKey, assertFence,
     resourceKind:'main', orderedSpool:false}};
 }
 
-function bindOrigin(selection, source, target, verifiedHandover, finalizationBytes) {
+function bindOrigin(selection, source, target, verifiedHandover, finalizationBytes, profile) {
   const old = source.anchor, next = target.anchor;
   const handover = assertOperationalAuthorityHandoverClosed(verifiedHandover);
   const p = handover.payload;
-  if (next.protocol !== 'POSTA_INTAKE_MAIN_ANCHOR_V4' || selection.anchorSha256 !== target.digest ||
+  if (profile && [old.integrityKeySha256,old.authFingerprintKeySha256].some(
+    digest => digest === next.issueKeySha256 || digest === next.lookupKeySha256)) fail();
+  if (next.protocol !== (profile ? 'POSTA_INTAKE_MAIN_ANCHOR_V5' : 'POSTA_INTAKE_MAIN_ANCHOR_V4') || selection.anchorSha256 !== target.digest ||
       !equal(selection, next, [...identity, 'tenantId', ...fileFields]) ||
       !equal(old, next, ['installationId', 'tenantId', 'storeId', 'ownerEmail']) ||
       equal(old, next, fileFields) || old.integrityKeySha256 === next.integrityKeySha256 ||
@@ -187,18 +192,26 @@ function checkPreservation(source, before, target, after, selection) {
 // host paths, qualify the source lineage, verify live authority, reopen a used
 // generation, authorize a session or grant a capability.
 export function verifyOwnerRevisionCatalogue(input) {
+  return verifyCatalogue(input);
+}
+
+function verifyCatalogue(input,profile) {
   try {
     const data = exact(input, ['selection', 'source', 'target', 'verifiedHandover', 'finalizationBytes', 'assertFence']);
     const selection = captureOwnerRevisionSelection(data.selection);
     checkPlan(selection);
     const fence = () => { requireSynchronousGuard(data.assertFence(), message, false); return true; };
     fence();
-    const source = captureSnapshot(data.source, fence), target = captureSnapshot(data.target, fence);
+    const source = captureSnapshot(data.source, fence), target = captureSnapshot(data.target, fence, profile);
     if (source.config.db === target.config.db) fail();
-    const p = bindOrigin(selection, source, target, data.verifiedHandover, data.finalizationBytes);
+    const p = bindOrigin(selection, source, target, data.verifiedHandover, data.finalizationBytes, profile);
     withSnapshot(source, p.oldHead, REVISION_IDENTITY_SCHEMA_PINS.target, before => {
       withSnapshot(target, p.newGenesis, selection.catalogueSha256, (after, head) => {
         if (head.count !== 0) fail();
+        if (profile) {
+          requireEmptyOwnerSessionGenesis(source.config.db,profile);
+          requireEmptyOwnerSessionGenesis(target.config.db,profile);
+        }
         checkPreservation(source.config, before, target.config, after, {...selection, ownerEmail:target.anchor.ownerEmail});
       });
     });
@@ -210,24 +223,25 @@ export function verifyOwnerRevisionCatalogue(input) {
 
 // Require both the live FD6 negotiation and the caller's independent fence.
 // Capture once so the selection audited by SQLite is the one checked on FD6.
-export function verifyClosedOwnerRevisionCatalogue(session, input) {
+export function verifyClosedOwnerRevisionCatalogue(session, input, profile) {
   const data = exact(input, ['selection', 'source', 'target', 'verifiedHandover', 'finalizationBytes', 'assertFence']);
   const selection = captureOwnerRevisionSelection(data.selection);
   const check = () => assertClosedOwnerRevisionSelection(session, selection);
   check();
-  return verifyOwnerRevisionCatalogue({...data, selection, assertFence() {
+  return verifyCatalogue({...data, selection, assertFence() {
     const result = data.assertFence();
     requireSynchronousGuard(result, message, false);
     check();
     return true;
-  }});
+  }},profile);
 }
 
 // Internal second stage after the sealed pair audit. The V4 anchor belongs to
 // the archive. The separate active inode must be bound by the live FD6 pin.
-export async function inspectOwnerRevisionHead(target, db, session, liveSelection, authKey, assertFence, replayAll = false) {
+export async function inspectOwnerRevisionHead(target, db, session, liveSelection, authKey, assertFence, replayAll = false, profile) {
   const selection = liveSelection.archive;
-  const sealed = captureSnapshot(target, assertFence);
+  if (profile) assertOwnerSessionSelection(profile,liveSelection);
+  const sealed = captureSnapshot(target, assertFence, profile);
   const {anchor} = sealed;
   const config = {...sealed.config, db};
   const bootstrap = createMainCheckpointV2JournalHeadVerifier(config);
@@ -236,7 +250,7 @@ export async function inspectOwnerRevisionHead(target, db, session, liveSelectio
     db.exec('BEGIN');
     const head = authenticateOwnerRevisionJournalHead(bootstrap,session,liveSelection);
     if (head.journalVerified !== true || checkpointBusinessCatalogueHashV2(db) !== selection.catalogueSha256 ||
-        sha(authKey) !== anchor.authFingerprintKeySha256) fail();
+        (profile ? authKey !== undefined : sha(authKey) !== anchor.authFingerprintKeySha256)) fail();
     gateway = auditGateway(config, anchor, head);
     const authTables = new Set(['sessions','login_operations','logout_operations','logout_operation_keys']);
     const tables = inspectMainCheckpointV2Catalogue(config).tables;
@@ -244,7 +258,9 @@ export async function inspectOwnerRevisionHead(target, db, session, liveSelectio
     try {
       const before = inspectMainCheckpointV2Catalogue(sealed.config).tables;
       if (tables.length !== before.length) fail();
-      if (replayAll || db.prepare("SELECT 1 FROM main.posta_freshness_log WHERE operation_type NOT IN ('auth-session','cancel-auth-session') LIMIT 1").get()) {
+      if (profile) {
+        verifyOwnerSessionHistory(target.db,config,session,liveSelection,profile);
+      } else if (replayAll || db.prepare("SELECT 1 FROM main.posta_freshness_log WHERE operation_type NOT IN ('auth-session','cancel-auth-session') LIMIT 1").get()) {
         verifyOwnerRevisionHistory(target.db,config,anchor,session,liveSelection,authKey);
       } else {
         checkRows(sealed.config, before.filter(table => !authTables.has(table.name)), config,
@@ -254,7 +270,7 @@ export async function inspectOwnerRevisionHead(target, db, session, liveSelectio
     if (db.prepare(`SELECT 1 FROM logout_operations o LEFT JOIN logout_operation_keys k ON k.operation_id=o.operation_id
         WHERE k.key_id IS NULL OR k.key_id!=? OR k.state!='confirmed'
         UNION ALL SELECT 1 FROM logout_operation_keys k LEFT JOIN logout_operations o ON o.operation_id=k.operation_id
-        WHERE o.operation_id IS NULL LIMIT 1`).get(anchor.authFingerprintKeyId)) fail();
+        WHERE o.operation_id IS NULL LIMIT 1`).get(profile ? anchor.lookupKeyId : anchor.authFingerprintKeyId)) fail();
     db.exec('ROLLBACK');
     verifier = createMainCheckpointV2JournalVerifier(config, gateway);
     db.exec('BEGIN');

@@ -25,3 +25,15 @@ node --test tests/legacy-v0-*.test.mjs tests/qa-legacy-v0-*.test.mjs
 | [Domínio exercitado](../../server/intake/operational-auth-domain.mjs) | `105645a93b578c4b6ecc533074d16143381aca590a9a350322ac26553dfa67f4` |
 
 **Limites.** O pai simula o custodiante em memória. A imagem e o digest vêm do mesmo processo após a conferência independente. A cópia cifrada do ensaio de custódia contém a V0 e permanece separada do destino 0018. A repetição simula perda de resposta por reabertura da conexão, sem queda do processo durante a escrita. A prova cobre o domínio local em SQLite, sem HTTP, coordenador, autoridade externa ou seleção. Continuam pendentes a entrega privada da nova senha ao titular ou sua definição direta por ele, a recuperação durável do material novo, o protocolo de nova linhagem, o conversor autorizado e a revisão independente. Nenhuma conta real foi lida ou alterada.
+
+### 16/12 · Reexecução com a entrada assíncrona
+
+Os hashes anteriores identificam o ensaio de 15/12. Durante a regressão de 16/12 no macOS, o filho aguardou o fim da entrada padrão enquanto o pai aguardava o retorno de `spawnSync`. A nova [entrada dos testes](../../tests/helpers/legacy-v0-stdin.mjs) usa `execFile` e encerra o fluxo depois de transmitir o JSON. O pai remove o diretório privado da cópia mesmo se o filho morrer. O oráculo de leitura conserva o diretório original para validar a origem. O limite de 60 segundos é local a cada processo de teste. A imagem de teste e suas credenciais ficam fora dos argumentos e do ambiente.
+
+Os quatro cenários de reativação, conversão, catálogo e limpeza passaram no macOS e no Linux isolado. A contraprova transmite 1 MiB, cria um arquivo sintético, interrompe o próprio filho com SIGKILL e exige que o diretório tenha desaparecido. O plano e o verificador da imagem continuam idênticos.
+
+| Arquivo em 16/12 | SHA-256 |
+|---|---|
+| [Preparação e contraprovas](../../tests/legacy-v0-reactivation.test.mjs) | `52830093fec0d9801ff05abbddaef49764f813091282c5e8d28dca40a7ace60a` |
+| [Entrada dos testes](../../tests/helpers/legacy-v0-stdin.mjs) | `e6a798a0271cd3fe8dfd864164e111aca5b14687e87923d167528b09a3ebbfca` |
+| [Catálogo](../../tests/legacy-v0-receipt-catalogue.test.mjs) | `ac8780a7dddc27a443942bfdb1d7b67ccb25cac70edb24693add15868b984e25` |

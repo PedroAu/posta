@@ -1,7 +1,6 @@
 // Story 1.1.2. Exercise only the business catalogue on an offline clone of
 // the verified conversion. The 0018 receipt projection still requires V2.
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -12,6 +11,7 @@ import { fileURLToPath } from 'node:url';
 import migration from '../server/migrations/fixtures/0019-campaign-revision-receipts.mjs';
 import { createConversionAttempt, runConversion } from './helpers/legacy-v0-materialization-fixture.mjs';
 import { parseColumnMap, typedSyntheticBags } from './helpers/legacy-v0-synthetic-harness.mjs';
+import { runLegacyProbe } from './helpers/legacy-v0-stdin.mjs';
 
 const sha = bytes => createHash('sha256').update(bytes).digest('hex');
 const worker = fileURLToPath(new URL('./helpers/legacy-v0-reactivation-fixture.mjs', import.meta.url));
@@ -57,9 +57,8 @@ test('verified V0 conversion fits the 0019 catalogue offline and retains account
   const image = readFileSync(clone);
   assert.equal(sha(readFileSync(worker)), '823d324c8464db03c19d66f87acc93483f2bc7833bb707cc895342b3fc8634a6');
   const { newPassword, newKey } = pair.witness;
-  const child = spawnSync(process.execPath, ['--no-warnings', worker], {
-    input: JSON.stringify({ image: image.toString('base64'), targetDigest: sha(image), newPassword, newKey }),
-    encoding: 'utf8', env: { TMPDIR: tmpdir() },
+  const child = await runLegacyProbe(worker, {
+    image: image.toString('base64'), targetDigest: sha(image), newPassword, newKey,
   });
   assert.ok(child.stderr === '' && child.stdout === 'fixture_only' && child.status === 0);
   assert.equal((await runConversion(pair, 'reconcile')).result, 'reconciled');

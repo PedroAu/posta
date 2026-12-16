@@ -1,9 +1,8 @@
 // Story 1.1.2. Fresh account access on an independently built, disposable
 // 0018 image. The pinned recovery plan and source data stay unchanged.
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
-import { copyFileSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { copyFileSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -11,6 +10,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { applyUp, loadMigrations } from '../server/migrations/runner.mjs';
 import { hashPasswordCredential } from '../server/password-credential.mjs';
+import { runLegacyProbe } from './helpers/legacy-v0-stdin.mjs';
 
 const sha = bytes => createHash('sha256').update(bytes).digest('hex');
 const fresh = () => randomBytes(32).toString('hex');
@@ -23,11 +23,9 @@ function directory(t) {
   return dir;
 }
 
-function child(helper, input, expected) {
+async function child(helper, input, expected) {
   const worker = fileURLToPath(new URL('./helpers/' + helper, import.meta.url));
-  const result = spawnSync(process.execPath, ['--no-warnings', worker], {
-    input: JSON.stringify(input), encoding: 'utf8', env: { TMPDIR: tmpdir() },
-  });
+  const result = await runLegacyProbe(worker, input);
   assert.ok(result.stderr === '' && result.status === 0 && result.stdout === expected, helper);
 }
 
@@ -78,7 +76,7 @@ test('V03/V04/V05: first login on a restored 0018 copy, lost reply, revocation a
     copyFileSync(from, to);
     assert.notEqual(statSync(from).ino, statSync(to).ino);
   }
-  child('legacy-v0-recovery-oracle.mjs', { dir, receipt, witness }, JSON.stringify({
+  await child('legacy-v0-recovery-oracle.mjs', { dir, receipt, witness }, JSON.stringify({
     result: 'matched', state: 'UNKNOWN', planSealed: false, migrationSourceEligible: false,
     activationPermitted: false, ack: false, send: false,
   }));
@@ -88,12 +86,30 @@ test('V03/V04/V05: first login on a restored 0018 copy, lost reply, revocation a
   assert.ok(sha(bytes) === receipt.targetDigest);
   const input = { image: bytes.toString('base64'), targetDigest: receipt.targetDigest, newPassword, newKey };
   const helper = 'legacy-v0-reactivation-fixture.mjs';
-  child(helper, { ...input, newKey: null }, 'key_refused');
-  child(helper, { ...input, newKey: 'ab'.repeat(32) }, 'key_refused');
-  child(helper, { ...input, newKey: fresh() }, 'key_refused');
-  child(helper, { ...input, newPassword: 'prior-synthetic-password' }, 'password_refused');
-  child(helper, input, 'fixture_only');
+  await child(helper, { ...input, newKey: null }, 'key_refused');
+  await child(helper, { ...input, newKey: 'ab'.repeat(32) }, 'key_refused');
+  await child(helper, { ...input, newKey: fresh() }, 'key_refused');
+  await child(helper, { ...input, newPassword: 'prior-synthetic-password' }, 'password_refused');
+  await child(helper, input, 'fixture_only');
   assert.ok(hashFile(source) === receipt.sourceDigest && hashFile(target) === receipt.targetDigest);
   assert.ok(hashFile(join(dir, 'legacy.sqlite')) === receipt.sourceDigest &&
     hashFile(join(dir, 'candidate.sqlite')) === receipt.targetDigest);
+});
+
+test('V0 probe removes a private clone even when its worker dies before cleanup', async t => {
+  const dir = directory(t);
+  const worker = join(dir, 'interruption.mjs');
+  writeFileSync(worker, `
+    import { readFileSync, writeFileSync } from 'node:fs';
+    import { tmpdir } from 'node:os';
+    import { join } from 'node:path';
+    if (JSON.parse(readFileSync(0, 'utf8')).data.length !== 2 ** 20) process.exit(2);
+    writeFileSync(join(tmpdir(), 'access.sqlite'), 'synthetic', { flag: 'wx' });
+    writeFileSync(new URL('./root', import.meta.url), tmpdir());
+    process.kill(process.pid, 'SIGKILL');
+  `);
+  await assert.rejects(runLegacyProbe(worker, { data: 'x'.repeat(2 ** 20) }), /did not finish normally/);
+  const root = readFileSync(join(dir, 'root'), 'utf8');
+  assert.ok(root.startsWith(join(tmpdir(), 'posta-v0-probe-')));
+  assert.throws(() => statSync(root), { code: 'ENOENT' });
 });

@@ -31,7 +31,9 @@ import {assertMainCheckpointV2AnchorBinding,canonicalMainCheckpointV2AnchorBytes
 import {assertClosedOwnerRevisionSelection,assertClosedOwnerRevisionLiveSelection} from './operational-owner-revision-scope.mjs';
 import {captureOwnerRevisionSelection,captureOwnerRevisionLiveSelection} from './owner-revision-selection.mjs';
 import {assertOwnerRevisionMigrationFiles} from './owner-revision-provenance.mjs';
-import {verifyClosedOwnerRevisionOrigin,verifyClosedOwnerRevisionLiveOrigin} from './owner-revision-origin.mjs';
+import {assertOwnerSessionSelection,bindOwnerSessionSnapshot} from './owner-session-snapshot.mjs';
+import {requireOwnerSession} from './owner-session-domain.mjs';
+import {verifyClosedOwnerRevisionOrigin,verifyClosedOwnerRevisionLiveOrigin,verifyOwnerSessionOrigin} from './owner-revision-origin.mjs';
 
 const message = 'Cópias de revisão indisponíveis.';
 const fail = () => { throw new Error(message); };
@@ -200,18 +202,20 @@ function openActive(input, selection, databases, write = false) {
   return {file,check,inspect,db,commit,startWrite,stopWrite};
 }
 
-function pin(input, keys) {
+function pin(input, keys, profile) {
   const {fd,path,anchorBytes,integrityKey} = exact(input,['fd','path','anchorBytes','integrityKey']);
   if (!Buffer.isBuffer(anchorBytes) || anchorBytes.length > 16384 ||
       !Buffer.isBuffer(integrityKey) || integrityKey.length !== 32) fail();
   const key = Buffer.from(integrityKey);
   keys.push(key);
   const bytes = Buffer.from(anchorBytes);
-  const anchor = parseMainCheckpointAnchor(bytes);
-  if (!canonicalMainCheckpointV2AnchorBytes(anchor).equals(bytes)) fail();
   const pinned = pinFile({fd,path}), {file} = pinned;
   const snapshot = {integrityKey:key,anchorBytes:bytes,mainDev:String(file.dev),mainIno:String(file.ino)};
-  assertMainCheckpointV2AnchorBinding(anchor,snapshot);
+  const anchor = profile ? bindOwnerSessionSnapshot(profile,bytes,snapshot) : parseMainCheckpointAnchor(bytes);
+  if (!profile) {
+    if (!canonicalMainCheckpointV2AnchorBytes(anchor).equals(bytes)) fail();
+    assertMainCheckpointV2AnchorBinding(anchor,snapshot);
+  }
   let sqliteFd;
   function check() {
     pinned.check();
@@ -323,12 +327,19 @@ function verifyLogin(db,anchor,selection,inspection,version,revision) {
   } finally { db.exec('ROLLBACK'); }
 }
 
-async function verifyPinned(session, client, input, live, inspection, revision, login, recovery, write) {
+// Distinct read-only entry. No capability or write path is issued here.
+export function verifyPinnedOwnerSessionLive(session,client,input,profile,token) {
+  return verifyPinned(session,client,input,true,undefined,undefined,undefined,undefined,undefined,{profile,token});
+}
+
+async function verifyPinned(session, client, input, live, inspection, revision, login, recovery, write, references) {
   const databases = [], keys = [];
   try {
     if (process.platform !== 'linux') fail();
     const fields = ['selection','source','target','verifiedHandover','finalizationBytes','assertFence','provenance'];
-    const data = exact(input,live ? [...fields,'active','authFingerprintKey'] : fields);
+    const profile = references?.profile;
+    if (references && (!profile || !live || inspection || login || revision || recovery || write)) fail();
+    const data = exact(input,profile ? [...fields,'active'] : live ? [...fields,'active','authFingerprintKey'] : fields);
     const provenance = exact(data.provenance,['link','seal']);
     if (!Buffer.isBuffer(data.finalizationBytes) || data.finalizationBytes.length > 65536) fail();
     const finalizationBytes = Buffer.from(data.finalizationBytes);
@@ -336,6 +347,7 @@ async function verifyPinned(session, client, input, live, inspection, revision, 
     const liveSelection = live && captureOwnerRevisionLiveSelection(data.selection);
     const selection = live ? liveSelection.archive : captureOwnerRevisionSelection(data.selection);
     const guard = () => {
+      if (profile) assertOwnerSessionSelection(profile,liveSelection);
       requireSynchronousGuard(data.assertFence(),message,false);
       if (recovery) {
         if (assertOwnerRevisionScope(session,recovery.scope,liveSelection,recovery.operationPins) !== null) fail();
@@ -343,7 +355,7 @@ async function verifyPinned(session, client, input, live, inspection, revision, 
       else assertClosedOwnerRevisionSelection(session,selection);
     };
     guard();
-    const source = pin(data.source,keys), target = pin(data.target,keys);
+    const source = pin(data.source,keys), target = pin(data.target,keys,profile);
     const link = pinFile(provenance.link), seal = pinFile(provenance.seal);
     const pinned = [source,target,link,seal];
     if (new Set(pinned.map(({file}) => String(file.dev)+'/'+String(file.ino))).size !== pinned.length) fail();
@@ -360,11 +372,25 @@ async function verifyPinned(session, client, input, live, inspection, revision, 
       return true;
     }
     assertFence();
-    assertOwnerRevisionMigrationFiles({source,target,link,seal,selection,verifiedHandover,finalizationBytes,assertFence});
+    assertOwnerRevisionMigrationFiles({source,target,link,seal,selection,verifiedHandover,finalizationBytes,assertFence},profile);
     const audit = {verifiedHandover,finalizationBytes,selection,assertFence,source:source.open(databases),target:target.open(databases)};
     assertFence();
     let report, outcome;
-    if (live) {
+    if (profile) {
+      const active = openActive(data.active,liveSelection,databases,false);
+      pinned.push(active);
+      const version = active.db.prepare('PRAGMA main.data_version').get().data_version;
+      report = await verifyOwnerSessionOrigin(session,client,
+        {...audit,selection:liveSelection,activeDb:active.db,authKey:undefined},profile);
+      assertFence();
+      active.db.exec('BEGIN');
+      try {
+        if (active.db.prepare('PRAGMA main.data_version').get().data_version !== version) fail();
+        if (references.token !== undefined &&
+            requireOwnerSession(profile,active.db,references.token,Date.now()) !== true) fail();
+      } finally { active.db.exec('ROLLBACK'); }
+      report = {...report,activeWalVerified:true,ownerSessionVerified:references.token !== undefined};
+    } else if (live) {
       const key = data.authFingerprintKey;
       if (!Buffer.isBuffer(key) || key.length !== 32 ||
           createHash('sha256').update(key).digest('hex') !== target.anchor.authFingerprintKeySha256 ||

@@ -44,3 +44,7 @@ node --test tests/legacy-v0-*.test.mjs tests/qa-legacy-v0-*.test.mjs
 | [Materializador](../../tests/helpers/legacy-v0-materializer.mjs) | `b5369c004a3f475347087240ce9be822d13e3d332deea62d07e0755d163dbc13` |
 | [Cenários de conversão](../../tests/legacy-v0-materializer.test.mjs) | `f8ce6a8375f64501c7779ec93f5ea59831aab8a51b5567e6e738af1b35290de9` |
 | [Acesso após conversão](../../tests/legacy-v0-converted-login.test.mjs) | `0e6a02ae8cde7ad2af96ba552c71a14115b0409fc15181f9f2b1b7820cd6acc5` |
+
+### 16/12 · Reexecução do acesso após conversão
+
+O hash anterior identifica o ensaio de 15/12. A versão de 16/12 do [teste encadeado](../../tests/legacy-v0-converted-login.test.mjs) usa a [entrada assíncrona e a limpeza pelo processo pai](story-1-1-2-v0-reactivation-20261215.md). Seu SHA-256 é `3d0c4eaaccb2e3de65ab255bc2d07cafb4a049d57d5f93f77d6502b7fb8186ed`. O acesso após a conversão passou no macOS e no Linux isolado. A candidata, o conversor e o verificador mantêm as verificações anteriores.

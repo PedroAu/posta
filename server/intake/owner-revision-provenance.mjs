@@ -5,6 +5,7 @@ import { readSync } from 'node:fs';
 import { REVISION_IDENTITY_SCHEMA_PINS } from '../campaign-revision-identity-schema-compiled.mjs';
 import { macV2 } from './authenticated-row-multiset-v2.mjs';
 import { deriveMainCheckpointV2Key } from './main-checkpoint-v2.mjs';
+import {canonicalOwnerSessionAnchorBytes} from './owner-session-profile.mjs';
 import { canonicalMainCheckpointV2AnchorBytes } from './main-checkpoint-v2-anchor.mjs';
 import { assertOperationalAuthorityHandoverClosed } from './operational-authority-handover-closed-contract.mjs';
 
@@ -48,19 +49,20 @@ function match(bytes, expected) {
 // Internal to the pinned loader. Reconstruct every byte from the observed
 // inputs. No parser accepts a caller-declared digest, key ID or proof status.
 export function assertOwnerRevisionMigrationFiles({source, target, link, seal, selection,
-  verifiedHandover, finalizationBytes, assertFence}) {
+  verifiedHandover, finalizationBytes, assertFence},profile) {
   const handover = assertOperationalAuthorityHandoverClosed(verifiedHandover);
   const linkBytes = read(link, assertFence, false), sealBytes = read(seal, assertFence, false);
   const {checkpoint} = target.anchor;
-  if (target.anchor.protocol !== 'POSTA_INTAKE_MAIN_ANCHOR_V4' ||
+  if (target.anchor.protocol !== (profile ? 'POSTA_INTAKE_MAIN_ANCHOR_V5' : 'POSTA_INTAKE_MAIN_ANCHOR_V4') ||
       checkpoint.migrationLinkSha256 !== sha(linkBytes) || checkpoint.migrationSealSha256 !== sha(sealBytes) ||
       handover.digest !== selection.originSha256) fail();
   // Avoid the anchor/link cycle by zeroing only the two self-references.
   const blank = '0'.repeat(64);
-  const core = canonicalMainCheckpointV2AnchorBytes({...target.anchor,
+  const encodeAnchor = profile ? canonicalOwnerSessionAnchorBytes : canonicalMainCheckpointV2AnchorBytes;
+  const core = encodeAnchor({...target.anchor,
     checkpoint:{...checkpoint, migrationLinkSha256:blank, migrationSealSha256:blank}});
   const statement = {
-    protocol:'POSTA_OWNER_REVISION_V2_LINK_V1', planSha256:selection.planSha256,
+    protocol:profile ? 'POSTA_OWNER_SESSION_V5_LINK_V1' : 'POSTA_OWNER_REVISION_V2_LINK_V1', planSha256:selection.planSha256,
     sourceCatalogueSha256:REVISION_IDENTITY_SCHEMA_PINS.target, targetCatalogueSha256:selection.catalogueSha256,
     sourceAnchorSha256:sha(source.snapshot.anchorBytes), sourceFileSha256:read(source, assertFence, true),
     sourceHead:head(handover.payload.oldHead), targetAnchorCoreSha256:sha(core),
@@ -70,7 +72,7 @@ export function assertOwnerRevisionMigrationFiles({source, target, link, seal, s
   };
   match(linkBytes, {...statement, sourceMac:mac(source,'source-link',statement),
     targetMac:mac(target,'target-link',statement)});
-  const body = {protocol:'POSTA_OWNER_REVISION_V2_SEAL_V1', migrationLinkSha256:sha(linkBytes),
+  const body = {protocol:profile ? 'POSTA_OWNER_SESSION_V5_SEAL_V1' : 'POSTA_OWNER_REVISION_V2_SEAL_V1', migrationLinkSha256:sha(linkBytes),
     targetGenesisRoot:checkpoint.genesisRoot, targetSchemaHash:checkpoint.schemaHash,
     targetIndexCatalogHash:checkpoint.indexCatalogHash, activationPermitted:false};
   match(sealBytes, {...body, sealMac:mac(target,'target-seal',body)});

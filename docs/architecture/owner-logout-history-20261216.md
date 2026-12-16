@@ -1,8 +1,8 @@
 # Story 1.1 · Reabertura após logout do titular
 
-**16/12/2026 · Proposta para revisão de arquitetura e dados.** A reabertura após revogação permanece bloqueada no perfil atual. A alternativa abaixo é exclusiva de uma nova geração. A prova local do lote AC cobre a reprodução das linhas de sessão. O perfil completo ainda não foi implementado nem autorizado para ativação.
+**16/12/2026 · Proposta para revisão de arquitetura e dados.** A reabertura após revogação permanece bloqueada no perfil atual. A alternativa abaixo é exclusiva de uma nova geração. O lote AC provou a reprodução das linhas de sessão. O lote AD integrou a leitura V5 em laboratório e verificou o histórico com revisão e aprovação. A escrita operacional e a ativação V5 continuam pendentes.
 
-O caso é um login criado depois da gênese selada, seguido de revisão ou aprovação e da revogação dessa sessão. A [reprodução do histórico](../../server/intake/owner-revision-history.mjs) precisa demonstrar cada transição até a ponta confirmada. O banco final identifica a revogação, mas perdeu a informação necessária para reproduzir a primeira transição. A verificação continua recusando a reabertura nesse caso. Esta análise não altera o protocolo, a seleção nem as permissões.
+O caso é um login criado depois da gênese selada, seguido de revisão ou aprovação e da revogação dessa sessão. A [reprodução do histórico](../../server/intake/owner-revision-history.mjs) precisa demonstrar cada transição até a ponta confirmada. No perfil V4, o banco final identifica a revogação, mas perdeu a informação necessária para reproduzir a primeira transição. A verificação continua recusando a reabertura nesse caso. Esta análise não altera o protocolo, a seleção nem as permissões.
 
 ## Qual prova falta
 
@@ -68,3 +68,21 @@ node --test --test-name-pattern='closed owner reopens|no remaining token|tempora
 O [ensaio de referências](../../tests/owner-revision-session-reference.test.mjs) usa uma cópia sintética da gênese com catálogo 0019, gatilhos e checkpoint V2. Cria duas sessões e as encerra em ordem inversa. Após fechar a base e limpar a chave de consulta, abre a cópia inicial e lê os recibos finais. As quatro transições são medidas em uma transação. A reprodução usa a gênese, os recibos finais, a configuração com a chave de integridade V2 e a função pública de impressão. A sequência de UUIDs e as raízes esperadas ficam em memória. Ela reconstrói as quatro raízes sem senha, chave de emissão ou cookie. A substituição do titular do login, a troca das associações dos logouts, a duplicação de referência e a divergência em uma raiz intermediária impedem a verificação.
 
 O prefixo começa com U+001F, que o leitor genérico de sessão rejeita. A prova cobre esse leitor e a inclusão da referência no índice. Ainda há consultas SQL diretas que precisam de separação explícita no perfil novo. O ensaio usa valores aleatórios para simular cookies. Não emite credenciais, autentica uma nova âncora, verifica uma cadeia externa de operações ou inclui uma revisão de campanha intercalada. O formato antigo continua recusando o histórico incompleto.
+
+## Verificação local com revisão e aprovação · lote AD
+
+O [perfil V5](../../server/intake/owner-session-profile.mjs) exige duas chaves distintas de 32 bytes e os respectivos identificadores e hashes na âncora. A [origem](../../server/intake/owner-revision-provenance.mjs) usa os protocolos `POSTA_OWNER_SESSION_V5_LINK_V1` e `POSTA_OWNER_SESSION_V5_SEAL_V1`. Na leitura, o perfil deve coincidir com a seleção autenticada da cópia e do arquivo ativo. A [validação da origem e da gênese](../../server/intake/owner-session-snapshot.mjs) exige tabelas de autenticação vazias e credencial no formato aceito pela derivação. Os testes recusam credencial legada ou sessão presente antes de consultar a autoridade. Não há conversão implícita da V4.
+
+As tuplas abaixo usam JSON compacto em UTF-8. O escopo segue a ordem da seção de dados com o identificador `owner-ref-v1`. O [domínio](../../server/intake/owner-session-domain.mjs) confere a senha e revalida a leitura fora da transação de escrita. A preparação do login é consumível uma vez. A credencial usa 32 caracteres hexadecimais minúsculos de sal, dois pontos e 128 de hash.
+
+1. Derivar 64 bytes por scrypt com a senha e o sal `["kdf",escopo,uuid,salHex]`. Calcular T por HMAC-SHA-256 com a chave de emissão sobre os bytes de `["issue",escopo,uuid]` seguidos dos 64 bytes brutos. Limpar o segredo transitório.
+2. Calcular R por HMAC-SHA-256 com a chave de consulta sobre `["lookup",escopo,T]` e F por SHA-256 sobre `["login",escopo,R]`. O vínculo de operação do supervisor mantém o digest do e-mail no login e usa R no logout.
+3. A [reprodução](../../server/intake/owner-session-history.mjs) identifica o login revogado por F, exige prazo exato de sete dias e confere a remoção pelo gatilho. O leitor compara cada raiz com o diário e exige a correspondência final entre sessões e recibos.
+
+O [ensaio Linux](../../tests/owner-revision-session-live.test.mjs) registrou dois logins, a revisão, o encerramento da segunda sessão, a aprovação pela primeira e seu encerramento. A reabertura em uma nova conexão com perfil recarregado verificou as seis transições sem cookie. A apresentação do cookie revogado falhou. Um novo login permitiu validar a sessão seguinte. A prova usa o mesmo processo de teste, escritor de laboratório, SQLite e autoridade simulada. Uma revisão inserida após a última revogação e uma alteração transitória desfeita antes da ponta impediram a reabertura. A contraprova de extensão de prazo usa uma projeção em memória.
+
+A [entrada de leitura](../../server/intake/owner-revision-pinned.mjs) não concede escrita. Ainda faltam o plano de instalação autenticado para V5, o escritor preso ao mesmo arquivo e à mesma geração, a recuperação após perda de confirmação, a emissão do cookie somente depois da confirmação externa e a rota HTTP de encerramento. O ensaio não demonstra posse histórica de um cookie específico em uma revisão com várias sessões. A ativação continua bloqueada.
+
+```sh
+node --test tests/owner-revision-session-profile.test.mjs tests/owner-revision-session-live.test.mjs
+```

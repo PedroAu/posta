@@ -4,7 +4,7 @@
 
 ## Goal vigente
 
-**Implantar o Posta em produção e confirmar com Pedro o recebimento do primeiro teste interno.** Priorizar a entrega hoje. Continuar até a confirmação de recebimento, sem teto de tokens, prazo máximo ou pausa por consumo semanal. Essa orientação substitui todas as regras de consumo anteriores do projeto. As cotas da plataforma continuam em vigor.
+**Implantar o Posta em produção e confirmar com Pedro o recebimento do primeiro teste interno.** Priorizar a entrega hoje e continuar até a confirmação. O projeto não impõe limite de tokens, prazo máximo nem parada por consumo semanal. A regra de 27% foi revogada, inclusive para as quatro frentes e as operações externas. Permanecem as cotas da plataforma e os critérios de segurança e autorização descritos abaixo.
 
 Orion coordena quatro frentes em paralelo, com modelos adequados à complexidade de cada tarefa. O time deve concluir o motor e a recuperação, migrar os dados preservando o histórico, proteger os descadastros e eventos e validar a instalação. Corrigir falhas de integração, obter revisão independente, fazer commit e push e implantar a mesma revisão aprovada pelo CI.
 
@@ -20,7 +20,7 @@ Orion integra a frente 4 e distribui as outras três entre subagentes. Cada arqu
 
 | Frente e responsável | Próxima entrega | Critério de aceite |
 | --- | --- | --- |
-| 1. Motor e recuperação · @dev · [1.1](stories/1.1.story.md) e [1.1.1](stories/1.1.1.story.md) | Integrar o supervisor à revisão e à aprovação do rascunho. Reconciliar as tentativas ainda sem efeito comprovável na autoridade. | Comprovar o resultado por consulta à operação original. Uma falha ou reinício não pode duplicar o efeito. |
+| 1. Motor e recuperação · @dev · [1.1](stories/1.1.story.md) e [1.1.1](stories/1.1.1.story.md) | Integrar a escrita e a recuperação das sessões do titular ao supervisor. Confirmar a operação antes de liberar o cookie. Validar revisão, aprovação e encerramento da sessão após reinício. | Comprovar o resultado por consulta à operação original. Uma falha ou reinício não pode duplicar o efeito. |
 | 2. Migração · @data-engineer · [1.1.2](stories/1.1.2.story.md) | Validar a [substituição de arquivo](architecture/proposta-restauracao-inode-v0-20261216.md) diante da perda do host e da custódia externa. Conter os processos da instalação antiga que ainda podem gravar. | Bloquear as duas gerações de escritores até conciliar a substituição. Comprovar reversão, preservação dos dados e invalidação da senha, das sessões e da chave antigas. |
 | 3. Eventos e descadastros · @architect com @dev · [0.2](stories/0.2.story.md) e [0.2.1](stories/0.2.1.story.md) | Vincular o supervisor autenticado e a trava de descadastro ao transporte TCP/TLS real. Conferir que o veto permanece eficaz até a primeira escrita. | Transmitir zero bytes e recusar o reinício enquanto faltar prova independente de que todos os pedidos foram registrados. Confirmar eventos só após gravação durável. |
 | 4. Instalação e aceite · Orion com @devops e @qa | Confirmar a retomada do GitHub Actions após revisão da cobrança pelo titular. Conferir o pacote e os serviços, conter gravações da instalação antiga e ensaiar a reversão. @devops executa commit, push e deploy. | Obter CI aprovado e revisão independente. Verificar a mesma revisão em execução no servidor e a saúde dos serviços. |
@@ -231,3 +231,11 @@ Pedro reativou o goal e retirou os limites de consumo do projeto. Na retomada, c
 - A [prova de reabertura](architecture/owner-logout-history-20261216.md) recompôs as quatro raízes de duas sessões encerradas em ordem inversa, sem usar os cookies. A geração atual ainda não permite essa reabertura. A proposta precisa de um perfil autenticado desde a gênese e da prova com revisão e aprovação entre as operações de sessão.
 - Sem alteração da instalação, da AWS ou das campanhas. O deploy e a tentativa interna continuam pendentes.
 - Suítes gerais com 2.418 aprovações e 431 omissões em Node e 912 aprovações e 217 omissões em Python. A nova prova de referências foi adicionada depois do início da suíte Node e passou separadamente após a correção indicada por QA. Em Linux, passaram 30 testes dirigidos Node, 41 testes dirigidos Python, 18 cenários de reinício, o cenário empacotado em contêiner próprio e 26 cenários de supervisão. Lint, tipos, build, denylist, actionlint e conferência do diff passaram.
+
+### 16/12 · Lote AD · Verificação do histórico após encerramento das sessões
+
+- O [CI do lote AC](https://github.com/PedroAu/posta/actions/runs/49860759892) terminou sem aprovar nenhuma das 14 verificações. O GitHub indicou falha de pagamento ou limite de gastos. A conferência depende do titular em [Billing & plans](https://github.com/settings/billing).
+- A [Story 1.1](stories/1.1.story.md) recompôs as seis transições de duas sessões, uma revisão, uma aprovação e dois encerramentos. Os 13 testes de perfil e leitura passaram em Linux isolado. A revisão independente confirmou a correção do formato da credencial. O escritor e a autoridade eram de laboratório. A integração operacional continua pendente.
+- A [Story 1.1.2](stories/1.1.2.story.md) corrigiu a espera na transferência da cópia sintética entre os processos de teste. Passaram os 78 testes dirigidos de migração. Após o ajuste de limpeza indicado por QA, quatro cenários passaram novamente no Linux e no macOS, incluindo interrupção forçada do filho. Nenhuma base real foi aberta.
+- O perfil anterior passou nos ensaios de reinício com 18 aprovações e uma omissão. O cenário omitido passou em contêiner dedicado. Também passaram os 26 cenários de supervisão. Sem mudança na AWS, deploy ou envio.
+- Após a correção do teste V0, a suíte geral do Node terminou com 2.426 aprovações e 438 omissões. A do Python terminou com 912 aprovações e 217 omissões. Nenhuma falha nas duas execuções finais. Lint, tipos, build, denylist, actionlint e conferência do diff passaram.

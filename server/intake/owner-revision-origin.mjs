@@ -36,7 +36,12 @@ export async function verifyClosedOwnerRevisionLiveOrigin(session, client, input
   return observeOrigin(session, client, input, true);
 }
 
-async function observeOrigin(session, client, input, live) {
+export function verifyOwnerSessionOrigin(session,client,input,profile) {
+  if (!profile) fail();
+  return observeOrigin(session,client,input,true,profile);
+}
+
+async function observeOrigin(session, client, input, live, profile) {
   try {
     const {activeDb, authKey, ...data} = exact(input, live ? [...fields, 'activeDb', 'authKey'] : fields);
     const liveSelection = live && captureOwnerRevisionLiveSelection(data.selection);
@@ -62,13 +67,13 @@ async function observeOrigin(session, client, input, live) {
     };
     // This audit authenticates the physical journal at the signed genesis.
     // No SQLite transaction spans a dispatch await.
-    verifyClosedOwnerRevisionCatalogue(session, catalogue);
+    verifyClosedOwnerRevisionCatalogue(session, catalogue, profile);
     stable();
     const auditLive = () => inspectOwnerRevisionHead(target, activeDb, session, liveSelection, authKey, () => {
       requireSynchronousGuard(data.assertFence(), message, false);
       assertClosedOwnerRevisionLiveSelection(session, liveSelection);
       return true;
-    });
+    },false,profile);
     const head = live ? await auditLive() : data.verifiedHandover.payload.newGenesis;
     stable();
     const payload = {expectedVersion:head.version, previousPosition:head.position, previousCommitment:head.commitment};
@@ -77,7 +82,7 @@ async function observeOrigin(session, client, input, live) {
       stable();
       if (outcome.transport !== 'RESPONSE_RECEIVED' || outcome.remoteState !== 'CONFIRMED') fail();
     }
-    const report = verifyClosedOwnerRevisionCatalogue(session, catalogue);
+    const report = verifyClosedOwnerRevisionCatalogue(session, catalogue, profile);
     stable();
     if (live) {
       const current = await auditLive();

@@ -22,14 +22,16 @@ import {createOwnerRevisionOrigin} from './owner-revision-origin.mjs';
 
 export {isolateOwnerRevision} from './owner-revision-origin.mjs';
 
-export async function setup(t,{revision = false,restart} = {}) {
+export async function setup(t,{revision = false,restart,sessionKeys,changeSeed} = {}) {
   const password = randomUUID(), saved = hashPasswordCredential(password);
   const reviewer = revision && revisionSeed();
   let dispatch;
   const live = {
+    sessionKeys,
     seed(db,next) {
       db.prepare('UPDATE users SET password=?').run(saved);
       if (reviewer) reviewer.populate(db,next);
+      changeSeed?.(db,next);
     },
     open(t, pair) {
       const dir = mkdtempSync(join(realpathSync(tmpdir()), 'owner-active-')), path = join(dir, 'active.sqlite');

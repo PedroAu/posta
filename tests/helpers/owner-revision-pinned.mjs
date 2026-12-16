@@ -3,6 +3,7 @@ import {chmodSync, closeSync, constants, fstatSync, mkdtempSync, openSync, realp
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {backup} from 'node:sqlite';
+import {canonicalOwnerSessionAnchorBytes} from '../../server/intake/owner-session-profile.mjs';
 import {canonicalMainCheckpointV2AnchorBytes} from '../../server/intake/main-checkpoint-v2-anchor.mjs';
 
 import {deriveMainCheckpointV2Key} from '../../server/intake/main-checkpoint-v2.mjs';
@@ -50,6 +51,7 @@ export function substituteLegacyProof({source,target,body,files}) {
 function materialize(pair, source, target, change) {
   const {verifiedHandover:handover, selection} = pair;
   const anchor = JSON.parse(target.anchorBytes);
+  const references = anchor.protocol === 'POSTA_INTAKE_MAIN_ANCHOR_V5';
   const core = JSON.parse(target.anchorBytes);
   core.checkpoint.migrationLinkSha256 = core.checkpoint.migrationSealSha256 = '0'.repeat(64);
   function tag(entry, purpose, value) {
@@ -58,7 +60,7 @@ function materialize(pair, source, target, change) {
     finally { key.fill(0); }
   }
   const body = {
-    protocol:'POSTA_OWNER_REVISION_V2_LINK_V1', planSha256:selection.planSha256,
+    protocol:references ? 'POSTA_OWNER_SESSION_V5_LINK_V1' : 'POSTA_OWNER_REVISION_V2_LINK_V1', planSha256:selection.planSha256,
     sourceCatalogueSha256:REVISION_IDENTITY_SCHEMA_PINS.target, targetCatalogueSha256:selection.catalogueSha256,
     sourceAnchorSha256:sha(source.anchorBytes), sourceFileSha256:sha(readFileSync(source.path)),
     sourceHead:handover.payload.oldHead, targetAnchorCoreSha256:sha(bytes(core)),
@@ -69,7 +71,7 @@ function materialize(pair, source, target, change) {
   change?.('statement',body);
   const link = {...body, sourceMac:tag(source,'source-link',body), targetMac:tag(target,'target-link',body)};
   change?.('link',link);
-  const sealBody = {protocol:'POSTA_OWNER_REVISION_V2_SEAL_V1', migrationLinkSha256:sha(bytes(link)),
+  const sealBody = {protocol:references ? 'POSTA_OWNER_SESSION_V5_SEAL_V1' : 'POSTA_OWNER_REVISION_V2_SEAL_V1', migrationLinkSha256:sha(bytes(link)),
     targetGenesisRoot:anchor.checkpoint.genesisRoot, targetSchemaHash:anchor.checkpoint.schemaHash,
     targetIndexCatalogHash:anchor.checkpoint.indexCatalogHash, activationPermitted:false};
   const seal = {...sealBody, sealMac:tag(target,'target-seal',sealBody)};
@@ -78,13 +80,13 @@ function materialize(pair, source, target, change) {
   change?.('files',{source,target,body,files});
   anchor.checkpoint.migrationLinkSha256 = sha(files.link);
   anchor.checkpoint.migrationSealSha256 = sha(files.seal);
-  target.anchorBytes = canonicalMainCheckpointV2AnchorBytes(anchor);
+  target.anchorBytes = references ? canonicalOwnerSessionAnchorBytes(anchor) : canonicalMainCheckpointV2AnchorBytes(anchor);
   return files;
 }
 
 // Copy both signed synthetic checkpoints to private, closed files. A fresh
 // selection is necessary because the target anchor includes the real inode.
-export async function pinSnapshots(t, pair, change) {
+export async function pinSnapshots(t, pair, change, sessionKeys) {
   const dir = mkdtempSync(join(realpathSync(tmpdir()), 'owner-revision-'));
   const opened = [];
   t.after(() => {
@@ -104,6 +106,14 @@ export async function pinSnapshots(t, pair, change) {
   }
   const source = await pin(pair.source, 'previous.sqlite');
   const target = await pin(pair.target, 'main.sqlite');
+  if (sessionKeys) {
+    const anchor = JSON.parse(target.anchorBytes);
+    delete anchor.authFingerprintKeyId;
+    delete anchor.authFingerprintKeySha256;
+    target.anchorBytes = canonicalOwnerSessionAnchorBytes({...anchor,protocol:'POSTA_INTAKE_MAIN_ANCHOR_V5',
+      sessionProfile:'owner-ref-v1',issueKeyId:'issue-lab',lookupKeyId:'lookup-lab',
+      issueKeySha256:sha(sessionKeys.issueKey),lookupKeySha256:sha(sessionKeys.lookupKey)});
+  }
   const files = materialize(pair,source,target,change);
   function proof(name) {
     const path = join(dir,name+'.json');

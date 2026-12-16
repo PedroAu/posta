@@ -1,6 +1,9 @@
 // Closed reconstruction only. Both real stores stay read-only. Replay into a
 // disposable in-memory copy of the already authenticated 0019 genesis so that
 // each event must explain its own V2 root, including indexes and triggers.
+import {createOwnerSessionReplay} from './owner-session-history.mjs';
+import {assertOwnerSessionSelection,requireEmptyOwnerSessionGenesis} from './owner-session-snapshot.mjs';
+import {canonicalOwnerSessionAnchorBytes} from './owner-session-profile.mjs';
 import {createHash} from 'node:crypto';
 import {DatabaseSync} from 'node:sqlite';
 import {assertOwnerRevisionJournalSelection} from './operational-owner-revision-scope.mjs';
@@ -146,10 +149,22 @@ function replayRevision(db,active,id,selection,logins) {
 }
 
 export function verifyOwnerRevisionHistory(archive,config,anchor,session,input,authKey) {
+  return replay(archive,config,anchor,session,input,authKey);
+}
+
+export function verifyOwnerSessionHistory(archive,config,session,input,profile) {
+  const live = captureOwnerRevisionLiveSelection(input);
+  const anchor = assertOwnerSessionSelection(profile,live);
+  requireEmptyOwnerSessionGenesis(archive,profile);
+  return replay(archive,config,anchor,session,live,undefined,profile);
+}
+
+function replay(archive,config,anchor,session,input,authKey,profile) {
   const live = captureOwnerRevisionLiveSelection(input);
   const selection = live.archive;
   assertOwnerRevisionJournalSelection(session,live);
-  if (createHash('sha256').update(canonicalMainCheckpointV2AnchorBytes(anchor)).digest('hex') !== selection.anchorSha256 ||
+  const encode = profile ? canonicalOwnerSessionAnchorBytes : canonicalMainCheckpointV2AnchorBytes;
+  if (createHash('sha256').update(encode(anchor)).digest('hex') !== selection.anchorSha256 ||
       inspectMainCheckpointV2Catalogue({...config,db:archive}).schema !== anchor.checkpoint.schemaHash) fail();
   const {db:active,assertFence} = config;
   const db = new DatabaseSync(':memory:');
@@ -158,7 +173,8 @@ export function verifyOwnerRevisionHistory(archive,config,anchor,session,input,a
     copyGenesis(archive,db,selection,assertFence);
     let root = anchor.genesis.snapshot;
     gateway = openMainCheckpointV2Gateway({...config,db,expectedRoot:root});
-    const events = authEvents(active,anchor), logins = [];
+    const references = profile && createOwnerSessionReplay(profile,active);
+    const events = references ? null : authEvents(active,anchor), logins = [];
     const log = active.prepare('SELECT operation_id,operation_type,snapshot FROM posta_freshness_log ORDER BY length(position),position');
     for (const {operation_id:id,operation_type:kind,snapshot} of log.iterate()) {
       assertFence();
@@ -167,12 +183,16 @@ export function verifyOwnerRevisionHistory(archive,config,anchor,session,input,a
         continue;
       }
       beginMainCheckpointV2Mutation(gateway,root);
-      if (kind === 'auth-session') replayAuth(db,events.get(id),anchor,selection,authKey,logins);
-      else if (kind === campaignRevisionFixtureKind) replayRevision(db,active,id,selection,logins);
-      else fail();
+      if (kind === 'auth-session') {
+        if (references) references.apply(db,id);
+        else replayAuth(db,events.get(id),anchor,selection,authKey,logins);
+      } else if (kind === campaignRevisionFixtureKind) {
+        replayRevision(db,active,id,selection,references ? references.logins() : logins);
+      } else fail();
       root = finishMainCheckpointV2Mutation(gateway).commitment;
       if (root !== snapshot) fail();
     }
+    references?.finish();
     assertFence();
     assertOwnerRevisionJournalSelection(session,live);
   } finally {

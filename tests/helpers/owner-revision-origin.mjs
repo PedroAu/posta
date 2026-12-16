@@ -151,7 +151,7 @@ export async function createOwnerRevisionOrigin(t, {physical = false, changeProo
     const {verifiedHandover} = artifacts;
     return {verifiedHandover, finalizationBytes:mainCheckpointHistoricalFinalizationFixture(verifiedHandover)};
   }});
-  if (physical || live) pair = await pinSnapshots(t, pair, changeProof);
+  if (physical || live) pair = await pinSnapshots(t, pair, changeProof,live?.sessionKeys);
   if (live) pair = live.open(t, pair);
   const storage = live && restart && tableStorage(t,restart);
   let adapters;
