@@ -4,7 +4,7 @@
 // Never route public production traffic to this receiver in its current state.
 import express from "express";
 import { createServer } from "node:http";
-import { InvalidIntakeRequest, validateManualConfirmation, validateOneClick } from "./protocol.mjs";
+import { MANUAL_UNSUBSCRIBE_UNCONFIRMED, InvalidIntakeRequest, validateManualConfirmation, validateOneClick } from "./protocol.mjs";
 import { parseStrictJson } from "./strict-json.mjs";
 import { InvalidSnsMessageError } from "../sns-verifier-core.mjs";
 import { submitOperationalIngressStaging } from "./operational-ingress-staging-channel.mjs";
@@ -68,7 +68,10 @@ function buildServer({ headersTimeoutMs, bodyTimeoutMs, coordinator, stagingChan
     catch (error) { if (!res.writableEnded && !res.destroyed) return res.sendStatus(error instanceof InvalidIntakeRequest ? 400 : 503); return; }
     if (stagingChannel) { try { await submitOperationalIngressStaging(stagingChannel, "unsubscribe", Buffer.from(req.params.token)); } catch {} }
     if (coordinator) { try { await coordinator.submitUnsubscribe(req.params.token); } catch {} }
-    if (!res.writableEnded && !res.destroyed) return res.sendStatus(503);
+    if (!res.writableEnded && !res.destroyed) {
+      res.set("Content-Security-Policy", "default-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'");
+      return res.status(503).send(MANUAL_UNSUBSCRIBE_UNCONFIRMED);
+    }
   });
   app.post("/u/:token/one-click", raw("16kb"), async (req, res) => {
     if (res.writableEnded || res.destroyed) return;

@@ -5,7 +5,7 @@ import {campaignRevisionFixtureEnabled} from './intake/operational-campaign-revi
 import {revisionJson} from './campaign-revision-http.mjs';
 import {readOperationalSessionCookie, inspectCampaignRevisionHttp} from './campaign-revision-http-inspection.mjs';
 import {writeCampaignRevisionHttp} from './campaign-revision-http-write.mjs';
-import {InvalidIntakeRequest,validateManualConfirmation,validateOneClick} from './intake/protocol.mjs';
+import {MANUAL_UNSUBSCRIBE_UNCONFIRMED,InvalidIntakeRequest,validateManualConfirmation,validateOneClick} from './intake/protocol.mjs';
 // Dedicated application adapter. No database, authority or scope handles are
 // imported here; the authenticated FD7 owner decides every domain operation.
 import {randomUUID,createHash} from "node:crypto";
@@ -59,7 +59,8 @@ function application({ channel, appUrl }, inspectionOnly) {
     catch(error){return res.sendStatus(error instanceof InvalidIntakeRequest?400:503);}
     // No persistence/barrier capability exists in this application composition
     // yet. A syntactically valid POST is never described as accepted/applied.
-    if(!res.destroyed&&!res.writableEnded)return res.status(503).send(unsubscribePage('Descadastro indisponível. Tente novamente.'));
+    if(res.destroyed||res.writableEnded)return;
+    return res.status(503).send(oneClick ? unsubscribePage('Descadastro indisponível. Tente novamente.') : MANUAL_UNSUBSCRIBE_UNCONFIRMED);
   };
   app.post('/u/:token',express.raw({type:()=>true,limit:16384,inflate:false}),unsubscribePost(false));
   app.post('/u/:token/one-click',express.raw({type:()=>true,limit:16384,inflate:false}),unsubscribePost(true));

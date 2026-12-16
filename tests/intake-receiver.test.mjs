@@ -68,6 +68,23 @@ test("experimental receiver gives the same public response for a rejected and pe
       responses.push({ status: response.status, body: await response.text() });
     }
     assert.deepEqual(responses, [{ status: 503, body: 'Service Unavailable' }, { status: 503, body: 'Service Unavailable' }]);
+    const manual = [];
+    for (const token of ['missing', 'valid']) {
+      const response = await fetch(`${base}/u/${token}`, { method: 'POST',
+        headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: '' });
+      assert.equal(response.status, 503);
+      assert.equal(response.headers.get('cache-control'), 'no-store');
+      assert.equal(response.headers.get('referrer-policy'), 'no-referrer');
+      assert.match(response.headers.get('content-security-policy'), /form-action 'self'/);
+      assert.equal(response.headers.get('location'), null);
+      assert.equal(response.headers.get('refresh'), null);
+      const html = await response.text();
+      assert.match(html, /<h1>Descadastro não confirmado<\/h1>/);
+      assert.match(html, /<form method="post"><button type="submit">Tentar novamente<\/button><\/form>/);
+      assert.doesNotMatch(html, /missing|valid|<script|http-equiv|href=|src=|action=|onsubmit/i);
+      manual.push(html);
+    }
+    assert.equal(manual[0], manual[1]);
   } finally {
     server.closeAllConnections();
     await new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve()));

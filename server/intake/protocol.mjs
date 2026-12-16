@@ -9,6 +9,17 @@ function bytesText(body) {
   try { return utf8.decode(body); } catch { invalid(); }
 }
 
+// Static 503 for the manual form only. Omit action, token and named controls:
+// the browser resubmits the existing empty form only on a new user action.
+export const MANUAL_UNSUBSCRIBE_UNCONFIRMED = `<!doctype html>
+<html lang="pt-BR"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Descadastro não confirmado · Posta</title></head>
+<body><main><h1>Descadastro não confirmado</h1>
+<p>Não conseguimos confirmar seu pedido de descadastro. Você pode tentar novamente.</p>
+<form method="post"><button type="submit">Tentar novamente</button></form>
+</main></body></html>`;
+
 // The existing manual confirmation form submits no fields. Accept only that
 // empty form (including a missing Content-Type for an empty POST); never treat
 // a JSON or arbitrary-body POST as a confirmation request.
