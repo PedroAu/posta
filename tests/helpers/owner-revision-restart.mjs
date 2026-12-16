@@ -14,7 +14,7 @@ import {createOperationalV2WitnessChannelFixture} from '../../server/intake/oper
 import {createOperationalV2CoordinatorWitnessSessionFixture}
   from '../../server/intake/operational-v2-coordinator-witness-session.mjs';
 import {negotiateOwnerRevisionWrite,negotiateClosedOwnerRevisionLive} from '../../server/intake/operational-owner-revision-scope.mjs';
-import {cancelPinnedOwnerLogin,loginPinnedOwnerRevision,observePinnedOwnerLoginTerminal,reconcilePinnedOwnerLogin} from '../../server/intake/owner-revision-pinned.mjs';
+import {writePinnedOwnerRevision,cancelPinnedOwnerLogin,loginPinnedOwnerRevision,observePinnedOwnerLoginTerminal,reconcilePinnedOwnerLogin} from '../../server/intake/owner-revision-pinned.mjs';
 
 const role = process.argv[2];
 let phase = 'init';
@@ -118,6 +118,37 @@ async function inspect(session,client,pair,request) {
   }
 }
 
+async function httpWrite(session,client,pair,request) {
+  const {runPinnedOwnerRevisionWrite} = await import('../../server/intake/owner-revision-coordinator.mjs');
+  const {loadOperationalDomainCoordinatorChannel} = await import('../../server/intake/operational-domain-channel.mjs');
+  const app = fork(new URL('./owner-revision-http-child.mjs',import.meta.url),[],{
+    stdio:['ignore','ignore','pipe','ipc','ignore','ignore','ignore',27],
+    env:{NODE_ENV:'production',PATH:process.env.PATH},timeout:45000,killSignal:'SIGKILL',
+  });
+  closeSync(27);
+  const exit = once(app,'exit');
+  const incoming = once(app,'message');
+  app.stderr.resume();
+  process.argv.splice(1);
+  process.env.NODE_ENV = 'production';
+  delete process.env.POSTA_TEST_SLICE;
+  process.env.POSTA_INTAKE_ROLE = 'coordinator';
+  process.env.SYSTEMD_EXEC_PID = String(process.pid);
+  const channel = loadOperationalDomainCoordinatorChannel();
+  const loop = runPinnedOwnerRevisionWrite(channel,session,client,pair).catch(() => {});
+  try {
+    app.send({request});
+    const [result] = await Promise.race([incoming,exit.then(() => {throw new Error('HTTP stopped');})]);
+    assert.deepEqual(await exit,[0,null]);
+    await loop;
+    session.check();
+    return {http:result};
+  } finally {
+    closeOperationalDomainChannel(channel);
+    if (app.exitCode === null && app.signalCode === null) app.kill('SIGKILL');
+  }
+}
+
 async function start(data) {
   let sequence = 0;
   const pending = new Map();
@@ -138,12 +169,12 @@ async function start(data) {
   assert.ok(size > 0 && size <= 4096);
   const handoff = JSON.parse(packet.subarray(0,size));
   assert.deepEqual(handoff.selection,data.selection);
-  const terminal = role === 'terminal';
-  const negotiate = role === 'writer' || role === 'recovery' || terminal ? negotiateOwnerRevisionWrite : negotiateClosedOwnerRevisionLive;
+  const terminal = role === 'terminal', revision = role === 'revision';
+  const negotiate = role === 'writer' || role === 'recovery' || terminal || revision ? negotiateOwnerRevisionWrite : negotiateClosedOwnerRevisionLive;
   const session = await negotiate(handoff);
   const assertFence = () => { session.check(); return true; };
   const cancel = role === 'recovery' && data.recovery.operationKind === 'reconcile-uncommitted';
-  const active = open(data.path,role === 'writer' || cancel);
+  const active = open(data.path,role === 'writer' || cancel || revision);
   const target = {...data.target,...open(data.target.path)};
   phase = 'reload pinned credentials';
   const {directory,pin} = data.credentials;
@@ -157,11 +188,70 @@ async function start(data) {
   phase = 'fresh witness';
   const witness = createOperationalV2CoordinatorWitnessSessionFixture(artifacts,
     createOperationalV2WitnessChannelFixture({exchange:request => call('witness',request),async close() {}}));
-  let client;
+  let client,backend;
   try {
     const bindings = await witness.resolveBindings();
-    const channel = createOperationalV2DispatchChannelFixture({exchange:(...args) => call('read',...args)});
+    const channel = createOperationalV2DispatchChannelFixture({
+      async exchange(method,body,check,permit) {
+        if (!revision || !permit) return call('read',method,body);
+        const {captureOperationalV2AuthorityRequest,buildOperationalV2AuthorityResponse} =
+          await import('../../server/intake/operational-v2-authority-protocol.mjs');
+        const {createRevisionBackend} = await import('./owner-revision-cas.mjs');
+        check();
+        const rpc = captureOperationalV2AuthorityRequest(method,JSON.parse(body),permit);
+        await call('authorizeRevision',method,body);
+        check();
+        backend ??= await createRevisionBackend(data.backend,verifiedHandover,call,permit,check);
+        const result = await backend.rpc(method,rpc.payload);
+        check();
+        const reply = buildOperationalV2AuthorityResponse(method,rpc,body,result,permit);
+        await call('finishRevision',reply);
+        check();
+        return Buffer.from(JSON.stringify(reply));
+      },
+    });
     client = createOperationalV2DispatchClient({bindings,verifiedHandover,channel});
+    if (revision) {
+      phase = 'pinned campaign revision';
+      if (data.http) return await httpWrite(session,client,pair,data.request);
+      const write = () => writePinnedOwnerRevision(session,client,pair,data.request);
+      if (data.expireAtCommit) {
+        const {DatabaseSync} = await import('node:sqlite');
+        const prepare = DatabaseSync.prototype.prepare;
+        const tick = process.hrtime.bigint;
+        let shifted = false;
+        try {
+          DatabaseSync.prototype.prepare = function (sql,...args) {
+            const stmt = prepare.call(this,sql,...args);
+            if (sql.startsWith('UPDATE main.posta_freshness_head SET position=')) {
+              const run = stmt.run.bind(stmt);
+              stmt.run = (...params) => {
+                const result = run(...params);
+                const offset = BigInt(Date.parse(data.request.payload.request.windowEnd)-Date.now()+1000)*1000000n;
+                assert.ok(offset > 0n && offset < 50000000000n);
+                process.hrtime.bigint = () => tick()+offset;
+                shifted = true;
+                return result;
+              };
+            }
+            return stmt;
+          };
+          await assert.rejects(write(),e => e.status === 503);
+          assert.equal(shifted,true);
+          assert.throws(session.check);
+          return {refused:true};
+        } finally {
+          DatabaseSync.prototype.prepare = prepare;
+          process.hrtime.bigint = tick;
+        }
+      }
+      if (data.refuse) {
+        await assert.rejects(write(),e => e.status === 503);
+        assert.throws(session.check);
+        return {refused:true};
+      }
+      return {reply:await write()};
+    }
     if (role === 'recovery' || terminal) {
       phase = terminal ? 'observe terminal login' : cancel ? 'cancel pending login' : 'repair committed login';
       const recover = terminal ? observePinnedOwnerLoginTerminal : cancel ? cancelPinnedOwnerLogin : reconcilePinnedOwnerLogin;
@@ -193,6 +283,7 @@ async function start(data) {
     phase = 'start coordinator';
     return await inspect(session,client,pair,data.request);
   } finally {
+    await backend?.close();
     await client?.closeAndWait();
     await witness.close();
   }

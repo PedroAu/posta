@@ -1,3 +1,4 @@
+import {assertOwnerRevisionJournalEntry} from './owner-revision-rpc-scope.mjs';
 import {lstatSync} from 'node:fs';
 import {assertOwnerRevisionJournalSelection} from './operational-owner-revision-scope.mjs';
 import {captureOwnerRevisionLiveSelection} from './owner-revision-selection.mjs';
@@ -593,6 +594,30 @@ export function prepareOperationalOrderedSpoolJournalV2RuntimeValidation(
 		extra,
 		"runtime",
 	);
+}
+
+// Dedicated V3 issuer. It accepts only the next entry on the selected MAIN
+// and never broadens the verifier used by other writers.
+export function deriveOwnerRevisionJournalEntry(capability,permit,input) {
+  const state = stateFor(capability);
+  const entry = capture(input,entryFields);
+  fence(state);
+  const {db} = state;
+  const selection = assertOwnerRevisionJournalEntry(permit,state.identity,entry);
+  if (!state.mainCheckpointV2Format || state.resourceKind !== 'main' || state.orderedSpool ||
+      !(db instanceof DatabaseSync) || !db.isTransaction || db.prepare('PRAGMA query_only').get().query_only !== 1 ||
+      typeof entry.snapshot !== 'string' || !hash.test(entry.snapshot) ||
+      classifyRevisionIdentityBusinessCatalogueV2(db) !== '0019' ||
+      state.identity.policyVersion !== selection.archive.policyVersion) throw unavailable();
+  const file = lstatSync(db.prepare('PRAGMA database_list').get().file,{bigint:true});
+  if (!file.isFile() || file.nlink !== 1n || String(file.dev) !== selection.activeMainDev ||
+      String(file.ino) !== selection.activeMainIno) throw unavailable();
+  const head = db.prepare('SELECT * FROM main.posta_freshness_head WHERE singleton=1').get();
+  if (head.commitment !== entry.previousCommitment || BigInt(head.version)+2n !== BigInt(entry.version) ||
+      BigInt(head.position)+1n !== BigInt(entry.position)) throw unavailable();
+  const result = derive(state,entry);
+  fence(state);
+  return result;
 }
 
 export function deriveFreshnessJournalEntryCommitment(capability, input) {

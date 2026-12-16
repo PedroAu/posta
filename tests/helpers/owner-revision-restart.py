@@ -50,7 +50,7 @@ def main():
     grant_test = scenario.startswith('grant-')
     with os.fdopen(0 if grant_test else 4, 'rb') as pins:
         selection = json.loads(pins.read(4097))
-    write = scenario in ('writer', 'recovery', 'terminal') or grant_test
+    write = scenario in ('writer', 'recovery', 'terminal', 'revision') or grant_test
     recovery = scenario in ('recovery', 'terminal') or scenario.startswith('grant-recovery')
     mode = dict(mode='normal', recoveryRequestSha256=None) if write else {}
     if recovery:
@@ -76,7 +76,7 @@ def main():
         releaseSha256=hashlib.sha256(Path(__file__).read_bytes()).hexdigest())
     supervisor.settimeout(12)
 
-    bridge = os.fdopen(5, 'r+b', buffering=0) if scenario in ('writer', 'recovery', 'terminal') else None
+    bridge = os.fdopen(5, 'r+b', buffering=0) if scenario in ('writer', 'recovery', 'terminal', 'revision') else None
     scope_id = binding = dispatch = durable = ledger = None
 
     def authorize():
@@ -122,9 +122,10 @@ def main():
                 # to the Node coordinator, or derive a filename from an RPC.
                 settings = (Path(frame['journal']), dict(anchor(), **frame['authority']),
                             bytes.fromhex(frame['labKey']))
-                opener = v2.DurableDispatchLedger if recovery else v2.DurableDispatchLedger.provision
+                opener = (BoundOwnerLedgerDispatch.reopen if recovery or scenario == 'revision'
+                          else BoundOwnerLedgerDispatch.provision)
                 try:
-                    ledger = opener(*settings)
+                    ledger = opener(v2, *settings, selection)
                     durable = BoundOwnerLedgerDispatch(dispatch, v2, ledger)
                 except RuntimeError:
                     owner.close()

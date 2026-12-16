@@ -37,13 +37,14 @@ def claim(owner, grant, binding=BINDING, authority=AUTHORITY, predecessor=HEAD):
                                 authority=authority, predecessor=predecessor)
 
 
-def start(binding=BINDING):
+# Unattached state-machine tests use auth. Revisions require the sealed ledger.
+def start(binding=AUTH):
     owner = session()
     grant = owner.respond(dict(BEGIN, **binding), IDENTITY, LIVE)
     return owner, grant, claim(owner, grant, binding)
 
 
-def attempt(index, binding=BINDING, authority=AUTHORITY, **change):
+def attempt(index, binding=AUTH, authority=AUTHORITY, **change):
     method, state = STEPS[index]
     payload = dict(operationId=binding['operationId'], operationType=binding['operationKind'],
                    expectedVersion=HEAD['version'], previousCommitment=HEAD['commitment'], previousPosition=HEAD['position'])
@@ -58,7 +59,7 @@ def attempt(index, binding=BINDING, authority=AUTHORITY, **change):
     return method, request_id, body, reply
 
 
-def advance(capability, step, binding=BINDING):
+def advance(capability, step, binding=AUTH):
     method, request_id, body, reply = attempt(step, binding)
     token = capability.prepare(method, request_id, body, IDENTITY, LIVE)
     capability.consume(token, method, body, IDENTITY, LIVE)
@@ -79,7 +80,7 @@ class OwnerDispatchTests(TestCase):
 
     def test_normal_sequence_is_one_shot_and_ordinary_parser_stays_closed(self):
         logout = dict(AUTH, operationId=LOGOUT, action='auth.logout')
-        for binding in (BINDING, dict(BINDING, action='approve'), AUTH, logout):
+        for binding in (AUTH, logout):
             owner, grant, cap = start(binding)
             for step in range(4):
                 if step == 2:
@@ -93,7 +94,7 @@ class OwnerDispatchTests(TestCase):
                 cap.prepare(*attempt(0, binding)[:3], IDENTITY, LIVE)
             self.revoked(owner)
         with self.assertRaises(RuntimeError):
-            COMMON.capture_request('reserve', attempt(0)[2])
+            COMMON.capture_request('reserve', attempt(0, BINDING)[2])
         self.assertEqual(COMMON.capture_request('reserve', attempt(0, AUTH)[2])['payload']['operationType'], 'auth-session')
 
     def test_cannot_attach_without_current_grant_or_to_recovery_or_twice(self):
@@ -111,7 +112,7 @@ class OwnerDispatchTests(TestCase):
         with self.assertRaises(RuntimeError):
             claim(owner, dict(grant, scopeId='0'*64))
         self.revoked(owner)
-        owner, grant, cap = start()
+        owner, grant, cap = start(BINDING)
         for clone in (copy, deepcopy):
             for value in (owner, cap):
                 with self.assertRaises(TypeError):
@@ -142,7 +143,7 @@ class OwnerDispatchTests(TestCase):
         method, request_id, body, _ = attempt(0)
         for invalid in (attempt(1)[:3], ('confirm', request_id, body), (method, request_id, body+b'\n'),
                         (method, IDENTITY['bootId'], body), attempt(0, expectedVersion='43')[:3],
-                        attempt(0, operationType='intent')[:3], attempt(0, operationId=LOGIN)[:3],
+                        attempt(0, operationType='intent')[:3], attempt(0, operationId=LOGOUT)[:3],
                         attempt(0, previousCommitment='1'*64)[:3], attempt(0, requestDigest='2'*64)[:3],
                         attempt(0, authority=dict(AUTHORITY, rootVersion='7'))[:3],
                         attempt(0, authority=dict(AUTHORITY, generationRecordSha256='0'*64))[:3]):
@@ -206,7 +207,7 @@ class OwnerDispatchTests(TestCase):
         for fault in ('missing', 'foreign', 'bad-position', 'bad-version', 'commitment', 'end', 'early-observation'):
             owner, grant, cap = prepared()
             if fault in ('commitment', 'early-observation'):
-                cap.pin_commit(BINDING, NEXT, IDENTITY, LIVE)
+                cap.pin_commit(AUTH, NEXT, IDENTITY, LIVE)
             with self.subTest(fault=fault), self.assertRaises(RuntimeError):
                 if fault == 'end':
                     owner.respond(end(grant), IDENTITY, LIVE)
@@ -219,28 +220,28 @@ class OwnerDispatchTests(TestCase):
                 else:
                     head = {'foreign': NEXT, 'bad-position': dict(NEXT, position='2'),
                             'bad-version': dict(NEXT, version='45')}[fault]
-                    cap.pin_commit(dict(BINDING, action='approve') if fault == 'foreign' else BINDING,
+                    cap.pin_commit(dict(AUTH, action='auth.logout') if fault == 'foreign' else AUTH,
                                    head, IDENTITY, LIVE)
             self.revoked(owner)
 
     def test_a_new_scope_cannot_redispatch_an_operation_or_resume_an_old_attempt(self):
         for same_operation in (True, False):
             owner, grant, cap = prepared()
-            cap.pin_commit(BINDING, NEXT, IDENTITY, LIVE)
+            cap.pin_commit(AUTH, NEXT, IDENTITY, LIVE)
             advance(cap, 2)
             advance(cap, 3)
             owner.respond(end(grant), IDENTITY, LIVE)
-            binding = BINDING if same_operation else AUTH
+            binding = AUTH if same_operation else dict(AUTH, operationId=LOGOUT, action='auth.logout')
             second = owner.respond({**BEGIN, **binding, 'requestId': 'c'*32}, IDENTITY, LIVE)
             self.assertNotEqual(grant['scopeId'], second['scopeId'])
             if same_operation:
                 with self.assertRaises(RuntimeError):
-                    claim(owner, second, predecessor=NEXT)
+                    claim(owner, second, binding, predecessor=NEXT)
             else:
-                current = claim(owner, second, AUTH, predecessor=NEXT)
+                current = claim(owner, second, binding, predecessor=NEXT)
                 # A different operation cannot reuse the prior reserve UUID,
                 # even with a correctly advanced local predecessor.
-                request = attempt(0, AUTH, expectedVersion=NEXT['version'], previousPosition=NEXT['position'],
+                request = attempt(0, binding, expectedVersion=NEXT['version'], previousPosition=NEXT['position'],
                                   previousCommitment=NEXT['commitment'])
                 with self.assertRaises(RuntimeError):
                     current.prepare(*request[:3], IDENTITY, LIVE)
@@ -252,7 +253,7 @@ class OwnerDispatchTests(TestCase):
             advance(cap, 0)
             if step == 3:
                 advance(cap, 1)
-                cap.pin_commit(BINDING, NEXT, IDENTITY, LIVE)
+                cap.pin_commit(AUTH, NEXT, IDENTITY, LIVE)
                 advance(cap, 2)
             method, request_id, body, reply = attempt(step)
             token = cap.prepare(method, request_id, body, IDENTITY, LIVE)
@@ -265,11 +266,11 @@ class OwnerDispatchTests(TestCase):
     def test_second_operation_requires_the_same_authority_and_latest_confirmed_head(self):
         for change in (dict(predecessor=HEAD), dict(authority=dict(AUTHORITY, rootVersion='9'), predecessor=NEXT)):
             owner, grant, cap = prepared()
-            cap.pin_commit(BINDING, NEXT, IDENTITY, LIVE)
+            cap.pin_commit(AUTH, NEXT, IDENTITY, LIVE)
             advance(cap, 2)
             advance(cap, 3)
             owner.respond(end(grant), IDENTITY, LIVE)
-            second = owner.respond({**BEGIN, **AUTH, 'requestId': 'c'*32}, IDENTITY, LIVE)
+            second = owner.respond({**BEGIN, **BINDING, 'requestId': 'c'*32}, IDENTITY, LIVE)
             with self.assertRaises(RuntimeError):
-                claim(owner, second, AUTH, **change)
+                claim(owner, second, BINDING, **change)
             self.revoked(owner)

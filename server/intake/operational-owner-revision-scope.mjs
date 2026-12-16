@@ -219,14 +219,14 @@ export async function beginOwnerRevisionScope(session,selection,input) {
   try {
     if (state.active || state.spent) fail();
     state.validate(selection,true);
-    const binding = operation(input,state.launcher.mode);
+    const intent = operation(input,state.launcher.mode);
     if (state.launcher.mode === 'recovery') {
-      const {operationId,operationUuid,operationKind,requestDigest} = binding;
+      const {operationId,operationUuid,operationKind,requestDigest} = intent;
       const recovery = digest({protocol:'POSTA_OWNER_REVISION_RECOVERY_V1',
         selectionSha256:state.launcher.selectionSha256,operationId,operationUuid,operationKind,requestDigest});
       if (recovery !== state.launcher.recoveryRequestSha256) fail();
     }
-    const request = {protocol:writeProtocol,op:'begin',requestId:challenge(),...binding};
+    const request = {protocol:writeProtocol,op:'begin',requestId:challenge(),...intent};
     const start = process.hrtime.bigint();
     const bytes = await state.exchange(request);
     const end = process.hrtime.bigint();
@@ -240,7 +240,7 @@ export async function beginOwnerRevisionScope(session,selection,input) {
         !frame({...echo(state,request),grant:true,clock,scopeId:reply.scopeId}).equals(bytes)) fail();
     state.check();
     const scope = Object.freeze({});
-    const record = {state,session,scopeId:reply.scopeId,clock,start,end,binding};
+    const record = {state,session,scopeId:reply.scopeId,clock,start,end,intent};
     state.active = record;
     grants.set(scope,record);
     return scope;
@@ -254,8 +254,8 @@ export function assertOwnerRevisionScope(session,scope,selection,input) {
     const grant = grants.get(scope);
     if (!grant || state.active !== grant || grant.state !== state) fail();
     state.validate(selection,true);
-    const binding = operation(input,state.launcher.mode);
-    if (Object.keys(binding).some(key => binding[key] !== grant.binding[key])) fail();
+    const intent = operation(input,state.launcher.mode);
+    if (Object.keys(intent).some(key => intent[key] !== grant.intent[key])) fail();
     const {clock,start,end} = grant;
     const now = process.hrtime.bigint();
     if (now < end || now-start >= maxAge) fail();
@@ -270,8 +270,8 @@ export async function endOwnerRevisionScope(session,scope,selection,input) {
   assertOwnerRevisionScope(session,scope,selection,input);
   const state = writers.get(session);
   try {
-    const {scopeId,binding} = state.active;
-    const request = {protocol:writeProtocol,op:'end',requestId:challenge(),operationId:binding.operationId,scopeId};
+    const {scopeId,intent} = state.active;
+    const request = {protocol:writeProtocol,op:'end',requestId:challenge(),operationId:intent.operationId,scopeId};
     const bytes = await state.exchange(request);
     if (!frame({...echo(state,request),ended:true}).equals(bytes)) fail();
     state.check();
@@ -301,6 +301,6 @@ export function abortOwnerRevisionWrite(session) {
 export function assertOwnerRevisionJournalSelection(capability,selection) {
   const grant = grants.get(capability);
   if (!grant) return assertClosedOwnerRevisionLiveSelection(capability,selection);
-  if (!['reconcile-committed','reconcile-uncommitted'].includes(grant.binding.operationKind) ||
-      assertOwnerRevisionScope(grant.session,capability,selection,grant.binding) !== null) fail();
+  if (!['reconcile-committed','reconcile-uncommitted'].includes(grant.intent.operationKind) ||
+      assertOwnerRevisionScope(grant.session,capability,selection,grant.intent) !== null) fail();
 }

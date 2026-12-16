@@ -129,6 +129,7 @@ class _OwnerDispatch:
         self._terminal = terminal
         self._authority = {key: authority[key] for key in _AUTHORITY}
         recovery = session._mode == 'recovery'
+        self._revision = not recovery and pins[3] == 'campaign-revision'
         self._cancellation = recovery and pins[3] == 'reconcile-uncommitted'
         self._steps = _RECOVERY_STEPS if recovery else _STEPS
         if self._cancellation:
@@ -153,7 +154,7 @@ class _OwnerDispatch:
     def complete(self):
         if self._step != len(self._steps) or self._pending is not None:
             return False
-        if self._terminal and not self._attached._dispatching:
+        if (self._terminal or self._revision) and not self._attached._dispatching:
             # Keep the same exclusive ledger through the supervisor's end.
             _require(self._attached._attempt is None)
             self._attached._check_ledger()
@@ -165,7 +166,7 @@ class _OwnerDispatch:
         try:
             _require(owner._dispatch_pid == os.getpid())
             owner.check(identity, selection)
-            if self._terminal or self._cancellation:
+            if self._terminal or self._cancellation or self._revision:
                 _require(self._attached is not None and (self._attached._dispatching or (pin and not self._terminal)))
             _require(owner._dispatch is self and owner._active == (self._pins[0], self._scope_id)
                      and owner._active_binding == self._pins and not self.complete)
@@ -234,8 +235,11 @@ class _OwnerDispatch:
 
     def pin_commit(self, binding, successor, identity, selection):
         """The local journal must supply this head only after a verified commit."""
-        with self._guard(identity, selection):
+        with self._guard(identity, selection, pin=True):
             _require(self._session._mode == 'normal' and self._step == 2 and self._pending is None)
+            if self._revision:
+                _require(self._attached._attempt is None)
+                self._attached._check_ledger()
             self._pin_binding(binding, successor)
 
     def pin_cancellation(self, binding, successor, identity, selection):
@@ -280,13 +284,19 @@ class OwnerLedgerDispatch:
         self._cap = capability
         self._v2 = v2
         self._ledger = ledger
-        self._terminal_digest = None
+        self._ledger_digest = None
         self._attempt = None
         self._dispatching = False
         try:
             _require(capability._session._dispatch is capability and not capability._attached
-                     and capability._step == 0 and capability._pending is None
-                     and type(ledger) is v2.DurableDispatchLedger)
+                     and capability._step == 0 and capability._pending is None)
+            self._dedicated = type(ledger) is v2._OwnerRevisionLedger
+            if self._dedicated:
+                from scripts.posta_supervisor_owner_binding import BoundOwnerLedgerDispatch
+                _require(type(self) is BoundOwnerLedgerDispatch
+                         and getattr(ledger, '_selection_hash', None) == capability._session._selection_hash)
+            else:
+                _require(not capability._revision and type(ledger) is v2.DurableDispatchLedger)
             self._check_ledger()
             if capability._terminal:
                 self._require_terminal_history()
@@ -356,14 +366,14 @@ class OwnerLedgerDispatch:
             self._ledger.anchor[key] == value for key, value in self._cap._authority.items()))
         self._ledger._validate_directory()
         _require(self._ledger._load() == self._ledger.entries)
-        if self._cap._terminal:
+        if self._cap._terminal or self._dedicated:
             # Only this gate may change the exclusive ledger between reads.
             digest = hashlib.sha256(_wire(self._ledger.entries)).digest()
-            _require(advanced or self._terminal_digest in (None, digest))
-            self._terminal_digest = digest
+            _require(advanced or self._ledger_digest in (None, digest))
+            self._ledger_digest = digest
 
     def _dispatch(self, stage, *args):
-        # Cancellation and terminal capabilities cannot dispatch outside these calls.
+        # Bound revisions, cancellation and terminal reads require this gate.
         _require(not self._dispatching)
         self._dispatching = True
         try:
@@ -371,18 +381,30 @@ class OwnerLedgerDispatch:
         finally:
             self._dispatching = False
 
+    def _before_prepare(self, method):
+        pass
+
+    def _before_release(self):
+        pass
+
     def authorize(self, method, body, identity, selection):
         """Persist before releasing a single attempt. The caller owns transport."""
         try:
             self._check_ledger()
             _require(self._attempt is None)
-            request = self._v2.capture_request(method, body)
+            self._before_prepare(method)
+            if self._cap._revision:
+                request = self._v2._capture_request(method, body, self._ledger._entry_payload)
+            else:
+                request = self._v2.capture_request(method, body)
             token = self._dispatch(self._cap.prepare, method, request['requestId'], body, identity, selection)
-            entry, allowed = self._ledger.prepare(method, request, body)
-            _require(allowed is True and (not (self._cap._cancellation or self._cap._terminal)
+            prepare = self._ledger._prepare if self._dedicated else self._ledger.prepare
+            entry, allowed = prepare(method, request, body)
+            _require(allowed is True and (not (self._dedicated or self._cap._cancellation or self._cap._terminal)
                                           or entry['adoptionOf'] is None))
             self._check_ledger(advanced=True)
             self._attempt = (token, method, request, body, entry)
+            self._before_release()
             return self._dispatch(self._cap.consume, token, method, body, identity, selection)
         except BaseException:
             self._cap._session.close()
@@ -396,7 +418,8 @@ class OwnerLedgerDispatch:
             token, method, request, body, entry = self._attempt
             value = self._v2.capture_response(method, request, body, response)
             self._dispatch(self._cap.accept, token, json.loads(response), identity, selection)
-            raw = self._ledger.finish(entry, value)
+            finish = self._ledger._finish if self._dedicated else self._ledger.finish
+            raw = finish(entry, value)
             self._check_ledger(advanced=True)
             self._cap._session.check(identity, selection)
             self._attempt = None

@@ -21,7 +21,7 @@ import { pinSnapshots } from './owner-revision-pinned.mjs';
 
 const sha = bytes => createHash('sha256').update(bytes).digest('hex');
 
-export function isolateOwnerRevision(t, fileURL) {
+export function isolateOwnerRevision(t, fileURL, timeout = 60000) {
   if (process.argv[2] === '--local-fd6') {
     t.after(() => process.stdout.write('isolated owner session completed\n'));
     return false;
@@ -39,7 +39,7 @@ os.environ.pop('NODE_TEST_CONTEXT', None)
 os.environ['INVOCATION_ID'] = '5' * 32
 os.execv(sys.argv[1], sys.argv[1:])
 `, process.execPath, `--test-name-pattern=^${pattern}$`, fileURLToPath(fileURL), '--local-fd6'],
-  {encoding:'utf8', timeout:60000});
+  {encoding:'utf8', timeout});
   if (child.error) throw child.error;
   assert.equal(child.status, 0, child.stderr + child.stdout);
   assert.match(child.stdout, /isolated owner session completed/);
@@ -191,7 +191,20 @@ export async function createOwnerRevisionOrigin(t, {physical = false, changeProo
     }};
     // Only wire exchanges and paths cross into the restart harness. Each new
     // process must re-load artifacts, verify witness replies and bind a client.
-    if (restart) Object.assign(restart,{witness:witnessTransport.exchange, read:transport.exchange});
+    if (restart) Object.assign(restart,{
+      witness:witnessTransport.exchange,read:transport.exchange,
+      backend:{artifacts:fixture.artifacts,environment:fixture.environment},
+      async observer(url,body) {
+        assert.ok(current === adapters);
+        return (await fixture.observerFetch(url,{body})).text();
+      },
+      async dynamo(name,input) {
+        assert.ok(current === adapters);
+        assert.ok(['DescribeTableCommand','TransactGetItemsCommand','TransactWriteItemsCommand'].includes(name));
+        const sdk = await import('@aws-sdk/client-dynamodb');
+        return table.client.send(new sdk[name](input));
+      },
+    });
     const channel = createOperationalV2DispatchChannelFixture(transport);
     const client = createOperationalV2DispatchClient({bindings, verifiedHandover:artifacts.verifiedHandover, channel});
     if (restart) restart.authority = assertOperationalV2DispatchClient(client, "host");

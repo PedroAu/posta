@@ -158,13 +158,13 @@ def _identity(value):
     return {name: value[name] for name in IDENTITY_FIELDS}
 
 
-def _base_payload(value, confirmation=False):
+def _base_payload(value, confirmation=False, *, types=OPERATION_TYPES):
     fields = CONFIRM_FIELDS if confirmation else BASE_FIELDS
     value = _exact(value, fields)
     if (
         not all(isinstance(value[name], str) for name in fields)
         or not CORE_ID.fullmatch(value["operationId"])
-        or value["operationType"] not in OPERATION_TYPES
+        or value["operationType"] not in types
         or not DECIMAL.fullmatch(value["expectedVersion"])
         or int(value["expectedVersion"]) > (1 << 64) - 1
         or not DIGEST.fullmatch(value["previousCommitment"])
@@ -204,6 +204,10 @@ def _payload(method, value):
 
 
 def capture_request(method, body):
+    return _capture_request(method, body, _payload)
+
+
+def _capture_request(method, body, parse_payload):
     if method not in METHODS or not isinstance(body, bytes) or len(body) > 8192:
         raise _unavailable()
     value = _exact(
@@ -219,7 +223,7 @@ def capture_request(method, body):
         "protocol": RPC_PROTOCOL,
         "requestId": value["requestId"],
         "identity": _identity(value["identity"]),
-        "payload": _payload(method, value["payload"]),
+        "payload": parse_payload(method, value["payload"]),
     }
     exact = json.dumps(
         captured, ensure_ascii=True, separators=(",", ":")
@@ -443,6 +447,8 @@ class DurableDispatchLedger:
             raise _unavailable()
         return edge
 
+    _entry_payload = staticmethod(_payload)
+
     def _capture_entry(self, value):
         value = _exact(value, ENTRY_FIELDS)
         if (
@@ -460,7 +466,7 @@ class DurableDispatchLedger:
         ):
             raise _unavailable()
         identity = _identity(value["identity"])
-        payload = _payload(value["method"], value["payload"])
+        payload = self._entry_payload(value["method"], value["payload"])
         recovery_of = value["recoveryOf"]
         if recovery_of is not None and (
             value["method"] != "installRecoveryBarrier"
@@ -907,6 +913,11 @@ class DurableDispatchLedger:
         raise _unavailable()
 
     def prepare(self, method, request, body):
+        if request != capture_request(method, body):
+            raise _unavailable()
+        return self._prepare(method, request, body)
+
+    def _prepare(self, method, request, body):
         parts = _request_parts(method, request, body)
         existing = self._find_exact(parts)
         if existing is not None:
@@ -949,6 +960,9 @@ class DurableDispatchLedger:
         self.entries = candidate
 
     def finish(self, entry, response):
+        return self._finish(entry, response)
+
+    def _finish(self, entry, response):
         if entry not in self.entries or entry["phase"] != "PREPARED":
             raise _unavailable()
         candidate = _copy_entry(self.entries)
@@ -1008,6 +1022,47 @@ class DurableDispatchLedger:
             finally:
                 os.close(self.lock_fd)
                 self.lock_fd = -1
+
+
+class _OwnerRevisionLedger(DurableDispatchLedger):
+    """Dedicated storage for the bound FD6 supervisor, never a transport."""
+
+    @staticmethod
+    def _entry_payload(method, value):
+        if isinstance(value, dict) and value.get("operationType") == "campaign-revision":
+            if method not in ("reserve", "observe", "confirm"):
+                raise _unavailable()
+            confirmation = method == "confirm" or (method == "observe" and "position" in value)
+            return _base_payload(value, confirmation, types=("campaign-revision",))
+        if isinstance(value, dict) and value.get("operationType", "auth-session") != "auth-session":
+            raise _unavailable()
+        return _payload(method, value)
+
+    def _capture_entry(self, value):
+        entry = super()._capture_entry(value)
+        method = entry["method"]
+        request = dict(protocol=RPC_PROTOCOL, requestId=entry["requestId"],
+                       identity=entry["identity"], payload=entry["payload"])
+        body = json.dumps(request, separators=(",", ":"), ensure_ascii=True).encode("ascii")
+        parts = _request_parts(method, request, body)
+        if any(entry[k] != v for k, v in parts.items()):
+            raise _unavailable()
+        # Mutation rows can contain a later observation. Authenticate each
+        # read against its own exact bytes, not the mutation's request ID.
+        if method in READS and entry["phase"] == "RESOLVED":
+            response = entry["response"]
+            if capture_response(method, request, body, response["body"].encode("utf-8")) != response:
+                raise _unavailable()
+        return entry
+
+    def prepare(self, method, request, body):
+        raise _unavailable()
+
+    def finish(self, entry, response):
+        raise _unavailable()
+
+    def mark_uncertain(self, entry):
+        raise _unavailable()
 
 
 def _child_frame(method, body):
@@ -1080,7 +1135,7 @@ def dispatch_once(
     timeout_seconds=MAX_CHILD_SECONDS, pass_fds=(), preexec_fn=None,
 ):
     if (
-        not isinstance(ledger, DurableDispatchLedger)
+        type(ledger) is not DurableDispatchLedger
         or not isinstance(child_argv, tuple)
         or not child_argv
         or not isinstance(timeout_seconds, (int, float))

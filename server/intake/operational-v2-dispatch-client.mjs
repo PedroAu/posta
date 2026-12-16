@@ -22,6 +22,7 @@ import {
 	claimOperationalV2Bindings,
 	invalidateOperationalV2Bindings,
 } from "./operational-v2-bindings-capability.mjs";
+import { assertOwnerRevisionRpcPermit } from "./owner-revision-rpc-scope.mjs";
 import { parseStrictJson } from "./strict-json.mjs";
 
 const unavailable = () =>
@@ -36,6 +37,7 @@ const channels = new WeakMap();
 const claimedChannels = new WeakSet();
 const clientAssertions = new WeakMap();
 const clientHandovers = new WeakMap();
+const clientCalls = new WeakMap();
 let productionChannelLoaded = false;
 
 const falseStatus = Object.freeze({
@@ -76,10 +78,11 @@ function waitTurn(deadline) {
 	return new Promise((resolve) => setTimeout(resolve, 1));
 }
 
-async function writeBounded(fd, bytes, deadline) {
+async function writeBounded(fd, bytes, deadline, check) {
 	let offset = 0;
 	while (offset < bytes.length) {
 		if (performance.now() >= deadline) throw unavailable();
+		check?.();
 		try {
 			const count = writeSync(fd, bytes, offset, bytes.length - offset);
 			if (!Number.isSafeInteger(count) || count <= 0) throw unavailable();
@@ -92,12 +95,13 @@ async function writeBounded(fd, bytes, deadline) {
 	}
 }
 
-async function readBounded(fd, deadline) {
+async function readBounded(fd, deadline, check) {
 	let bytes = Buffer.alloc(0);
 	const chunk = Buffer.alloc(4096);
 	try {
 		while (bytes.length <= 8192) {
 			if (performance.now() >= deadline) throw unavailable();
+			check?.();
 			let count;
 			try {
 				count = readSync(fd, chunk, 0, chunk.length, null);
@@ -142,11 +146,11 @@ function productionRole() {
 		throw unavailable();
 }
 
-function channelFromExchange(exchange, close = async () => {}) {
+function channelFromExchange(exchange, close = async () => {}, fixture = false) {
 	if (typeof exchange !== "function" || typeof close !== "function")
 		throw unavailable();
 	const result = Object.freeze({});
-	channels.set(result, Object.freeze({ exchange, close }));
+	channels.set(result, Object.freeze({ exchange, close, fixture }));
 	return result;
 }
 
@@ -168,7 +172,7 @@ export function loadOperationalV2DispatchChannel(...unexpected) {
 	productionChannelLoaded = true;
 	let closed = false;
 	return channelFromExchange(
-		async (method, body) => {
+		async (method, body, check) => {
 			if (closed || !methods.has(method)) throw unavailable();
 			const frame = Buffer.from(
 				`${JSON.stringify({ protocol: frameProtocol, method, body })}\n`,
@@ -177,8 +181,8 @@ export function loadOperationalV2DispatchChannel(...unexpected) {
 			if (frame.length > maxFrame) throw unavailable();
 			const deadline = performance.now() + timeoutMs;
 			try {
-				await writeBounded(channelFd, frame, deadline);
-				return await readBounded(channelFd, deadline);
+				await writeBounded(channelFd, frame, deadline, check);
+				return await readBounded(channelFd, deadline, check);
 			} finally {
 				frame.fill(0);
 			}
@@ -203,7 +207,7 @@ export function createOperationalV2DispatchChannelFixture(
 	)
 		throw unavailable();
 	const input = exact(options, ["exchange"]);
-	return channelFromExchange(input.exchange);
+	return channelFromExchange(input.exchange, undefined, true);
 }
 
 export async function closeOperationalV2DispatchChannel(
@@ -238,15 +242,21 @@ export function createOperationalV2DispatchClient(options, ...unexpected) {
 	let uncertain = false;
 	let channelBroken = false;
 
-	async function call(method, payload) {
+	async function call(method, payload, permit) {
 		if (closed || channelBroken || busy || !methods.has(method))
 			throw unavailable();
 		const request = buildOperationalV2AuthorityRequest({
 			method,
 			identity,
 			payload,
-		});
+		}, permit);
 		const body = JSON.stringify(request);
+		const check = () => {
+			if (closed || channelBroken) throw unavailable();
+			assertOperationalV2Bindings(input.bindings);
+			if (permit !== undefined &&
+				assertOwnerRevisionRpcPermit(permit, request.identity, request.payload) !== true) throw unavailable();
+		};
 		busy = true;
 		let finish;
 		active = new Promise((resolve) => {
@@ -255,9 +265,17 @@ export function createOperationalV2DispatchClient(options, ...unexpected) {
 		try {
 			let bytes;
 			try {
-				bytes = await transport.exchange(method, body);
-				if (closed) throw unavailable();
-				assertOperationalV2Bindings(input.bindings);
+				check();
+				if (permit === undefined) {
+					bytes = await transport.exchange(method, body);
+				} else if (transport.fixture) {
+					// A test adapter can run its CAS in this process. The real
+					// channel only receives the revalidation callback.
+					bytes = await transport.exchange(method, body, check, permit);
+				} else {
+					bytes = await transport.exchange(method, body, check);
+				}
+				check();
 			} catch {
 				uncertain = true;
 				channelBroken = true;
@@ -272,6 +290,7 @@ export function createOperationalV2DispatchClient(options, ...unexpected) {
 					request,
 					body,
 					parseStrictJson(Buffer.from(bytes), { maxBytes: 8192, maxDepth: 8 }),
+					permit,
 				);
 			} catch {
 				uncertain = true;
@@ -326,7 +345,14 @@ export function createOperationalV2DispatchClient(options, ...unexpected) {
 		return identity;
 	});
 	clientHandovers.set(result, input.verifiedHandover);
+	clientCalls.set(result, call);
 	return result;
+}
+
+export async function dispatchOwnerRevisionRpc(client, permit, method, payload) {
+	const call = clientCalls.get(client);
+	if (!call || permit === undefined) throw unavailable();
+	return call(method, payload, permit);
 }
 
 export function assertOperationalV2DispatchClient(client, kind) {

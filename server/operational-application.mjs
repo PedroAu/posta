@@ -24,6 +24,55 @@ export function createRevisionInspectionApplication(options) {
   return application(options,true);
 }
 
+const revisionWrites = '/api/campaigns/:campaign/revision-operations/:operationId';
+
+function revisionWriteRoute(requestDomain, queueDepth) {
+  return async (req, res) => {
+    const {campaign, operationId} = req.params;
+    const result = await writeCampaignRevisionHttp({campaign, operationId,
+      session:readOperationalSessionCookie(req.headers.cookie), body:req.body,
+      queued:queueDepth(), requestDomain});
+    if (result.operationId) res.set('X-Posta-Operation-Id', result.operationId);
+    return res.status(result.status).json(result.body);
+  };
+}
+
+// Selected application entry only. FD7 still owns the authenticated grant,
+// session and scope. The regular application never selects this route here.
+export function createOwnerRevisionWriteApplication({channel, appUrl}) {
+  const url = new URL(appUrl);
+  if (url.origin !== appUrl || !['http:', 'https:'].includes(url.protocol))
+    throw new Error('application configuration unavailable');
+  const app = express();
+  app.disable('x-powered-by');
+  app.enable('case sensitive routing');
+  app.enable('strict routing');
+  app.use(helmet());
+  app.use((_req, res, next) => {
+    res.set('Cache-Control', 'no-store');
+    next();
+  });
+  app.use('/api', rateLimit({windowMs:60000, limit:300, standardHeaders:'draft-8', legacyHeaders:false}));
+  let queued = 0;
+  let tail = Promise.resolve();
+  function enqueue(request) {
+    queued++;
+    const work = tail.then(() => requestOperationalDomainOperation(channel, request));
+    tail = work.catch(() => {});
+    return work.finally(() => { queued--; });
+  }
+  app.post(revisionWrites, (req, res, next) => {
+    if ((req.headers.origin && req.headers.origin !== url.origin) ||
+        (!req.headers.origin && req.headers['x-posta-request'] !== '1'))
+      return res.status(403).json({error:'Origem inválida.'});
+    next();
+  }, revisionJson(8192), revisionWriteRoute(enqueue, () => queued));
+  app.use((_req, res) => res.status(503).json({error:'Operação indisponível.'}));
+  app.use((error, _req, res, _next) =>
+    res.status(error.type === 'entity.too.large' ? 413 : 400).json({error:'Pedido inválido.'}));
+  return app;
+}
+
 function application({ channel, appUrl }, inspectionOnly) {
 	const origin = new URL(appUrl).origin;
 	if (
@@ -76,7 +125,6 @@ function application({ channel, appUrl }, inspectionOnly) {
 	});
   const ownerTestPath = '/api/campaigns/:campaign/send-test';
   app.post(ownerTestPath, revisionJson(8192));
-  const revisionWrites = '/api/campaigns/:campaign/revision-operations/:operationId';
   const revisionFixture = !inspectionOnly && campaignRevisionFixtureEnabled();
   if (revisionFixture) app.post(revisionWrites, revisionJson(8192));
 	app.use(express.json({ limit: "8kb", strict: true }));
@@ -208,14 +256,7 @@ function application({ channel, appUrl }, inspectionOnly) {
     });
   }
   if (revisionFixture) {
-    app.post(revisionWrites, async (req, res) => {
-      const {campaign, operationId} = req.params;
-      const result=await writeCampaignRevisionHttp({campaign,operationId,
-        session:readOperationalSessionCookie(req.headers.cookie),body:req.body,
-        queued,requestDomain:enqueueDomain});
-      if(result.operationId)res.set('X-Posta-Operation-Id',result.operationId);
-      return res.status(result.status).json(result.body);
-    });
+    app.post(revisionWrites, revisionWriteRoute(enqueueDomain, () => queued));
   }
   app.get('/api/campaigns/:campaign/report',async(req,res)=>{
     if(queued>=32)return res.status(503).json({error:'Relatório indisponível.'});

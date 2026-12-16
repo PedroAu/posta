@@ -5,7 +5,7 @@
 import { createHash } from "node:crypto";
 import { types } from "node:util";
 import { TransactGetItemsCommand, TransactWriteItemsCommand } from "@aws-sdk/client-dynamodb";
-import { buildFreshnessHeadObservation, matchesConfirmedFreshnessHead, buildFreshnessCancellationClaim, buildFreshnessCancellationFinalization, buildFreshnessConfirmation, buildFreshnessRecoveryBarrier, buildFreshnessReservation, buildFreshnessSnapshot, inspectFreshnessSnapshot } from "./freshness-dynamo-protocol.mjs";
+import { createOwnerRevisionDynamoProtocol, buildFreshnessHeadObservation, matchesConfirmedFreshnessHead, buildFreshnessCancellationClaim, buildFreshnessCancellationFinalization, buildFreshnessConfirmation, buildFreshnessRecoveryBarrier, buildFreshnessReservation, buildFreshnessSnapshot, inspectFreshnessSnapshot } from "./freshness-dynamo-protocol.mjs";
 
 const identityFields = ["table", "installationId", "storeId", "generationId", "epochId"];
 const operationFields = ["operationId", "operationType", "expectedVersion", "previousCommitment", "previousPosition"];
@@ -34,7 +34,16 @@ function timed(promise, timeoutMs, controller) {
  * Internal core only. Runtime composition fixes the SDK retry strategy and
  * client privately. A timed-out request may still complete remotely.
  */
-export function createFreshnessDynamoClientCore({ client, identity, timeoutMs }) {
+export function createFreshnessDynamoClientCore(options) {
+  return createCore(options);
+}
+
+export function createOwnerRevisionDynamoClientCore({ client, identity, timeoutMs }, permit) {
+  const bound = Object.freeze(copyFields(identity, identityFields));
+  return createCore({ client, identity: bound, timeoutMs }, createOwnerRevisionDynamoProtocol(bound, permit));
+}
+
+function createCore({ client, identity, timeoutMs }, revision) {
   const boundIdentity = Object.freeze(copyFields(identity, identityFields));
   if (!client || typeof client.send !== "function" || !Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 300000) throw new Error("invalid authority configuration");
   let closed = false;
@@ -53,6 +62,7 @@ export function createFreshnessDynamoClientCore({ client, identity, timeoutMs })
     // evidence; any such outcome remains UNKNOWN.
     return timed(Promise.resolve().then(() => {
       if (closed || controller.signal.aborted) throw new Error("authority unavailable");
+      revision?.assertCurrent();
       return client.send(command, { abortSignal: controller.signal });
     }), timeoutMs, controller);
   }
@@ -61,8 +71,8 @@ export function createFreshnessDynamoClientCore({ client, identity, timeoutMs })
     if (closed || busy) throw new Error("authority unavailable");
     if (value && types.isProxy(value)) throw new Error("invalid authority configuration");
     const fields = headOnly ? ["expectedVersion", "previousPosition", "previousCommitment"] : value && Object.hasOwn(value, "nextCommitment") ? [...operationFields, "position", "nextCommitment"] : operationFields;
-    const input = Object.freeze({ ...boundIdentity, ...copyFields(value, fields) });
-    const request = headOnly ? buildFreshnessHeadObservation(input) : buildFreshnessSnapshot(input);
+    const input = revision ? revision.capture("observe", value) : Object.freeze({ ...boundIdentity, ...copyFields(value, fields) });
+    const request = revision ? revision.observe(input) : headOnly ? buildFreshnessHeadObservation(input) : buildFreshnessSnapshot(input);
     busy = true;
     const controller = new AbortController();
     activeController = controller;
@@ -72,7 +82,8 @@ export function createFreshnessDynamoClientCore({ client, identity, timeoutMs })
       // identity, a lock, a complete local ledger or a current snapshot.
       if (closed || response?.$metadata?.httpStatusCode !== 200) return result("UNKNOWN");
       if (headOnly) return result("RESPONSE_RECEIVED", matchesConfirmedFreshnessHead(input, response) ? "CONFIRMED" : "UNCERTAIN");
-      return result("RESPONSE_RECEIVED", inspectFreshnessSnapshot(input, response).remoteState);
+      const observed = revision ? revision.inspect(input, response) : inspectFreshnessSnapshot(input, response);
+      return result("RESPONSE_RECEIVED", observed.remoteState);
     } catch { return result("UNKNOWN"); }
     finally { activeController = undefined; busy = false; }
   }
@@ -110,9 +121,9 @@ export function createFreshnessDynamoClientCore({ client, identity, timeoutMs })
 
   async function transition(kind, value) {
     if (closed || busy || uncertain) throw new Error("authority unavailable");
-    const input = request(value, kind === "confirm" || kind === "finalizeCancellation");
+    const input = revision ? revision.capture(kind, value) : request(value, kind === "confirm" || kind === "finalizeCancellation");
     const builder = { reserve: buildFreshnessReservation, confirm: buildFreshnessConfirmation, claimCancellation: buildFreshnessCancellationClaim, finalizeCancellation: buildFreshnessCancellationFinalization, installRecoveryBarrier: buildFreshnessRecoveryBarrier }[kind];
-    const params = builder(input);
+    const params = revision ? revision[kind](input) : builder(input);
     // Token is deterministic for this exact transaction, including transition
     // type. AWS's token window is not a durable idempotency mechanism.
     params.ClientRequestToken = createHash("sha256").update(kind).update("\0").update(JSON.stringify(params)).digest("hex").slice(0, 36);
@@ -122,6 +133,7 @@ export function createFreshnessDynamoClientCore({ client, identity, timeoutMs })
     try {
       const response = await dispatch(new TransactWriteItemsCommand(params), controller);
       if (closed || response?.$metadata?.httpStatusCode !== 200) { uncertain = true; return result("UNKNOWN"); }
+      revision?.assertCurrent(input);
       // Even a known HTTP 200 cannot prove local SQLite durability or fencing.
       return result("RESPONSE_RECEIVED");
     } catch {
@@ -132,15 +144,19 @@ export function createFreshnessDynamoClientCore({ client, identity, timeoutMs })
     } finally { activeController = undefined; busy = false; }
   }
 
-  return Object.freeze({
+  const operations = {
     reserve: (value) => transition("reserve", value),
     confirm: (value) => transition("confirm", value),
+    observe: value => readSnapshot(value, false),
+    close() { closed = true; activeController?.abort(); },
+  };
+  if (revision) return Object.freeze({ ...operations, capture: revision.capture, assertCurrent: revision.assertCurrent });
+  return Object.freeze({
+    ...operations,
     claimCancellation: (value) => transition("claimCancellation", value),
     finalizeCancellation: (value) => transition("finalizeCancellation", value),
     installRecoveryBarrier: (value) => transition("installRecoveryBarrier", value),
-    observe: value => readSnapshot(value, false),
     observeHead: value => readSnapshot(value, true),
     discoverPrepared,
-    close() { closed = true; activeController?.abort(); },
   });
 }

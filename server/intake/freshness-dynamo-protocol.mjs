@@ -1,3 +1,5 @@
+import { capturePlainData } from '../plain-data.mjs';
+import { assertOwnerRevisionRpcPermit } from './owner-revision-rpc-scope.mjs';
 import {campaignRevisionFixtureKind, campaignRevisionFixtureEnabled} from './operational-campaign-revision-fixture.mjs';
 // Request construction for the candidate authority in ADR-018. This module is
 // deliberately not an AWS client, an attestor, a lock, or a source of truth.
@@ -27,12 +29,14 @@ function unsigned(value) {
 const s = (value) => ({ S: value });
 const n = (value) => ({ N: value.toString() });
 
-function input(value) {
+function input(value, ownerRevision) {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("invalid authority request");
   const { table, installationId, storeId, generationId, epochId, operationId, operationType, expectedVersion, previousCommitment, previousPosition } = value;
   id(table); id(installationId); id(storeId); id(generationId); id(epochId); id(operationId);
   if (table.length < 3) throw new Error("invalid authority request");
-  if (!TYPES.has(operationType) && !(campaignRevisionFixtureEnabled() && operationType === campaignRevisionFixtureKind)) throw new Error("invalid authority request");
+  if (ownerRevision) {
+    if (operationType !== campaignRevisionFixtureKind) throw new Error("invalid authority request");
+  } else if (!TYPES.has(operationType) && !(campaignRevisionFixtureEnabled() && operationType === campaignRevisionFixtureKind)) throw new Error("invalid authority request");
   hash(previousCommitment);
   const v = unsigned(expectedVersion);
   return { table, installationId, storeId, generationId, epochId, operationId, operationType, expectedVersion: v, previousCommitment, previousPosition: unsigned(previousPosition) };
@@ -56,7 +60,11 @@ const identityCondition = "protocol = :protocol AND installation_id = :installat
 
 /** Builds an atomic state+ledger reservation. No automatic initial provision. */
 export function buildFreshnessReservation(value) {
-  const i = input(value);
+  return reservation(value, false);
+}
+
+function reservation(value, ownerRevision) {
+  const i = input(value, ownerRevision);
   // Reservation consumes one version and its eventual confirmation another.
   // The local position must also be capable of advancing before we mutate.
   if (i.expectedVersion > MAX_VERSION - 2n || i.previousPosition === MAX_VERSION) throw new Error("authority version exhausted");
@@ -81,7 +89,11 @@ export function buildFreshnessRecoveryBarrier(value) {
 
 /** Confirms only the exact prepared operation, position and commitment. */
 export function buildFreshnessConfirmation(value) {
-  const i = input(value);
+  return confirmation(value, false);
+}
+
+function confirmation(value, ownerRevision) {
+  const i = input(value, ownerRevision);
   const nextCommitment = hash(value.nextCommitment);
   // The prepared state must be exactly one version after the reservation.
   if (i.expectedVersion > MAX_VERSION - 2n) throw new Error("authority version exhausted");
@@ -137,7 +149,11 @@ export function buildFreshnessTombstone(value) {
 
 /** Atomic *observation*, not a lock or proof that an earlier write cannot land. */
 export function buildFreshnessSnapshot(value) {
-  const i = input(value);
+  return snapshot(value, false);
+}
+
+function snapshot(value, ownerRevision) {
+  const i = input(value, ownerRevision);
   const key = keys(i);
   return { TransactItems: [
     { Get: { TableName: i.table, Key: key.state } },
@@ -168,7 +184,11 @@ export function matchesConfirmedFreshnessHead(i, response) {
  * informational and never grants admission, ACK, fencing, or a clean state.
  * A missing item is UNCERTAIN: an earlier timed-out write may still complete. */
 export function inspectFreshnessSnapshot(value, response) {
-  const i = input(value);
+  return inspectSnapshot(value, response, false);
+}
+
+function inspectSnapshot(value, response, ownerRevision) {
+  const i = input(value, ownerRevision);
   let expectedCommitment;
   let expectedPosition;
   if (value.nextCommitment !== undefined || value.position !== undefined) {
@@ -189,4 +209,37 @@ export function inspectFreshnessSnapshot(value, response) {
   if (expectedCommitment !== undefined && i.expectedVersion <= MAX_VERSION - 2n && eq(state, "state", "S", "CONFIRMED") && !Object.hasOwn(state, "operation_id") && eq(state, "version", "N", (i.expectedVersion + 2n).toString()) && eq(state, "commitment", "S", expectedCommitment) && eq(state, "position", "N", expectedPosition.toString()) && eq(ledger, "state", "S", "CONFIRMED") && eq(ledger, "commitment", "S", expectedCommitment) && eq(ledger, "position", "N", expectedPosition.toString())) return Object.freeze({ remoteState: "CONFIRMED", clean: false });
   if (expectedCommitment !== undefined && expectedPosition === i.previousPosition + 1n && i.expectedVersion <= MAX_VERSION - 2n && eq(state, "state", "S", "CONFIRMED") && !Object.hasOwn(state, "operation_id") && eq(state, "version", "N", (i.expectedVersion + 2n).toString()) && eq(state, "commitment", "S", expectedCommitment) && eq(state, "position", "N", expectedPosition.toString()) && eq(ledger, "state", "S", "CANCELLED") && eq(ledger, "commitment", "S", expectedCommitment) && eq(ledger, "position", "N", expectedPosition.toString())) return Object.freeze({ remoteState: "CANCELLED", clean: false });
   return uncertain();
+}
+
+
+// Only this adapter can select the revision variant of the private builders.
+// Capture the exact grant-bound payload before awaiting any table inspection.
+// In particular, no recovery barrier, cancellation or tombstone is available.
+export function createOwnerRevisionDynamoProtocol(identity, permit) {
+  const bound = capturePlainData(identity, ["table", "installationId", "storeId", "generationId", "epochId"]);
+  const base = ["operationId", "operationType", "expectedVersion", "previousCommitment", "previousPosition"];
+  const full = [...base, "position", "nextCommitment"];
+  function assertCurrent(payload) {
+    if (assertOwnerRevisionRpcPermit(permit, bound, payload) !== true) throw new Error("invalid authority request");
+  }
+  assertCurrent();
+  function capture(method, payload) {
+    const value = capturePlainData(payload, full);
+    const size = Object.keys(value).length;
+    if (value.operationType !== campaignRevisionFixtureKind ||
+        !((size === base.length && (method === "reserve" || method === "observe")) ||
+          (size === full.length && (method === "confirm" || method === "observe")))) {
+      throw new Error("invalid authority request");
+    }
+    assertCurrent(value);
+    return value;
+  }
+  const request = (method, payload) => ({ ...bound, ...capture(method, payload) });
+  return Object.freeze({
+    capture, assertCurrent,
+    reserve: value => reservation(request("reserve", value), true),
+    confirm: value => confirmation(request("confirm", value), true),
+    observe: value => snapshot(request("observe", value), true),
+    inspect: (value, response) => inspectSnapshot(request("observe", value), response, true),
+  });
 }

@@ -2,12 +2,18 @@
 // continuous external writer fence. Never use immutable=1 on an active store.
 import {createHash,randomBytes} from 'node:crypto';
 import {inspectOwnerRevisionHead,verifyOwnerRevisionCatalogue} from './owner-revision-catalogue.mjs';
-import {bindOwnerAuthRequest} from './owner-revision-operation.mjs';
+import {campaignRevisionWriteOperation,captureCampaignRevisionWritePayload,campaignRevisionConflicts,
+  encodeCampaignRevisionWriteReply} from '../campaign-revision-write-contract.mjs';
+import {campaignRevisionRequestWindowEndInTransaction,executeCampaignRevisionReceiptInTransaction,
+  inspectCampaignRevisionReceiptInTransaction} from '../campaign-revision-receipts.mjs';
+import {operationalScheduleStore} from './operational-schedule-domain.mjs';
+import {createOwnerRevisionRpcPermit} from './owner-revision-rpc-scope.mjs';
+import {bindOwnerAuthRequest,bindOwnerRevisionRequest} from './owner-revision-operation.mjs';
 import {abortOwnerRevisionWrite,assertOwnerRevisionScope,beginOwnerRevisionScope,endOwnerRevisionScope} from './operational-owner-revision-scope.mjs';
-import {inspectOperationalV2DispatchHandover} from './operational-v2-dispatch-client.mjs';
+import {dispatchOwnerRevisionRpc,inspectOperationalV2DispatchHandover} from './operational-v2-dispatch-client.mjs';
 import {applyOperationalAuthRequest,discardOperationalAuthPassword,readOperationalLoginCandidate,
   verifyOperationalLoginPassword} from './operational-auth-domain.mjs';
-import {authenticateOwnerRevisionJournalHead,closeFreshnessJournalVerifier,
+import {authenticateOwnerRevisionJournalHead,closeFreshnessJournalVerifier,deriveOwnerRevisionJournalEntry,
   createMainCheckpointV2JournalHeadVerifier,deriveFreshnessJournalEntryCommitment} from './freshness-journal-verifier.mjs';
 import {beginMainCheckpointV2Mutation,closeMainCheckpointV2Gateway,finishMainCheckpointV2Mutation,
   openMainCheckpointV2Gateway} from './main-checkpoint-v2-gateway.mjs';
@@ -180,9 +186,10 @@ function openActive(input, selection, databases, write = false) {
   }
   // Only the local synchronous transaction can advance the WAL. Preserve
   // the descriptor and inode checks across COMMIT, then pin its new metadata.
-  function commit() {
+  function commit(beforeCommit) {
     if (!write || !db.isTransaction || !writer?.isTransaction || committing) fail();
     inspect();
+    beforeCommit?.();
     committing = true;
     writer.exec('COMMIT');
     inspect();
@@ -278,6 +285,19 @@ export async function inspectPinnedOwnerRevision(session, client, input, request
   return outcome.result;
 }
 
+function requireJournalLogin(db,anchor,selection,token) {
+    const fingerprint = createHash('sha256').update(JSON.stringify(['posta/login-request/v1',anchor.ownerEmail])).digest('hex');
+    const login = db.prepare(`SELECT o.operation_id FROM main.login_operations o
+      JOIN main.sessions s ON s.token=o.session_token AND s.user=o.user_id AND s.expires=o.expires
+      WHERE o.state='active' AND o.session_token=? AND o.user_id=? AND o.tenant=?
+      AND typeof(o.operation_id)='text' AND typeof(s.expires)='integer' AND typeof(o.expires)='integer'
+      AND o.request_fingerprint=?`)
+      .get(token,selection.actor,selection.tenantId,fingerprint);
+    if (!login || !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(login.operation_id)) fail();
+    const id = operationalAuthAuthorityId(anchor,{operation:'auth.login',operationId:login.operation_id});
+    if (!db.prepare("SELECT 1 FROM main.posta_freshness_log WHERE operation_type='auth-session' AND operation_id=?").get(id)) fail();
+}
+
 function verifyLogin(db,anchor,selection,inspection,version,revision) {
   db.exec('BEGIN');
   try {
@@ -290,16 +310,7 @@ function verifyLogin(db,anchor,selection,inspection,version,revision) {
     }
     if (!user && revision) return {status:401};
     if (!user || user.id !== selection.actor || user.tenant !== selection.tenantId || user.demo) fail();
-    const fingerprint = createHash('sha256').update(JSON.stringify(['posta/login-request/v1',anchor.ownerEmail])).digest('hex');
-    const login = db.prepare(`SELECT o.operation_id FROM main.login_operations o
-      JOIN main.sessions s ON s.token=o.session_token AND s.user=o.user_id AND s.expires=o.expires
-      WHERE o.state='active' AND o.session_token=? AND o.user_id=? AND o.tenant=?
-      AND typeof(o.operation_id)='text' AND typeof(s.expires)='integer' AND typeof(o.expires)='integer'
-      AND o.request_fingerprint=?`)
-      .get(inspection.session,selection.actor,selection.tenantId,fingerprint);
-    if (!login || !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(login.operation_id)) fail();
-    const id = operationalAuthAuthorityId(anchor,{operation:'auth.login',operationId:login.operation_id});
-    if (!db.prepare("SELECT 1 FROM main.posta_freshness_log WHERE operation_type='auth-session' AND operation_id=?").get(id)) fail();
+    requireJournalLogin(db,anchor,selection,inspection.session);
     if (!revision) return;
     if (revision.payload.campaign !== selection.campaign) return {status:403};
     try {
@@ -312,7 +323,7 @@ function verifyLogin(db,anchor,selection,inspection,version,revision) {
   } finally { db.exec('ROLLBACK'); }
 }
 
-async function verifyPinned(session, client, input, live, inspection, revision, login, recovery) {
+async function verifyPinned(session, client, input, live, inspection, revision, login, recovery, write) {
   const databases = [], keys = [];
   try {
     if (process.platform !== 'linux') fail();
@@ -360,7 +371,7 @@ async function verifyPinned(session, client, input, live, inspection, revision, 
           key.equals(source.snapshot.integrityKey) || key.equals(target.snapshot.integrityKey)) fail();
       const authKey = Buffer.from(key);
       keys.push(authKey);
-      const active = openActive(data.active,liveSelection,databases,!!login || recovery?.mode === 'cancel');
+      const active = openActive(data.active,liveSelection,databases,!!login || !!write || recovery?.mode === 'cancel');
       pinned.push(active);
       assertFence();
       const version = active.db.prepare('PRAGMA main.data_version').get().data_version;
@@ -377,6 +388,10 @@ async function verifyPinned(session, client, input, live, inspection, revision, 
         assertFence();
         outcome = await commitLogin(session,client,verifiedHandover,liveSelection,target,active,version,independentFence,login);
       }
+      if (write) {
+        assertFence();
+        outcome = await commitRevision(session,client,verifiedHandover,liveSelection,target,active,version,independentFence,write);
+      }
       if (inspection) {
         assertFence();
         outcome = verifyLogin(active.db,target.anchor,selection,inspection,version,revision);
@@ -385,7 +400,7 @@ async function verifyPinned(session, client, input, live, inspection, revision, 
     } else report = await verifyClosedOwnerRevisionOrigin(session,client,audit);
     assertFence();
     for (const pin of pinned) pin.inspect();
-    if (revision || login) return outcome;
+    if (revision || login || write) return outcome;
     return Object.freeze({...report,descriptorsVerified:true,migrationMaterialsVerified:true});
   } catch { fail(); }
   finally {
@@ -424,11 +439,13 @@ function journalConfig(anchor,db,integrityKey,check) {
     assertFence:check,resourceKind:'main',orderedSpool:false};
 }
 
-function appendJournal(tx,verifier,head,operationId,operationType,position,nextVersion,snapshot) {
-  const commitment = deriveFreshnessJournalEntryCommitment(verifier,{
+function appendJournal(tx,verifier,head,operationId,operationType,position,nextVersion,snapshot,permit) {
+  const entry = {
     previousCommitment:head.commitment,operationId,operationType,
     position,version:nextVersion,snapshot,
-  });
+  };
+  const commitment = permit ? deriveOwnerRevisionJournalEntry(verifier,permit,entry) :
+    deriveFreshnessJournalEntryCommitment(verifier,entry);
   const inserted = tx.prepare('INSERT INTO main.posta_freshness_log VALUES(?,?,?,?,?,?,?)')
     .run(position,nextVersion,operationId,operationType,head.commitment,snapshot,commitment);
   const updated = tx.prepare(`UPDATE main.posta_freshness_head SET position=?,version=?,commitment=?,snapshot=?
@@ -725,4 +742,161 @@ async function cancelUncommittedLogin({active,anchor,operationId,integrityKey,ch
   await rpc('observeFinalization',successor,'CONFIRMED');
   await verifyCancellation();
   return Object.freeze({reconciled:true,cancelled:true,operationId,ack:false,send:false,admission:false});
+}
+
+// One private FD7 write. No HTTP configuration or request field can choose the
+// selected installation, actor, signing material or dispatcher.
+export async function writePinnedOwnerRevision(session,client,input,raw) {
+  let write;
+  try {
+    const request = exact(raw,['operation','operationId','session','payload']);
+    if (request.operation !== campaignRevisionWriteOperation) fail();
+    const {campaign,request:body} = exact(request.payload,['campaign','request']);
+    write = Object.freeze({operationId:request.operationId,session:request.session,campaign,
+      payload:captureCampaignRevisionWritePayload(body)});
+  } catch { throw consentDomainFailure(400); }
+  if (typeof write.session !== 'string' || !/^[0-9a-f]{64}$/.test(write.session)) throw consentDomainFailure(401);
+  try {
+    if (session.report.mode !== 'normal') fail();
+    const result = await verifyPinned(session,client,input,true,undefined,undefined,undefined,undefined,write);
+    return encodeCampaignRevisionWriteReply(result,write.payload);
+  } catch {
+    abortOwnerRevisionWrite(session);
+    throw consentDomainFailure(503);
+  }
+}
+
+async function commitRevision(session,client,handover,selection,target,active,version,fence,write) {
+  const {archive} = selection, {db} = active, {anchor} = target;
+  const {campaign,operationId,payload} = write;
+  const args = Object.freeze({installationId:archive.installationId,storeId:archive.storeId,
+    tenant:archive.tenantId,actor:archive.actor,campaign,operationId,payload});
+  const inspection = captureOperationalAuthRequest({operation:'auth.inspect',session:write.session,operationId,payload:{}});
+  const binding = bindOwnerRevisionRequest(selection,args);
+  let scope,verifier,gateway,permit,committed;
+  const now = () => assertOwnerRevisionScope(session,scope,selection,binding);
+  function check() {
+    fence();
+    if (scope) now();
+    else assertClosedOwnerRevisionLiveSelection(session,selection);
+    active.inspect();
+    if (inspectOperationalV2DispatchHandover(client,'host') !== handover ||
+        db.prepare('PRAGMA main.data_version').get().data_version !== version) fail();
+    return true;
+  }
+  function authorize(connection) {
+    if (!connection.isTransaction) fail();
+    const bounds = now();
+    const {user} = inspectOperationalAuthRequest(connection,anchor,inspection,undefined,undefined,
+      Number((bounds.upper+999999n)/1000000n));
+    if (!user || user.demo || user.id !== archive.actor || user.tenant !== archive.tenantId) fail();
+    requireJournalLogin(connection,anchor,archive,write.session);
+  }
+  function timestamp(end) {
+    const {lower,upper} = now();
+    if (end !== null) {
+      const expiry = BigInt(Date.parse(end))*1000000n;
+      if (lower < expiry && upper >= expiry) fail();
+    }
+    return Number(lower/1000000n);
+  }
+  async function rpc(method,value,expected) {
+    check();
+    const result = await dispatchOwnerRevisionRpc(client,permit,method,value);
+    check();
+    if (result.transport !== 'RESPONSE_RECEIVED' || result.remoteState !== expected) fail();
+  }
+  async function finish(result) {
+    check();
+    await endOwnerRevisionScope(session,scope,selection,binding);
+    scope = undefined;
+    check();
+    return result;
+  }
+  try {
+    check();
+    const config = journalConfig(anchor,db,target.snapshot.integrityKey,check);
+    verifier = createMainCheckpointV2JournalHeadVerifier(config);
+    db.exec('BEGIN');
+    const head = authenticateOwnerRevisionJournalHead(verifier,session,selection);
+    db.exec('ROLLBACK');
+    scope = await beginOwnerRevisionScope(session,selection,binding);
+    check();
+    db.exec('BEGIN');
+    authorize(db);
+    const store = operationalScheduleStore(db);
+    let prior;
+    try {
+      prior = inspectCampaignRevisionReceiptInTransaction(store,args).result;
+    } catch (error) {
+      if (error?.status !== 409 || error.reason !== 'request_conflict') fail();
+      prior = {status:409,body:campaignRevisionConflicts.request_conflict};
+    }
+    if (!prior) timestamp(campaignRevisionRequestWindowEndInTransaction(store,args));
+    db.exec('ROLLBACK');
+    if (prior) return await finish(prior);
+    if (head.count >= anchor.maxJournalEntries) fail();
+    const position = nextCounter(head.position,1n), versionAfter = nextCounter(head.version,2n);
+    const operation = Object.freeze({operationId:binding.operationId,operationType:binding.operationKind,
+      expectedVersion:head.version,previousCommitment:head.commitment,previousPosition:head.position});
+    permit = createOwnerRevisionRpcPermit(session,scope,selection,binding,
+      {version:head.version,position:head.position,commitment:head.commitment},() => committed);
+    await rpc('reserve',operation,'UNCERTAIN');
+    await rpc('observe',operation,'PREPARED');
+    const tx = active.startWrite();
+    check();
+    const current = tx.prepare('SELECT * FROM main.posta_freshness_head WHERE singleton=1').get();
+    if (['position','version','commitment','snapshot'].some(k => current[k] !== head[k])) fail();
+    authorize(tx);
+    const writer = operationalScheduleStore(tx);
+    if (inspectCampaignRevisionReceiptInTransaction(writer,args).result) fail();
+    gateway = openMainCheckpointV2Gateway({...config,db:tx,expectedRoot:head.snapshot});
+    beginMainCheckpointV2Mutation(gateway,head.snapshot);
+    const windowEnd = campaignRevisionRequestWindowEndInTransaction(writer,args);
+    const result = executeCampaignRevisionReceiptInTransaction(writer,args,timestamp(windowEnd));
+    const snapshot = finishMainCheckpointV2Mutation(gateway).commitment;
+    const commitment = appendJournal(tx,verifier,head,binding.operationId,binding.operationKind,
+      position,versionAfter,snapshot,permit);
+    check();
+    active.commit(() => {
+      authorize(tx);
+      // Window data comes from the pre-effect transaction. Recheck the
+      // latest plausible instant after computing the root and journal.
+      if (result.status === 200 || result.status === 201) {
+        if (windowEnd === null || now().upper >= BigInt(Date.parse(windowEnd))*1000000n) fail();
+      }
+    });
+    closeMainCheckpointV2Gateway(gateway);
+    gateway = undefined;
+    active.stopWrite();
+    const changed = db.prepare('PRAGMA main.data_version').get().data_version;
+    if (changed === version) fail();
+    version = changed;
+    const saved = db.prepare('SELECT * FROM main.posta_freshness_head WHERE singleton=1').get();
+    if (saved.version !== versionAfter || saved.position !== position || saved.commitment !== commitment ||
+        saved.snapshot !== snapshot) fail();
+    db.exec('BEGIN');
+    authorize(db);
+    const readback = inspectCampaignRevisionReceiptInTransaction(store,args).result;
+    db.exec('ROLLBACK');
+    if (!readback || JSON.stringify(readback) !== JSON.stringify(result)) fail();
+    committed = saved.commitment;
+    const confirmation = Object.freeze({...operation,position,nextCommitment:commitment});
+    await rpc('confirm',confirmation,'UNCERTAIN');
+    await rpc('observe',confirmation,'CONFIRMED');
+    db.exec('BEGIN');
+    authorize(db);
+    const stored = inspectCampaignRevisionReceiptInTransaction(store,args).result;
+    db.exec('ROLLBACK');
+    if (!stored || JSON.stringify(stored) !== JSON.stringify(result)) fail();
+    return await finish(stored);
+  } finally {
+    try {
+      active.stopWrite();
+      if (db.isTransaction) db.exec('ROLLBACK');
+    } finally {
+      if (gateway) closeMainCheckpointV2Gateway(gateway);
+      if (verifier) closeFreshnessJournalVerifier(verifier);
+    }
+  }
 }
