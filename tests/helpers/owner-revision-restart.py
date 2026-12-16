@@ -88,7 +88,12 @@ def main():
                 raise RuntimeError('ledger response changed')
         else:
             method = frame['method']
-            if method == 'discoverPrepared':
+            if method == 'discoverPrepared' and binding['operationKind'] == 'reconcile-uncommitted':
+                from scripts.posta_supervisor_owner_dispatch import claim_owner_cancellation
+                dispatch = claim_owner_cancellation(owner, identity, selection, scope_id=scope_id,
+                                                    binding=binding, authority=frame['authority'],
+                                                    predecessor=frame['predecessor'])
+            elif method == 'discoverPrepared':
                 from scripts.posta_supervisor_owner_dispatch import claim_owner_recovery
                 dispatch = claim_owner_recovery(owner, identity, selection, scope_id=scope_id,
                                                 binding=binding, authority=frame['authority'],
@@ -97,6 +102,8 @@ def main():
                 dispatch = claim_owner_dispatch(owner, identity, selection, scope_id=scope_id,
                                                 binding=binding, authority=frame['authority'],
                                                 predecessor=frame['predecessor'])
+            if method == 'finalizeCancellation':
+                dispatch.pin_cancellation(binding, frame['successor'], identity, selection)
             if method == 'confirm' and not recovery:
                 dispatch.pin_commit(binding, frame['successor'], identity, selection)
             body = frame['body'].encode('ascii')

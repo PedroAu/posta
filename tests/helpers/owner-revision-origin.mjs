@@ -209,17 +209,21 @@ export async function createOwnerRevisionOrigin(t, {physical = false, changeProo
       }));
       current.writer = writer;
       current.close.push(() => writer.closeAndWait());
-      if (restart) restart.recover = async (method,payload) => {
-        assert.ok(current === adapters);
-        if (method === 'discoverPrepared') assert.deepEqual(payload,{});
-        else {
-          assert.ok(['observe','observeFinalizationPrepared','confirm'].includes(method));
-          assert.equal(payload.operationType,'auth-session');
-        }
-        const result = await backendRole(() => writer[method](payload));
-        if (result.operation) assert.equal(result.operation.operationType,'auth-session');
-        return result;
-      };
+      if (restart) {
+        const recoveryAdapter = allowed => async (method,payload) => {
+          assert.ok(current === adapters);
+          if (method === 'discoverPrepared') assert.deepEqual(payload,{});
+          else {
+            assert.ok(allowed.includes(method));
+            assert.equal(payload.operationType,'auth-session');
+          }
+          const result = await backendRole(() => writer[method](payload));
+          if (result.operation) assert.equal(result.operation.operationType,'auth-session');
+          return result;
+        };
+        restart.recover = recoveryAdapter(['observe','observeFinalizationPrepared','confirm']);
+        restart.cancel = recoveryAdapter(['observe','claimCancellation','finalizeCancellation']);
+      }
     }
     return connect();
   }

@@ -142,7 +142,7 @@ function wire(pair,session,password,dispatch,restart,drop) {
   const {operationUuid,operationId,requestDigest} = bindOwnerAuthRequest(pair.selection,anchor,
     {...login,payload:{email:anchor.ownerEmail}});
   const recovery = {operationUuid,operationId,requestDigest,operationKind:'reconcile-committed'};
-  async function auditCommit() {
+  async function auditCommit(cancelling = false) {
     const proof = {authority:restart.authority,...storage};
     // Independent connection, distinct process from the writer. Verify
     // the cursor and journal link before allowing remote confirmation.
@@ -157,10 +157,18 @@ function wire(pair,session,password,dispatch,restart,drop) {
         db,session,pair.selection,pair.authFingerprintKey,() => { session.check(); return true; },true);
       assert.equal(audited.journalVerified,true);
       assert.equal(audited.snapshotVerified,true);
+      if (cancelling && !audited.last) {
+        const {version,position,commitment,snapshot} = anchor.genesis;
+        assert.deepEqual([audited.version,audited.position,audited.commitment,audited.snapshot],
+          [version,position,commitment,snapshot]);
+        proof.predecessor = {version,position,commitment};
+        return proof;
+      }
+      if (cancelling) assert.equal(audited.snapshot,anchor.genesis.snapshot);
       assert.equal(audited.last.operation_id,operationId);
       proof.successor = db.prepare(`SELECT h.version,h.position,h.commitment FROM posta_freshness_head h
         JOIN posta_freshness_log l USING(version,position,commitment,snapshot)
-        WHERE h.singleton=1 AND l.operation_type='auth-session' AND l.operation_id=?`).get(operationId);
+        WHERE h.singleton=1 AND l.operation_type=? AND l.operation_id=?`).get(cancelling ? 'cancel-auth-session' : 'auth-session',operationId);
       for (const field of ['position','version','commitment']) assert.equal(proof.successor[field],audited[field]);
       assert.equal(proof.successor.version,'44');
       assert.equal(proof.successor.position,'1');
@@ -194,30 +202,44 @@ function wire(pair,session,password,dispatch,restart,drop) {
       const outcome = await dispatch(method,request.payload);
       const reply = buildOperationalV2AuthorityResponse(method,request,body,outcome);
       await authorize({reply});
-      if (drop === method) return Buffer.from('{}');
+      if (drop === method || (method === 'reserve' && ['cancel-before-finalize','cancel-before-local'].includes(drop))) return Buffer.from('{}');
       return Buffer.from(JSON.stringify(reply));
     },
   };
   const repairs = [],forwarded = [];
-  const repair = {
+  const cancelIntent = {...recovery,operationKind:'reconcile-uncommitted'};
+  const recoveryChannel = cancelling => ({
     witness:request => restart.witness(request),
     async read(method,body,authorize) {
       repairs.push(method);
       const request = captureOperationalV2AuthorityRequest(method,JSON.parse(body));
-      await authorize({method,body,...(method === 'discoverPrepared' ? await auditCommit() : {})});
+      const proof = method === 'discoverPrepared' ? await auditCommit(cancelling) : {};
+      if (method === 'finalizeCancellation') {
+        proof.successor = (await auditCommit(true)).successor;
+        assert.equal(request.payload.nextCommitment,proof.successor.commitment);
+        if (drop === 'cancel-before-finalize' && !forwarded.includes('finalizeCancellation') &&
+            repairs.filter(m => m === 'finalizeCancellation').length === 1) {
+          throw new Error('kill after local cancellation');
+        }
+      }
+      await authorize({method,body,...proof});
       forwarded.push(method);
       if (['observeHead','observeFinalization'].includes(method)) {
         const bytes = await restart.read(method,body);
         await authorize({reply:JSON.parse(bytes)});
         return bytes;
       }
-      const result = await restart.recover(method,request.payload);
+      const result = await (cancelling ? restart.cancel : restart.recover)(method,request.payload);
       const reply = buildOperationalV2AuthorityResponse(method,request,body,result);
       await authorize({reply});
+      if (drop === 'cancel-before-local' && method === 'observe' && forwarded.length === 4) {
+        throw new Error('kill before local cancellation');
+      }
       return Buffer.from(JSON.stringify(reply));
     },
-  };
-  return {common,login,handlers,writes,confirmed:() => commitment,recovery,repair,repairs,forwarded,journal:storage.journal};
+  });
+  return {common,login,handlers,writes,confirmed:() => commitment,recovery,repair:recoveryChannel(false),
+    cancel:recoveryChannel(true),cancelIntent,repairs,forwarded,journal:storage.journal};
 }
 
 test('lost login confirmation closes FD6 and a new verified writer recovers the same login without another reservation',
@@ -327,11 +349,14 @@ test('recovery refuses a substituted login fingerprint and a missing dispatcher 
     if (isolateOwnerRevision(t,import.meta.url)) return;
     const restart = {};
     const {pair,session,password,dispatch} = await setup(t,{revision:true,restart});
-    const {common,login,handlers,recovery,repair,repairs,forwarded,journal} =
+    const {common,login,handlers,recovery,repair,repairs,forwarded,journal,cancel,cancelIntent} =
       wire(pair,session,password,dispatch,restart,'before-confirm');
     await assert.rejects(run('writer',{...common,login},handlers),/kill before remote confirmation/);
     await restart.reboot();
     const original = readFileSync(restart.recordsPath);
+    const cancelled = await run('recovery',{...common,recovery:cancelIntent,refuse:true},cancel);
+    assert.equal(cancelled.refused,true);
+    assert.deepEqual(repairs,[]);
     const fake = {...recovery,requestDigest:'0'.repeat(64)};
     const refused = await run('recovery',{...common,recovery:fake,refuse:true},repair);
     assert.equal(refused.refused,true);
@@ -342,3 +367,58 @@ test('recovery refuses a substituted login fingerprint and a missing dispatcher 
     assert.deepEqual(forwarded,[]);
     assert.ok(original.equals(readFileSync(restart.recordsPath)));
   });
+
+for (const [drop,scenario] of [
+  ['reserve',''],
+  ['cancel-before-local',' after death before the local marker'],
+  ['cancel-before-finalize',' after death with the local marker'],
+]) {
+  test('cancel pending login without creating a session'+scenario,
+    {skip:process.platform !== 'linux' || process.getuid() === 0}, async t => {
+      if (isolateOwnerRevision(t,import.meta.url)) return;
+      const restart = {};
+      const {pair,session,password,dispatch} = await setup(t,{revision:true,restart});
+      const {common,login,handlers,writes,cancelIntent:recovery,cancel,forwarded} =
+        wire(pair,session,password,dispatch,restart,drop);
+      const refused = await run('writer',{...common,login,refuse:true},handlers);
+      assert.equal(refused.refused,true);
+      assert.deepEqual(writes,['reserve']);
+      await restart.reboot();
+      const initial = ['discoverPrepared','observe','claimCancellation','observe'];
+      if (drop !== 'reserve') {
+        const before = drop === 'cancel-before-local';
+        await assert.rejects(run('recovery',{...common,recovery},cancel),
+          before ? /kill before local cancellation/ : /kill after local cancellation/);
+        const db = new DatabaseSync(common.path,{readOnly:true});
+        try {
+          assert.equal(db.prepare('SELECT COUNT(*) n FROM posta_freshness_log').get().n,before ? 0 : 1);
+        } finally { db.close(); }
+        assert.deepEqual(forwarded,initial);
+        await restart.reboot();
+        initial.push('discoverPrepared','observe');
+      }
+      const result = await run('recovery',{...common,recovery},cancel);
+      assert.deepEqual(result.report,{reconciled:true,cancelled:true,operationId:recovery.operationId,
+        admission:false,send:false,ack:false});
+      assert.deepEqual(forwarded,[...initial,'finalizeCancellation','observe','observeHead','observeFinalization']);
+      await restart.reboot();
+      // Replaying this UUID must never establish a new session.
+      const replay = await run('writer',{...common,login,refuse:true},handlers);
+      assert.equal(replay.refused,true);
+      assert.deepEqual(writes,['reserve']);
+      const db = new DatabaseSync(common.path,{readOnly:true});
+      try {
+        for (const table of ['sessions','login_operations','logout_operations']) {
+          assert.equal(db.prepare('SELECT COUNT(*) n FROM '+table).get().n,0);
+        }
+        const rows = db.prepare('SELECT * FROM posta_freshness_log').all();
+        assert.equal(rows.length,1);
+        const row = rows[0];
+        assert.equal(row.operation_type,'cancel-auth-session');
+        assert.equal(row.operation_id,recovery.operationId);
+        assert.equal(row.position,'1');
+        assert.equal(row.version,'44');
+        assert.equal(row.snapshot,JSON.parse(pair.target.anchorBytes).genesis.snapshot);
+      } finally { db.close(); }
+    });
+}

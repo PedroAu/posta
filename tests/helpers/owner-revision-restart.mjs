@@ -14,7 +14,7 @@ import {createOperationalV2WitnessChannelFixture} from '../../server/intake/oper
 import {createOperationalV2CoordinatorWitnessSessionFixture}
   from '../../server/intake/operational-v2-coordinator-witness-session.mjs';
 import {negotiateOwnerRevisionWrite,negotiateClosedOwnerRevisionLive} from '../../server/intake/operational-owner-revision-scope.mjs';
-import {loginPinnedOwnerRevision,reconcilePinnedOwnerLogin} from '../../server/intake/owner-revision-pinned.mjs';
+import {cancelPinnedOwnerLogin,loginPinnedOwnerRevision,reconcilePinnedOwnerLogin} from '../../server/intake/owner-revision-pinned.mjs';
 
 const role = process.argv[2];
 let phase = 'init';
@@ -141,7 +141,8 @@ async function start(data) {
   const negotiate = role === 'writer' || role === 'recovery' ? negotiateOwnerRevisionWrite : negotiateClosedOwnerRevisionLive;
   const session = await negotiate(handoff);
   const assertFence = () => { session.check(); return true; };
-  const active = open(data.path,role === 'writer');
+  const cancel = role === 'recovery' && data.recovery.operationKind === 'reconcile-uncommitted';
+  const active = open(data.path,role === 'writer' || cancel);
   const target = {...data.target,...open(data.target.path)};
   phase = 'reload pinned credentials';
   const {directory,pin} = data.credentials;
@@ -161,16 +162,17 @@ async function start(data) {
     const channel = createOperationalV2DispatchChannelFixture({exchange:(...args) => call('read',...args)});
     client = createOperationalV2DispatchClient({bindings,verifiedHandover,channel});
     if (role === 'recovery') {
-      phase = 'repair committed login';
+      phase = cancel ? 'cancel pending login' : 'repair committed login';
+      const recover = cancel ? cancelPinnedOwnerLogin : reconcilePinnedOwnerLogin;
       assert.equal(data.login,undefined);
       assert.equal(session.report.mode,'recovery');
       if (data.refuse) {
-        await assert.rejects(reconcilePinnedOwnerLogin(session,client,pair,data.recovery),e => e.status === 503);
+        await assert.rejects(recover(session,client,pair,data.recovery),e => e.status === 503);
         assert.throws(session.check);
         assert.throws(() => fstatSync(6),{code:'EBADF'});
         return {refused:true};
       }
-      const report = await reconcilePinnedOwnerLogin(session,client,pair,data.recovery);
+      const report = await recover(session,client,pair,data.recovery);
       assert.equal(report.reconciled,true);
       assert.equal(report.operationId,data.recovery.operationId);
       assert.equal(report.cookie,undefined);

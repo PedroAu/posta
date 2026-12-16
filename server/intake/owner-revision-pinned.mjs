@@ -360,12 +360,12 @@ async function verifyPinned(session, client, input, live, inspection, revision, 
           key.equals(source.snapshot.integrityKey) || key.equals(target.snapshot.integrityKey)) fail();
       const authKey = Buffer.from(key);
       keys.push(authKey);
-      const active = openActive(data.active,liveSelection,databases,!!login);
+      const active = openActive(data.active,liveSelection,databases,!!login || recovery?.cancel === true);
       pinned.push(active);
       assertFence();
       const version = active.db.prepare('PRAGMA main.data_version').get().data_version;
       if (recovery) {
-        const result = await recoverCommittedLogin(client,audit,target.anchor,active,version,liveSelection,authKey,recovery);
+        const result = await recoverLogin(client,audit,target.anchor,active,version,liveSelection,authKey,recovery);
         assertFence();
         for (const pin of pinned) pin.inspect();
         return result;
@@ -418,6 +418,26 @@ function nextCounter(value,step) {
   return String(next);
 }
 
+function journalConfig(anchor,db,integrityKey,check) {
+  const fields = ['installationId','generationId','epochId','storeId','policyVersion','genesis','maxRows','maxBytes','maxJournalEntries'];
+  return {...Object.fromEntries(fields.map(k => [k,anchor[k]])),db,integrityKey,
+    assertFence:check,resourceKind:'main',orderedSpool:false};
+}
+
+function appendJournal(tx,verifier,head,operationId,operationType,position,nextVersion,snapshot) {
+  const commitment = deriveFreshnessJournalEntryCommitment(verifier,{
+    previousCommitment:head.commitment,operationId,operationType,
+    position,version:nextVersion,snapshot,
+  });
+  const inserted = tx.prepare('INSERT INTO main.posta_freshness_log VALUES(?,?,?,?,?,?,?)')
+    .run(position,nextVersion,operationId,operationType,head.commitment,snapshot,commitment);
+  const updated = tx.prepare(`UPDATE main.posta_freshness_head SET position=?,version=?,commitment=?,snapshot=?
+    WHERE singleton=1 AND position=? AND version=? AND commitment=? AND snapshot=?`)
+    .run(position,nextVersion,commitment,snapshot,head.position,head.version,head.commitment,head.snapshot);
+  if (inserted.changes !== 1 || updated.changes !== 1) fail();
+  return commitment;
+}
+
 async function commitLogin(session,client,handover,selection,target,active,version,fence,raw) {
   const {db} = active, {anchor} = target;
   let verifier,gateway,candidate,scope,binding;
@@ -431,9 +451,7 @@ async function commitLogin(session,client,handover,selection,target,active,versi
         db.prepare('PRAGMA main.data_version').get().data_version !== version) fail();
     return true;
   }
-  const fields = ['installationId','generationId','epochId','storeId','policyVersion','genesis','maxRows','maxBytes','maxJournalEntries'];
-  const config = {...Object.fromEntries(fields.map(k => [k,anchor[k]])),db,integrityKey:target.snapshot.integrityKey,
-    assertFence:check,resourceKind:'main',orderedSpool:false};
+  const config = journalConfig(anchor,db,target.snapshot.integrityKey,check);
   async function rpc(method,payload,state) {
     check();
     const response = await client[method](payload);
@@ -483,16 +501,7 @@ async function commitLogin(session,client,handover,selection,target,active,versi
     const result = applyOperationalAuthRequest(tx,anchor,request,candidate,material);
     if (result.cookie.token !== material.token || result.cookie.expiresAt !== material.expiresAt) fail();
     const snapshot = finishMainCheckpointV2Mutation(gateway).commitment;
-    const commitment = deriveFreshnessJournalEntryCommitment(verifier,{
-      previousCommitment:head.commitment,operationId:binding.operationId,operationType:binding.operationKind,
-      position,version:nextVersion,snapshot,
-    });
-    const inserted = tx.prepare('INSERT INTO main.posta_freshness_log VALUES(?,?,?,?,?,?,?)')
-      .run(position,nextVersion,binding.operationId,binding.operationKind,head.commitment,snapshot,commitment);
-    const updated = tx.prepare(`UPDATE main.posta_freshness_head SET position=?,version=?,commitment=?,snapshot=?
-      WHERE singleton=1 AND position=? AND version=? AND commitment=? AND snapshot=?`)
-      .run(position,nextVersion,commitment,snapshot,head.position,head.version,head.commitment,head.snapshot);
-    if (inserted.changes !== 1 || updated.changes !== 1) fail();
+    const commitment = appendJournal(tx,verifier,head,binding.operationId,binding.operationKind,position,nextVersion,snapshot);
     check();
     active.commit();
     closeMainCheckpointV2Gateway(gateway);
@@ -529,13 +538,23 @@ async function commitLogin(session,client,handover,selection,target,active,versi
 // No password, cookie or caller-provided "success" is part of the repair.
 // A prepared operation without this local effect needs a different protocol.
 export async function reconcilePinnedOwnerLogin(session,client,input,operation) {
+  return runLoginRecovery(session,client,input,operation,false);
+}
+
+// Separate entry: a committed-login repair can never fall back to cancellation.
+export async function cancelPinnedOwnerLogin(session,client,input,operation) {
+  return runLoginRecovery(session,client,input,operation,true);
+}
+
+async function runLoginRecovery(session,client,input,operation,cancel) {
   try {
     const intent = exact(operation,['operationUuid','operationId','requestDigest','operationKind']);
-    if (intent.operationKind !== 'reconcile-committed' || session.report.mode !== 'recovery') fail();
+    const kind = cancel ? 'reconcile-uncommitted' : 'reconcile-committed';
+    if (intent.operationKind !== kind || session.report.mode !== 'recovery') fail();
     const binding = Object.freeze({...intent,action:'reconcile'});
     const selection = captureOwnerRevisionLiveSelection(capturePlainData(input).selection);
     const scope = await beginOwnerRevisionScope(session,selection,binding);
-    const result = await verifyPinned(session,client,input,true,undefined,undefined,undefined,{scope,binding});
+    const result = await verifyPinned(session,client,input,true,undefined,undefined,undefined,{scope,binding,cancel});
     await endOwnerRevisionScope(session,scope,selection,binding);
     session.check();
     return result;
@@ -545,17 +564,21 @@ export async function reconcilePinnedOwnerLogin(session,client,input,operation) 
   }
 }
 
-async function recoverCommittedLogin(client,audit,anchor,active,version,selection,authKey,{scope,binding}) {
+async function recoverLogin(client,audit,anchor,active,version,selection,authKey,{scope,binding,cancel}) {
   const {db} = active;
   const {operationId,operationUuid,requestDigest} = binding;
   const expected = bindOwnerAuthRequest(selection,anchor,{
     operation:'auth.login',operationId:operationUuid,session:'',payload:{email:anchor.ownerEmail},
   });
   if (expected.operationId !== operationId || expected.requestDigest !== requestDigest) fail();
-  const check = () => {
+  const fence = () => {
     audit.assertFence();
     active.inspect();
     if (inspectOperationalV2DispatchHandover(client,'host') !== audit.verifiedHandover) fail();
+    return true;
+  };
+  const check = () => {
+    fence();
     const status = client.status();
     if (status.busy || status.closed || status.channelBroken || db.isTransaction ||
         db.prepare('PRAGMA query_only').get().query_only !== 1 ||
@@ -568,9 +591,17 @@ async function recoverCommittedLogin(client,audit,anchor,active,version,selectio
     check();
     const head = await inspectOwnerRevisionHead(audit.target,db,scope,selection,authKey,audit.assertFence,true);
     check();
+    if (!head.snapshotVerified || !head.journalVerified) fail();
+    if (cancel) {
+      if (db.prepare('SELECT 1 FROM main.login_operations WHERE operation_id=?').get(operationUuid)) fail();
+      const seen = db.prepare('SELECT operation_type FROM main.posta_freshness_log WHERE operation_id=?').get(operationId);
+      if (seen && (seen.operation_type !== 'cancel-auth-session' || head.last?.operation_id !== operationId)) fail();
+      check();
+      return head;
+    }
     const last = head.last;
     if (!last || last.operation_type !== 'auth-session' || last.operation_id !== operationId ||
-        !head.snapshotVerified || !head.journalVerified || last.position !== head.position ||
+        last.position !== head.position ||
         last.version !== head.version || last.commitment !== head.commitment || last.snapshot !== head.snapshot ||
         BigInt(head.position) < 1n || BigInt(head.version) < 2n) fail();
     const row = db.prepare(`SELECT 1 FROM main.login_operations o JOIN main.sessions s
@@ -582,6 +613,12 @@ async function recoverCommittedLogin(client,audit,anchor,active,version,selectio
     return head;
   }
   const head = await inspect();
+  if (cancel) return cancelUncommittedLogin({active,anchor,operationId,integrityKey:audit.target.integrityKey,
+    check,fence,inspect,rpc,head,advanceVersion() {
+      const current = db.prepare('PRAGMA main.data_version').get().data_version;
+      if (current === version) fail();
+      version = current;
+    }});
   const base = Object.freeze({operationId,operationType:'auth-session',expectedVersion:String(BigInt(head.version)-2n),
     previousCommitment:head.last.prior_commitment,previousPosition:String(BigInt(head.position)-1n)});
   const committed = Object.freeze({...base,position:head.position,nextCommitment:head.commitment});
@@ -590,7 +627,8 @@ async function recoverCommittedLogin(client,audit,anchor,active,version,selectio
     check();
     const observation = await client[method](payload);
     check();
-    if (observation.transport !== 'RESPONSE_RECEIVED' || observation.remoteState !== state) fail();
+    const states = Array.isArray(state) ? state : [state];
+    if (observation.transport !== 'RESPONSE_RECEIVED' || !states.includes(observation.remoteState)) fail();
     return observation;
   }
   const {operation} = await rpc('discoverPrepared',{},'PREPARED');
@@ -608,4 +646,64 @@ async function recoverCommittedLogin(client,audit,anchor,active,version,selectio
   await rpc('observeFinalization',successor,'CONFIRMED');
   await sameHead();
   return Object.freeze({reconciled:true,operationId,ack:false,send:false,admission:false});
+}
+
+// Both the authority reservation and the selected local predecessor must
+// agree. A cancellation is one journal advance with an unchanged data root.
+async function cancelUncommittedLogin({active,anchor,operationId,integrityKey,check,fence,inspect,rpc,head,advanceVersion}) {
+  const {db} = active;
+  const resumed = head.last?.operation_id === operationId;
+  if (resumed && head.last.operation_type !== 'cancel-auth-session') fail();
+  if (!resumed && head.count >= anchor.maxJournalEntries) fail();
+  const base = Object.freeze({operationId,operationType:'auth-session',
+    expectedVersion:resumed ? String(BigInt(head.version)-2n) : head.version,
+    previousCommitment:resumed ? head.last.prior_commitment : head.commitment,
+    previousPosition:resumed ? String(BigInt(head.position)-1n) : head.position});
+  const position = nextCounter(base.previousPosition,1n);
+  const version = nextCounter(base.expectedVersion,2n);
+  const found = await rpc('discoverPrepared',{},['PREPARED','CANCELLING']);
+  if (!found.operation || Object.keys(base).some(k => found.operation[k] !== base[k])) fail();
+  if (found.remoteState === 'PREPARED') {
+    if (resumed) fail();
+    await rpc('observe',base,'PREPARED');
+    await rpc('claimCancellation',base,'UNCERTAIN');
+  }
+  await rpc('observe',base,'CANCELLING');
+  const before = await inspect();
+  if (['version','position','commitment','snapshot','count'].some(k => before[k] !== head[k])) fail();
+  let commitment = head.commitment;
+  if (!resumed) {
+    const verifier = createMainCheckpointV2JournalHeadVerifier(journalConfig(anchor,db,integrityKey,fence));
+    try {
+      check();
+      const tx = active.startWrite();
+      fence();
+      const current = tx.prepare('SELECT * FROM main.posta_freshness_head WHERE singleton=1').get();
+      if (['version','position','commitment','snapshot'].some(k => current[k] !== head[k]) ||
+          tx.prepare('SELECT 1 FROM main.posta_freshness_log WHERE operation_id=?').get(operationId)) fail();
+      commitment = appendJournal(tx,verifier,head,operationId,'cancel-auth-session',position,version,head.snapshot);
+      fence();
+      active.commit();
+    } finally {
+      try { active.stopWrite(); }
+      finally { closeFreshnessJournalVerifier(verifier); }
+    }
+    advanceVersion();
+  }
+  async function verifyCancellation() {
+    const current = await inspect();
+    if (current.count !== head.count+(resumed ? 0 : 1) || current.snapshot !== head.snapshot ||
+        current.position !== position || current.version !== version || current.commitment !== commitment ||
+        current.last?.operation_type !== 'cancel-auth-session' || current.last.operation_id !== operationId ||
+        current.last.prior_commitment !== base.previousCommitment) fail();
+  }
+  await verifyCancellation();
+  const terminal = Object.freeze({...base,position,nextCommitment:commitment});
+  await rpc('finalizeCancellation',terminal,'UNCERTAIN');
+  await rpc('observe',terminal,'CANCELLED');
+  const successor = Object.freeze({expectedVersion:version,previousPosition:position,previousCommitment:commitment});
+  await rpc('observeHead',successor,'CONFIRMED');
+  await rpc('observeFinalization',successor,'CONFIRMED');
+  await verifyCancellation();
+  return Object.freeze({reconciled:true,cancelled:true,operationId,ack:false,send:false,admission:false});
 }

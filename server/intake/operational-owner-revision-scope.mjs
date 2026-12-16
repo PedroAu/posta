@@ -301,6 +301,6 @@ export function abortOwnerRevisionWrite(session) {
 export function assertOwnerRevisionJournalSelection(capability,selection) {
   const grant = grants.get(capability);
   if (!grant) return assertClosedOwnerRevisionLiveSelection(capability,selection);
-  if (grant.binding.operationKind !== 'reconcile-committed' ||
+  if (!['reconcile-committed','reconcile-uncommitted'].includes(grant.binding.operationKind) ||
       assertOwnerRevisionScope(grant.session,capability,selection,grant.binding) !== null) fail();
 }

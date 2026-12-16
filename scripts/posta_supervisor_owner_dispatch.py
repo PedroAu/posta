@@ -1,9 +1,9 @@
-"""In-process authorization for one normal V3 operation or committed login recovery. No transport or RPC parser.
+"""In-process authorization for one normal V3 operation or login recovery. No transport or RPC parser.
 
 Only the trusted session owner may supply a verified authority anchor, predecessor,
 local commit and authenticated reply. They are independent of the RPC being checked.
 Recovery requires the original reserve in the V2 ledger. Discovery alone cannot
-authorize confirmation. The FD6 owner serializes every call. An attachment is
+authorize confirmation or cancellation. The FD6 owner serializes every call. An attachment is
 local to this interpreter and has no meaning on FD23. Before any
 release integration, pin the supervisor-to-dispatcher channel, persist the domain
 binding in the exclusive ledger and reconcile uncertain effects after restart.
@@ -30,6 +30,17 @@ _RECOVERY_STEPS = (
     ('observeHead', 'head', 'CONFIRMED'),
     ('observeFinalization', 'head', 'CONFIRMED'),
 )
+_CANCELLATION_STEPS = (
+    ('discoverPrepared', 'empty', 'PREPARED'),
+    ('observe', 'base', 'PREPARED'),
+    ('claimCancellation', 'base', 'UNCERTAIN'),
+    ('observe', 'base', 'CANCELLING'),
+    ('finalizeCancellation', 'confirmation', 'UNCERTAIN'),
+    ('observe', 'confirmation', 'CANCELLED'),
+    ('observeHead', 'head', 'CONFIRMED'),
+    ('observeFinalization', 'head', 'CONFIRMED'),
+)
+_RESUME_STEPS = (('discoverPrepared', 'empty', 'CANCELLING'), *_CANCELLATION_STEPS[3:])
 _AUTHORITY = ('installationId', 'storeId', 'generationId', 'epochId', 'rootVersion', 'generationRecordSha256')
 _BINDING = ('operationId', 'operationUuid', 'requestDigest', 'operationKind', 'action')
 _UINT64 = 2**64 - 1
@@ -52,10 +63,16 @@ def claim_owner_dispatch(session, identity, selection, *, scope_id, binding, aut
 
 def claim_owner_recovery(session, identity, selection, *, scope_id, binding, authority, predecessor, successor):
     """Attach to one committed login. The verified journal must supply both heads before discovery."""
-    return _claim(session, identity, selection, scope_id, binding, authority, predecessor, 'recovery', successor)
+    return _claim(session, identity, selection, scope_id, binding, authority, predecessor, 'reconcile-committed', successor)
 
 
-def _claim(session, identity, selection, scope_id, binding, authority, predecessor, mode, successor):
+def claim_owner_cancellation(session, identity, selection, *, scope_id, binding, authority, predecessor):
+    """Attach to one uncommitted login. RPCs require OwnerLedgerDispatch and its original local reserve."""
+    return _claim(session, identity, selection, scope_id, binding, authority, predecessor, 'reconcile-uncommitted', None)
+
+
+def _claim(session, identity, selection, scope_id, binding, authority, predecessor, flow, successor):
+    mode = 'normal' if flow == 'normal' else 'recovery'
     _require(type(session) is OwnerRevisionWriteNegotiation)
     try:
         _require(session._dispatch_pid == os.getpid())
@@ -68,7 +85,7 @@ def _claim(session, identity, selection, scope_id, binding, authority, predecess
                  and session._active_binding == pins and session._dispatch is None
                  and pins[0] not in session._dispatch_operations)
         if mode == 'recovery':
-            _require(pins[3:] == ('reconcile-committed', 'reconcile')
+            _require(pins[3:] == (flow, 'reconcile')
                      and pins[0] == _authority_id(selection['archive'], 'auth.login', pins[1]))
         _fields(authority, *_AUTHORITY)
         for key in _AUTHORITY[:4]:
@@ -94,20 +111,21 @@ def _claim(session, identity, selection, scope_id, binding, authority, predecess
 class _OwnerDispatch:
     def __init__(self, session, scope_id, pins, authority, head, successor):
         self._session, self._scope_id, self._pins = session, scope_id, pins
-        self._attached = False
+        self._attached = None
         self._authority = {key: authority[key] for key in _AUTHORITY}
         recovery = session._mode == 'recovery'
+        self._cancellation = recovery and pins[3] == 'reconcile-uncommitted'
         self._steps = _RECOVERY_STEPS if recovery else _STEPS
+        if self._cancellation:
+            self._steps = _CANCELLATION_STEPS
         self._base = dict(operationId=pins[0], operationType='auth-session' if recovery else pins[3],
                           expectedVersion=head['version'], previousCommitment=head['commitment'],
                           previousPosition=head['position'])
         self._payloads = {'base': self._base}
         if recovery:
-            self._pin_successor(successor)
             self._payloads['empty'] = {}
-            self._payloads['head'] = dict(expectedVersion=self._successor['version'],
-                                          previousPosition=self._successor['position'],
-                                          previousCommitment=self._successor['commitment'])
+            if not self._cancellation:
+                self._pin_successor(successor)
         self._step = 0
         self._pending = None
 
@@ -119,11 +137,13 @@ class _OwnerDispatch:
         return self._step == len(self._steps) and self._pending is None
 
     @contextmanager
-    def _guard(self, identity, selection):
+    def _guard(self, identity, selection, *, pin=False):
         owner = self._session
         try:
             _require(owner._dispatch_pid == os.getpid())
             owner.check(identity, selection)
+            if self._cancellation:
+                _require(self._attached is not None and (pin or self._attached._dispatching))
             _require(owner._dispatch is self and owner._active == (self._pins[0], self._scope_id)
                      and owner._active_binding == self._pins and not self.complete)
             yield
@@ -177,6 +197,8 @@ class _OwnerDispatch:
             _require(all(type(reply[key]) is str for key in ('protocol', 'requestId', 'requestDigest'))
                      and all(type(value) is str for value in reply['identity'].values())
                      and type(result['remoteState']) is str and type(result['transport']) is str)
+            if self._cancellation and method == 'discoverPrepared' and result['remoteState'] == 'CANCELLING':
+                self._steps = _RESUME_STEPS
             _require(reply['protocol'] == _PROTOCOL and reply['requestId'] == request_id
                      and reply['requestDigest'] == hashlib.sha256(body).hexdigest()
                      and reply['identity'] == self._authority and result['transport'] == 'RESPONSE_RECEIVED'
@@ -191,10 +213,21 @@ class _OwnerDispatch:
         """The local journal must supply this head only after a verified commit."""
         with self._guard(identity, selection):
             _require(self._session._mode == 'normal' and self._step == 2 and self._pending is None)
-            _fields(binding, *_BINDING)
-            _require(all(type(v) is str for v in binding.values())
-                     and tuple(binding[key] for key in _BINDING) == self._pins)
-            self._pin_successor(successor)
+            self._pin_binding(binding, successor)
+
+    def pin_cancellation(self, binding, successor, identity, selection):
+        """The trusted journal reader must first verify the cancel-auth-session entry for this login."""
+        with self._guard(identity, selection, pin=True):
+            _require(self._cancellation and self._steps[self._step][0] == 'finalizeCancellation'
+                     and self._pending is None and self._attached._attempt is None)
+            self._attached._check_ledger()
+            self._pin_binding(binding, successor)
+
+    def _pin_binding(self, binding, successor):
+        _fields(binding, *_BINDING)
+        _require(all(type(v) is str for v in binding.values())
+                 and tuple(binding[key] for key in _BINDING) == self._pins)
+        self._pin_successor(successor)
 
     def _pin_successor(self, successor):
         _require('confirmation' not in self._payloads)
@@ -204,6 +237,9 @@ class _OwnerDispatch:
                  and _number(successor['version']) == int(self._base['expectedVersion']) + 2
                  and successor['commitment'] != self._base['previousCommitment'])
         self._successor = successor.copy()
+        if self._session._mode == 'recovery':
+            self._payloads['head'] = dict(expectedVersion=successor['version'], previousPosition=successor['position'],
+                                          previousCommitment=successor['commitment'])
         self._payloads['confirmation'] = dict(self._base, position=successor['position'],
                                             nextCommitment=successor['commitment'])
 
@@ -222,15 +258,33 @@ class OwnerLedgerDispatch:
         self._v2 = v2
         self._ledger = ledger
         self._attempt = None
+        self._dispatching = False
         try:
             _require(capability._session._dispatch is capability and not capability._attached
                      and capability._step == 0 and capability._pending is None
                      and type(ledger) is v2.DurableDispatchLedger)
-            capability._attached = True
             self._check_ledger()
+            if capability._cancellation:
+                self._require_local_reserve()
+            capability._attached = self
         except BaseException:
             self._cap._session.close()
             raise
+
+    def _require_local_reserve(self):
+        # Common V2 permits adoption for cancellation. This scope accepts only
+        # a locally reserved operation and cannot repeat an existing claim.
+        base = self._cap._base
+        _require(not any(e['adoptionOf'] is not None and e['payload']['operationId'] == base['operationId']
+                         for e in self._ledger.entries))
+        mutations = [e for e in self._ledger.entries if e['method'] in self._v2.MUTATIONS]
+        own = [e for e in mutations if e['payload']['operationId'] == base['operationId']]
+        _require([e['method'] for e in own] in (['reserve'], ['reserve', 'claimCancellation'])
+                 and own == mutations[-len(own):])
+        _require(all(e['payload'] == base and e['response'] is not None
+                     and e['response']['remoteState'] in ('UNCERTAIN', 'PREPARED', 'CANCELLING') for e in own))
+        if len(own) == 2 or own[0]['response']['remoteState'] == 'CANCELLING':
+            self._cap._steps = _RESUME_STEPS
 
     def _check_ledger(self):
         _require(self._ledger.lock_fd >= 0 and all(
@@ -238,18 +292,27 @@ class OwnerLedgerDispatch:
         self._ledger._validate_directory()
         _require(self._ledger._load() == self._ledger.entries)
 
+    def _dispatch(self, stage, *args):
+        # The cancellation capability cannot dispatch outside these ledger calls.
+        _require(not self._dispatching)
+        self._dispatching = True
+        try:
+            return stage(*args)
+        finally:
+            self._dispatching = False
+
     def authorize(self, method, body, identity, selection):
         """Persist before releasing a single attempt. The caller owns transport."""
         try:
             self._check_ledger()
             _require(self._attempt is None)
             request = self._v2.capture_request(method, body)
-            token = self._cap.prepare(method, request['requestId'], body, identity, selection)
+            token = self._dispatch(self._cap.prepare, method, request['requestId'], body, identity, selection)
             entry, allowed = self._ledger.prepare(method, request, body)
-            _require(allowed is True)
+            _require(allowed is True and (not self._cap._cancellation or entry['adoptionOf'] is None))
             self._check_ledger()
             self._attempt = (token, method, request, body, entry)
-            return self._cap.consume(token, method, body, identity, selection)
+            return self._dispatch(self._cap.consume, token, method, body, identity, selection)
         except BaseException:
             self._cap._session.close()
             raise
@@ -261,7 +324,7 @@ class OwnerLedgerDispatch:
             _require(self._attempt is not None)
             token, method, request, body, entry = self._attempt
             value = self._v2.capture_response(method, request, body, response)
-            self._cap.accept(token, json.loads(response), identity, selection)
+            self._dispatch(self._cap.accept, token, json.loads(response), identity, selection)
             raw = self._ledger.finish(entry, value)
             self._check_ledger()
             self._cap._session.check(identity, selection)

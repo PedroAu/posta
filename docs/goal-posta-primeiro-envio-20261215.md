@@ -2,21 +2,17 @@
 
 **Goal ativo · Atualizado em 16/12/2026 por solicitação de Pedro · Story 1.1**
 
-## Objetivo vigente
+## Goal vigente
 
-Implantar em produção a versão validada do Posta e confirmar com Pedro o recebimento do primeiro teste interno. Trabalhar exclusivamente no Posta, com prioridade para hoje, até cumprir esse objetivo.
+**Implantar o Posta em produção e confirmar com Pedro o recebimento do primeiro teste interno.** Priorizar a entrega hoje. Continuar até a confirmação de recebimento, sem teto de tokens, prazo máximo ou pausa por consumo semanal. Essa orientação substitui todas as regras de consumo anteriores do projeto. As cotas da plataforma continuam em vigor.
 
-**Executar até a confirmação de recebimento.** Não fixar teto de tokens, prazo máximo ou percentual de consumo para pausar o trabalho. A instrução de Pedro de 16/12 revoga a parada em 27% que ainda aparece no texto original do goal no Codex. Os percentuais no histórico servem apenas como registro. As cotas da plataforma continuam em vigor.
-
-Orion coordena quatro frentes em paralelo, com modelos adequados à complexidade de cada tarefa. A equipe deve concluir o motor e a recuperação, preparar a migração preservando o histórico, proteger os descadastros e eventos e validar a instalação. Corrigir as falhas de integração, obter revisão independente, fazer commit e push e implantar a mesma revisão aprovada pelo CI.
+Orion coordena quatro frentes em paralelo, com modelos adequados à complexidade de cada tarefa. O time deve concluir o motor e a recuperação, migrar os dados preservando o histórico, proteger os descadastros e eventos e validar a instalação. Corrigir falhas de integração, obter revisão independente, fazer commit e push e implantar a mesma revisão aprovada pelo CI.
 
 Preservar a instalação e os dados atuais até demonstrar recuperação e reversão. Antes da troca real, confirmar com Pedro a cópia identificada e a janela de pausa das gravações. Exigir nova senha, novo login e nova chave operacional. Invalidar os tokens antigos. Respeitar as autorizações vigentes e encerrar cada acesso temporário após o uso.
 
-## Critério de conclusão
+Depois de validar a versão instalada, a saúde dos serviços, a aprovação do rascunho privado, a elegibilidade, as supressões, os descadastros e o processamento de eventos, realizar uma única tentativa pelo Posta de e para `pedro@rhcursos.com.br`. Manter as campanhas desativadas. Se o resultado for incerto, investigar a tentativa original sem reenviar.
 
-Após conferir a revisão instalada, os serviços, a aprovação do rascunho, a elegibilidade atual, os descadastros, as supressões e o processamento de eventos, executar uma única tentativa pelo Posta, de e para `pedro@rhcursos.com.br`. Manter as campanhas desativadas. Se o resultado for incerto, reconciliar a tentativa original sem reenviar.
-
-Registrar separadamente a tentativa persistida, a aceitação pelo Amazon SES, o evento de entrega e a confirmação de recebimento de Pedro. Concluir somente com a entrega real e a confirmação do titular.
+Registrar separadamente a tentativa persistida, a aceitação pelo Amazon SES, o evento de entrega e a confirmação de recebimento de Pedro. Concluir somente após comprovar a entrega e obter essa confirmação.
 
 ## Quatro frentes simultâneas
 
@@ -24,9 +20,9 @@ Orion integra a frente 4 e distribui as outras três entre subagentes. Cada arqu
 
 | Frente e responsável | Próxima entrega | Critério de aceite |
 | --- | --- | --- |
-| 1. Motor e recuperação · @dev · [1.1](stories/1.1.story.md) e [1.1.1](stories/1.1.1.story.md) | Integrar a [consulta após reinício](stories/1.1.story.md) ao carregador da release com supervisor, relógio e autoridade reais. Provar login, logout, revisão e aprovação com concessão por operação. | Confirmar cada operação uma vez. Demonstrar que repetição, reinício ou confirmação perdida não duplicam efeitos. |
-| 2. Migração · @data-engineer · [1.1.2](stories/1.1.2.story.md) | Revisar a [sucessão de arquivo](architecture/proposta-restauracao-inode-v0-20261216.md). Provar contenção dos escritores da instalação antiga e recuperação após perda do servidor. | Comprovar recuperação, reversão e preservação de contatos, consentimentos, supressões e fila. Demonstrar que senha, sessões e chave antigas não funcionam. |
-| 3. Eventos e descadastros · @architect com @dev · [0.2](stories/0.2.story.md) e [0.2.1](stories/0.2.1.story.md) | Integrar ao receptor a espera testada em laboratório e garantir a persistência do veto em caso de sobrecarga ou desconexão. Validar a cobertura das fontes e o veto no transporte real. | Confirmar eventos só após gravação durável. Garantir que um aviso recebido antes da transmissão impeça o envio, inclusive após reinício. |
+| 1. Motor e recuperação · @dev · [1.1](stories/1.1.story.md) e [1.1.1](stories/1.1.1.story.md) | Reconciliar as respostas perdidas na confirmação e no cancelamento de login. Integrar o supervisor à revisão e à aprovação do rascunho. | Comprovar o resultado por consulta à operação original. Uma falha ou reinício não pode duplicar o efeito. |
+| 2. Migração · @data-engineer · [1.1.2](stories/1.1.2.story.md) | Ensaiar o registro independente da [substituição de arquivo](architecture/proposta-restauracao-inode-v0-20261216.md). Simular a perda simultânea dos registros locais de substituição e revogação. | Bloquear as duas gerações de escritores até conciliar a substituição. Comprovar reversão, preservação dos dados e invalidação da senha, das sessões e da chave antigas. |
+| 3. Eventos e descadastros · @architect com @dev · [0.2](stories/0.2.story.md) e [0.2.1](stories/0.2.1.story.md) | Ligar a validação do receptor à primeira escrita do remetente. Em laboratório, interromper o observador após falha ao registrar um pedido de descadastro. | Transmitir zero bytes e recusar o reinício enquanto faltar prova independente de que todos os pedidos foram registrados. Confirmar eventos só após gravação durável. |
 | 4. Instalação e aceite · Orion com @devops e @qa | Confirmar a retomada do GitHub Actions após revisão da cobrança pelo titular. Conferir o pacote e os serviços, conter gravações da instalação antiga e ensaiar a reversão. @devops executa commit, push e deploy. | Obter CI aprovado e revisão independente. Verificar a mesma revisão em execução no servidor e a saúde dos serviços. |
 
 As stories 0.2 e 1.1.2 continuam em rascunho. @po revisa os contratos antes da implementação ainda bloqueada. A 0.2.1 admite o ensaio local do perfil fechado. @qa revisa resultados de outro responsável. @po, @devops e @qa usam as vagas que forem liberadas.
@@ -178,3 +174,10 @@ Pedro reativou o goal e retirou os limites de consumo do projeto. Na retomada, c
 - A [Story 0.2.1](stories/0.2.1.story.md) identificou onde integrar a prova de continuidade dos descadastros na partida. O supervisor já sincroniza a marca de interrupção. Falta bloquear a sucessão se o socket público antigo ainda estiver ativo ou se não houver prova independente de cobertura dos pedidos. O contrato de ingresso continua em revisão.
 - A próxima etapa da recuperação exige tratar a reserva sem gravação e a confirmação cujo despacho ficou incerto. A revisão do rascunho, a aprovação operacional, a migração e o veto no transporte continuam necessários antes do teste interno.
 - A primeira bateria Linux teve uma falha em 96 casos. A repetição localizou a inspeção do descritor no encerramento do processo. Após sinalizar a saída antes de liberar os descritores e exigir saída normal com fim do canal na exceção de encerramento, o caso passou três vezes seguidas. A segunda bateria passou em 96/96 e a versão final dos seis cenários de reinício passou em 6/6. Os ensaios systemd passaram em 26/26. A suíte Node teve 2.390 aprovações e 393 omissões e a Python teve 869 aprovações e 215 omissões. Os testes específicos de supervisor passaram em 41/41 tanto no macOS quanto no Linux. Lint, tipos, build, denylist, actionlint e diff passaram. QA aprovou a composição local. Nenhuma alteração na AWS, implantação ou envio.
+
+### 16/12 · Lote W · Cancelamento de login interrompido
+
+- O objetivo vigente reúne a execução sem teto de tokens, prazo máximo ou pausa por consumo semanal e o critério de conclusão. O cadastro original do Codex continua ativo sem orçamento de tokens. A ferramenta de status não permite editar a descrição antiga. A instrução mais recente de Pedro prevalece.
+- O [CI do lote V](https://github.com/PedroAu/posta/actions/runs/49838216514) ficou com zero de 14 verificações aprovadas. O GitHub apontou falha de pagamento ou limite de gastos. O titular precisa verificar [Billing & plans](https://github.com/settings/billing). Nenhum ajuste de cobrança foi feito pela equipe.
+- A [Story 1.1](stories/1.1.story.md) separou a recuperação de um login já gravado do cancelamento de uma reserva sem sessão. A revisão independente aprovou o escopo local e identificou duas interrupções que ainda exigem reconciliação sem repetir o pedido. A primeira ocorre entre o registro da solicitação de cancelamento e sua execução externa. A segunda ocorre quando a confirmação da finalização se perde.
+- O Linux isolado passou em 101/101 casos, incluindo as quedas antes e depois do registro local e a recusa de cancelar uma sessão já criada. Os ensaios systemd passaram em 26/26. A suíte Node teve 2.390 aprovações e 398 omissões. A Python teve 877 aprovações e 215 omissões. Lint, tipos, build, denylist, actionlint e conferência do diff passaram. Sem alteração na AWS, implantação ou envio.
