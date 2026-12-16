@@ -2,7 +2,7 @@
 // production modules on disk and the FD7 protocol remain unchanged.
 import {createHash} from 'node:crypto';
 const pinnedSources=Object.freeze({
-  'operational-main-coordinator-context-engine.mjs':'3c7c483b972baaa780115d326f90cf544edb1ba998c10daafef0402fc213ada2',
+  'operational-main-coordinator-context-engine.mjs':'0ee707f5fb2e6cc40dfdfd8d254de7ae0a189e5274b40580535874aab7435c08',
   'schedule-materialization-v2.mjs':'d999864166318e84ec3303d3db2b7242de6070c73a026cb39874c6d1b66ca4e0',
 });
 export async function load(url, context, nextLoad) {

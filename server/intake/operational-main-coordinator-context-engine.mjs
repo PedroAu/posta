@@ -8,8 +8,8 @@ import {assertFreshOwnerTestDiagnostics} from './operational-provider-diagnostic
 import {campaignRevisionFixtureKind, campaignRevisionFixtureEnabled, FIXTURE_REVISION_RECEIPT_SCHEMA_PIN} from './operational-campaign-revision-fixture.mjs';
 import {captureOperationalCampaignRevisionFixtureRequest, authorizeOperationalCampaignRevisionFixture, fixtureCampaignRevisionClock} from './operational-campaign-revision-domain.mjs';
 import {campaignRevisionRequestWindowEndInTransaction, executeCampaignRevisionReceiptInTransaction, inspectCampaignRevisionReceiptInTransaction} from '../campaign-revision-receipts.mjs';
-import {checkpointBusinessCatalogueHashV2} from './stage-revision-identity-schema-v2.mjs';
-import {campaignRevisionInspectOperation} from '../campaign-approval-inspection-contract.mjs';
+import {checkpointBusinessCatalogueHashV2,supportsStageRevisionIdentitySchemaV2} from './stage-revision-identity-schema-v2.mjs';
+import {campaignRevisionInspectOperation,validCampaignRevisionInspectId} from '../campaign-approval-inspection-contract.mjs';
 import {proveOperationalQueueResult,finishOperationalQueueResult,closeOperationalQueueResult} from './operational-queue-result-readset.mjs';
 import {proveOperationalUnsubscribeInspect,finishOperationalUnsubscribeInspect,closeOperationalUnsubscribeInspect} from './operational-unsubscribe-readset.mjs';
 import {proveOperationalQueueReplay,finishOperationalQueueReplay,closeOperationalQueueReplay} from './operational-queue-replay-readset.mjs';
@@ -1266,10 +1266,34 @@ export async function executeOperationalCampaignRevisionFixture(context, session
 }
 
 export async function executeOperationalQueueRequest(context,session,input,diagnostics){
+ return executeQueueRequest(context,session,input,diagnostics,null);
+}
+
+// The inspection pair has its own build entry, separate from both the normal
+// queue loop and the offline write fixture. Never accept a selector over FD7.
+export async function executeSelectedRevisionInspection(context,session,input,selection){
+ const scope=capturePlainData(selection,['tenant','actor','campaign']);
+ if(![scope.tenant,scope.actor,scope.campaign].every(validCampaignRevisionInspectId))
+   throw consentDomainFailure(503);
+ return executeQueueRequest(context,session,input,undefined,Object.freeze(scope));
+}
+
+async function executeQueueRequest(context,session,input,diagnostics,selection){
  const request=captureOperationalQueueRequest(input),state=contexts.get(context);
  const revisionInspect=request.operation===campaignRevisionInspectOperation;
  if(request.operation===ownerTestInspectOperation&&!state?.mainCheckpointV2)throw consentDomainFailure(503);
- if(revisionInspect&&(!state?.config.fixture||!state.mainCheckpointV2))throw consentDomainFailure(503);
+ if(selection){
+   if(!revisionInspect || state?.config.fixture!==false || !state.mainCheckpointV2 || !state.authKey ||
+       state.anchor.protocol!=='POSTA_INTAKE_MAIN_ANCHOR_V4')throw consentDomainFailure(503);
+ }else if(revisionInspect&&(!state?.config.fixture||!state.mainCheckpointV2))throw consentDomainFailure(503);
+ const authorize=()=>{
+   const args=authorizeOperationalQueueRequest(state.db,state.anchor,request);
+   if(selection){
+     if(selection.tenant!==args.tenant || selection.actor!==args.actor || selection.campaign!==args.campaign)
+       throw consentDomainFailure(403);
+     if(!supportsStageRevisionIdentitySchemaV2(state.db))throw consentDomainFailure(503);
+   }
+ };
  if(!state||state.operationBusy||state.domainBusy||state.recoveryRequired)throw consentDomainFailure(503);
  state.domainBusy=true;
  let decision,replayProof,resultProof;
@@ -1288,7 +1312,7 @@ export async function executeOperationalQueueRequest(context,session,input,diagn
     head=inspectMainCheckpointV2IndexedHead(state.verifier,state.mainCheckpointV2);assertOperationalSupervisorSession(session,context);
     resultProof=proveOperationalQueueResult(state.db,state.mainCheckpointV2,head.snapshot,state.anchor,request,Date.now(),()=>assertOperationalSupervisorSession(session,context));
    }
-   if(!replayProof&&!resultProof){const full=await inspectFreshnessJournal(state.verifier);assertOperationalSupervisorSession(session,context);if(head&&['version','position','commitment','snapshot'].some(key=>head[key]!==full[key]))throw unavailable();head=full;authorizeOperationalQueueRequest(state.db,state.anchor,request);}
+   if(!replayProof&&!resultProof){const full=await inspectFreshnessJournal(state.verifier);assertOperationalSupervisorSession(session,context);if(head&&['version','position','commitment','snapshot'].some(key=>head[key]!==full[key]))throw unavailable();head=full;authorize();}
   }
   finally{if(state.db.isTransaction)state.db.exec('ROLLBACK');}
   const remote=await state.client.observeHead({expectedVersion:head.version,previousPosition:head.position,previousCommitment:head.commitment});
@@ -1305,7 +1329,10 @@ export async function executeOperationalQueueRequest(context,session,input,diagn
    }else if(resultProof){
     result=finishOperationalQueueResult(resultProof,state.db,state.mainCheckpointV2,current.snapshot,state.anchor,request,Date.now(),()=>assertOperationalSupervisorSession(session,context));
     const final=inspectMainCheckpointV2IndexedHead(state.verifier,state.mainCheckpointV2);if(['version','position','commitment','snapshot'].some(key=>current[key]!==final[key]))throw unavailable();
-   }else result=inspectOperationalQueueRequest(state.db,state.anchor,request);
+   }else {
+     if(selection)authorize();
+     result=inspectOperationalQueueRequest(state.db,state.anchor,request);
+   }
    assertOperationalSupervisorSession(session,context);
   }finally{if(state.db.isTransaction)state.db.exec('ROLLBACK');}
   assertOperationalSupervisorSession(session,context);

@@ -114,6 +114,7 @@ def _start_materializer():
             "POSTA_SYSTEMD_COMPOSITION_MATERIALIZER": "1",
             "POSTA_SYSTEMD_RECOVERY_FIXTURE": os.environ.get('POSTA_SYSTEMD_RECOVERY_FIXTURE', '0'),
             "POSTA_SYSTEMD_CHECKPOINT_V3_FIXTURE": os.environ.get("POSTA_SYSTEMD_CHECKPOINT_V3_FIXTURE", "0"),
+            "POSTA_SYSTEMD_REVISION_READ_FIXTURE": os.environ.get("POSTA_SYSTEMD_REVISION_READ_FIXTURE", "0"),
             "POSTA_SYSTEMD_OWNER_STATUS_FIXTURE": os.environ.get("POSTA_SYSTEMD_OWNER_STATUS_FIXTURE", "0"),
             "POSTA_SYSTEMD_CHECKPOINT_V4_FIXTURE": os.environ.get("POSTA_SYSTEMD_CHECKPOINT_V4_FIXTURE", "0"),
             "POSTA_SYSTEMD_CHECKPOINT_REFUSE_AUTHORITY": os.environ.get("POSTA_SYSTEMD_CHECKPOINT_REFUSE_AUTHORITY", "0"),
@@ -228,6 +229,26 @@ def _prepare_closed_application_entry():
     path.write_text(source[:first] + closed + source[last:], encoding="utf-8")
 
 
+def _select_read_entry(path, application):
+    # Source selection is done before sealing. Neither deployed entrypoint
+    # consumes an environment variable to enable revision access.
+    if os.environ.get("POSTA_SYSTEMD_REVISION_READ_FIXTURE") != "1":
+        return
+    source = path.read_text(encoding="utf-8")
+    if application:
+        before = 'import { createOperationalApplication }'
+        after = 'import { createRevisionInspectionApplication as createOperationalApplication }'
+    else:
+        before = 'import { runOperationalDomainRequests } from "../server/intake/operational-domain-coordinator.mjs";'
+        after = ('import { runRevisionInspectionRequests } from "../server/intake/operational-domain-coordinator.mjs";\n'
+                 'const runOperationalDomainRequests=(channel,context,supervisor)=>'
+                 'runRevisionInspectionRequests(channel,context,supervisor,'
+                 '{tenant:"tenant",actor:"actor",campaign:"campaign"});')
+    if source.count(before) != 1:
+        raise RuntimeError('unexpected revision inspection input')
+    path.write_text(source.replace(before, after), encoding="utf-8")
+
+
 def _prepare_application(selected):
     build = Path('/var/lib/posta-application-release-build')
     build.mkdir(mode=0o755)
@@ -240,6 +261,7 @@ def _prepare_application(selected):
         (ROOT / 'scripts/posta-operational-application-openat.py', 'posta-operational-application-openat.py', 0o555),
         (ROOT / 'infra/aws/candidates/paired/posta-application.service', 'posta-application.service', 0o644)):
         selected._copy_owned(source, build / 'inputs' / name, mode, selected.BUILDER_UID, selected.BUILDER_GID)
+    _select_read_entry(build / 'inputs' / 'posta-operational-application.mjs', True)
     selected._copy_tree_owned(ROOT / 'server', build / 'server', selected.BUILDER_UID, selected.BUILDER_GID)
     selected._write(Path('/etc/posta/intake/posta-application-release-builder-identity.json'), selected._canonical({
         'version': 1, 'protocol': 'POSTA_APPLICATION_RELEASE_BUILDER_IDENTITY_V1',
@@ -483,6 +505,7 @@ def _prepare_and_init():
                 "POSTA_SYSTEMD_CHECKPOINT_V4_FIXTURE"))):
             raise RuntimeError("closed fixture requires Policy5")
         _prepare_closed_application_entry()
+    _select_read_entry(Path('/var/lib/posta-intake-release-build/inputs/intake-coordinator-context.mjs'), False)
     try:
         build_fact = selected._run_real_packager()
     except subprocess.CalledProcessError as error:
@@ -1203,7 +1226,7 @@ while True:
 """], check=True, timeout=22)
 
 
-def _application_auth_proof(name, owner_status=False):
+def _application_auth_proof(name, owner_status=False, revision_read=False):
     value=_docker(['exec',name,'/usr/bin/python3','-I','-B','-c',r"""
 import json,urllib.request,urllib.error,time,sys
 base='http://127.0.0.1:4311'
@@ -1235,6 +1258,7 @@ for route, path, data in [
     ('approve','/revisions/revision/approve',{}),
     ('revisionOperation','/revision-operations/'+operation,{'action':'review', **review}),
 ]:
+    if route=='inspect' and sys.argv[1]=='revision-read':continue
     status,body,new_cookie=request(campaign+path,data,session,operation)
     if status!=503 or body!={'error':'Operação indisponível.'} or new_cookie is not None:
         raise RuntimeError('authenticated campaign gate changed: '+route)
@@ -1244,7 +1268,20 @@ if status!=403 or body!={'error':'Teste indisponível para esta conta.'} or new_
     raise RuntimeError('authenticated owner test unexpectedly available')
 closed['testSend']=status
 proof={}
-if sys.argv[1]=='owner-status':
+if sys.argv[1]=='revision-read':
+    with open('/run/posta-systemd-revision-read.json') as stream:
+        revision=json.load(stream)['revision']
+    lookup=campaign+'/revisions/'+revision
+    for path,cookie,code in [(lookup,None,401),('/api/campaigns/other/revisions/'+revision,session,403),
+                             (campaign+'/revisions/missing',session,404)]:
+        actual=request(path,cookie=cookie)
+        if actual[0]!=code:raise RuntimeError('revision refusal mismatch '+str((code,actual[0])))
+    for _ in range(2):
+        code,content,issued=request(lookup,cookie=session)
+        if code!=200 or issued or content['id']!=revision or content['approval']['actor']!='actor' or not content['current'] or content['counts']!={'requested':1,'eligible':1,'excluded':0}:
+            raise RuntimeError('revision mismatch '+str(code))
+    proof['revisionRead']={'authenticated':200,'repeat':200,'noSession':401,'wrongCampaign':403,'unknown':404,'eligible':1}
+elif sys.argv[1]=='owner-status':
     lookup=campaign+'/send-test/'+operation
     missing=request(lookup,cookie=session)
     if missing!=(404,{'error':'Resultado indisponível. Não repita o envio.'},None):
@@ -1270,15 +1307,18 @@ if request('/api/auth/login',payload)[0]!=409:raise RuntimeError('auth resurrect
 if sys.argv[1]=='owner-status':
     if request(lookup,cookie=session)[0]!=401:raise RuntimeError('revoked session retained test visibility')
     proof['ownerAttemptLookup']['revokedSession']=401
+if sys.argv[1]=='revision-read':
+    if request(lookup,cookie=session)[0]!=401:raise RuntimeError('revoked revision visible')
+    proof['revisionRead']['revokedSession']=401
 print(json.dumps({**proof,'login':200,'loginRetrySameSession':True,'wrongPassword':401,'session':200,'logout':200,'logoutRetry':200,'revokedSessionAbsent':True,'oldLoginReplay':409,'cookieAttributesVerified':True,'secretsPrinted':False,'closedCampaignRoutes':closed}))
-""", "owner-status" if owner_status else "auth"],check=False,capture_output=True,text=True,timeout=75)
+""", "revision-read" if revision_read else "owner-status" if owner_status else "auth"],check=False,capture_output=True,text=True,timeout=75)
     if value.returncode:
         sys.stderr.write(value.stderr)
         raise RuntimeError('auth HTTP fixture unavailable')
     return json.loads(value.stdout)
 
 
-def _outer(domain=False, recovery=False, refuse_mutation=False, application=False, refuse_application=False, diagnostics=False, diagnostics_positive=False, diagnostics_loss=False, checkpoint_v3=False, checkpoint_refuse=False, checkpoint_v4=False, auth_only=False, owner_status=False, ingress=False, certificate=False, certificate_tls=False, closed_application=False, projection_pin=None, native_closed_e2=False, service_closed_e2=False, node_closed_e2=False, live_pair_closed_e2=False, extra_fd=False, activated_pair=False):
+def _outer(domain=False, recovery=False, refuse_mutation=False, application=False, refuse_application=False, diagnostics=False, diagnostics_positive=False, diagnostics_loss=False, checkpoint_v3=False, checkpoint_refuse=False, checkpoint_v4=False, auth_only=False, owner_status=False, revision_read=False, ingress=False, certificate=False, certificate_tls=False, closed_application=False, projection_pin=None, native_closed_e2=False, service_closed_e2=False, node_closed_e2=False, live_pair_closed_e2=False, extra_fd=False, activated_pair=False):
     if sys.platform != "darwin" or os.geteuid() == 0:
         raise RuntimeError("operational V2 systemd composition unavailable")
     selected = _selected()
@@ -1350,6 +1390,7 @@ def _outer(domain=False, recovery=False, refuse_mutation=False, application=Fals
             "-e", "POSTA_SYSTEMD_INGRESS_FIXTURE=" + ("1" if ingress else "0"),
             "-e", "POSTA_SYSTEMD_CERTIFICATE_FIXTURE=" + ("1" if certificate else "0"),
             "-e", "POSTA_SYSTEMD_CERTIFICATE_TLS_FIXTURE=" + ("1" if certificate_tls else "0"),
+            "-e", "POSTA_SYSTEMD_REVISION_READ_FIXTURE=" + ("1" if revision_read else "0"),
             "-e", "POSTA_SYSTEMD_OWNER_STATUS_FIXTURE=" + ("1" if owner_status else "0"),
             "-e", "POSTA_SYSTEMD_CHECKPOINT_V4_FIXTURE=" + ("1" if checkpoint_v4 else "0"),
             "-e", "POSTA_SYSTEMD_CHECKPOINT_V3_FIXTURE=" + ("1" if checkpoint_v3 else "0"),
@@ -1453,7 +1494,7 @@ def _outer(domain=False, recovery=False, refuse_mutation=False, application=Fals
             live_profile = _live_profile_proof(name, states) if checkpoint_v4 and _all_active(states, dependencies) else None
             if auth_only:
                 if not _all_active(states,dependencies):raise RuntimeError('auth composition unavailable')
-                auth_proof=_application_auth_proof(name,owner_status)
+                auth_proof=_application_auth_proof(name,owner_status,revision_read)
                 auth_proof['startupOrder'] = [
                     ['systemctl', 'start', POSTA_UNITS[0]],
                     ['systemctl', 'start', *POSTA_UNITS[1:]],
@@ -1734,6 +1775,8 @@ def main():
         _outer(application=True, diagnostics=True, checkpoint_v3=True, recovery=True, refuse_application=True)
     elif sys.argv[1:] == ["--checkpoint-v4"]:
         _outer(application=True, diagnostics=True, checkpoint_v3=True, checkpoint_v4=True)
+    elif sys.argv[1:] == ["--checkpoint-v4-revision-read"]:
+        _outer(application=True, diagnostics=True, checkpoint_v3=True, checkpoint_v4=True, auth_only=True, owner_status=True, revision_read=True)
     elif sys.argv[1:] == ["--checkpoint-v4-owner-status"]:
         _outer(application=True, diagnostics=True, checkpoint_v3=True, checkpoint_v4=True, auth_only=True, owner_status=True)
     elif sys.argv[1:] == ["--checkpoint-v4-auth"]:

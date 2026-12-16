@@ -14,7 +14,17 @@ import helmet from "helmet";
 import rateLimit from "express-rate-limit";
 import { requestOperationalDomainOperation } from "./intake/operational-domain-channel.mjs";
 
-export function createOperationalApplication({ channel, appUrl }) {
+export function createOperationalApplication(options) {
+  return application(options,false);
+}
+
+// Separate build entry. No request header or process setting opts the regular
+// application into inspection. FD7 independently enforces the selected scope.
+export function createRevisionInspectionApplication(options) {
+  return application(options,true);
+}
+
+function application({ channel, appUrl }, inspectionOnly) {
 	const origin = new URL(appUrl).origin;
 	if (
 		origin !== appUrl ||
@@ -66,7 +76,7 @@ export function createOperationalApplication({ channel, appUrl }) {
   const ownerTestPath = '/api/campaigns/:campaign/send-test';
   app.post(ownerTestPath, revisionJson(8192));
   const revisionWrites = '/api/campaigns/:campaign/revision-operations/:operationId';
-  const revisionFixture = campaignRevisionFixtureEnabled();
+  const revisionFixture = !inspectionOnly && campaignRevisionFixtureEnabled();
   if (revisionFixture) app.post(revisionWrites, revisionJson(8192));
 	app.use(express.json({ limit: "8kb", strict: true }));
 	let queued = 0;
@@ -188,13 +198,15 @@ export function createOperationalApplication({ channel, appUrl }) {
       return res.json(JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes)));
     }catch{return res.status(503).json({error:'Resultado da fila indisponível. Consulte com a mesma intenção.'});}
   });
-  if (revisionFixture) {
+  if (revisionFixture || inspectionOnly) {
     app.get('/api/campaigns/:campaign/revisions/:revision', async (req, res) => {
       const {campaign, revision} = req.params;
       const result=await inspectCampaignRevisionHttp({campaign,revision,
         session:readOperationalSessionCookie(req.headers.cookie),queued,requestDomain:enqueueDomain});
       return res.status(result.status).json(result.body);
     });
+  }
+  if (revisionFixture) {
     app.post(revisionWrites, async (req, res) => {
       const {campaign, operationId} = req.params;
       const result=await writeCampaignRevisionHttp({campaign,operationId,

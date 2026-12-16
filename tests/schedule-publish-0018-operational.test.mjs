@@ -30,7 +30,7 @@ function checkpointImage(f,inspect){
   inspect?.(db,options,head,anchor);
  }finally{integrityKey.fill(0);db.close();}
 }
-function assertUnboundScheduleProfile(db,options,head,anchor){
+function assertUnboundScheduleProfile(db,options,head,anchor,reason=/operational main coordinator context unavailable/){
  for(const supports of [supportsStageRevisionIdentitySchemaV2,supportsStageInitialSchemaV2,supportsStageBatchWriteSchemaV2,supportsSchedulePublishSchemaV2]){
   assert.equal(supports(db),false);
  }
@@ -41,7 +41,7 @@ function assertUnboundScheduleProfile(db,options,head,anchor){
   const args={tenant:'tenant',intentId:intent.id,installationId:anchor.installationId,generationId:anchor.generationId,
    ownerEmail:anchor.ownerEmail,now:Date.now(),ready:true,sendEnabled:true,providerMode:'ses',
    appUrl:'https://posta.example.invalid',sender:anchor.ownerEmail,remaining:10000};
-  assert.throws(()=>prepareScheduleMaterializationV2(db,args,{gateway,receipt}),/operational main coordinator context unavailable/);
+  assert.throws(()=>prepareScheduleMaterializationV2(db,args,{gateway,receipt}),reason);
  }finally{closeMainCheckpointV2Gateway(gateway);}
 }
 for(const [profile,mode] of [['0018','normal'],['0018','lost-confirm'],['0018','revoked'],['0019','normal'],['0019','aba']])test(`${profile} publication ${mode} proves control before/after reserve and preserves exact marker lifecycle`,{skip:process.platform!=='linux'},async t=>{
@@ -124,19 +124,40 @@ for(const [profile,mode] of [['0018','normal'],['0018','lost-confirm'],['0018','
  }finally{DatabaseSync.prototype.prepare=prepare;if(diagnostics)closeProviderDiagnosticsChannel(diagnostics.channel);if(session)closeOperationalSupervisorSession(session);if(recovery)closeOperationalSupervisorSession(recovery);context?.close();await f.close();}
 });
 
-test('0019 receipt catalogue with extra trigger refuses schedule preflight before reservation',{skip:process.platform!=='linux'},async()=>{
- const f=await createMainV3Fixture({staging:true,compact:true,runtimeStatus:true,reviewedBatchSchema:true,queueControls:true,revisionIdentity:true,revisionReceipts:true,
-  beforeSeal(db){db.exec('CREATE TRIGGER fixture_extra_receipt_trigger AFTER INSERT ON campaign_revision_receipts BEGIN SELECT 1; END');}});
+const extraReceiptTrigger='CREATE TRIGGER fixture_extra_receipt_trigger AFTER INSERT ON campaign_revision_receipts BEGIN SELECT 1; END';
+const receiptOptions={staging:true,compact:true,runtimeStatus:true,reviewedBatchSchema:true,queueControls:true,revisionIdentity:true,revisionReceipts:true};
+function assertNoScheduleReservation(f){
+ assert.equal(f.calls.includes('reserve'),false);
+ checkpointImage(f,(db,_options,head)=>{
+  assert.equal(head.position,'0');
+  assert.equal(db.prepare('SELECT count(*) n FROM campaign_schedule_staging').get().n,0);
+ });
+}
+
+test('0019 receipt catalogue with extra trigger in sealed source refuses bootstrap before reservation',{skip:process.platform!=='linux'},async()=>{
+ const f=await createMainV3Fixture({...receiptOptions,beforeSeal(db){db.exec(extraReceiptTrigger);}});
+ try{
+  checkpointImage(f,(db,options,head,anchor)=>{
+   assert.equal(db.prepare("SELECT count(*) n FROM sqlite_schema WHERE name='fixture_extra_receipt_trigger'").get().n,1);
+   assertUnboundScheduleProfile(db,options,head,anchor,/^Error: Gateway do checkpoint V2 indisponível\.$/);
+  });
+  await assert.rejects(()=>f.load(),/^Error: Main migration source unavailable\.$/);
+  assertNoScheduleReservation(f);
+ }finally{await f.close();}
+});
+
+test('0019 receipt catalogue with extra trigger after bootstrap refuses schedule preflight before reservation',{skip:process.platform!=='linux'},async()=>{
+ const f=await createMainV3Fixture({...receiptOptions});
  let context,session,diagnostics;
  try{
   checkpointImage(f);
   context=await f.load();session=createMainV3Supervisor(context,'normal',true);diagnostics=createMainV3Diagnostics(context);
-  await assert.rejects(()=>executeOperationalScheduleTick(context,session,diagnostics.channel,diagnostics.config),/Gateway do checkpoint V2 indisponível/);
-  assert.equal(f.calls.includes('reserve'),false);
-  checkpointImage(f,(db,_options,head)=>{
-   assert.equal(head.position,'0');
-   assert.equal(db.prepare('SELECT count(*) n FROM campaign_schedule_staging').get().n,0);
-  });
+  const writer=new DatabaseSync(f.mainPath);
+  try{writer.exec(extraReceiptTrigger);}finally{writer.close();}
+  await assert.rejects(()=>executeOperationalScheduleTick(context,session,diagnostics.channel,diagnostics.config),/^Error: external journal unavailable$/);
+  const cleanup=new DatabaseSync(f.mainPath);
+  try{cleanup.exec('DROP TRIGGER fixture_extra_receipt_trigger');}finally{cleanup.close();}
+  assertNoScheduleReservation(f);
  }finally{
   if(diagnostics)closeProviderDiagnosticsChannel(diagnostics.channel);
   if(session)closeOperationalSupervisorSession(session);

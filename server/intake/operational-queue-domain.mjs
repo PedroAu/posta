@@ -30,7 +30,7 @@ export function authorizeOperationalQueueRequest(db,anchor,request){
  if(user.demo||typeof user.email!=='string'||user.email.toLowerCase()!==anchor.ownerEmail||user.tenant!==anchor.tenantId)throw failure(403);
  // Match the original session join again with byte-exact identity checks.
  // Never select another account using a decoded user ID as the lookup key.
- if(request.operation===ownerTestInspectOperation && !db.prepare(`${SESSION_USER_SQL}
+ if([ownerTestInspectOperation,campaignRevisionInspectOperation].includes(request.operation) && !db.prepare(`${SESSION_USER_SQL}
     AND typeof(users.id)='text' AND CAST(users.id AS BLOB)=CAST(? AS BLOB)
     AND typeof(users.tenant)='text' AND CAST(users.tenant AS BLOB)=CAST(? AS BLOB)
     AND typeof(users.email)='text' AND CAST(lower(users.email) AS BLOB)=CAST(? AS BLOB)`)

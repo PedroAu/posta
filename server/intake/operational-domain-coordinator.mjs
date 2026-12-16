@@ -5,7 +5,7 @@ import {campaignRevisionFixtureEnabled} from './operational-campaign-revision-fi
 import {consentDomainFailure} from './operational-consent-domain.mjs';
 import {campaignRevisionInspectOperation} from '../campaign-approval-inspection-contract.mjs';
 import { runOperationalDomainRequestLoop, closeOperationalDomainChannel } from "./operational-domain-channel.mjs";
-import { executeOperationalOwnerTest, executeOperationalPublicTokenLookup, executeOperationalPublicTokenLookupCandidateFixture, executeOperationalQueueRequest, executeOperationalQueueCleanupTick, executeOperationalAuthRequest, executeOperationalConsentRequest, executeOperationalScheduleRequest, executeOperationalScheduleTick, executeOperationalCampaignRevisionFixture } from "./operational-main-coordinator-context-engine.mjs";
+import { executeSelectedRevisionInspection, executeOperationalOwnerTest, executeOperationalPublicTokenLookup, executeOperationalPublicTokenLookupCandidateFixture, executeOperationalQueueRequest, executeOperationalQueueCleanupTick, executeOperationalAuthRequest, executeOperationalConsentRequest, executeOperationalScheduleRequest, executeOperationalScheduleTick, executeOperationalCampaignRevisionFixture } from "./operational-main-coordinator-context-engine.mjs";
 
 async function writeCampaignRevision(context, supervisor, request) {
   if (!campaignRevisionFixtureEnabled()) throw consentDomainFailure(503);
@@ -83,4 +83,17 @@ export function runOperationalDomainRequests(channel, context, supervisor, diagn
 export function runOperationalDomainRequestsCandidateFixture(channel, context, supervisor, diagnostics) {
   if(process.platform!=='linux'||process.env.NODE_ENV!=='test'||process.env.POSTA_TEST_SLICE!=='1'||process.env.AWS_LAMBDA_FUNCTION_NAME!==undefined)throw new Error('fixture selector unavailable');
   return runRequests(channel, context, supervisor, diagnostics, executeOperationalPublicTokenLookupCandidateFixture);
+}
+
+// Pinned by the separate inspection entry only. This loop never starts queue
+// maintenance, a scheduler or a sender. Login/logout are the only mutations.
+export function runRevisionInspectionRequests(channel,context,supervisor,selection) {
+  const scope=Object.freeze(capturePlainData(selection,['tenant','actor','campaign']));
+  return runOperationalDomainRequestLoop(channel,request=>{
+    if(['auth.login','auth.logout','auth.inspect'].includes(request.operation))
+      return executeOperationalAuthRequest(context,supervisor,request);
+    if(request.operation===campaignRevisionInspectOperation)
+      return executeSelectedRevisionInspection(context,supervisor,request,scope);
+    throw consentDomainFailure(403);
+  });
 }
