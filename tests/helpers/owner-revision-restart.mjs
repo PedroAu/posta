@@ -4,19 +4,21 @@ import {fork} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
 import {once} from 'node:events';
 import {closeSync,constants,fstatSync,openSync,readSync} from 'node:fs';
-import {closeOperationalDomainChannel,loadOperationalDomainSocketFixture,requestOperationalDomainOperation}
+import {closeOperationalDomainChannel,loadOperationalDomainApplicationChannel,loadOperationalDomainCoordinatorChannel,requestOperationalDomainOperation}
   from '../../server/intake/operational-domain-channel.mjs';
-import {createOperationalV2DispatchChannelFixture,createOperationalV2DispatchClient}
+import {createOperationalV2DispatchChannelFixture,createOperationalV2DispatchClient,loadOperationalV2DispatchChannel}
   from '../../server/intake/operational-v2-dispatch-client.mjs';
 import {loadOperationalV2CoordinatorArtifactsFixture}
   from '../../server/intake/operational-v2-coordinator-artifact-loader-engine.mjs';
-import {createOperationalV2WitnessChannelFixture} from '../../server/intake/operational-v2-witness-channel.mjs';
+import {createOperationalV2HostSession} from '../../server/intake/operational-v2-bindings-capability.mjs';
+import {createOperationalV2WitnessChannelFixture,loadOperationalV2WitnessChannel} from '../../server/intake/operational-v2-witness-channel.mjs';
 import {createOperationalV2CoordinatorWitnessSessionFixture}
   from '../../server/intake/operational-v2-coordinator-witness-session.mjs';
 import {negotiateOwnerRevisionWrite,negotiateClosedOwnerRevisionLive} from '../../server/intake/operational-owner-revision-scope.mjs';
 import {reconcilePinnedOwnerRevision,observePinnedOwnerRevisionTerminal,writePinnedOwnerRevision,cancelPinnedOwnerLogin,loginPinnedOwnerRevision,observePinnedOwnerLoginTerminal,reconcilePinnedOwnerLogin} from '../../server/intake/owner-revision-pinned.mjs';
 
-const role = process.argv[2];
+const direct = ['coordinator','http-writer'].includes(process.argv[2]);
+const role = process.argv[2] === 'http-writer' ? 'writer' : process.argv[2];
 let phase = 'init';
 const descriptors = [];
 function open(path,write = false) {
@@ -25,10 +27,23 @@ function open(path,write = false) {
   return {fd,path};
 }
 
+function selectProcessRole(selectedRole) {
+  process.argv.splice(1);
+  process.env.NODE_ENV = 'production';
+  delete process.env.POSTA_TEST_SLICE;
+  process.env.POSTA_INTAKE_ROLE = selectedRole;
+  process.env.SYSTEMD_EXEC_PID = String(process.pid);
+}
+
+function loadDomainChannel(selectedRole) {
+  selectProcessRole(selectedRole);
+  return selectedRole === 'application' ? loadOperationalDomainApplicationChannel() : loadOperationalDomainCoordinatorChannel();
+}
+
 async function application(request) {
   const {createRevisionInspectionApplication} = await import('../../server/operational-application.mjs');
   const {run} = await import('../../scripts/campaign-approval-cli.mjs');
-  const channel = loadOperationalDomainSocketFixture('application');
+  const channel = loadDomainChannel('application');
   const appUrl = 'http://127.0.0.1';
   const server = createRevisionInspectionApplication({channel,appUrl}).listen(0,'127.0.0.1');
   try {
@@ -85,8 +100,9 @@ async function application(request) {
 
 async function inspect(session,client,pair,request) {
   const {runPinnedOwnerRevisionRequests} = await import('../../server/intake/owner-revision-coordinator.mjs');
-  const channel = loadOperationalDomainSocketFixture('coordinator');
+  const channel = loadDomainChannel('coordinator');
   const app = fork(new URL(import.meta.url),['application'],{
+    env:{NODE_ENV:'production',PATH:process.env.PATH,INVOCATION_ID:randomUUID().replaceAll('-','')},
     stdio:['ignore','ignore','ignore','ipc','ignore','ignore','ignore',27],timeout:25000,killSignal:'SIGKILL',
   });
   closeSync(27);
@@ -118,10 +134,9 @@ async function inspect(session,client,pair,request) {
   }
 }
 
-async function httpWrite(session,client,pair,request) {
-  const {runPinnedOwnerRevisionWrite} = await import('../../server/intake/owner-revision-coordinator.mjs');
-  const {loadOperationalDomainCoordinatorChannel} = await import('../../server/intake/operational-domain-channel.mjs');
-  const app = fork(new URL('./owner-revision-http-child.mjs',import.meta.url),[],{
+async function httpWrite(session,client,pair,request,login=false) {
+  const {runPinnedOwnerLogin,runPinnedOwnerRevisionWrite} = await import('../../server/intake/owner-revision-coordinator.mjs');
+  const app = fork(new URL('./owner-revision-http-child.mjs',import.meta.url),[login ? 'login' : 'revision'],{
     stdio:['ignore','ignore','pipe','ipc','ignore','ignore','ignore',27],
     env:{NODE_ENV:'production',PATH:process.env.PATH},timeout:45000,killSignal:'SIGKILL',
   });
@@ -129,18 +144,19 @@ async function httpWrite(session,client,pair,request) {
   const exit = once(app,'exit');
   const incoming = once(app,'message');
   app.stderr.resume();
-  process.argv.splice(1);
-  process.env.NODE_ENV = 'production';
-  delete process.env.POSTA_TEST_SLICE;
-  process.env.POSTA_INTAKE_ROLE = 'coordinator';
-  process.env.SYSTEMD_EXEC_PID = String(process.pid);
-  const channel = loadOperationalDomainCoordinatorChannel();
-  const loop = runPinnedOwnerRevisionWrite(channel,session,client,pair).catch(() => {});
+  const channel = loadDomainChannel('coordinator');
+  const run = login ? runPinnedOwnerLogin : runPinnedOwnerRevisionWrite;
+  const loop = run(channel,session,client,pair).catch(() => {});
   try {
     app.send({request});
     const [result] = await Promise.race([incoming,exit.then(() => {throw new Error('HTTP stopped');})]);
     assert.deepEqual(await exit,[0,null]);
     await loop;
+    if (login && result.status === 503) {
+      assert.throws(session.check);
+      assert.throws(() => fstatSync(6),{code:'EBADF'});
+      return {http:result,refused:true};
+    }
     session.check();
     return {http:result};
   } finally {
@@ -187,12 +203,18 @@ async function start(data) {
     selection:data.selection,provenance:{link:open(data.link),seal:open(data.seal)},
     finalizationBytes:data.finalizationBytes,authFingerprintKey:data.authFingerprintKey};
   phase = 'fresh witness';
-  const witness = createOperationalV2CoordinatorWitnessSessionFixture(artifacts,
+  if (direct) {
+    selectProcessRole('coordinator');
+    process.env.POSTA_WITNESS_OBSERVE_FD = '24';
+    process.env.POSTA_AUTHORITY_V2_CHANNEL = '1';
+  }
+  const witness = direct ? createOperationalV2HostSession(artifacts,loadOperationalV2WitnessChannel())
+    : createOperationalV2CoordinatorWitnessSessionFixture(artifacts,
     createOperationalV2WitnessChannelFixture({exchange:request => call('witness',request),async close() {}}));
   let client,backend;
   try {
     const bindings = await witness.resolveBindings();
-    const channel = createOperationalV2DispatchChannelFixture({
+    const channel = direct ? loadOperationalV2DispatchChannel() : createOperationalV2DispatchChannelFixture({
       async exchange(method,body,check,permit) {
         if ((!revision && !repair) || !permit) return call('read',method,body);
         const {captureOperationalV2AuthorityRequest,buildOperationalV2AuthorityResponse} =
@@ -274,6 +296,7 @@ async function start(data) {
     }
     if (role === 'writer') {
       phase = 'pinned login';
+      if (data.http) return await httpWrite(session,client,pair,data.login,true);
       if (data.refuse) {
         await assert.rejects(loginPinnedOwnerRevision(session,client,pair,data.login), e => e.status === 503);
         assert.throws(session.check);
@@ -293,7 +316,7 @@ async function start(data) {
 }
 
 try {
-  assert.equal(process.env.POSTA_TEST_SLICE,'1');
+  assert.equal(process.env.POSTA_TEST_SLICE,role === 'application' ? undefined : '1');
   const [data] = await once(process,'message');
   if (role === 'application') await application(data);
   else {

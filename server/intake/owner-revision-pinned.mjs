@@ -338,7 +338,7 @@ async function verifyPinned(session, client, input, live, inspection, revision, 
     const guard = () => {
       requireSynchronousGuard(data.assertFence(),message,false);
       if (recovery) {
-        if (assertOwnerRevisionScope(session,recovery.scope,liveSelection,recovery.binding) !== null) fail();
+        if (assertOwnerRevisionScope(session,recovery.scope,liveSelection,recovery.operationPins) !== null) fail();
       } else if (live) assertClosedOwnerRevisionLiveSelection(session,liveSelection);
       else assertClosedOwnerRevisionSelection(session,selection);
     };
@@ -413,7 +413,7 @@ async function verifyPinned(session, client, input, live, inspection, revision, 
   }
 }
 
-// Closed integration entry. No route or launcher selects this writer yet.
+// Dedicated login entry. The ordinary launcher cannot select this writer.
 // A mutation consumes the dispatch client. An uncertain result requires
 // reconciliation with a fresh client, never a second reservation here.
 export async function loginPinnedOwnerRevision(session,client,input,request) {
@@ -457,8 +457,8 @@ function appendJournal(tx,verifier,head,operationId,operationType,position,nextV
 
 async function commitLogin(session,client,handover,selection,target,active,version,fence,raw) {
   const {db} = active, {anchor} = target;
-  let verifier,gateway,candidate,scope,binding;
-  const now = () => assertOwnerRevisionScope(session,scope,selection,binding);
+  let verifier,gateway,candidate,scope,operationPins;
+  const now = () => assertOwnerRevisionScope(session,scope,selection,operationPins);
   function check() {
     fence();
     if (!scope) assertClosedOwnerRevisionLiveSelection(session,selection);
@@ -487,19 +487,19 @@ async function commitLogin(session,client,handover,selection,target,active,versi
     raw = null;
     check();
     if (!valid || candidate.id !== selection.archive.actor) fail();
-    binding = bindOwnerAuthRequest(selection,anchor,request);
-    const operation = Object.freeze({operationId:binding.operationId,operationType:binding.operationKind,
+    operationPins = bindOwnerAuthRequest(selection,anchor,request);
+    const operation = Object.freeze({operationId:operationPins.operationId,operationType:operationPins.operationKind,
       expectedVersion:head.version,previousCommitment:head.commitment,previousPosition:head.position});
-    scope = await beginOwnerRevisionScope(session,selection,binding);
+    scope = await beginOwnerRevisionScope(session,selection,operationPins);
     check();
     db.exec('BEGIN');
     const previous = inspectOperationalAuthRequest(db,anchor,request,candidate,undefined,Number((now().upper+999999n)/1000000n));
-    const logged = db.prepare('SELECT operation_type FROM main.posta_freshness_log WHERE operation_id=?').get(binding.operationId);
+    const logged = db.prepare('SELECT operation_type FROM main.posta_freshness_log WHERE operation_id=?').get(operationPins.operationId);
     db.exec('ROLLBACK');
     if (previous !== null) {
       if (logged?.operation_type !== 'auth-session') fail();
       check();
-      await endOwnerRevisionScope(session,scope,selection,binding);
+      await endOwnerRevisionScope(session,scope,selection,operationPins);
       scope = null;
       check();
       return previous;
@@ -518,7 +518,7 @@ async function commitLogin(session,client,handover,selection,target,active,versi
     const result = applyOperationalAuthRequest(tx,anchor,request,candidate,material);
     if (result.cookie.token !== material.token || result.cookie.expiresAt !== material.expiresAt) fail();
     const snapshot = finishMainCheckpointV2Mutation(gateway).commitment;
-    const commitment = appendJournal(tx,verifier,head,binding.operationId,binding.operationKind,position,nextVersion,snapshot);
+    const commitment = appendJournal(tx,verifier,head,operationPins.operationId,operationPins.operationKind,position,nextVersion,snapshot);
     check();
     active.commit();
     closeMainCheckpointV2Gateway(gateway);
@@ -535,7 +535,7 @@ async function commitLogin(session,client,handover,selection,target,active,versi
     await rpc('observe',confirmation,'CONFIRMED');
     check();
     if (BigInt(result.cookie.expiresAt)*1000000n <= now().upper) fail();
-    await endOwnerRevisionScope(session,scope,selection,binding);
+    await endOwnerRevisionScope(session,scope,selection,operationPins);
     scope = null;
     check();
     return result;
@@ -586,11 +586,11 @@ async function runOwnerRecovery(session,client,input,operation,mode,campaign=fal
     const cancel = mode === 'terminal' ? intent.operationKind === 'reconcile-uncommitted' : mode === 'cancel';
     const kind = cancel ? 'reconcile-uncommitted' : 'reconcile-committed';
     if ((campaign && cancel) || intent.operationKind !== kind || session.report.mode !== 'recovery') fail();
-    const binding = Object.freeze({...intent,action:'reconcile'});
+    const operationPins = Object.freeze({...intent,action:'reconcile'});
     const selection = captureOwnerRevisionLiveSelection(capturePlainData(input).selection);
-    const scope = await beginOwnerRevisionScope(session,selection,binding);
-    const result = await verifyPinned(session,client,input,true,undefined,undefined,undefined,{scope,binding,cancel,mode,campaign});
-    await endOwnerRevisionScope(session,scope,selection,binding);
+    const scope = await beginOwnerRevisionScope(session,selection,operationPins);
+    const result = await verifyPinned(session,client,input,true,undefined,undefined,undefined,{scope,operationPins,cancel,mode,campaign});
+    await endOwnerRevisionScope(session,scope,selection,operationPins);
     session.check();
     return result;
   } catch {
@@ -599,9 +599,9 @@ async function runOwnerRecovery(session,client,input,operation,mode,campaign=fal
   }
 }
 
-async function recoverOwnerOperation(session,client,audit,anchor,active,version,selection,authKey,{scope,binding,cancel,mode,campaign}) {
+async function recoverOwnerOperation(session,client,audit,anchor,active,version,selection,authKey,{scope,operationPins,cancel,mode,campaign}) {
   const {db} = active;
-  const {operationId,operationUuid,requestDigest} = binding;
+  const {operationId,operationUuid,requestDigest} = operationPins;
   const operationType = campaign ? 'campaign-revision' : 'auth-session';
   if (!campaign) {
     const expected = bindOwnerAuthRequest(selection,anchor,{
@@ -670,7 +670,7 @@ async function recoverOwnerOperation(session,client,audit,anchor,active,version,
   const head = await inspect();
   // The login cancellation path also calls rpc() before returning.
   // Initialize its dispatch context before either branch can run.
-  const permit = campaign ? createOwnerRevisionRecoveryPermit(session,scope,selection,binding,
+  const permit = campaign ? createOwnerRevisionRecoveryPermit(session,scope,selection,operationPins,
     {position:String(BigInt(head.position)-1n),version:String(BigInt(head.version)-2n),commitment:head.last.prior_commitment},
     {position:head.position,version:head.version,commitment:head.commitment},mode === 'terminal') : undefined;
   if (mode === 'cancel') return cancelUncommittedLogin({active,anchor,operationId,integrityKey:audit.target.integrityKey,
@@ -800,9 +800,9 @@ async function commitRevision(session,client,handover,selection,target,active,ve
   const args = Object.freeze({installationId:archive.installationId,storeId:archive.storeId,
     tenant:archive.tenantId,actor:archive.actor,campaign,operationId,payload});
   const inspection = captureOperationalAuthRequest({operation:'auth.inspect',session:write.session,operationId,payload:{}});
-  const binding = bindOwnerRevisionRequest(selection,args);
+  const operationPins = bindOwnerRevisionRequest(selection,args);
   let scope,verifier,gateway,permit,committed;
-  const now = () => assertOwnerRevisionScope(session,scope,selection,binding);
+  const now = () => assertOwnerRevisionScope(session,scope,selection,operationPins);
   function check() {
     fence();
     if (scope) now();
@@ -836,7 +836,7 @@ async function commitRevision(session,client,handover,selection,target,active,ve
   }
   async function finish(result) {
     check();
-    await endOwnerRevisionScope(session,scope,selection,binding);
+    await endOwnerRevisionScope(session,scope,selection,operationPins);
     scope = undefined;
     check();
     return result;
@@ -848,7 +848,7 @@ async function commitRevision(session,client,handover,selection,target,active,ve
     db.exec('BEGIN');
     const head = authenticateOwnerRevisionJournalHead(verifier,session,selection);
     db.exec('ROLLBACK');
-    scope = await beginOwnerRevisionScope(session,selection,binding);
+    scope = await beginOwnerRevisionScope(session,selection,operationPins);
     check();
     db.exec('BEGIN');
     authorize(db);
@@ -865,9 +865,9 @@ async function commitRevision(session,client,handover,selection,target,active,ve
     if (prior) return await finish(prior);
     if (head.count >= anchor.maxJournalEntries) fail();
     const position = nextCounter(head.position,1n), versionAfter = nextCounter(head.version,2n);
-    const operation = Object.freeze({operationId:binding.operationId,operationType:binding.operationKind,
+    const operation = Object.freeze({operationId:operationPins.operationId,operationType:operationPins.operationKind,
       expectedVersion:head.version,previousCommitment:head.commitment,previousPosition:head.position});
-    permit = createOwnerRevisionRpcPermit(session,scope,selection,binding,
+    permit = createOwnerRevisionRpcPermit(session,scope,selection,operationPins,
       {version:head.version,position:head.position,commitment:head.commitment},() => committed);
     await rpc('reserve',operation,'UNCERTAIN');
     await rpc('observe',operation,'PREPARED');
@@ -883,7 +883,7 @@ async function commitRevision(session,client,handover,selection,target,active,ve
     const windowEnd = campaignRevisionRequestWindowEndInTransaction(writer,args);
     const result = executeCampaignRevisionReceiptInTransaction(writer,args,timestamp(windowEnd));
     const snapshot = finishMainCheckpointV2Mutation(gateway).commitment;
-    const commitment = appendJournal(tx,verifier,head,binding.operationId,binding.operationKind,
+    const commitment = appendJournal(tx,verifier,head,operationPins.operationId,operationPins.operationKind,
       position,versionAfter,snapshot,permit);
     check();
     active.commit(() => {

@@ -25,6 +25,63 @@ export function createRevisionInspectionApplication(options) {
 }
 
 const revisionWrites = '/api/campaigns/:campaign/revision-operations/:operationId';
+const validAuthOperationId = value =>
+  typeof value === 'string' && /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(value);
+
+function sessionCookie(req) {
+  const value = readOperationalSessionCookie(req.headers.cookie);
+  if (value === null) throw new Error('Sessão inválida.');
+  return value;
+}
+
+function authLimiter() {
+  return rateLimit({windowMs:900000, limit:30, standardHeaders:'draft-8', legacyHeaders:false,
+    message:{error:'Muitas tentativas. Tente novamente mais tarde.'}});
+}
+
+function authRoute(operation, {appUrl, requestDomain, queueDepth, ownerLogin = false}) {
+  return async (req, res) => {
+    if (queueDepth() >= 32) return res.status(503).json({error:'Autenticação indisponível.'});
+    const supplied = req.headers['x-posta-operation-id'];
+    const operationId = supplied === undefined && !ownerLogin ? randomUUID() : supplied;
+    if (!validAuthOperationId(operationId)) return res.status(400).json({error:'Operação inválida.'});
+    if (ownerLogin && req.headers.cookie !== undefined) return res.status(400).json({error:'Sessão inválida.'});
+    let session;
+    try { session = sessionCookie(req); }
+    catch { return res.status(400).json({error:'Sessão inválida.'}); }
+    if (Buffer.byteLength(session) > 4096) return res.status(400).json({error:'Sessão inválida.'});
+    const payload = req.body ?? {};
+    const fields = operation === 'auth.login' ? ['email','password'] : [];
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload) ||
+        Object.keys(payload).length !== fields.length || Object.keys(payload).some(key => !fields.includes(key)) ||
+        (ownerLogin && fields.some(key => typeof payload[key] !== 'string')))
+      return res.status(400).json({error:'Pedido inválido.'});
+    res.set('X-Posta-Operation-Id', operationId);
+    try {
+      const response = await requestDomain({operation,operationId,session,payload});
+      if (response.status !== 200)
+        return res.status(response.status).json({error:response.status === 401 ? 'Autenticação recusada.' : 'Autenticação indisponível.'});
+      const result = response.result;
+      if (operation === 'auth.inspect') {
+        if (!result || result.demoAvailable !== false || result.registrationAvailable !== false) throw new Error('session unavailable');
+        const user = result.user === null ? null : Object.fromEntries(['id','name','email','tenant','demo','workspace'].map(key => [key,result.user[key]]));
+        return res.json({user,demoAvailable:false,registrationAvailable:false});
+      }
+      if (result?.ok !== true) throw new Error('authentication unavailable');
+      const options = {httpOnly:true,sameSite:'strict',secure:appUrl.startsWith('https://'),path:'/'};
+      if (operation === 'auth.login') {
+        const cookie = result.cookie;
+        const now = Date.now();
+        if (!cookie || typeof cookie.token !== 'string' || !/^[a-f0-9]{64}$/.test(cookie.token) ||
+            !Number.isSafeInteger(cookie.expiresAt) || cookie.expiresAt <= now ||
+            (ownerLogin && (Object.keys(result).length !== 2 || Object.keys(cookie).length !== 2)))
+          throw new Error('cookie unavailable');
+        res.cookie('posta_session',cookie.token,{...options,maxAge:Math.min(7*86400000,cookie.expiresAt-now)});
+      } else res.clearCookie('posta_session',options);
+      return res.json({ok:true});
+    } catch { return res.status(503).json({error:'Autenticação indisponível.'}); }
+  };
+}
 
 function revisionWriteRoute(requestDomain, queueDepth) {
   return async (req, res) => {
@@ -37,11 +94,10 @@ function revisionWriteRoute(requestDomain, queueDepth) {
   };
 }
 
-// Selected application entry only. FD7 still owns the authenticated grant,
-// session and scope. The regular application never selects this route here.
-export function createOwnerRevisionWriteApplication({channel, appUrl}) {
+function selectedApplication({channel, appUrl}, register) {
   const url = new URL(appUrl);
-  if (url.origin !== appUrl || !['http:', 'https:'].includes(url.protocol))
+  const localHttp = url.protocol === 'http:' && ['localhost','127.0.0.1','[::1]'].includes(url.hostname);
+  if (url.origin !== appUrl || (url.protocol !== 'https:' && !localHttp))
     throw new Error('application configuration unavailable');
   const app = express();
   app.disable('x-powered-by');
@@ -52,7 +108,6 @@ export function createOwnerRevisionWriteApplication({channel, appUrl}) {
     res.set('Cache-Control', 'no-store');
     next();
   });
-  app.use('/api', rateLimit({windowMs:60000, limit:300, standardHeaders:'draft-8', legacyHeaders:false}));
   let queued = 0;
   let tail = Promise.resolve();
   function enqueue(request) {
@@ -61,16 +116,37 @@ export function createOwnerRevisionWriteApplication({channel, appUrl}) {
     tail = work.catch(() => {});
     return work.finally(() => { queued--; });
   }
-  app.post(revisionWrites, (req, res, next) => {
+  function checkOrigin(req, res, next) {
     if ((req.headers.origin && req.headers.origin !== url.origin) ||
         (!req.headers.origin && req.headers['x-posta-request'] !== '1'))
       return res.status(403).json({error:'Origem inválida.'});
     next();
-  }, revisionJson(8192), revisionWriteRoute(enqueue, () => queued));
+  }
+  register(app, {appUrl, requestDomain:enqueue, queueDepth:() => queued, checkOrigin});
   app.use((_req, res) => res.status(503).json({error:'Operação indisponível.'}));
   app.use((error, _req, res, _next) =>
     res.status(error.type === 'entity.too.large' ? 413 : 400).json({error:'Pedido inválido.'}));
   return app;
+}
+
+// Selected application entry only. FD7 still owns the authenticated grant,
+// session and scope. The regular application never selects these routes here.
+export function createOwnerRevisionWriteApplication(options) {
+  return selectedApplication(options, (app, {checkOrigin, requestDomain, queueDepth}) => {
+    app.use('/api', rateLimit({windowMs:60000, limit:300, standardHeaders:'draft-8', legacyHeaders:false}));
+    app.post(revisionWrites, checkOrigin, revisionJson(8192), revisionWriteRoute(requestDomain, queueDepth));
+  });
+}
+
+export function createOwnerLoginApplication(options) {
+  return selectedApplication(options, (app, context) => {
+    app.post('/api/auth/login', (req, res, next) => {
+      const operationId = req.headers['x-posta-operation-id'];
+      if (validAuthOperationId(operationId)) res.set('X-Posta-Operation-Id', operationId);
+      next();
+    }, authLimiter(), context.checkOrigin, revisionJson(8192),
+    authRoute('auth.login', {...context, ownerLogin:true}));
+  });
 }
 
 function application({ channel, appUrl }, inspectionOnly) {
@@ -136,41 +212,6 @@ function application({ channel, appUrl }, inspectionOnly) {
     tail=work.catch(()=>{});
     return work.finally(()=>{queued-=1;});
   };
-  const sessionCookie = (req) => {
-    const value=readOperationalSessionCookie(req.headers.cookie);
-    if(value===null)throw new Error('Sessão inválida.');
-    return value;
-  };
-  const authLimiter=rateLimit({windowMs:900000,limit:30,standardHeaders:'draft-8',legacyHeaders:false,message:{error:'Muitas tentativas. Tente novamente mais tarde.'}});
-  const authRoute=(operation)=>async(req,res)=>{
-    if(queued>=32)return res.status(503).json({error:'Autenticação indisponível.'});
-    const supplied=req.headers['x-posta-operation-id'];
-    const operationId=supplied===undefined?randomUUID():supplied;
-    if(typeof operationId!=='string'||!/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(operationId))return res.status(400).json({error:'Operação inválida.'});
-    let session;try{session=sessionCookie(req);}catch{return res.status(400).json({error:'Sessão inválida.'});}
-    if(Buffer.byteLength(session)>4096)return res.status(400).json({error:'Sessão inválida.'});
-    const payload=req.body??{},fields=operation==='auth.login'?['email','password']:[];
-    if(!payload||typeof payload!=='object'||Array.isArray(payload)||Object.keys(payload).length!==fields.length||Object.keys(payload).some(key=>!fields.includes(key)))return res.status(400).json({error:'Pedido inválido.'});
-    res.set('X-Posta-Operation-Id',operationId);
-    try{
-      const response=await enqueueDomain({operation,operationId,session,payload});
-      if(response.status!==200)return res.status(response.status).json({error:response.status===401?'Autenticação recusada.':'Autenticação indisponível.'});
-      const result=response.result;
-      if(operation==='auth.inspect'){
-        if(!result||result.demoAvailable!==false||result.registrationAvailable!==false)throw new Error('session unavailable');
-        const user=result.user===null?null:Object.fromEntries(['id','name','email','tenant','demo','workspace'].map(key=>[key,result.user[key]]));
-        return res.json({user,demoAvailable:false,registrationAvailable:false});
-      }
-      if(result?.ok!==true)throw new Error('authentication unavailable');
-      const options={httpOnly:true,sameSite:'strict',secure:appUrl.startsWith('https://'),path:'/'};
-      if(operation==='auth.login'){
-        const cookie=result.cookie;
-        if(!cookie||typeof cookie.token!=='string'||!/^[a-f0-9]{64}$/.test(cookie.token)||!Number.isSafeInteger(cookie.expiresAt)||cookie.expiresAt<=Date.now())throw new Error('cookie unavailable');
-        res.cookie('posta_session',cookie.token,{...options,maxAge:Math.min(7*86400000,cookie.expiresAt-Date.now())});
-      }else res.clearCookie('posta_session',options);
-      return res.json({ok:true});
-    }catch{return res.status(503).json({error:'Autenticação indisponível.'});}
-  };
   app.post(ownerTestPath, async (req, res) => {
     const unavailable = {error:'Teste indisponível ou pendente de reconciliação.'};
     if (queued >= 32) return res.status(503).json(unavailable);
@@ -216,9 +257,11 @@ function application({ channel, appUrl }, inspectionOnly) {
       return res.json(readOwnerTestStatus(request,response.result));
     } catch { return res.status(503).json(unavailable); }
   });
-  app.get('/api/session',authRoute('auth.inspect'));
-  app.post('/api/auth/login',authLimiter,authRoute('auth.login'));
-  app.post('/api/auth/logout',authLimiter,authRoute('auth.logout'));
+  const authContext = {appUrl, requestDomain:enqueueDomain, queueDepth:() => queued};
+  const limitAuth = authLimiter();
+  app.get('/api/session',authRoute('auth.inspect',authContext));
+  app.post('/api/auth/login',limitAuth,authRoute('auth.login',authContext));
+  app.post('/api/auth/logout',limitAuth,authRoute('auth.logout',authContext));
   for(const action of ['pause','resume','cancel'])app.post(`/api/campaigns/:campaign/${action}`,async(req,res)=>{
     if(queued>=32)return res.status(503).json({error:'Fila indisponível.'});
     const campaign=req.params.campaign,operationId=req.headers['x-posta-operation-id']??randomUUID(),body=req.body??{};

@@ -47,6 +47,17 @@ def main():
     if sys.platform != 'linux' or os.geteuid() == 0 or os.environ.get('NODE_ENV') != 'test':
         raise RuntimeError('isolated test required')
     scenario = sys.argv[-1]
+    channels = ()
+    if scenario in ('http-writer', 'coordinator'):
+        # These independent stream sockets lead only to the local test peer.
+        # Reserve their launcher numbers before installing the FD6/7 pair.
+        channels = (23, 24)
+        for source, target in zip((6, 7), channels):
+            os.dup2(source, target)
+            os.set_blocking(target, False)
+            os.close(source)
+        if scenario == 'http-writer':
+            scenario = 'writer'
     grant_test = scenario.startswith('grant-')
     with os.fdopen(0 if grant_test else 4, 'rb') as pins:
         selection = json.loads(pins.read(4097))
@@ -193,7 +204,7 @@ def main():
         client.close()
     # FD3 is the Node test runner's private IPC. No second copy may keep it
     # alive after exec. The worker never owns the issuing end of FD6.
-    passed = tuple(clients) if grant_test else (3, *clients)
+    passed = tuple(clients) if grant_test else (3, *clients, *channels)
     environment = os.environ.copy()
     if grant_test:
         environment.update(NODE_ENV='production')

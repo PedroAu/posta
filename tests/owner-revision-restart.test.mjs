@@ -6,6 +6,7 @@ import {randomBytes,randomUUID} from 'node:crypto';
 import {once} from 'node:events';
 import {fstatSync,readFileSync,statSync,unlinkSync} from 'node:fs';
 import {DatabaseSync} from 'node:sqlite';
+import {parseStrictJson} from '../server/intake/strict-json.mjs';
 import {fileURLToPath} from 'node:url';
 import test from 'node:test';
 import {assertRevisionInspection,holdReader,inspectRequest,isolateOwnerRevision,setup} from './helpers/owner-revision-live.mjs';
@@ -17,10 +18,36 @@ import {captureOperationalV2AuthorityRequest,buildOperationalV2AuthorityResponse
 const worker = fileURLToPath(new URL('./helpers/owner-revision-restart.mjs',import.meta.url));
 const launcher = fileURLToPath(new URL('./helpers/owner-revision-restart.py',import.meta.url));
 
+// A peer for the coordinator's real FD23/24 loaders. Only synthetic
+// authority rows and signed observations are served in this lab.
+function serve(socket,maximum,handle,stop) {
+  let pending = Buffer.alloc(0),busy = false;
+  socket.on('error',stop);
+  socket.on('data',async chunk => {
+    try {
+      if (busy || pending.length + chunk.length > maximum) throw new Error('invalid peer frame');
+      pending = Buffer.concat([pending,chunk]);
+      const end = pending.indexOf(10);
+      if (end < 0) return;
+      if (end !== pending.length-1) throw new Error('overlapping peer frames');
+      const frame = parseStrictJson(pending.subarray(0,end),{maxBytes:maximum,maxDepth:6});
+      pending.fill(0);
+      pending = Buffer.alloc(0);
+      busy = true;
+      const reply = await handle(frame);
+      if (!Buffer.isBuffer(reply) || reply.includes(10) || reply.length+1 > maximum) throw new Error('invalid peer reply');
+      busy = false;
+      socket.write(Buffer.concat([reply,Buffer.from('\n')]));
+    } catch (error) { stop(error); }
+  });
+}
+
 async function run(role, data, handlers) {
-  const child = spawn('python3',['-I','-B',launcher,process.execPath,'--no-warnings',worker,role],{
+  const direct = role === 'coordinator' || (role === 'writer' && data.http);
+  const scenario = direct && role === 'writer' ? 'http-writer' : role;
+  const child = spawn('python3',['-I','-B',launcher,process.execPath,'--no-warnings',worker,scenario],{
     env:{PATH:process.env.PATH,NODE_ENV:'test',POSTA_TEST_SLICE:'1',INVOCATION_ID:randomBytes(16).toString('hex')},
-    stdio:['ignore','pipe','pipe','ipc','pipe','pipe'],serialization:'advanced',detached:true,
+    stdio:['ignore','pipe','pipe','ipc','pipe','pipe',...(direct ? ['pipe','pipe'] : [])],serialization:'advanced',detached:true,
   });
   let output = false, result, failure;
   // This detached test group owns the supervisor, coordinator and application.
@@ -49,6 +76,20 @@ async function run(role, data, handlers) {
     if (bytes.toString() === 'ledger-refused\n') throw new Error('ledger refused before dispatch');
     assert.equal(bytes.toString(),'ok\n');
   }
+  const witnessKinds = new Set();
+  let queries = 0;
+  if (direct) {
+    serve(child.stdio[6],16384,frame => {
+      if (frame.protocol !== 'POSTA_AUTHORITY_V2_DISPATCH_FRAME_V1' ||
+          Object.keys(frame).length !== 3 || typeof frame.body !== 'string') throw new Error('invalid dispatch');
+      queries++;
+      return handlers.read(frame.method,frame.body,authorize);
+    },stop);
+    serve(child.stdio[7],32768,frame => {
+      witnessKinds.add(frame.kind);
+      return handlers.witness(frame);
+    },stop);
+  }
   child.stdout.on('data',() => { output = true; });
   // Surface only Python source locations if the supervisor fails. Do not
   // include traceback text or protocol bytes in test diagnostics.
@@ -67,6 +108,7 @@ async function run(role, data, handlers) {
         result = message.result;
         return;
       }
+      if (direct) throw new Error('unexpected authority request over IPC');
       const {method,args,id} = message;
       assert.ok(Object.hasOwn(handlers,method));
       const reply = await handlers[method](...args,authorize);
@@ -79,6 +121,10 @@ async function run(role, data, handlers) {
   if (failure) throw failure;
   assert.deepEqual(status,[0,null],role+' supervisor '+trace.join(' '));
   assert.equal(output,false);
+  if (direct) {
+    assert.ok(queries >= 2);
+    assert.deepEqual(witnessKinds,new Set(['main','dlq']));
+  }
   assert.equal(result.supervisor,child.pid);
   assert.notEqual(result.pid,child.pid);
   return result;
@@ -568,9 +614,10 @@ test('pinned review and approval share one verified journal across supervisor re
     if (isolateOwnerRevision(t,import.meta.url,120000)) return;
     const restart = {};
     const {pair,session,password,dispatch} = await setup(t,{revision:true,restart});
-    const {common,login,handlers,revisionHandlers,revisionCalls} = wire(pair,session,password,dispatch,restart);
-    const logged = await run('writer',{...common,login},handlers);
-    assert.equal(logged.ok,true);
+    const {common,login,handlers,writes,revisionHandlers,revisionCalls} = wire(pair,session,password,dispatch,restart);
+    const {http:logged} = await run('writer',{...common,login,http:true},handlers);
+    assert.equal(logged.status,200);
+    assert.deepEqual(writes,['reserve','observe','confirm','observe']);
     const make = payload => ({operation:'campaign.revision.write',operationId:randomUUID(),
       session:logged.cookie.token,payload:{campaign:pair.selection.archive.campaign,request:payload}});
     async function write(request) {
@@ -774,4 +821,44 @@ test('a durable approval confirmation attempt with remote PREPARED never permits
     }),/supervisor rejected pending authority/);
     assert.deepEqual(revisionCalls,['reserve','observe','confirm','observe']);
     assert.ok(before.equals(readFileSync(restart.recordsPath)));
+  });
+
+test('HTTP login issues no cookie before confirmation and recovers a single session on the original UUID',
+  {skip:process.platform !== 'linux' || process.getuid() === 0}, async t => {
+    if (isolateOwnerRevision(t,import.meta.url,120000)) return;
+    const restart = {};
+    const {pair,session,password,dispatch} = await setup(t,{revision:true,restart});
+    const {common,login,handlers,writes} = wire(pair,session,password,dispatch,restart,'confirm');
+    const attempt = async input => (await run('writer',{...common,login:input,http:true},handlers)).http;
+    const wrong = {...login,payload:{...login.payload,password:randomUUID()}};
+    const denied = async input => {
+      const result = await attempt(input);
+      assert.equal(result.status,503);
+      assert.ok(!Object.hasOwn(result,'cookie'));
+    };
+    await denied(wrong);
+    assert.deepEqual(writes,[]);
+    await restart.reboot();
+    await denied(login);
+    assert.deepEqual(writes,['reserve','observe','confirm']);
+    await restart.reboot();
+    // Possession of the UUID never substitutes for password verification.
+    await denied(wrong);
+    await restart.reboot();
+    const recovered = await attempt(login);
+    assert.equal(recovered.status,200);
+    assert.ok(/^[a-f0-9]{64}$/.test(recovered.cookie.token));
+    await restart.reboot();
+    const replay = await attempt(login);
+    assert.equal(replay.status,200);
+    assert.ok(replay.cookie.token === recovered.cookie.token);
+    assert.deepEqual(writes,['reserve','observe','confirm']);
+    const db = new DatabaseSync(common.path,{readOnly:true});
+    try {
+      for (const table of ['login_operations','sessions','posta_freshness_log']) {
+        assert.equal(db.prepare('SELECT COUNT(*) n FROM '+table).get().n,1);
+      }
+      const saved = db.prepare('SELECT session_token FROM login_operations WHERE operation_id=?').get(login.operationId);
+      assert.ok(saved.session_token === recovered.cookie.token);
+    } finally { db.close(); }
   });

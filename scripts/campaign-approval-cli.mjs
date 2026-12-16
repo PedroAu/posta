@@ -5,6 +5,7 @@ import { resolve } from "node:path";
 import {campaignRevisionOperationIdValid, captureCampaignRevisionWritePayload, encodeCampaignRevisionWriteReply, validateCampaignRevisionWriteRejection} from '../server/campaign-revision-write-contract.mjs';
 import {campaignRevisionInspectionMaximum, validCampaignRevisionInspectId, validateCampaignRevisionInspection} from '../server/campaign-approval-inspection-contract.mjs';
 import {ownerTestInspectOperation,readOwnerTestStatus} from '../server/owner-test-contract.mjs';
+import {capturePlainData} from '../server/plain-data.mjs';
 import {parseStrictJson} from '../server/intake/strict-json.mjs';
 
 async function readJson(response, maximum) {
@@ -75,6 +76,69 @@ function apiOrigin(base) {
     throw new Error('URL deve ser uma origem HTTPS ou HTTP de loopback');
   }
   return url;
+}
+
+function ownerSessionCookie(headers, secure, startedAt) {
+  const cookies = headers.getSetCookie?.() ?? [headers.get('set-cookie')];
+  if (cookies.length !== 1 || !cookies[0]) throw new Error();
+  const [pair, ...attributes] = cookies[0].split(';');
+  const token = /^posta_session=([a-f0-9]{64})$/.exec(pair)?.[1];
+  if (!token) throw new Error();
+  const seen = new Set();
+  let maxAge;
+  let expires = Infinity;
+  for (const attribute of attributes) {
+    const [, name, value] = /^([a-z-]+)(?:=(.*))?$/i.exec(attribute.trim()) ?? [];
+    const key = name?.toLowerCase();
+    if (seen.has(key)) throw new Error();
+    seen.add(key);
+    if (key === 'max-age' && /^[1-9][0-9]{0,5}$/.test(value)) maxAge = Number(value);
+    else if (key === 'expires' && value) {
+      expires = Date.parse(value);
+      if (!Number.isFinite(expires) || new Date(expires).toUTCString() !== value) throw new Error();
+    } else if (!(key === 'httponly' && value === undefined ||
+                 key === 'secure' && secure && value === undefined ||
+                 key === 'path' && value === '/' ||
+                 key === 'samesite' && value?.toLowerCase() === 'strict')) throw new Error();
+  }
+  if (!seen.has('httponly') || !seen.has('path') || !seen.has('samesite') ||
+      (secure && !seen.has('secure')) || !maxAge || maxAge > 7 * 86400) throw new Error();
+  // Bound the local lifetime even when the server's clock is ahead.
+  const expiresAt = Math.min(expires, startedAt + maxAge * 1000);
+  if (expiresAt <= Date.now()) throw new Error();
+  return Object.freeze({token, expiresAt});
+}
+
+// Internal composition only. The CLI prints run() results, so keep login separate.
+export async function loginOwnerSession(base, input, operationId, fetcher = fetch) {
+  let response;
+  try {
+    const origin = apiOrigin(base);
+    const credentials = capturePlainData(input, ['email', 'password']);
+    const {email, password} = credentials;
+    if (!campaignRevisionOperationIdValid(operationId) || typeof email !== 'string' || !email.trim() ||
+        typeof password !== 'string' || !password || !email.isWellFormed() || !password.isWellFormed() ||
+        Array.from(password).length > 200) throw new Error();
+    const body = JSON.stringify(credentials);
+    if (Buffer.byteLength(body) > 8192) throw new Error();
+    const endpoint = new URL('/api/auth/login', origin).href;
+    const startedAt = Date.now();
+    response = await fetcher(new URL(endpoint), {
+      method: 'POST', redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(40000),
+      headers: {origin: origin.origin, 'content-type': 'application/json', 'x-posta-operation-id': operationId},
+      body,
+    });
+    if (response.status !== 200 || response.redirected || (response.url && response.url !== endpoint) ||
+        response.headers.get('x-posta-operation-id') !== operationId ||
+        response.headers.get('cache-control')?.toLowerCase() !== 'no-store') throw new Error();
+    const result = await readJson(response, 4096);
+    if (result?.ok !== true || Object.keys(result).length !== 1) throw new Error();
+    return ownerSessionCookie(response.headers, origin.protocol === 'https:', startedAt);
+  } catch {
+    throw new Error('Autenticação recusada ou indisponível.');
+  } finally {
+    if (response && !response.bodyUsed) await response.body?.cancel().catch(() => {});
+  }
 }
 
 // Deliberately separate from review/approve retries, login and logout.

@@ -1,14 +1,15 @@
-// Standalone read-only entry. No fallback to the ordinary domain loop, no
+// Standalone FD7 profiles. No fallback to the ordinary domain loop, no
 // second reader on FD6 and no access to the sender's command channel.
+import {types} from 'node:util';
 import {campaignRevisionWriteOperation} from '../campaign-revision-write-contract.mjs';
 import {campaignRevisionInspectOperation} from '../campaign-approval-inspection-contract.mjs';
 import {capturePlainData} from '../plain-data.mjs';
 import {requireSynchronousGuard} from './guard-result.mjs';
 import {consentDomainFailure} from './operational-consent-domain.mjs';
-import {closeOperationalDomainChannel,runGuardedOperationalDomainRequestLoop} from './operational-domain-channel.mjs';
-import {assertClosedOwnerRevisionLiveSelection} from './operational-owner-revision-scope.mjs';
+import {closeOperationalDomainChannel,runGuardedOperationalDomainRequestLoop,runGuardedOperationalDomainRequestOnce} from './operational-domain-channel.mjs';
+import {abortOwnerRevisionWrite,assertClosedOwnerRevisionLiveSelection} from './operational-owner-revision-scope.mjs';
 import {captureOwnerRevisionLiveSelection} from './owner-revision-selection.mjs';
-import {inspectPinnedOwnerRevision,verifyPinnedOwnerRevisionLive,writePinnedOwnerRevision} from './owner-revision-pinned.mjs';
+import {inspectPinnedOwnerRevision,loginPinnedOwnerRevision,verifyPinnedOwnerRevisionLive,writePinnedOwnerRevision} from './owner-revision-pinned.mjs';
 
 export async function runPinnedOwnerRevisionRequests(channel, session, client, input) {
   let watch;
@@ -44,7 +45,30 @@ export async function runPinnedOwnerRevisionRequests(channel, session, client, i
 
 // Dedicated one-operation FD7 profile. A second request needs a fresh
 // connection and witness bindings, even if the first result was lost.
-export async function runPinnedOwnerRevisionWrite(channel,session,client,input) {
+export function runPinnedOwnerRevisionWrite(channel,session,client,input) {
+  return runMutation(channel,session,client,input,runGuardedOperationalDomainRequestLoop,
+    campaignRevisionWriteOperation,writePinnedOwnerRevision);
+}
+
+export async function runPinnedOwnerLogin(channel,session,client,input) {
+  try {
+    await runMutation(channel,session,client,input,runGuardedOperationalDomainRequestOnce,
+      'auth.login',loginPinnedOwnerRevision);
+  } catch {
+    // A lost reply is not permission to replay the login on this pair.
+    abortOwnerRevisionWrite(session);
+    throw consentDomainFailure(503);
+  }
+}
+
+function discardPassword(payload) {
+  if (!payload || typeof payload !== 'object' || types.isProxy(payload)) return;
+  const field = Object.getOwnPropertyDescriptor(payload,'password');
+  if (field?.configurable) Reflect.deleteProperty(payload,'password');
+  else if (field?.writable) payload.password = '';
+}
+
+async function runMutation(channel,session,client,input,run,operation,handle) {
   let watch;
   try {
     const data = capturePlainData(input);
@@ -65,10 +89,16 @@ export async function runPinnedOwnerRevisionWrite(channel,session,client,input) 
         closeOperationalDomainChannel(channel);
       }
     },25);
-    await runGuardedOperationalDomainRequestLoop(channel,request => {
-      if (used || request.operation !== campaignRevisionWriteOperation) throw consentDomainFailure(503);
-      used = true;
-      return writePinnedOwnerRevision(session,client,pair,request);
+    await run(channel,request => {
+      try {
+        if (used || request.operation !== operation) throw consentDomainFailure(503);
+        used = true;
+        return handle(session,client,pair,request);
+      } finally {
+        // The pinned login synchronously captures its own validated request
+        // before its first await. Drop the original FD7 reference immediately.
+        if (operation === 'auth.login') discardPassword(request.payload);
+      }
     },check);
   } finally {
     clearInterval(watch);

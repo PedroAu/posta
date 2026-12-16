@@ -25,14 +25,21 @@ const canonical = (value) =>
 		: value;
 export function encodeOperationalDomainFrame(value, maximum) {
 	const bytes = Buffer.from(`${JSON.stringify(canonical(value))}\n`);
-	if (bytes.length > maximum) throw unavailable();
+	if (bytes.length > maximum) {
+		bytes.fill(0);
+		throw unavailable();
+	}
 	return bytes;
 }
 export function decodeOperationalDomainFrame(bytes, maximum) {
 	const value = parseStrictJson(bytes, { maxBytes: maximum, maxDepth: 5 });
-	if (!encodeOperationalDomainFrame(value, maximum).equals(bytes))
-		throw unavailable();
-	return value;
+	const encoded = encodeOperationalDomainFrame(value, maximum);
+	try {
+		if (!encoded.equals(bytes)) throw unavailable();
+		return value;
+	} finally {
+		encoded.fill(0);
+	}
 }
 function exact(value, fields) {
 	const data = capturePlainData(value, fields);
@@ -51,7 +58,7 @@ function socket(fd) {
 	};
 	return {
 		close,
-		async read(maximum, idle = false, deadline = idle ? Infinity : performance.now() + responseTimeout, inspection = false) {
+		async read(maximum, idle = false, deadline = idle ? Infinity : performance.now() + responseTimeout, inspection = false, scratch) {
 			let bytes = pending;
 			pending = Buffer.alloc(0);
 			while (!closed && performance.now() < deadline) {
@@ -68,11 +75,12 @@ function socket(fd) {
 				}
 				if (bytes.length >= maximum) throw unavailable();
 				try {
-					const chunk = Buffer.alloc(maximum + 1);
-					const count = readSync(fd, chunk, 0, chunk.length, null);
+					const chunk = scratch ?? Buffer.alloc(maximum + 1);
+					const offset = scratch ? bytes.length : 0;
+					const count = readSync(fd, chunk, offset, chunk.length - offset, null);
 					if (count <= 0) throw unavailable();
 					if (idle && !bytes.length) deadline = performance.now() + responseTimeout;
-					bytes = Buffer.concat([bytes, chunk.subarray(0, count)]);
+					bytes = scratch ? scratch.subarray(0, offset + count) : Buffer.concat([bytes, chunk.subarray(0, count)]);
 				} catch (error) {
 					if (!["EAGAIN", "EWOULDBLOCK"].includes(error.code)) throw error;
 					await delay();
@@ -209,11 +217,31 @@ export async function runGuardedOperationalDomainRequestLoop(channel, handle, gu
 	return runLoop(channel, handle, check);
 }
 
-async function runLoop(channel, handle, check) {
+// The login coordinator consumes exactly one request. Wait for every byte
+// of the guarded response before closing, including under backpressure.
+export async function runGuardedOperationalDomainRequestOnce(channel, handle, guard) {
+	if (typeof guard !== "function") throw unavailable();
+	const check = () => requireSynchronousGuard(guard(), "operational domain channel unavailable", false);
+	return runLoop(channel, handle, check, true);
+}
+
+// Credentials travel in both directions: a password in the request and
+// a session token in the reply. Never retain their raw bytes after decoding.
+async function readCredentialFrame(transport, maximum, idle, deadline) {
+	const scratch = Buffer.alloc(maximum + 1);
+	try {
+		return await transport.read(maximum, idle, deadline, false, scratch);
+	} finally {
+		scratch.fill(0);
+	}
+}
+
+async function runLoop(channel, handle, check, once = false) {
 	const state = channels.get(channel);
 	if (
 		!state ||
 		state.role !== "coordinator" ||
+		(once && state.sequence !== 0) ||
 		state.busy ||
 		state.closed ||
 		typeof handle !== "function"
@@ -229,7 +257,7 @@ async function runLoop(channel, handle, check) {
 	try {
 		while (!state.closed) {
 			check?.();
-			const request = exact(await state.transport.read(16384, true), [
+			const request = exact(once ? await readCredentialFrame(state.transport, 16384, true) : await state.transport.read(16384, true), [
 				"protocol",
 				"sequence",
 				"operation",
@@ -240,7 +268,10 @@ async function runLoop(channel, handle, check) {
 			if (
 				request.protocol !== protocol ||
 				!Number.isSafeInteger(request.sequence) ||
-				request.sequence !== state.sequence + 1
+				request.sequence !== state.sequence + 1 ||
+				// Reject invalid correlation data before even an error can echo it.
+				(once && (typeof request.operationId !== "string" ||
+					!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(request.operationId)))
 			)
 				throw unavailable();
 			check?.();
@@ -269,10 +300,11 @@ async function runLoop(channel, handle, check) {
 			};
 			if (request.operation === campaignRevisionInspectOperation && status === 200) {
 				await writeInspection(output, response);
-				continue;
+			} else {
+				await output.write(response, responseMaximum);
 			}
-			await output.write(response, responseMaximum);
 			if (status === 503) throw unavailable();
+			if (once) return;
 		}
 	} finally {
 		closeOperationalDomainChannel(channel);
@@ -332,7 +364,9 @@ export async function requestOperationalDomainOperation(channel, input) {
 		await state.transport.write({ protocol, sequence, ...request }, 16384);
 		const inspection = request.operation === campaignRevisionInspectOperation;
 		const end = performance.now() + responseTimeout;
-		const first = await state.transport.read(responseMaximum, false, end, inspection);
+		const first = request.operation === "auth.login"
+			? await readCredentialFrame(state.transport, responseMaximum, false, end)
+			: await state.transport.read(responseMaximum, false, end, inspection);
 		if (inspection && first.protocol === partProtocol) {
 			return await readInspection(state.transport, first, sequence, request.operationId, end);
 		}

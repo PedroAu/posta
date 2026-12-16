@@ -130,6 +130,33 @@ class IntakeReleaseTest(unittest.TestCase):
         self.assertNotIn(b"SESv2Client", bundle)
         self.assertEqual(loader, PACKAGER._loader_source(builtins))
 
+    def test_owner_login_review_and_recovery_bundle_under_the_same_restricted_policy(self):
+        # The selected entry is not imported by the ordinary launcher yet.
+        # Retain its exports explicitly so tree shaking cannot hide a failure.
+        entry = self.root / "owner-entry.mjs"
+        modules = {
+            "owner-revision-coordinator": ("runPinnedOwnerLogin", "runPinnedOwnerRevisionRequests",
+                                           "runPinnedOwnerRevisionWrite"),
+            "owner-revision-pinned": ("reconcilePinnedOwnerRevision", "observePinnedOwnerRevisionTerminal",
+                                      "reconcilePinnedOwnerLogin", "observePinnedOwnerLoginTerminal",
+                                      "cancelPinnedOwnerLogin"),
+        }
+        source = "".join("export { " + ", ".join(names) + " } from "
+                         + json.dumps(str(ROOT / "server/intake" / (module + ".mjs"))) + ";\n"
+                         for module, names in modules.items())
+        self._write(entry, source.encode(), 0o444)
+        workspace = self.root / "owner-build"
+        workspace.mkdir(mode=0o700)
+        bundle, loader = PACKAGER._bundle_entry(entry, os.geteuid(), workspace)
+        _, builtins = PACKAGER._strict_esbuild_metafile((workspace / "bundle-metafile.json").read_bytes())
+        self.assertTrue(set(builtins).issubset(PACKAGER.ALLOWED_BUILTINS))
+        for names in modules.values():
+            for name in names:
+                self.assertIn(name.encode(), bundle)
+        for client in (b"DynamoDBClient", b"SQSClient", b"SESv2Client"):
+            self.assertNotIn(client, bundle)
+        self.assertEqual(loader, PACKAGER._loader_source(builtins))
+
     def test_process_binding_remains_forbidden_by_source_policy(self):
         with self.assertRaisesRegex(RuntimeError, "unavailable"):
             PACKAGER._strict_source_policy(b'process.binding("fs");\n')
