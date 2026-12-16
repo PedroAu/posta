@@ -69,7 +69,7 @@ export function sourceBags(db,input,key,fence) {
   finally { db.exec('ROLLBACK'); }
 }
 
-export async function installFixture(db, input, integrityKey, assertFence) {
+export async function installFixture(db, input, integrityKey, assertFence, beforeCommit) {
   const options = configuration(db, input, integrityKey, assertFence);
   const history = (await loadMigrations()).filter(row => row.id >= '0001' && row.id <= '0018');
   db.exec('PRAGMA foreign_keys=ON; PRAGMA trusted_schema=OFF; PRAGMA recursive_triggers=ON; BEGIN IMMEDIATE');
@@ -92,6 +92,7 @@ export async function installFixture(db, input, integrityKey, assertFence) {
       db.prepare('INSERT INTO posta_freshness_head VALUES (1,?,?,?,?)').run(...Object.values(genesis));
       closeMainCheckpointV2Gateway(openMainCheckpointV2Gateway({ ...options, expectedRoot: built.root }));
       requireProof(bags === bagDigest(options, true) && assertFence());
+      beforeCommit?.();
       db.exec('COMMIT');
       return { bags, genesis };
     } finally { closeMainCheckpointV2(built); }

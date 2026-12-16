@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { generateKeyPairSync, randomBytes, randomUUID } from 'node:crypto';
-import { chmodSync, closeSync, fsyncSync, lstatSync, openSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { chmodSync, closeSync, constants, openSync, lstatSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { DatabaseSync } from 'node:sqlite';
@@ -10,6 +10,7 @@ import test from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { canonical, publicId, requireProof, sha, signStatement } from './helpers/legacy-v0-admin-contract.mjs';
 import { assemble, directory, reviewLab } from './helpers/legacy-v0-first-generation-review.mjs';
+import { confirmPhase, sealClone, writePhase } from './helpers/legacy-v0-first-generation-local.mjs';
 import { auditFirstGeneration } from './helpers/legacy-v0-first-generation-oracle.mjs';
 import { installFixture, sourceBags, verifyInstalled } from './helpers/legacy-v0-first-generation-checkpoint.mjs';
 import { authenticate, current, fileBody, image, intentBody, ownerBody, scope, verifyFile, verifyIntent } from './helpers/legacy-v0-first-generation-contract.mjs';
@@ -17,10 +18,13 @@ import { authenticate, current, fileBody, image, intentBody, ownerBody, scope, v
 const worker = fileURLToPath(new URL('./helpers/legacy-v0-first-generation-worker.mjs', import.meta.url));
 const challenge = () => randomBytes(32).toString('hex');
 
-function invoke(cwd, data) {
+function invoke(cwd, data, candidateFd) {
   const child = spawnSync(process.execPath, ['--no-warnings', worker], {
     cwd, input: JSON.stringify(data), encoding: 'utf8', env: { TMPDIR: tmpdir() },
+    stdio: candidateFd === undefined ? 'pipe' : ['pipe', 'pipe', 'pipe', candidateFd],
+    timeout: 30_000, killSignal: 'SIGKILL',
   });
+  assert.ifError(child.error);
   requireProof(child.stderr === '' && child.stdout.length <= 1024);
   if (data.crash) {
     requireProof(child.status === 42 && child.stdout === '');
@@ -30,17 +34,20 @@ function invoke(cwd, data) {
   return JSON.parse(child.stdout);
 }
 
-function persist(dir, phase, value) {
-  const path = join(dir, phase);
-  const body = JSON.stringify(value);
-  writeFileSync(path, body, { flag: 'wx', mode: 0o400, flush: true });
-  const fd = openSync(dir, 'r');
-  try { fsyncSync(fd); } finally { closeSync(fd); }
-  return () => {
-    const bytes = readFileSync(path, 'utf8');
-    requireProof(bytes === body);
-    return JSON.parse(bytes);
-  };
+function inventory(dir) {
+  return readdirSync(dir).sort().map(name => {
+    const path = join(dir, name);
+    const { dev, ino, mode, ctimeNs } = lstatSync(path, { bigint: true });
+    return [name, dev, ino, mode, ctimeNs, sha(readFileSync(path))];
+  });
+}
+
+class UncertainPhase extends Error {
+  constructor(phase) {
+    super(phase);
+    this.name = 'UncertainPhase';
+    this.state = 'UNKNOWN';
+  }
 }
 
 async function prepare(t, owner) {
@@ -103,7 +110,7 @@ function checkCorruption(t,original,packet,key) {
   }
 }
 
-async function controller(t) {
+async function controller(t, failures = {}) {
   const { pins, key, reviewer, evidence, sign } = await prepare(t, generateKeyPairSync('ed25519'));
   const authority = directory(t, 'posta-v0-first-authority-');
   const clone = directory(t, 'posta-v0-first-clone-');
@@ -128,10 +135,14 @@ async function controller(t) {
     } finally {contender.close();}
   };
   assertExcluded();
-  const load = persist(clone, 'intent', sign(id));
+  const initial = sign(id);
 
   let latest = {revision:-1};
-  const call = (action, packet, crash) => invoke(authority, { action, input: packet, nonce: challenge(), crash });
+  let stopped;
+  function call(action, packet, crash) {
+    requireProof(held() && !stopped);
+    return invoke(authority, { action, input: packet, nonce: challenge(), crash });
+  }
   function observe(revision, packet) {
     requireProof(held());
     const nonce = challenge();
@@ -147,6 +158,73 @@ async function controller(t) {
 
   const path = join(clone, 'main.sqlite');
   const file = pathToFileURL(path);
+  const records = new Map();
+  const interrupted = [];
+  function reconcile(phase) {
+    interrupted.push(phase);
+    const before = inventory(clone);
+    assertExcluded();
+    observe(phase === 'intent' ? 0 : 1, initial);
+    // A clone cannot be adopted on the strength of its contents alone.
+    // Even an absent path is ambiguous once clone creation was attempted.
+    const missingIdentity = phase === 'main.sqlite' && !records.has('created');
+    const sidecar = readdirSync(clone).some(name => name.startsWith('main.sqlite-'));
+    const ready = [...records].every(([name, digest]) => confirmPhase(clone, name, digest, 0o400));
+    if (!ready || missingIdentity || sidecar) {
+      stopped = before;
+      throw new UncertainPhase(phase);
+    }
+    assert.deepEqual(inventory(clone), before);
+  }
+
+  function persist(phase, value) {
+    const bytes = phase === 'main.sqlite' ? value : Buffer.from(JSON.stringify(value));
+    const digest = sha(bytes);
+    const crash = failures[phase];
+    if (phase !== 'main.sqlite') records.set(phase, digest);
+    if (crash) {
+      if (phase === 'main.sqlite') {
+        // Keep the synchronous control pipe small. Transfer only an open
+        // read-only handle to the same verified synthetic candidate.
+        const fd = openSync(evidence.candidate, constants.O_RDONLY | constants.O_NOFOLLOW);
+        try {
+          invoke(clone, { action: 'interrupt-write', phase, digest, size: bytes.length, crash }, fd);
+        } finally { closeSync(fd); }
+      } else {
+        invoke(clone, { action: 'interrupt-write', phase, body: bytes.toString('base64'), crash });
+      }
+      // Independent fault check: prove the process exited at the intended write.
+      const target = join(clone, phase);
+      if (crash === 'before') assert.equal(lstatSync(target, { throwIfNoEntry: false }), undefined);
+      else {
+        const expected = crash === 'partial' ? bytes.subarray(0, Math.floor(bytes.length / 2)) : bytes;
+        assert.equal(sha(readFileSync(target)), sha(expected));
+      }
+      reconcile(phase);
+    } else writePhase(clone, phase, bytes);
+    return () => {
+      const saved = readFileSync(join(clone, phase));
+      requireProof(sha(saved) === digest);
+      return JSON.parse(saved);
+    };
+  }
+  let readIntent;
+  function load() {
+    requireProof(!stopped);
+    readIntent ??= persist('intent', initial);
+    return readIntent();
+  }
+
+  function verifyCommit(packet, fence) {
+    const recovered = new DatabaseSync(path, { readOnly: true });
+    const copy = Buffer.from(key);
+    try {
+      recovered.exec('PRAGMA trusted_schema=OFF; PRAGMA foreign_keys=ON; PRAGMA recursive_triggers=ON');
+      packet.genesis = {...recovered.prepare('SELECT position,version,commitment,snapshot FROM posta_freshness_head WHERE singleton=1').get()};
+      verifyInstalled(recovered,packet,copy,fence);
+    } finally { copy.fill(0); recovered.close(); }
+  }
+
   async function build(interrupt=false) {
     const packet = load();
     verifyIntent(packet, pins);
@@ -154,31 +232,26 @@ async function controller(t) {
     requireProof(await evidence.observe() === pins.observed);
     const bytes = readFileSync(evidence.candidate);
     requireProof(sha(bytes) === packet.candidate);
-    persist(clone,'creating',[packet.t,packet.candidate]);
-    writeFileSync(path, bytes, { flag: 'wx', mode: 0o600, flush: true });
+    persist('creating',[packet.t,packet.candidate]);
+    persist('main.sqlite', bytes);
     const { dev, ino } = lstatSync(path, { bigint: true });
-    const created=persist(clone, 'created', [packet.t, String(dev), String(ino)]);
+    const created=persist('created', [packet.t, String(dev), String(ino)]);
     const fence = () => {
       const now = lstatSync(path, { bigint: true });
       return held() && now.isFile() && now.nlink === 1n && now.dev === dev && now.ino === ino;
     };
+    requireProof(fence() && confirmPhase(clone,'main.sqlite',packet.candidate,0o600));
     const copy = Buffer.from(key);
     try {
-      if (interrupt) {
+      if (interrupt || failures.commit) {
         const source=new DatabaseSync(path,{readOnly:true});
         try { packet.bags=sourceBags(source,packet,copy,fence); } finally { source.close(); }
         const proof=observe(1,packet);
-        invoke(clone,{action:'interrupt-after-commit',input:packet,pins,...proof,secret:key.toString('hex'),
-          created:created(),crash:'after-commit'});
-        assertExcluded();
-        observe(1,load());
+        invoke(clone,{action:'interrupt-commit',input:packet,pins,...proof,secret:key.toString('hex'),
+          created:created(),crash:failures.commit ?? 'after-commit'});
+        reconcile('commit');
         requireProof(fence() && await evidence.observe()===pins.observed);
-        const recovered=new DatabaseSync(path,{readOnly:true});
-        try {
-          recovered.exec('PRAGMA trusted_schema=OFF; PRAGMA foreign_keys=ON; PRAGMA recursive_triggers=ON');
-          packet.genesis={...recovered.prepare('SELECT position,version,commitment,snapshot FROM posta_freshness_head WHERE singleton=1').get()};
-          verifyInstalled(recovered,packet,copy,fence);
-        } finally { recovered.close(); }
+        verifyCommit(packet, fence);
       } else {
         const db = new DatabaseSync(path);
         try { Object.assign(packet, await installFixture(db, packet, copy, fence)); }
@@ -187,16 +260,30 @@ async function controller(t) {
     } finally { copy.fill(0); }
     requireProof(fence() && await evidence.observe()===pins.observed);
     observe(1, packet);
-    chmodSync(path, 0o400);
+    if (failures.seal) {
+      const digest = sha(readFileSync(path));
+      invoke(clone, {action:'interrupt-seal', dev:String(dev), ino:String(ino), digest, crash:failures.seal});
+      assert.equal(lstatSync(path).mode & 0o777, failures.seal === 'before' ? 0o600 : 0o400);
+      reconcile('seal');
+      requireProof(fence() && sha(readFileSync(path)) === digest);
+      verifyCommit(packet, fence);
+      if ((lstatSync(path).mode & 0o777) === 0o600) sealClone(clone);
+      requireProof(confirmPhase(clone, 'main.sqlite', digest, 0o400));
+    } else sealClone(clone);
     packet.file = image(file);
     const receipt = reviewer.sign(fileBody(packet));
     packet.fileSignature = receipt.signature;
     packet.f = authenticate(pins.custodian, receipt.body, receipt.signature);
     verifyFile(packet, pins);
-    return persist(clone, 'sealed', packet);
+    const read = persist('sealed', packet);
+    const saved = read();
+    verifyFile(saved,pins);
+    requireProof(fence() && canonical(image(file)) === canonical(saved.file));
+    return read;
   }
 
   async function reopen(packet) {
+    requireProof(!stopped);
     verifyFile(packet, pins);
     const proof = observe(2, packet);
     requireProof(await evidence.observe() === pins.observed && canonical(image(file)) === canonical(packet.file));
@@ -207,7 +294,18 @@ async function controller(t) {
     requireProof(await evidence.observe() === pins.observed && canonical(image(file)) === canonical(packet.file));
     return report;
   }
-  return { load, build, call, observe, reopen, pins, clone, authority, checkCorruption:packet=>checkCorruption(t,path,packet,key) };
+  async function assertStopped(revision) {
+    assertExcluded();
+    observe(revision, initial);
+    assert.throws(load);
+    assert.throws(() => call('reserve', initial));
+    assert.throws(() => call('bind', initial));
+    await assert.rejects(build());
+    await assert.rejects(reopen(initial));
+    assert.deepEqual(inventory(clone), stopped);
+    assert.ok(await evidence.observe() === pins.observed);
+  }
+  return { load, build, call, observe, reopen, pins, clone, authority, interrupted, assertStopped, checkCorruption:packet=>checkCorruption(t,path,packet,key) };
 }
 
 test('AC4: reject invalid owner, reconcile lost replies and project the exact sealed 0018 in a fresh process', async t => {
@@ -321,3 +419,46 @@ test('AC4: concurrent valid reviews in different slots contend for one installat
   authenticate(authority, current(repeated.nonce, 1, packets[i].t, '-'), repeated.reply.signature);
   assert.equal((await contend(dir, packets[1 - i])).reply, null);
 });
+
+// The authority and exclusive controller survive each local process exit.
+// One attempt per scenario. Reconfirm complete writes, never replay a write.
+for (const boundary of ['before','written','file-synced','dir-synced']) {
+  const failures = boundary === 'before' ? { seal: boundary }
+    : { intent: boundary, creating: boundary, created: boundary, seal: boundary, sealed: boundary };
+  test(`AC4: reconcile ${boundary} at ${Object.keys(failures).join('/')} and bind the same inode`, async t => {
+    const lab = await controller(t, failures);
+    const packet = lab.load();
+    assert.ok(lab.call('reserve', packet));
+    const read = await lab.build();
+    assert.deepEqual(lab.interrupted, Object.keys(failures));
+    const before = inventory(lab.clone);
+    const saved = read();
+    assert.deepEqual(JSON.parse(readFileSync(join(lab.clone, 'created'))), [packet.t, ...saved.file.slice(0,2)]);
+    assert.ok(lab.call('bind', saved));
+    lab.observe(2, saved);
+    assert.equal((await lab.reopen(read())).activationPermitted, false);
+    assert.deepEqual(inventory(lab.clone), before);
+  });
+}
+
+for (const [phase, crashes] of [
+  ['intent', ['before','partial']],
+  ['creating', ['before','partial']],
+  ['main.sqlite', ['before','partial','written','file-synced','dir-synced']],
+  ['created', ['before','partial']],
+  ['commit', ['before-commit']],
+  ['sealed', ['before','partial']],
+]) {
+  for (const crash of crashes) {
+    test(`AC4: stop UNKNOWN without overwriting after ${phase} / ${crash}`, async t => {
+      const lab = await controller(t, { [phase]: crash });
+      await assert.rejects(async () => {
+        const input = lab.load();
+        assert.ok(lab.call('reserve', input));
+        await lab.build();
+      }, { name:'UncertainPhase', state:'UNKNOWN', message:phase });
+      assert.deepEqual(lab.interrupted, [phase]);
+      await lab.assertStopped(phase === 'intent' ? 0 : 1);
+    });
+  }
+}

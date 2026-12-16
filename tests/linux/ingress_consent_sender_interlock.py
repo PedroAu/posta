@@ -1,6 +1,7 @@
 """Linux-only process interleavings for Story 0.2.1. No provider or network."""
 from contextlib import ExitStack, closing
 import fcntl
+import runpy
 import json
 import os
 from pathlib import Path
@@ -8,6 +9,7 @@ import select
 import signal
 import socket
 import sqlite3
+import stat
 import struct
 import subprocess
 import sys
@@ -56,6 +58,27 @@ def channel(fd):
     return sock
 
 
+def clean_end(peer):
+    # SOCK_SEQPACKET also returns zero bytes for an empty datagram. PASSCRED
+    # distinguishes it from EOF, including when a later packet is queued.
+    assert peer.getsockopt(socket.SOL_SOCKET, socket.SO_PASSCRED)
+    data, ancillary, flags, _ = peer.recvmsg(1, socket.CMSG_SPACE(CRED.size))
+    return not (data or ancillary or flags)
+
+
+def check_drain():
+    left, right = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+    with left, right:
+        left.settimeout(2)
+        left.setsockopt(socket.SOL_SOCKET, socket.SO_PASSCRED, 1)
+        assert right.send(b'') == 0
+        assert right.send(b'later') == 5
+        right.close()
+        assert not clean_end(left)
+        assert left.recv(16) == b'later'
+        assert clean_end(left)
+
+
 def coordinator(case, sender_fd, supervisor_fd):
     sender, supervisor = channel(sender_fd), channel(supervisor_fd)
     with GLOBAL.open('rb') as fence:
@@ -92,14 +115,39 @@ def coordinator(case, sender_fd, supervisor_fd):
         assert outcome in (challenge + b'written', challenge + b'refused')
         reply(outcome[len(challenge):].decode())
         assert input() == 'drained'
-        assert sender.recv(1) == b''
+        assert clean_end(sender)
 
 
-def sender(generation, gate, control_fd, output_fd):
+def local_tls(*, server):
+    helper = runpy.run_path(str(Path(__file__).with_name('ingress_consent_tls.py')))
+    return helper['LocalTLS'](server=server)
+
+
+def tls_sender(generation, gate, control_fd):
+    sender(generation, gate, control_fd, tls=local_tls(server=False))
+
+
+def sender(generation, gate, control_fd, output_fd=None, *, fault=None, tls=None):
     gate = int(gate)
-    control, output = channel(control_fd), channel(output_fd)
+    control = channel(control_fd)
     assert fcntl.fcntl(gate, fcntl.F_GETFL) & os.O_ACCMODE == os.O_RDONLY
+    if output_fd is None:
+        custody = runpy.run_path(str(Path(__file__).with_name('ingress_consent_custody.py')))
+        try:
+            output = custody['open_output'](gate, control, fail_seal=fault == 'failed-seal')
+        except RuntimeError as error:
+            if fault == 'socket-stderr' and str(error) == 'control pipes':
+                os._exit(71)
+            if fault == 'failed-seal' and str(error) == 'simulated second filter failure':
+                os._exit(72)
+            raise
+        reply('contained')
+    else:
+        output = channel(output_fd)
+    if tls:
+        tls.handshake(output)
     job = input().encode()
+    first_packet = tls.prepare(bytes.fromhex(input())) if tls else job
     reply('received')
     assert input() == 'resume'
     lock(gate, fcntl.F_RDLCK)
@@ -119,7 +167,10 @@ def sender(generation, gate, control_fd, output_fd):
             reply('aborted')
             return
         if os.path.samestat(os.fstat(gate), GATE.lstat()):
-            assert output.sendmsg([job], [], socket.MSG_DONTWAIT | socket.MSG_NOSIGNAL) == len(job)
+            flags = socket.MSG_DONTWAIT | socket.MSG_NOSIGNAL
+            # The contained Unix profile bans ancillary messages on every fd.
+            sent = output.send(first_packet, flags) if output_fd is None else output.sendmsg([first_packet], [], flags)
+            assert sent == len(first_packet)
             reply('written')
             assert input() == 'resume'
             outcome = b'written'
@@ -193,6 +244,8 @@ def supervisor(pid, generation, attempt, peer=None):
 def expect(child, message):
     assert select.select([child.stdout], [], [], 6)[0], message
     actual = child.stdout.readline().strip()
+    if not actual and child.stderr is not None:
+        raise AssertionError((message, child.stderr.read()[-1200:]))
     assert actual == message, (actual, message)
 
 
@@ -217,18 +270,32 @@ def global_busy():
         raise AssertionError('global released before drain')
 
 
+def failed_setup(fault, generation, gate, control_fd):
+    sender(generation, gate, control_fd, fault=fault)
+
+
 def run(case, generation, attempt):
-    assert case in ('before', 'after', 'queued', 'stopped', 'leaked', *REFUSALS, *INTERRUPTIONS)
+    failure = case in ('socket-stderr', 'failed-seal')
+    tls = local_tls(server=True) if case.startswith('tls-') else None
+    request = sys.stdin.buffer.read(8193) if tls else None
+    if tls:
+        assert 0 < len(request) <= 8192
+        case = case.removeprefix('tls-')
+    contained = failure or tls is not None or case.startswith('contained-')
+    if contained:
+        case = case.removeprefix('contained-')
+        assert failure or case in ('before', 'after', 'stopped', 'queued', 'disconnected')
+    assert failure or case in ('before', 'after', 'queued', 'stopped', 'leaked', *REFUSALS, *INTERRUPTIONS)
     refused = case == 'before' or case in REFUSALS
     assert LOCK.size == 32 and struct.calcsize('P') == 8
     GLOBAL.touch(exist_ok=False)
     GATE.touch(exist_ok=False)
     payload = attempt.encode()
     with ExitStack() as stack:
-        def launch(role, *args, fds=()):
+        def launch(role, *args, fds=(), stderr=None):
             child = stack.enter_context(subprocess.Popen(
                 [sys.executable, '-I', '-B', __file__, role, *map(str, args), *map(str, fds)],
-                stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, pass_fds=fds))
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=stderr, text=True, pass_fds=fds))
             stack.callback(kill, child)
             return child
 
@@ -237,18 +304,58 @@ def run(case, generation, attempt):
             left.settimeout(5)
             return stack.enter_context(left), stack.enter_context(right)
 
-        sink, output = pair()
-        sink.setsockopt(socket.SOL_SOCKET, socket.SO_PASSCRED, 1)
-        if case == 'leaked':
-            # Deliberately violate sole custody. No live sender fd remains in
-            # the observer after launch, but the kernel queue retains one.
-            held, rights = pair()
-            assert socket.send_fds(rights, [b'copy'], [output.fileno()]) == 4
         user, relay = pair()
+        relay.setsockopt(socket.SOL_SOCKET, socket.SO_PASSCRED, 1)
         authority, link = pair()
         with GATE.open('rb') as read_only:
-            writer = launch('sender', generation, fds=(read_only.fileno(), user.fileno(), output.fileno()))
-        output.close()
+            initial = (read_only.fileno(), user.fileno())
+            if contained:
+                # Private, temporary working directory. No outbound endpoint
+                # ever exists in this controller, even before the sender runs.
+                assert stat.S_IMODE(os.stat('.').st_mode) == 0o700
+                with socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET) as listener:
+                    listener.settimeout(5)
+                    listener.setsockopt(socket.SOL_SOCKET, socket.SO_PASSCRED, 1)
+                    listener.bind('observer.sock')
+                    listener.listen(1)
+                    if failure:
+                        bad, capture = pair()
+                        capture.setsockopt(socket.SOL_SOCKET, socket.SO_PASSCRED, 1)
+                        writer = launch('failed-setup', case, generation, fds=initial,
+                                        stderr=bad if case == 'socket-stderr' else subprocess.PIPE)
+                        bad.close()
+                        user.close()
+                        assert writer.wait(5) == (71 if case == 'socket-stderr' else 72)
+                        assert writer.stdout.read() == '' and clean_end(relay)
+                        assert clean_end(capture)
+                        if case == 'failed-seal':
+                            with listener.accept()[0] as peer:
+                                peer.settimeout(2)
+                                assert clean_end(peer)
+                        assert not select.select([listener], [], [], 0)[0]
+                        # Test controller persists the veto. No session armed.
+                        mark_unknown()
+                        with closing(sqlite3.connect('file:notice.sqlite?mode=ro', uri=True)) as db:
+                            print(json.dumps([*state(db), POISON.exists()]))
+                        return
+                    writer = launch('tls-sender' if tls else 'sender', generation, fds=initial, stderr=subprocess.PIPE)
+                    expect(writer, 'contained')
+                    sink = stack.enter_context(listener.accept()[0])
+                    assert sink.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, CRED.size) == CRED.pack(
+                        writer.pid, os.getuid(), os.getgid())
+                    sink.settimeout(5)
+                os.unlink('observer.sock')
+                if tls:
+                    tls.handshake(sink)
+            else:
+                sink, output = pair()
+                if case == 'leaked':
+                    # Deliberately violate sole custody by queuing one copy.
+                    held, rights = pair()
+                    assert socket.send_fds(rights, [b'copy'], [output.fileno()]) == 4
+                writer = launch('sender', generation, fds=(*initial, output.fileno()))
+                output.close()
+        sink.setsockopt(socket.SOL_SOCKET, socket.SO_PASSCRED, 1)
         user.close()
         root = launch('coordinator', case, fds=(relay.fileno(), link.fileno()))
         relay.close()
@@ -262,8 +369,12 @@ def run(case, generation, attempt):
         gate = stack.enter_context(GATE.open('r+b'))
 
         def packet(pid):
-            msg, ancillary, flags, _ = sink.recvmsg(128, socket.CMSG_SPACE(CRED.size))
-            assert msg == payload and not flags
+            msg, ancillary, flags, _ = sink.recvmsg(16384, socket.CMSG_SPACE(CRED.size))
+            assert not flags
+            if tls:
+                tls.verify(msg, request, attempt)
+            else:
+                assert msg == payload
             credentials = CRED.pack(pid, os.getuid(), os.getgid())
             assert ancillary == [(socket.SOL_SOCKET, socket.SCM_CREDENTIALS, credentials)]
 
@@ -273,7 +384,8 @@ def run(case, generation, attempt):
             command(owner, 'contend', 'busy')
             assert state(db) == (generation, attempt, 'armed', 0)
 
-        command(writer, attempt, 'received')
+        command(writer, attempt + ('\n' + request.hex() if tls else ''), 'received')
+        assert not select.select([sink], [], [], 0)[0]
         global_busy()
         if case == 'before':
             command(owner, 'notice', 'notice')
@@ -310,7 +422,7 @@ def run(case, generation, attempt):
                 writer_blocked_by(gate.fileno(), writer.pid)
                 command(writer, 'resume', 'aborted')
                 assert writer.wait(5) == 0
-            assert sink.recv(128) == b''
+            assert clean_end(sink)
             owner.stdin.close()
             assert owner.wait(5) == 0
         elif case in ('stopped', 'leaked'):
@@ -336,7 +448,7 @@ def run(case, generation, attempt):
                 with channel(fd) as copy:
                     assert copy.send(payload) == len(payload)
                     packet(os.getpid())
-            assert sink.recv(128) == b''
+            assert clean_end(sink)
         else:
             if not refused:
                 command(writer, 'resume', 'written')
@@ -371,12 +483,12 @@ def run(case, generation, attempt):
                 global_busy()
                 command(root, 'drained')
                 assert root.wait(5) == 0
-            assert sink.recv(128) == b''
+            assert clean_end(sink)
             owner.stdin.close()
             assert owner.wait(5) == 0
         print(json.dumps([*state(db), POISON.exists()]))
 
 
 if __name__ == '__main__':
-    {'coordinator': coordinator, 'sender': sender, 'supervisor': supervisor,
+    {'check-drain': check_drain, 'tls-sender': tls_sender, 'failed-setup': failed_setup, 'coordinator': coordinator, 'sender': sender, 'supervisor': supervisor,
      'run': run}[sys.argv[1]](*sys.argv[2:])

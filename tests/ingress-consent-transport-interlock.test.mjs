@@ -27,22 +27,40 @@ const cases = {
   stopped:'sender lock survives supervisor, recovery and coordinator deaths',
   leaked:'negative control / queued descriptor writes after independent veto and sender death',
 };
-for (const [mode,label] of Object.entries(cases)) {
-  test('consent / sender interlock / '+label,{skip:process.platform !== 'linux'},t => {
+const profiles = ['before','after','stopped','queued','disconnected'];
+const contained = Object.fromEntries(profiles.map(mode => ['contained-'+mode,'contained Unix sender / '+cases[mode].replace('sendmsg','send')]));
+const tls = Object.fromEntries(profiles.map(mode => ['tls-'+mode,'SDK / local TLS record / '+cases[mode].replace('sendmsg','send')]));
+const setupFailures = {
+  'socket-stderr':'refuse a socket hidden in stderr before creating the endpoint',
+  'failed-seal':'simulated final filter failure aborts without challenge or packet',
+};
+for (const [scenario,label] of Object.entries({...cases,...contained,...tls,...setupFailures})) {
+  const mode = scenario.replace(/^(?:contained|tls)-/, '');
+  test('consent / sender interlock / '+label,{skip:process.platform !== 'linux'},async t => {
     const dir = mkdtempSync(join(tmpdir(),'posta-sender-interlock-'));
     t.after(() => rmSync(dir,{recursive:true,force:true}));
     const root = initializeSupervisor({dir});
+    const secure = Object.hasOwn(tls,scenario);
     const id = randomUUID();
+    const input = secure ? await (await import('./helpers/owner-ses-synthetic-request.mjs')).prepareSyntheticSesRequest(id) : undefined;
     assert.equal(supervisorAllows(root),true);
-    const run = spawnSync('/usr/bin/python3',['-I','-B',fixture,'run',mode,root.generation,id],{
-      cwd:dir,encoding:'utf8',timeout:25000,env:{NODE_ENV:'test'},
+    const run = spawnSync('/usr/bin/python3',['-I','-B',fixture,'run',scenario,root.generation,id],{
+      input,cwd:dir,encoding:'utf8',timeout:25000,env:{NODE_ENV:'test'},
     });
     assert.ifError(run.error);
     assert.equal(run.status,0,run.stderr);
     const unknown = mode === 'stopped' || mode === 'leaked';
-    assert.deepEqual(JSON.parse(run.stdout),[
+    assert.deepEqual(JSON.parse(run.stdout),Object.hasOwn(setupFailures,mode) ? [root.generation,null,'idle',0,true] : [
       root.generation,id,mode === 'after'?'started':'armed',Number(!unknown && !Object.hasOwn(refusals,mode)),unknown,
     ]);
     assert.equal(supervisorAllows(root),false);
   });
 }
+
+test('consent / an empty Unix packet cannot conceal a queued write as EOF',{skip:process.platform !== 'linux'},() => {
+  const run = spawnSync('/usr/bin/python3',['-I','-B',fixture,'check-drain'],{
+    encoding:'utf8',timeout:5000,env:{NODE_ENV:'test'},
+  });
+  assert.ifError(run.error);
+  assert.equal(run.status,0,run.stderr);
+});

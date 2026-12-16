@@ -46,3 +46,27 @@ Criar `tests/ingress-consent-transport-interlock.test.mjs` e executar `node --te
 | Falha do aviso e do registro independente, restauração anterior à tentativa | Rejeitar reabertura e qualquer nova tentativa, inclusive com UUID diferente. |
 
 A aprovação desse ensaio comprovaria somente a ordenação local no transporte sintético. Continuam exigidas as provas de contenção do host, sessão real, persistência autenticada, cobertura das fontes e transporte efetivo.
+
+## Resultado do lote N em 16/12
+
+O [ensaio de transporte](../../tests/ingress-consent-transport-interlock.test.mjs) cobre a primeira escrita dos dados de aplicação em um canal Unix local. O handshake TLS acontece antes dela. A [criação da mensagem](../../server/delivery-core.mjs) e o SDK montam um POST com um único destinatário de exemplo. O [handler de laboratório](../../tests/helpers/owner-ses-synthetic-request.mjs) confere o conteúdo e a assinatura SigV4 com uma chave sintética e interrompe a chamada. Nenhuma resposta SES é fabricada. Só o controlador de laboratório encaminha os bytes ao escritor privado.
+
+O remetente tem três pipes distintos, a trava e o canal de controle. Ele usa um único thread, sem capacidades, com novos privilégios proibidos. O [primeiro filtro](../../tests/linux/ingress_consent_custody.py) bloqueia duplicação, herança, transferência de descritores e operações assíncronas antes de criar a saída. Durante a preparação de confiança, o limite de descritores só deixa um número disponível. O segundo filtro é aplicado depois da conexão local e antes do desafio. Nenhum dos dois permite enviar mensagens com dados auxiliares. O observador confere as credenciais do par e de cada pacote recebido.
+
+A [sessão local](../../tests/linux/ingress_consent_tls.py) usa TLS 1.3, certificado descartável do observador e buffers em memória, sem retomada de sessão. O remetente prepara um registro de aplicação antes de pedir a observação. Na seção protegida ele escreve com `send` não bloqueante no socket conectado. Essa variante separa a escrita da capacidade de transferir descritores permitida por `sendmsg` em Unix. O teste verifica no destino os bytes originais e o identificador da tentativa.
+
+| Condição | Evidência medida |
+| --- | --- |
+| Aviso anterior à resposta do supervisor | Nenhum registro de aplicação recebido. O handshake já estava completo. |
+| Aviso durante a primeira escrita | A trava identifica o remetente como leitor. O aviso espera a liberação e permanece após o registro de início. |
+| Resposta perdida | O destino ainda pode decifrar o pacote enfileirado. A tentativa continua bloqueada. |
+| Morte dos controladores com o escritor suspenso | Veto independente, sem pacote após conter o escritor. |
+| Coordenador desconectado antes da última observação | O escritor aborta e fecha a saída. |
+
+Os doze controles de `sendmsg` anteriores continuam ativos. O controle `leaked` ainda reproduz uma escrita tardia se outra ponta tiver sido enfileirada antes da contenção. O teste adicional de encerramento distingue um pacote vazio de EOF com `SO_PASSCRED` e `recvmsg`. As duas recusas na preparação preservam o estado fechado sem armar uma tentativa.
+
+### Fronteira que continua aberta
+
+O [remetente atual](../../scripts/owner-ses-runtime.mjs) chama `ses.send` depois de consumir a permissão. O [coordenador](../../server/intake/operational-owner-ses-coordinator.mjs) faz a última conferência antes do FD34. Nem esse instante nem o retorno do SDK identificam o primeiro byte entregue ao kernel pelo transporte HTTP assíncrono.
+
+Para validar um perfil instalável, vincular a requisição à tentativa persistida, à revisão aprovada, à sessão e à geração por canal autenticado. Exigir a mesma posse até o início real, tratar escrita parcial como início possível e conciliar toda perda de resposta. A prova local separa explicitamente o gerador Node do escritor Python. O Node não compartilha as restrições do processo Python. Esta prova não qualifica o adaptador TCP/TLS, o host, a autoridade externa, as credenciais de produção ou a continuidade da custódia após o último instante observado. Não altera a seleção de release, V4, V5 ou V6.
