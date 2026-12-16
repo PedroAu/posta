@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { negotiateClosedOwnerRevision, negotiateClosedOwnerRevisionLive } from '../../server/intake/operational-owner-revision-scope.mjs';
-import { createOperationalV2DispatchChannelFixture, createOperationalV2DispatchClient } from '../../server/intake/operational-v2-dispatch-client.mjs';
+import { assertOperationalV2DispatchClient, createOperationalV2DispatchChannelFixture, createOperationalV2DispatchClient } from '../../server/intake/operational-v2-dispatch-client.mjs';
 import { buildOperationalV2AuthorityResponse, captureOperationalV2AuthorityRequest } from '../../server/intake/operational-v2-authority-protocol.mjs';
 import { loadOperationalV2CoordinatorArtifactsFixture } from '../../server/intake/operational-v2-coordinator-artifact-loader-engine.mjs';
 import { createOperationalV2WitnessChannelFixture } from '../../server/intake/operational-v2-witness-channel.mjs';
@@ -167,6 +167,7 @@ export async function createOwnerRevisionOrigin(t, {physical = false, changeProo
     if (restart) Object.assign(restart,{witness:witnessTransport.exchange, read:transport.exchange});
     const channel = createOperationalV2DispatchChannelFixture(transport);
     const client = createOperationalV2DispatchClient({bindings, verifiedHandover:artifacts.verifiedHandover, channel});
+    if (restart) restart.authority = assertOperationalV2DispatchClient(client, "host");
     t.after(() => client.closeAndWait());
     return client;
   }

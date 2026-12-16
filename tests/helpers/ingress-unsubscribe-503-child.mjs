@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { once } from 'node:events';
-import { readFileSync, readdirSync, realpathSync, writeSync } from 'node:fs';
+import { chmodSync, existsSync, readFileSync, readdirSync, realpathSync, writeSync } from 'node:fs';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -11,6 +11,7 @@ import { createExperimentalCooperativeGlobalLock } from '../../server/intake/coo
 import {
   createOperationalIngressStagingFixture,
   finishOperationalIngressStagingClosed,
+  observeClosedIngressVeto,
   readOperationalIngressStaging,
   takeOperationalIngressStagedBody,
 } from '../../server/intake/operational-ingress-staging-channel.mjs';
@@ -25,15 +26,16 @@ assert.equal(process.env.NODE_ENV, 'test');
 assert.equal(process.platform, 'linux');
 assert.match(realpathSync(tmpdir()), /^\/tmp\/posta-503-[a-zA-Z0-9]+$/);
 const scenario = process.argv[2];
+const markerFault = scenario === 'evidence-marker-failure';
 const overflow = scenario === 'evidence-overflow';
 const disconnect = scenario === 'evidence-disconnect';
 const queueFault = overflow || disconnect;
 const serializeRequests = queueFault || scenario === 'evidence-serial-dispatch';
 const overlapping = serializeRequests || scenario === 'evidence-busy';
-const evidence = overlapping || ['evidence-manual', 'evidence-one-click', 'evidence-pair'].includes(scenario);
+const evidence = markerFault || overlapping || ['evidence-manual', 'evidence-one-click', 'evidence-pair'].includes(scenario);
 assert.ok(evidence || ['manual', 'one-click', 'unconfirmed', 'contended'].includes(scenario));
 const modes = overflow ? ['manual', 'one-click', 'one-click']
-  : overlapping || scenario === 'evidence-pair' ? ['manual', 'one-click']
+  : overlapping || markerFault || scenario === 'evidence-pair' ? ['manual', 'one-click']
   : [scenario.endsWith('one-click') ? 'one-click' : 'manual'];
 const token = evidence ? randomBytes(32).toString('hex') : 'fixture-secret-token';
 const route = (mode) => '/u/' + token + (mode === 'one-click' ? '/one-click' : '');
@@ -82,7 +84,7 @@ const server = createOperationalClosedIntakeServer({
   headersTimeoutMs: 3000,
   bodyTimeoutMs: 3000,
 });
-let posts = 0, firstResponse, previousProof, gap;
+let posts = 0, firstResponse, previousProof, gap, failedNotice;
 const occurrences = [];
 const secondArrived = Promise.withResolvers();
 const gapObserved = Promise.withResolvers();
@@ -95,7 +97,19 @@ function countPost(req) {
 function observe(req, res) {
   if (evidence) {
     const mode = req.url.endsWith('/one-click') ? 'one-click' : 'manual';
-    occurrences.push(ledger.reserveEvidenceNotice(root, mode, evidencePin));
+    if (markerFault && posts === 2) {
+      assert.throws(() => ledger.reserveEvidenceNotice(root, mode, evidencePin), (error) => {
+        assert.ok(error instanceof AggregateError);
+        const [notice, marker] = error.errors;
+        assert.equal(notice.code, 'ERR_SQLITE_ERROR');
+        // SQLite READONLY (8) and CANTOPEN (14) may carry extended codes.
+        assert.ok([8, 14].includes(notice.errcode & 0xff));
+        assert.equal(marker.code, 'EACCES');
+        assert.equal(marker.path, join(dir, 'unavailable'));
+        failedNotice = { sequence: posts, mode, noticeError: notice.code, markerError: marker.code };
+        return true;
+      });
+    } else occurrences.push(ledger.reserveEvidenceNotice(root, mode, evidencePin));
   } else registerNotice(root);
   if (overlapping && posts === 1) firstResponse = res;
   if (overlapping && posts === 2) {
@@ -135,7 +149,14 @@ async function receive(held, sequence, { beforeCapture, beforeFinish } = {}) {
   assert.equal(supervisorAllows(root), false);
   const received = new TextDecoder('utf-8', { fatal: true }).decode(body);
   const submit = () => f.coordinator.submitUnsubscribe(received);
-  if (evidence) {
+  if (markerFault && sequence === 2) {
+    held.assertHeld();
+    assert.equal(failedNotice?.sequence, sequence);
+    assert.equal(existsSync(join(dir, 'unavailable')), false);
+    assert.deepEqual(observeClosedIngressVeto(coordinator), { send: false, persistenceConfirmed: false });
+    // Use the receiver's ordinary closed result. The failed notice forbids
+    // even an attempted spool admission from this stage.
+  } else if (evidence) {
     held.assertHeld();
     const occurrence = occurrences[sequence - 1];
     assert.equal(occurrence.seq, sequence);
@@ -266,12 +287,18 @@ async function crash(held) {
     statuses = [];
     // FD32/33 serializes exchanges. Keep one competing lock across both clients.
     for (const [index, mode] of modes.entries()) {
-      const [, status] = await Promise.all([receive(held, index + 1), postOnce(mode)]);
-      statuses.push(status);
+      const failWrites = markerFault && index === 1;
+      if (failWrites) chmodSync(dir, 0o500);
+      try {
+        const [, status] = await Promise.all([receive(held, index + 1), postOnce(mode)]);
+        statuses.push(status);
+      } finally {
+        if (failWrites) chmodSync(dir, 0o700);
+      }
     }
   }
   const noticePin = occurrences.at(-1)?.signature;
-  const proof = JSON.stringify({ root, posts, statuses, evidencePin, noticePin, previousProof, gap });
+  const proof = JSON.stringify({ root, posts, statuses, evidencePin, noticePin, previousProof, gap, failedNotice });
   if (evidence) {
     held.assertHeld();
     assert.equal(proof.includes(token), false);

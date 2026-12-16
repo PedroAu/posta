@@ -12,15 +12,15 @@ import {
   createBoundPrivateAsyncRecovery,
 } from '../../server/intake/private-async-spool.mjs';
 import { recoverEvidence } from './ingress-503-evidence.mjs';
-import { supervisorAllows } from './ingress-consent-supervisor.mjs';
+import { registerFixtureIngressGap, supervisorAllows } from './ingress-consent-supervisor.mjs';
 import { createIngressMainExecutor } from './ingress-recovery-main-fixture.mjs';
 import { privateIntakeFixture } from './private-intake-fixture.mjs';
 
 assert.equal(process.env.NODE_ENV, 'test');
 assert.equal(process.platform, 'linux');
 const mode = process.argv[2];
-assert.ok(['admit', 'apply', 'repeat', 'corrupt', 'foreign'].includes(mode));
-const { root, evidencePin, noticePin, modes } = JSON.parse(readFileSync(0, 'utf8'));
+assert.ok(['admit', 'apply', 'repeat', 'corrupt', 'foreign', 'read-prefix', 'restore-veto'].includes(mode));
+const { root, evidencePin, noticePin, modes, failedNotice } = JSON.parse(readFileSync(0, 'utf8'));
 assert.equal(realpathSync(root.dir), root.dir);
 assert.match(root.dir, /^\/tmp\/posta-503-[a-zA-Z0-9]+\/posta-async-coordinator-[a-zA-Z0-9]+$/);
 assert.match(evidencePin, /^[a-f0-9]{64}$/);
@@ -60,10 +60,33 @@ function resolveToken(candidate) {
 }
 const f = privateIntakeFixture({ ordered: true, withGlobalLock, resolveToken }, root);
 try {
-  if (mode === 'corrupt' || mode === 'foreign') {
+  if (mode === 'read-prefix') {
+    // Control: the old proofs authenticate the local prefix, but this read-only
+    // probe has no evidence that all ingress reached the ledger.
+    await withGlobalLock(() => {
+      held.assertHeld();
+      assert.equal(supervisorAllows(root), false);
+      const entry = recoverEvidence(root, evidencePin, noticePin, 1, modes[0]);
+      assert.match(entry.deliveryId, /^[a-f0-9]{64}$/);
+      assert.ok(entry.reference.length);
+    });
+    assert.equal(f.external.prepare('SELECT count(*) n FROM log').get().n, 0);
+  } else if (mode === 'corrupt' || mode === 'foreign' || mode === 'restore-veto') {
+    if (mode === 'restore-veto') {
+      // The disposable parent observed the failed write independently of the
+      // restored files. Record that known gap before attempting recovery.
+      assert.deepEqual(failedNotice, {
+        sequence: 2, mode: 'one-click', noticeError: 'ERR_SQLITE_ERROR', markerError: 'EACCES',
+      });
+      await withGlobalLock(() => {
+        held.assertHeld();
+        registerFixtureIngressGap(root);
+        assert.equal(supervisorAllows(root), false);
+      });
+    }
     lookup = { handle: randomUUID(), sequence: 1 };
     const result = f.coordinator.submitUnsubscribe(mode === 'foreign' ? randomUUID() : lookup.handle);
-    if (mode === 'corrupt') {
+    if (mode !== 'foreign') {
       await assert.rejects(result, (error) => error instanceof Error && error === failed);
       assert.equal(lookup, undefined);
     } else {

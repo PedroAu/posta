@@ -1,6 +1,15 @@
 // Pre-activation only. Both sealed SQLite files must already be under a
 // continuous external writer fence. Never use immutable=1 on an active store.
-import {createHash} from 'node:crypto';
+import {createHash,randomBytes} from 'node:crypto';
+import {bindOwnerAuthRequest} from './owner-revision-operation.mjs';
+import {abortOwnerRevisionWrite,assertOwnerRevisionScope,beginOwnerRevisionScope,endOwnerRevisionScope} from './operational-owner-revision-scope.mjs';
+import {inspectOperationalV2DispatchHandover} from './operational-v2-dispatch-client.mjs';
+import {applyOperationalAuthRequest,discardOperationalAuthPassword,readOperationalLoginCandidate,
+  verifyOperationalLoginPassword} from './operational-auth-domain.mjs';
+import {authenticateOwnerRevisionJournalHead,closeFreshnessJournalVerifier,
+  createMainCheckpointV2JournalHeadVerifier,deriveFreshnessJournalEntryCommitment} from './freshness-journal-verifier.mjs';
+import {beginMainCheckpointV2Mutation,closeMainCheckpointV2Gateway,finishMainCheckpointV2Mutation,
+  openMainCheckpointV2Gateway} from './main-checkpoint-v2-gateway.mjs';
 import {fstatSync,lstatSync,readFileSync,readdirSync,realpathSync} from 'node:fs';
 import {dirname} from 'node:path';
 import {DatabaseSync} from 'node:sqlite';
@@ -28,10 +37,10 @@ const big = {bigint:true};
 const fileFields = ['dev','ino','nlink','uid','gid','mode','size','ctimeNs','mtimeNs'];
 const same = (a,b) => fileFields.every(k => a[k] === b[k]);
 
-function readOnly(fd) {
+function checkAccess(fd,write = false) {
   const flags = /^flags:\s+([0-7]+)$/m.exec(readFileSync('/proc/self/fdinfo/'+fd,'ascii'));
-  // Exclude writable access and O_PATH descriptors.
-  if (!flags || (Number.parseInt(flags[1],8) & 0o10000003) !== 0) fail();
+  // Reject O_PATH and implicit read-to-write upgrades.
+  if (!flags || (Number.parseInt(flags[1],8) & 0o10000003) !== (write ? 2 : 0)) fail();
 }
 
 function pinFile(input) {
@@ -53,7 +62,7 @@ function pinFile(input) {
   function inspect() {
     check();
     if (realpathSync(path) !== path) fail();
-    readOnly(fd);
+    checkAccess(fd);
   }
   inspect();
   return {check,inspect,fd,size:Number(file.size),file};
@@ -77,7 +86,7 @@ function copies(file,fd) {
 // The live file has a private directory and a different FD6 identity. SQLite
 // must replay a real WAL, never use the sealed immutable-file shortcut. Even
 // read-only WAL access can initialize sidecar files or update SHM read marks.
-function openActive(input, selection, databases) {
+function openActive(input, selection, databases, write = false) {
   const {fd,path} = exact(input,['fd','path']);
   if (!Number.isSafeInteger(fd) || fd < 3 || typeof path !== 'string' || realpathSync(path) !== path) fail();
   const owner = BigInt(process.geteuid());
@@ -95,7 +104,7 @@ function openActive(input, selection, databases) {
     return files;
   }
   const before = sidecars(), file = before[0];
-  readOnly(fd);
+  checkAccess(fd,write);
   if (String(file.dev) !== selection.activeMainDev || String(file.ino) !== selection.activeMainIno ||
       !same(file,fstatSync(fd,big)) || before.some(entry => entry && copies(entry,fd).length)) fail();
   const db = new DatabaseSync('file:/proc/self/fd/'+fd+'?mode=ro',{readOnly:true});
@@ -113,22 +122,74 @@ function openActive(input, selection, databases) {
     if (found.length !== 1) fail();
     return found[0];
   });
+  let committing = false, writer, writerHandles;
   function check() {
     if (!same(file,fstatSync(fd,big)) || !same(current,lstatSync(parent,big))) fail();
     const now = sidecars();
     for (const [i,entry] of opened.entries()) {
-      const matches = i === 2 ? identity : same;
+      const matches = i === 2 || (i === 1 && committing) ? identity : same;
       if (!now[i] || !matches(entry,now[i]) || !matches(entry,fstatSync(handles[i],big))) fail();
     }
   }
   function inspect() {
     check();
-    readOnly(fd);
-    readOnly(handles[0]);
-    if (realpathSync(path) !== path || opened.some(entry => copies(entry,fd).length !== 1)) fail();
+    checkAccess(fd,write);
+    checkAccess(handles[0]);
+    if (realpathSync(path) !== path) fail();
+    for (const [i,entry] of opened.entries()) {
+      const other = copies(entry,fd).filter(n => n !== handles[i]);
+      const extra = writerHandles?.[i];
+      if (extra === undefined ? other.length : other.length !== 1 || other[0] !== extra) fail();
+      if (extra !== undefined && i === 0) checkAccess(extra,true);
+    }
   }
   inspect();
-  return {file,check,inspect,db};
+  // Hold a read transaction while closing the writer to prevent a checkpoint
+  // on last writer close. Open RW only after a confirmed reservation.
+  function startWrite() {
+    if (!write || writer || db.isTransaction) fail();
+    inspect();
+    db.exec('BEGIN');
+    db.prepare('SELECT singleton FROM main.posta_freshness_head').get();
+    writer = new DatabaseSync('file:/proc/self/fd/'+fd+'?mode=rw');
+    writer.exec('PRAGMA trusted_schema=OFF; PRAGMA foreign_keys=ON; PRAGMA recursive_triggers=ON; PRAGMA busy_timeout=0; PRAGMA wal_autocheckpoint=0; PRAGMA synchronous=FULL');
+    if (writer.prepare('PRAGMA main.journal_mode').get().journal_mode !== 'wal' ||
+        writer.prepare('PRAGMA synchronous').get().synchronous !== 2 ||
+        writer.prepare('PRAGMA database_list').get().file !== path) fail();
+    writerHandles = opened.map((entry,i) => copies(entry,fd).find(n => n !== handles[i]));
+    if (writerHandles[0] === undefined || writerHandles[1] === undefined) fail();
+    inspect();
+    writer.exec('BEGIN IMMEDIATE');
+    return writer;
+  }
+  function stopWrite() {
+    if (!writer) return;
+    try {
+      if (writer.isTransaction) writer.exec('ROLLBACK');
+    } finally {
+      writer.close();
+      writer = undefined;
+      if (db.isTransaction) db.exec('ROLLBACK');
+      // SQLite on Unix can retain this exact MAIN fd until the last shared
+      // lock is released. Never accept any other duplicate or sidecar.
+      const retained = writerHandles?.[0];
+      writerHandles = retained !== undefined && copies(file,fd).includes(retained) ? [retained] : undefined;
+    }
+    inspect();
+  }
+  // Only the local synchronous transaction can advance the WAL. Preserve
+  // the descriptor and inode checks across COMMIT, then pin its new metadata.
+  function commit() {
+    if (!write || !db.isTransaction || !writer?.isTransaction || committing) fail();
+    inspect();
+    committing = true;
+    writer.exec('COMMIT');
+    inspect();
+    opened[1] = fstatSync(handles[1],big);
+    committing = false;
+    inspect();
+  }
+  return {file,check,inspect,db,commit,startWrite,stopWrite};
 }
 
 function pin(input, keys) {
@@ -154,7 +215,7 @@ function pin(input, keys) {
     for (const suffix of ['-wal','-shm','-journal']) {
       if (lstatSync(path+suffix,{throwIfNoEntry:false})) fail();
     }
-    if (sqliteFd !== undefined) readOnly(sqliteFd);
+    if (sqliteFd !== undefined) checkAccess(sqliteFd);
   }
   // SQLite may resolve /proc/self/fd/N to a pathname before reopening it.
   // Require exactly one additional kernel descriptor to this same inode.
@@ -250,7 +311,7 @@ function verifyLogin(db,anchor,selection,inspection,version,revision) {
   } finally { db.exec('ROLLBACK'); }
 }
 
-async function verifyPinned(session, client, input, live, inspection, revision) {
+async function verifyPinned(session, client, input, live, inspection, revision, login) {
   const databases = [], keys = [];
   try {
     if (process.platform !== 'linux') fail();
@@ -274,6 +335,11 @@ async function verifyPinned(session, client, input, live, inspection, revision) 
     if (new Set(pinned.map(({file}) => String(file.dev)+'/'+String(file.ino))).size !== pinned.length) fail();
     if (selection.mainDev !== target.snapshot.mainDev || selection.mainIno !== target.snapshot.mainIno ||
         selection.anchorSha256 !== createHash('sha256').update(target.snapshot.anchorBytes).digest('hex')) fail();
+    function independentFence() {
+      requireSynchronousGuard(data.assertFence(),message,false);
+      for (const pin of pinned) pin.check();
+      return true;
+    }
     function assertFence() {
       guard();
       for (const pin of pinned) pin.check();
@@ -291,13 +357,17 @@ async function verifyPinned(session, client, input, live, inspection, revision) 
           key.equals(source.snapshot.integrityKey) || key.equals(target.snapshot.integrityKey)) fail();
       const authKey = Buffer.from(key);
       keys.push(authKey);
-      const active = openActive(data.active,liveSelection,databases);
+      const active = openActive(data.active,liveSelection,databases,!!login);
       pinned.push(active);
       assertFence();
       const version = active.db.prepare('PRAGMA main.data_version').get().data_version;
       report = await verifyClosedOwnerRevisionLiveOrigin(session,client,
         {...audit,selection:liveSelection,activeDb:active.db,authKey});
       report = {...report,activeWalVerified:true};
+      if (login) {
+        assertFence();
+        outcome = await commitLogin(session,client,verifiedHandover,liveSelection,target,active,version,independentFence,login);
+      }
       if (inspection) {
         assertFence();
         outcome = verifyLogin(active.db,target.anchor,selection,inspection,version,revision);
@@ -306,7 +376,7 @@ async function verifyPinned(session, client, input, live, inspection, revision) 
     } else report = await verifyClosedOwnerRevisionOrigin(session,client,audit);
     assertFence();
     for (const pin of pinned) pin.inspect();
-    if (revision) return outcome;
+    if (revision || login) return outcome;
     return Object.freeze({...report,descriptorsVerified:true,migrationMaterialsVerified:true});
   } catch { fail(); }
   finally {
@@ -316,5 +386,132 @@ async function verifyPinned(session, client, input, live, inspection, revision) 
     }
     for (const key of keys) key.fill(0);
     if (failed) fail();
+  }
+}
+
+// Closed integration entry. No route or launcher selects this writer yet.
+// A mutation consumes the dispatch client. An uncertain result requires
+// reconciliation with a fresh client, never a second reservation here.
+export async function loginPinnedOwnerRevision(session,client,input,request) {
+  try {
+    const login = captureOperationalAuthRequest(request);
+    if (login.operation !== 'auth.login' || login.session !== '' || session.report.mode !== 'normal') fail();
+    return await verifyPinned(session,client,input,true,undefined,undefined,login);
+  } catch {
+    abortOwnerRevisionWrite(session);
+    throw consentDomainFailure(503);
+  }
+}
+
+function nextCounter(value,step) {
+  const next = BigInt(value)+step;
+  if (next > 18446744073709551615n) fail();
+  return String(next);
+}
+
+async function commitLogin(session,client,handover,selection,target,active,version,fence,raw) {
+  const {db} = active, {anchor} = target;
+  let verifier,gateway,candidate,scope,binding;
+  const now = () => assertOwnerRevisionScope(session,scope,selection,binding);
+  function check() {
+    fence();
+    if (!scope) assertClosedOwnerRevisionLiveSelection(session,selection);
+    else if (!now()) fail();
+    active.inspect();
+    if (inspectOperationalV2DispatchHandover(client,'host') !== handover ||
+        db.prepare('PRAGMA main.data_version').get().data_version !== version) fail();
+    return true;
+  }
+  const fields = ['installationId','generationId','epochId','storeId','policyVersion','genesis','maxRows','maxBytes','maxJournalEntries'];
+  const config = {...Object.fromEntries(fields.map(k => [k,anchor[k]])),db,integrityKey:target.snapshot.integrityKey,
+    assertFence:check,resourceKind:'main',orderedSpool:false};
+  async function rpc(method,payload,state) {
+    check();
+    const response = await client[method](payload);
+    check();
+    if (response.transport !== 'RESPONSE_RECEIVED' || response.remoteState !== state) fail();
+  }
+  try {
+    check();
+    verifier = createMainCheckpointV2JournalHeadVerifier(config);
+    db.exec('BEGIN');
+    const head = authenticateOwnerRevisionJournalHead(verifier,session,selection);
+    candidate = readOperationalLoginCandidate(db,anchor,raw);
+    db.exec('ROLLBACK');
+    const valid = await verifyOperationalLoginPassword(raw,candidate);
+    const request = discardOperationalAuthPassword(raw);
+    raw = null;
+    check();
+    if (!valid || candidate.id !== selection.archive.actor) fail();
+    binding = bindOwnerAuthRequest(selection,anchor,request);
+    const operation = Object.freeze({operationId:binding.operationId,operationType:binding.operationKind,
+      expectedVersion:head.version,previousCommitment:head.commitment,previousPosition:head.position});
+    scope = await beginOwnerRevisionScope(session,selection,binding);
+    check();
+    db.exec('BEGIN');
+    const previous = inspectOperationalAuthRequest(db,anchor,request,candidate,undefined,Number((now().upper+999999n)/1000000n));
+    const logged = db.prepare('SELECT operation_type FROM main.posta_freshness_log WHERE operation_id=?').get(binding.operationId);
+    db.exec('ROLLBACK');
+    if (previous !== null) {
+      if (logged?.operation_type !== 'auth-session') fail();
+      check();
+      await endOwnerRevisionScope(session,scope,selection,binding);
+      scope = null;
+      check();
+      return previous;
+    }
+    if (logged || head.count >= anchor.maxJournalEntries) fail();
+    const position = nextCounter(head.position,1n), nextVersion = nextCounter(head.version,2n);
+    await rpc('reserve',operation,'UNCERTAIN');
+    await rpc('observe',operation,'PREPARED');
+    const tx = active.startWrite();
+    check();
+    const current = tx.prepare('SELECT * FROM main.posta_freshness_head WHERE singleton=1').get();
+    if (['position','version','commitment','snapshot'].some(key => current[key] !== head[key])) fail();
+    gateway = openMainCheckpointV2Gateway({...config,db:tx,expectedRoot:head.snapshot});
+    beginMainCheckpointV2Mutation(gateway,head.snapshot);
+    const material = {token:randomBytes(32).toString('hex'),expiresAt:Number(now().lower/1000000n)+7*86400000};
+    const result = applyOperationalAuthRequest(tx,anchor,request,candidate,material);
+    if (result.cookie.token !== material.token || result.cookie.expiresAt !== material.expiresAt) fail();
+    const snapshot = finishMainCheckpointV2Mutation(gateway).commitment;
+    const commitment = deriveFreshnessJournalEntryCommitment(verifier,{
+      previousCommitment:head.commitment,operationId:binding.operationId,operationType:binding.operationKind,
+      position,version:nextVersion,snapshot,
+    });
+    const inserted = tx.prepare('INSERT INTO main.posta_freshness_log VALUES(?,?,?,?,?,?,?)')
+      .run(position,nextVersion,binding.operationId,binding.operationKind,head.commitment,snapshot,commitment);
+    const updated = tx.prepare(`UPDATE main.posta_freshness_head SET position=?,version=?,commitment=?,snapshot=?
+      WHERE singleton=1 AND position=? AND version=? AND commitment=? AND snapshot=?`)
+      .run(position,nextVersion,commitment,snapshot,head.position,head.version,head.commitment,head.snapshot);
+    if (inserted.changes !== 1 || updated.changes !== 1) fail();
+    check();
+    active.commit();
+    closeMainCheckpointV2Gateway(gateway);
+    gateway = undefined;
+    active.stopWrite();
+    const changed = db.prepare('PRAGMA main.data_version').get().data_version;
+    if (changed === version) fail();
+    version = changed;
+    const saved = db.prepare('SELECT * FROM main.posta_freshness_head WHERE singleton=1').get();
+    if (saved.position !== position || saved.version !== nextVersion || saved.commitment !== commitment ||
+        saved.snapshot !== snapshot) fail();
+    const confirmation = Object.freeze({...operation,position,nextCommitment:commitment});
+    await rpc('confirm',confirmation,'UNCERTAIN');
+    await rpc('observe',confirmation,'CONFIRMED');
+    check();
+    if (BigInt(result.cookie.expiresAt)*1000000n <= now().upper) fail();
+    await endOwnerRevisionScope(session,scope,selection,binding);
+    scope = null;
+    check();
+    return result;
+  } finally {
+    candidate?.password_bytes.fill(0);
+    try {
+      active.stopWrite();
+      if (db.isTransaction) db.exec('ROLLBACK');
+    } finally {
+      if (gateway) closeMainCheckpointV2Gateway(gateway);
+      if (verifier) closeFreshnessJournalVerifier(verifier);
+    }
   }
 }

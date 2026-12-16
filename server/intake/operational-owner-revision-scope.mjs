@@ -3,7 +3,7 @@ import {captureTrustedClock} from './supervisor-clock-sample.mjs';
 import {parseStrictJson} from './strict-json.mjs';
 // A matched transcript does not authenticate the MAIN origin or grant access.
 import {createHash, randomBytes} from 'node:crypto';
-import {fstatSync, readSync, writeSync} from 'node:fs';
+import {closeSync, fstatSync, readSync, writeSync} from 'node:fs';
 import {capturePlainData} from '../plain-data.mjs';
 import {captureOwnerRevisionSelection,captureOwnerRevisionLiveSelection} from './owner-revision-selection.mjs';
 
@@ -279,4 +279,19 @@ export async function endOwnerRevisionScope(session,scope,selection,input) {
     state.active = null;
     state.spent = state.launcher.mode === 'recovery';
   } catch { state.revoke(); }
+}
+
+// Abort only this process's pinned V3 socket. Never acknowledge an uncertain
+// operation or close a recycled descriptor. A new generation must reconcile.
+export function abortOwnerRevisionWrite(session) {
+  const state = writers.get(session);
+  if (!state) return;
+  writers.delete(session);
+  sessions.delete(session);
+  state.revoked = true;
+  state.active = null;
+  try {
+    const fd = fstatSync(6,{bigint:true});
+    if (fd.isSocket() && fd.ino === BigInt(state.launcher.identity.scopeInode)) closeSync(6);
+  } catch { /* already gone */ }
 }

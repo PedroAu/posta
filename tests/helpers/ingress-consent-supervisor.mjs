@@ -88,7 +88,8 @@ function serialize(root,operation) {
     db.exec('COMMIT');
     return result;
   } catch (error) {
-    failClosed(root);
+    try { failClosed(root); }
+    catch (markerError) { throw new AggregateError([error,markerError],'notice and independent marker unavailable'); }
     throw error;
   } finally {
     // Closing an unfinished transaction rolls it back after the sticky veto.

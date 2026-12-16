@@ -13,16 +13,14 @@ import {loadOperationalV2CoordinatorArtifactsFixture}
 import {createOperationalV2WitnessChannelFixture} from '../../server/intake/operational-v2-witness-channel.mjs';
 import {createOperationalV2CoordinatorWitnessSessionFixture}
   from '../../server/intake/operational-v2-coordinator-witness-session.mjs';
-import {bindOwnerAuthRequest} from '../../server/intake/owner-revision-operation.mjs';
-import {assertOwnerRevisionScope,beginOwnerRevisionScope,endOwnerRevisionScope,
-  negotiateOwnerRevisionWrite,negotiateClosedOwnerRevisionLive} from '../../server/intake/operational-owner-revision-scope.mjs';
-import {login} from './owner-revision-live.mjs';
+import {negotiateOwnerRevisionWrite,negotiateClosedOwnerRevisionLive} from '../../server/intake/operational-owner-revision-scope.mjs';
+import {loginPinnedOwnerRevision} from '../../server/intake/owner-revision-pinned.mjs';
 
 const role = process.argv[2];
 let phase = 'init';
 const descriptors = [];
-function open(path) {
-  const fd = openSync(path,constants.O_RDONLY | constants.O_NOFOLLOW);
+function open(path,write = false) {
+  const fd = openSync(path,(write ? constants.O_RDWR : constants.O_RDONLY) | constants.O_NOFOLLOW);
   descriptors.push(fd);
   return {fd,path};
 }
@@ -143,35 +141,8 @@ async function start(data) {
   const negotiate = role === 'writer' ? negotiateOwnerRevisionWrite : negotiateClosedOwnerRevisionLive;
   const session = await negotiate(handoff);
   const assertFence = () => { session.check(); return true; };
-  const active = open(data.path);
+  const active = open(data.path,role === 'writer');
   const target = {...data.target,...open(data.target.path)};
-  if (role === 'writer') {
-    phase = 'synthetic login';
-    let binding,scope;
-    const fence = () => {
-      const bounds = assertOwnerRevisionScope(session,scope,data.selection,binding);
-      assert.ok(bounds.lower > 0n && bounds.upper > bounds.lower);
-      return true;
-    };
-    const {cookie,commitment,confirm} = await login({pair:{active,target,assertFence:fence},password:data.password,
-      async begin(anchor,request) {
-        binding = bindOwnerAuthRequest(data.selection,anchor,request);
-        scope = await beginOwnerRevisionScope(session,data.selection,binding);
-        fence();
-      },
-      async dispatch(method,payload) {
-        fence();
-        assert.equal(payload.operationId,binding.operationId);
-        const result = await call('write',method,payload);
-        fence();
-        return result;
-      }});
-    await confirm();
-    await endOwnerRevisionScope(session,scope,data.selection,binding);
-    session.check();
-    return {cookie,commitment};
-  }
-  assert.equal(role,'coordinator');
   phase = 'reload pinned credentials';
   const {directory,pin} = data.credentials;
   const artifacts = loadOperationalV2CoordinatorArtifactsFixture({
@@ -189,6 +160,17 @@ async function start(data) {
     const bindings = await witness.resolveBindings();
     const channel = createOperationalV2DispatchChannelFixture({exchange:(...args) => call('read',...args)});
     client = createOperationalV2DispatchClient({bindings,verifiedHandover,channel});
+    if (role === 'writer') {
+      phase = 'pinned login';
+      if (data.refuse) {
+        await assert.rejects(loginPinnedOwnerRevision(session,client,pair,data.login), e => e.status === 503);
+        assert.throws(session.check);
+        assert.throws(() => fstatSync(6),{code:'EBADF'});
+        return {refused:true};
+      }
+      return await loginPinnedOwnerRevision(session,client,pair,data.login);
+    }
+    assert.equal(role,'coordinator');
     phase = 'start coordinator';
     return await inspect(session,client,pair,data.request);
   } finally {
@@ -203,7 +185,7 @@ try {
   if (role === 'application') await application(data);
   else {
     const result = await start(data);
-    process.send({result:{...result,pid:process.pid,supervisor:process.ppid,scope:fstatSync(6).ino}});
+    process.send({result:{...result,pid:process.pid,supervisor:process.ppid,scope:result.refused ? null : fstatSync(6).ino}});
   }
 } catch {
   process.send({failure:phase});

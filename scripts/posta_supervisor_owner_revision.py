@@ -6,6 +6,7 @@ monitor while idle and close FD6 on any failure. No release selection here.
 """
 import hashlib
 import json
+import os
 import re
 import secrets
 import time
@@ -291,11 +292,21 @@ class OwnerRevisionWriteNegotiation(OwnerRevisionLiveNegotiation):
                          for actions in _NORMAL_ACTIONS.values() for action in actions))
         self._seen = set()
         self._bindings = {}
+        # The optional local verifier is never selected by an FD6 frame.
+        self._dispatch = self._active_binding = None
+        self._dispatch_origin = None
+        self._dispatch_pid = os.getpid()
+        self._dispatch_operations = set()
+        self._dispatch_requests = set()
         self._active = None
         self._last_ns = 0
 
+    def __reduce_ex__(self, protocol):
+        raise TypeError('live owner session cannot be copied')
+
     def close(self):
         super().close()
+        self._dispatch = self._active_binding = None
         self._active = self._grant_clock = None
 
     def _tick(self):
@@ -338,6 +349,7 @@ class OwnerRevisionWriteNegotiation(OwnerRevisionLiveNegotiation):
             _require(action == 'reconcile' and (*pins, kind) == self._recovery_pins)
         scope_id = secrets.token_hex(32)
         self._active = (pins[0], scope_id)
+        self._active_binding = (*pins, kind, action)
         self._tick()
         return dict(request, scopeId=scope_id, clock=clock, grant=True)
 
@@ -348,6 +360,8 @@ class OwnerRevisionWriteNegotiation(OwnerRevisionLiveNegotiation):
             _fields(request, 'protocol', 'op', 'requestId', 'operationId', 'scopeId')
             _require(request['op'] == 'end' and self._active == (request['operationId'], request['scopeId']))
             self._monitor(observed)
+            _require(self._dispatch is None or self._dispatch.complete)
+            self._dispatch = self._active_binding = None
             self._active = self._grant_clock = None
             result = dict(request, ended=True, grant=False)
         result.update(identity=observed, selectionSha256=self._selection_hash, launcherSha256=self._launcher_hash,

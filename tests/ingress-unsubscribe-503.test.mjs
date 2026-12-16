@@ -47,8 +47,8 @@ os.execv(sys.argv[1], sys.argv[1:])
   );
   assert.ifError(child.error);
   assert.equal(child.signal, 'SIGKILL', child.stderr);
-  const { root, posts, statuses, evidencePin, noticePin, previousProof, gap } = JSON.parse(child.stdout);
-  const paired = ['evidence-pair', 'evidence-busy', 'evidence-serial-dispatch', 'evidence-overflow', 'evidence-disconnect'].includes(scenario);
+  const { root, posts, statuses, evidencePin, noticePin, previousProof, gap, failedNotice } = JSON.parse(child.stdout);
+  const paired = ['evidence-pair', 'evidence-busy', 'evidence-serial-dispatch', 'evidence-overflow', 'evidence-disconnect', 'evidence-marker-failure'].includes(scenario);
   const modes = paired ? ['manual', 'one-click']
     : [scenario.endsWith('one-click') ? 'one-click' : 'manual'];
   assert.equal(dirname(realpathSync(root.dir)), dir);
@@ -61,7 +61,7 @@ os.execv(sys.argv[1], sys.argv[1:])
     if (scenario.startsWith('evidence-')) assert.match(pin, /^[a-f0-9]{64}$/);
     else assert.equal(pin, undefined);
   }
-  return { root, evidencePin, noticePin, modes, previousProof };
+  return { root, evidencePin, noticePin, modes, previousProof, failedNotice };
 }
 
 function checkMain(db, id) {
@@ -230,13 +230,14 @@ function reopen(installation, mode) {
   assert.equal(child.stdout, '');
 }
 
-for (const mode of ['manual', 'one-click', 'pair', 'serial-dispatch', 'busy', 'overflow', 'disconnect', 'corrupt', 'wrong-pin', 'foreign']) {
+for (const mode of ['manual', 'one-click', 'pair', 'serial-dispatch', 'busy', 'overflow', 'disconnect', 'marker-failure', 'corrupt', 'wrong-pin', 'foreign']) {
+  const markerFault = mode === 'marker-failure';
   const queueGap = mode === 'overflow' || mode === 'disconnect';
-  const incomplete = queueGap || mode === 'busy';
+  const incomplete = queueGap || markerFault || mode === 'busy';
   const name = (incomplete ? 'an incomplete ingress occurrence keeps the veto after SIGKILL: '
     : 'contended 503 recovery from private evidence after SIGKILL: ') + mode;
   test(name, {
-    skip: process.platform !== 'linux',
+    skip: process.platform !== 'linux' || (markerFault && process.getuid() === 0),
   }, (t) => {
     const scenario = ['one-click', 'pair', 'serial-dispatch'].includes(mode) || incomplete ? mode : 'manual';
     const installation = crashAfterResponse(t, 'evidence-' + scenario);
@@ -271,6 +272,34 @@ for (const mode of ['manual', 'one-click', 'pair', 'serial-dispatch', 'busy', 'o
       checkMain(main);
       assert.deepEqual(intents(), []);
       assert.deepEqual(receipts(), []);
+      if (markerFault) {
+        assert.deepEqual(installation.failedNotice, {
+          sequence: 2, mode: 'one-click', noticeError: 'ERR_SQLITE_ERROR', markerError: 'EACCES',
+        });
+        const readLedger = () => ledger.prepare(
+          'SELECT seq,id,signature,observed_mode,mode,nonce,ciphertext,tag FROM evidence_notice JOIN evidence_capture USING(seq) ORDER BY seq',
+        ).all();
+        const original = readLedger();
+        assert.equal(ledger.prepare('SELECT count(*) n FROM evidence_notice').get().n, 1);
+        assert.equal(ledger.prepare('SELECT count(*) n FROM evidence_capture').get().n, 1);
+        assert.equal(original[0].signature, installation.noticePin);
+        assert.equal(original[0].mode, 'manual');
+        // With both writes lost, the local files cannot distinguish this
+        // prefix from an installation without the second request.
+        reopen(installation, 'read-prefix');
+        checkNotice(root);
+        reopen(installation, 'restore-veto');
+        checkNotice(root, true);
+        const { failedNotice, ...local } = installation;
+        assert.ok(failedNotice);
+        reopen(local, 'corrupt');
+        assert.deepEqual(readLedger(), original);
+        assert.deepEqual(intents(), []);
+        assert.deepEqual(receipts(), []);
+        assert.deepEqual(confirmed(), []);
+        checkMain(main);
+        return;
+      }
       if (incomplete) {
         const readLedger = () => ledger.prepare(
           'SELECT seq,id,signature,observed_mode,mode,nonce,ciphertext,tag FROM evidence_notice LEFT JOIN evidence_capture USING(seq) ORDER BY seq',

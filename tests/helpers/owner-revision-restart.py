@@ -15,6 +15,7 @@ import time
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from scripts.posta_supervisor_operation_scope import _canonical
+from scripts.posta_supervisor_owner_dispatch import claim_owner_dispatch
 from scripts.posta_supervisor_owner_revision import (
     OwnerRevisionLiveNegotiation, validate_live_launcher, OwnerRevisionWriteNegotiation, validate_write_launcher)
 
@@ -74,13 +75,39 @@ def main():
         releaseSha256=hashlib.sha256(Path(__file__).read_bytes()).hexdigest())
     supervisor.settimeout(12)
 
+    bridge = os.fdopen(5, 'r+b', buffering=0) if scenario == 'writer' else None
+    scope_id = binding = dispatch = token = None
+
+    def authorize():
+        nonlocal dispatch, token
+        frame = json.loads(bridge.readline(16385))
+        if 'reply' in frame:
+            dispatch.accept(token, frame['reply'], identity, selection)
+            token = None
+        else:
+            method = frame['method']
+            if method == 'reserve':
+                dispatch = claim_owner_dispatch(owner, identity, selection, scope_id=scope_id,
+                                                binding=binding, authority=frame['authority'],
+                                                predecessor=frame['predecessor'])
+            if method == 'confirm':
+                dispatch.pin_commit(binding, frame['successor'], identity, selection)
+            body = frame['body'].encode('ascii')
+            token = dispatch.prepare(method, json.loads(body)['requestId'], body, identity, selection)
+            dispatch.consume(token, method, body, identity, selection)
+        bridge.write(b'ok\n')
+
     def respond():
+        nonlocal scope_id, binding
         raw = supervisor.recv(4097)
         request = json.loads(raw)
         if len(raw) > 4096 or raw != _canonical(request):
             raise RuntimeError('bad frame')
         response = owner.respond(request, identity, selection)
         if request['op'] == 'begin':
+            scope_id = response['scopeId']
+            binding = {key: request[key] for key in
+                       ('operationId', 'operationUuid', 'requestDigest', 'operationKind', 'action')}
             if scenario == 'grant-clock':
                 response['clock']['kernelStatus'] = 64
             elif scenario == 'grant-stale':
@@ -131,8 +158,13 @@ def main():
                         raise RuntimeError('worker descriptor drift')
             check_pair()
             respond()
+            watched = [monitor, supervisor, sender] + ([bridge] if bridge else [])
             while True:
-                ready, _, _ = select.select([monitor, supervisor, sender], [], [], 0.05)
+                ready, _, _ = select.select(watched, [], [], 0.05)
+                if bridge in ready:
+                    check_pair()
+                    authorize()
+                    continue
                 if monitor in ready and not monitor.recv(1):
                     break
                 if supervisor in ready:
@@ -157,6 +189,8 @@ def main():
                     raise
                 owner.check(identity, selection)
             owner.close()
+            if bridge:
+                bridge.close()
             supervisor.close()
             if worker.wait(timeout=10) != 0:
                 raise RuntimeError('worker failed')
