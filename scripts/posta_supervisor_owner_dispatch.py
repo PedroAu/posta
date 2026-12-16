@@ -1,8 +1,10 @@
-"""In-process authorization for one normal V3 operation. No transport or RPC parser.
+"""In-process authorization for one normal V3 operation or committed login recovery. No transport or RPC parser.
 
 Only the trusted session owner may supply a verified authority anchor, predecessor,
 local commit and authenticated reply. They are independent of the RPC being checked.
-The FD6 owner serializes every call. An attachment is local to this interpreter and has no meaning on FD23. Before any
+Recovery requires the original reserve in the V2 ledger. Discovery alone cannot
+authorize confirmation. The FD6 owner serializes every call. An attachment is
+local to this interpreter and has no meaning on FD23. Before any
 release integration, pin the supervisor-to-dispatcher channel, persist the domain
 binding in the exclusive ledger and reconcile uncertain effects after restart.
 The common dispatcher and its RPC allowlist remain unchanged.
@@ -13,12 +15,21 @@ import json
 import os
 
 from scripts.posta_supervisor_owner_revision import (
-    OwnerRevisionWriteNegotiation, _fields, _matches, _operation_pins, _require, _UUID4,
+    OwnerRevisionWriteNegotiation, _authority_id, _fields, _matches, _operation_pins, _require, _UUID4,
 )
 
 _PROTOCOL = 'POSTA_AUTHORITY_RPC_V2'
-_STEPS = (('reserve', 'UNCERTAIN'), ('observe', 'PREPARED'),
-          ('confirm', 'UNCERTAIN'), ('observe', 'CONFIRMED'))
+_STEPS = (('reserve', 'base', 'UNCERTAIN'), ('observe', 'base', 'PREPARED'),
+          ('confirm', 'confirmation', 'UNCERTAIN'), ('observe', 'confirmation', 'CONFIRMED'))
+_RECOVERY_STEPS = (
+    ('discoverPrepared', 'empty', 'PREPARED'),
+    ('observe', 'base', 'PREPARED'),
+    ('observeFinalizationPrepared', 'confirmation', 'PREPARED'),
+    ('confirm', 'confirmation', 'UNCERTAIN'),
+    ('observe', 'confirmation', 'CONFIRMED'),
+    ('observeHead', 'head', 'CONFIRMED'),
+    ('observeFinalization', 'head', 'CONFIRMED'),
+)
 _AUTHORITY = ('installationId', 'storeId', 'generationId', 'epochId', 'rootVersion', 'generationRecordSha256')
 _BINDING = ('operationId', 'operationUuid', 'requestDigest', 'operationKind', 'action')
 _UINT64 = 2**64 - 1
@@ -36,6 +47,15 @@ def _wire(value):
 
 def claim_owner_dispatch(session, identity, selection, *, scope_id, binding, authority, predecessor):
     """Attach once to an existing normal grant. Neither a transcript nor a scope ID suffices."""
+    return _claim(session, identity, selection, scope_id, binding, authority, predecessor, 'normal', None)
+
+
+def claim_owner_recovery(session, identity, selection, *, scope_id, binding, authority, predecessor, successor):
+    """Attach to one committed login. The verified journal must supply both heads before discovery."""
+    return _claim(session, identity, selection, scope_id, binding, authority, predecessor, 'recovery', successor)
+
+
+def _claim(session, identity, selection, scope_id, binding, authority, predecessor, mode, successor):
     _require(type(session) is OwnerRevisionWriteNegotiation)
     try:
         _require(session._dispatch_pid == os.getpid())
@@ -44,9 +64,12 @@ def claim_owner_dispatch(session, identity, selection, *, scope_id, binding, aut
         _require(all(type(v) is str for v in binding.values()))
         pins = (*_operation_pins(binding), binding['operationKind'], binding['action'])
         _matches(scope_id, r'[a-f0-9]{64}')
-        _require(session._mode == 'normal' and session._active == (pins[0], scope_id)
+        _require(session._mode == mode and session._active == (pins[0], scope_id)
                  and session._active_binding == pins and session._dispatch is None
                  and pins[0] not in session._dispatch_operations)
+        if mode == 'recovery':
+            _require(pins[3:] == ('reconcile-committed', 'reconcile')
+                     and pins[0] == _authority_id(selection['archive'], 'auth.login', pins[1]))
         _fields(authority, *_AUTHORITY)
         for key in _AUTHORITY[:4]:
             _matches(authority[key], r'[A-Za-z0-9][A-Za-z0-9._:-]{0,127}')
@@ -59,7 +82,7 @@ def claim_owner_dispatch(session, identity, selection, *, scope_id, binding, aut
         # A later scope in the same installation cannot silently select a
         # different authority root or rewind a previously confirmed head.
         _require(session._dispatch_origin is None or session._dispatch_origin == (authority, predecessor))
-        dispatch = _OwnerDispatch(session, scope_id, pins, authority, predecessor)
+        dispatch = _OwnerDispatch(session, scope_id, pins, authority, predecessor, successor)
         session._dispatch_operations.add(pins[0])
         session._dispatch = dispatch
         return dispatch
@@ -69,11 +92,22 @@ def claim_owner_dispatch(session, identity, selection, *, scope_id, binding, aut
 
 
 class _OwnerDispatch:
-    def __init__(self, session, scope_id, pins, authority, head):
+    def __init__(self, session, scope_id, pins, authority, head, successor):
         self._session, self._scope_id, self._pins = session, scope_id, pins
+        self._attached = False
         self._authority = {key: authority[key] for key in _AUTHORITY}
-        self._payload = dict(operationId=pins[0], operationType=pins[3], expectedVersion=head['version'],
-                             previousCommitment=head['commitment'], previousPosition=head['position'])
+        recovery = session._mode == 'recovery'
+        self._steps = _RECOVERY_STEPS if recovery else _STEPS
+        self._base = dict(operationId=pins[0], operationType='auth-session' if recovery else pins[3],
+                          expectedVersion=head['version'], previousCommitment=head['commitment'],
+                          previousPosition=head['position'])
+        self._payloads = {'base': self._base}
+        if recovery:
+            self._pin_successor(successor)
+            self._payloads['empty'] = {}
+            self._payloads['head'] = dict(expectedVersion=self._successor['version'],
+                                          previousPosition=self._successor['position'],
+                                          previousCommitment=self._successor['commitment'])
         self._step = 0
         self._pending = None
 
@@ -82,7 +116,7 @@ class _OwnerDispatch:
 
     @property
     def complete(self):
-        return self._step == len(_STEPS) and self._pending is None
+        return self._step == len(self._steps) and self._pending is None
 
     @contextmanager
     def _guard(self, identity, selection):
@@ -101,12 +135,12 @@ class _OwnerDispatch:
     def prepare(self, method, request_id, body, identity, selection):
         """Pin one RPC attempt before persistence. This does not authorize sending."""
         with self._guard(identity, selection):
-            _require(self._pending is None and type(method) is str and method == _STEPS[self._step][0])
-            _require(self._step < 2 or 'nextCommitment' in self._payload)
+            name, payload, _ = self._steps[self._step]
+            _require(self._pending is None and type(method) is str and method == name and payload in self._payloads)
             _matches(request_id, _UUID4)
             seen = self._session._dispatch_requests
             _require(request_id not in seen and len(seen) < 65536)
-            expected = dict(protocol=_PROTOCOL, requestId=request_id, identity=self._authority, payload=self._payload)
+            expected = dict(protocol=_PROTOCOL, requestId=request_id, identity=self._authority, payload=self._payloads[payload])
             _require(type(body) is bytes and body == _wire(expected))
             seen.add(request_id)
             token = object()
@@ -127,39 +161,112 @@ class _OwnerDispatch:
         """Check the already authenticated RPC response before advancing."""
         with self._guard(identity, selection):
             _require(self._pending is not None and self._spent)
-            attempt, _, request_id, body = self._pending
+            attempt, method, request_id, body = self._pending
             _require(token is attempt)
             # RPC requestDigest covers only the exact wire body. Neither the
             # domain fingerprint nor the local ledger method+NUL digest is it.
             _fields(reply, 'protocol', 'requestId', 'requestDigest', 'identity', 'result')
             _fields(reply['identity'], *_AUTHORITY)
-            _fields(reply['result'], 'transport', 'remoteState', 'clean', 'admission', 'ack')
             result = reply['result']
+            extra = ('operation',) if method == 'discoverPrepared' else ()
+            _fields(result, 'transport', 'remoteState', 'clean', 'admission', 'ack', *extra)
+            if method == 'discoverPrepared':
+                operation = result['operation']
+                _fields(operation, *self._base)
+                _require(all(type(v) is str for v in operation.values()) and operation == self._base)
             _require(all(type(reply[key]) is str for key in ('protocol', 'requestId', 'requestDigest'))
                      and all(type(value) is str for value in reply['identity'].values())
                      and type(result['remoteState']) is str and type(result['transport']) is str)
             _require(reply['protocol'] == _PROTOCOL and reply['requestId'] == request_id
                      and reply['requestDigest'] == hashlib.sha256(body).hexdigest()
                      and reply['identity'] == self._authority and result['transport'] == 'RESPONSE_RECEIVED'
-                     and result['remoteState'] == _STEPS[self._step][1] and result['clean'] is False
+                     and result['remoteState'] == self._steps[self._step][2] and result['clean'] is False
                      and result['admission'] is False and result['ack'] is False)
             self._pending = None
             self._step += 1
             if self.complete:
-                head = dict(version=str(int(self._payload['expectedVersion']) + 2),
-                            position=self._payload['position'], commitment=self._payload['nextCommitment'])
-                self._session._dispatch_origin = (self._authority.copy(), head)
+                self._session._dispatch_origin = (self._authority.copy(), self._successor.copy())
 
     def pin_commit(self, binding, successor, identity, selection):
         """The local journal must supply this head only after a verified commit."""
         with self._guard(identity, selection):
-            _require(self._step == 2 and self._pending is None and 'nextCommitment' not in self._payload)
+            _require(self._session._mode == 'normal' and self._step == 2 and self._pending is None)
             _fields(binding, *_BINDING)
             _require(all(type(v) is str for v in binding.values())
                      and tuple(binding[key] for key in _BINDING) == self._pins)
-            _fields(successor, 'version', 'position', 'commitment')
-            _matches(successor['commitment'], r'[a-f0-9]{64}')
-            _require(_number(successor['position']) == int(self._payload['previousPosition']) + 1
-                     and _number(successor['version']) == int(self._payload['expectedVersion']) + 2
-                     and successor['commitment'] != self._payload['previousCommitment'])
-            self._payload.update(position=successor['position'], nextCommitment=successor['commitment'])
+            self._pin_successor(successor)
+
+    def _pin_successor(self, successor):
+        _require('confirmation' not in self._payloads)
+        _fields(successor, 'version', 'position', 'commitment')
+        _matches(successor['commitment'], r'[a-f0-9]{64}')
+        _require(_number(successor['position']) == int(self._base['previousPosition']) + 1
+                 and _number(successor['version']) == int(self._base['expectedVersion']) + 2
+                 and successor['commitment'] != self._base['previousCommitment'])
+        self._successor = successor.copy()
+        self._payloads['confirmation'] = dict(self._base, position=successor['position'],
+                                            nextCommitment=successor['commitment'])
+
+
+class OwnerLedgerDispatch:
+    """Serialize one V3 grant through the exclusive open V2 ledger.
+
+    The trusted supervisor supplies the pinned V2 implementation and already
+    locked ledger. No path, key, client or permission arrives in an RPC.
+    Losing a response leaves the persisted attempt for restart reconciliation.
+    """
+
+    def __init__(self, capability, v2, ledger):
+        _require(type(capability) is _OwnerDispatch)
+        self._cap = capability
+        self._v2 = v2
+        self._ledger = ledger
+        self._attempt = None
+        try:
+            _require(capability._session._dispatch is capability and not capability._attached
+                     and capability._step == 0 and capability._pending is None
+                     and type(ledger) is v2.DurableDispatchLedger)
+            capability._attached = True
+            self._check_ledger()
+        except BaseException:
+            self._cap._session.close()
+            raise
+
+    def _check_ledger(self):
+        _require(self._ledger.lock_fd >= 0 and all(
+            self._ledger.anchor[key] == value for key, value in self._cap._authority.items()))
+        self._ledger._validate_directory()
+        _require(self._ledger._load() == self._ledger.entries)
+
+    def authorize(self, method, body, identity, selection):
+        """Persist before releasing a single attempt. The caller owns transport."""
+        try:
+            self._check_ledger()
+            _require(self._attempt is None)
+            request = self._v2.capture_request(method, body)
+            token = self._cap.prepare(method, request['requestId'], body, identity, selection)
+            entry, allowed = self._ledger.prepare(method, request, body)
+            _require(allowed is True)
+            self._check_ledger()
+            self._attempt = (token, method, request, body, entry)
+            return self._cap.consume(token, method, body, identity, selection)
+        except BaseException:
+            self._cap._session.close()
+            raise
+
+    def finish(self, response, identity, selection):
+        """Check the authenticated response and persist it before returning it."""
+        try:
+            self._check_ledger()
+            _require(self._attempt is not None)
+            token, method, request, body, entry = self._attempt
+            value = self._v2.capture_response(method, request, body, response)
+            self._cap.accept(token, json.loads(response), identity, selection)
+            raw = self._ledger.finish(entry, value)
+            self._check_ledger()
+            self._cap._session.check(identity, selection)
+            self._attempt = None
+            return raw
+        except BaseException:
+            self._cap._session.close()
+            raise

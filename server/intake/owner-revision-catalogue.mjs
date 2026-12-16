@@ -225,7 +225,7 @@ export function verifyClosedOwnerRevisionCatalogue(session, input) {
 
 // Internal second stage after the sealed pair audit. The V4 anchor belongs to
 // the archive. The separate active inode must be bound by the live FD6 pin.
-export async function inspectOwnerRevisionHead(target, db, session, liveSelection, authKey, assertFence) {
+export async function inspectOwnerRevisionHead(target, db, session, liveSelection, authKey, assertFence, replayAll = false) {
   const selection = liveSelection.archive;
   const sealed = captureSnapshot(target, assertFence);
   const {anchor} = sealed;
@@ -244,7 +244,7 @@ export async function inspectOwnerRevisionHead(target, db, session, liveSelectio
     try {
       const before = inspectMainCheckpointV2Catalogue(sealed.config).tables;
       if (tables.length !== before.length) fail();
-      if (db.prepare("SELECT 1 FROM main.posta_freshness_log WHERE operation_type NOT IN ('auth-session','cancel-auth-session') LIMIT 1").get()) {
+      if (replayAll || db.prepare("SELECT 1 FROM main.posta_freshness_log WHERE operation_type NOT IN ('auth-session','cancel-auth-session') LIMIT 1").get()) {
         verifyOwnerRevisionHistory(target.db,config,anchor,session,liveSelection,authKey);
       } else {
         checkRows(sealed.config, before.filter(table => !authTables.has(table.name)), config,

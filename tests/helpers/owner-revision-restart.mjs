@@ -14,7 +14,7 @@ import {createOperationalV2WitnessChannelFixture} from '../../server/intake/oper
 import {createOperationalV2CoordinatorWitnessSessionFixture}
   from '../../server/intake/operational-v2-coordinator-witness-session.mjs';
 import {negotiateOwnerRevisionWrite,negotiateClosedOwnerRevisionLive} from '../../server/intake/operational-owner-revision-scope.mjs';
-import {loginPinnedOwnerRevision} from '../../server/intake/owner-revision-pinned.mjs';
+import {loginPinnedOwnerRevision,reconcilePinnedOwnerLogin} from '../../server/intake/owner-revision-pinned.mjs';
 
 const role = process.argv[2];
 let phase = 'init';
@@ -138,7 +138,7 @@ async function start(data) {
   assert.ok(size > 0 && size <= 4096);
   const handoff = JSON.parse(packet.subarray(0,size));
   assert.deepEqual(handoff.selection,data.selection);
-  const negotiate = role === 'writer' ? negotiateOwnerRevisionWrite : negotiateClosedOwnerRevisionLive;
+  const negotiate = role === 'writer' || role === 'recovery' ? negotiateOwnerRevisionWrite : negotiateClosedOwnerRevisionLive;
   const session = await negotiate(handoff);
   const assertFence = () => { session.check(); return true; };
   const active = open(data.path,role === 'writer');
@@ -160,6 +160,22 @@ async function start(data) {
     const bindings = await witness.resolveBindings();
     const channel = createOperationalV2DispatchChannelFixture({exchange:(...args) => call('read',...args)});
     client = createOperationalV2DispatchClient({bindings,verifiedHandover,channel});
+    if (role === 'recovery') {
+      phase = 'repair committed login';
+      assert.equal(data.login,undefined);
+      assert.equal(session.report.mode,'recovery');
+      if (data.refuse) {
+        await assert.rejects(reconcilePinnedOwnerLogin(session,client,pair,data.recovery),e => e.status === 503);
+        assert.throws(session.check);
+        assert.throws(() => fstatSync(6),{code:'EBADF'});
+        return {refused:true};
+      }
+      const report = await reconcilePinnedOwnerLogin(session,client,pair,data.recovery);
+      assert.equal(report.reconciled,true);
+      assert.equal(report.operationId,data.recovery.operationId);
+      assert.equal(report.cookie,undefined);
+      return {report};
+    }
     if (role === 'writer') {
       phase = 'pinned login';
       if (data.refuse) {
@@ -186,6 +202,9 @@ try {
   else {
     const result = await start(data);
     process.send({result:{...result,pid:process.pid,supervisor:process.ppid,scope:result.refused ? null : fstatSync(6).ino}});
+    // Announce normal teardown before the kernel releases the pinned pair.
+    // The read coordinator already closed its monitor to simulate revocation.
+    if (role !== 'coordinator') closeSync(8);
   }
 } catch {
   process.send({failure:phase});

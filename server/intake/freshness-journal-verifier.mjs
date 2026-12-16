@@ -1,5 +1,5 @@
 import {lstatSync} from 'node:fs';
-import {assertClosedOwnerRevisionLiveSelection} from './operational-owner-revision-scope.mjs';
+import {assertOwnerRevisionJournalSelection} from './operational-owner-revision-scope.mjs';
 import {captureOwnerRevisionLiveSelection} from './owner-revision-selection.mjs';
 import {campaignRevisionReceiptBindings} from '../campaign-revision-authority.mjs';
 import {inheritedMainRevisionReceipts} from './operational-main-migration-source.mjs';
@@ -889,7 +889,7 @@ function ownerJournalReader(capability, session, input) {
 	const {db} = state;
 	const guard = () => {
 		fence(state);
-		assertClosedOwnerRevisionLiveSelection(session, selection);
+		assertOwnerRevisionJournalSelection(session, selection);
 		if (!state.mainCheckpointV2Format || state.resourceKind !== 'main' || state.orderedSpool ||
 			!(db instanceof DatabaseSync) || !db.isTransaction || db.prepare('PRAGMA query_only').get().query_only !== 1 ||
 			Object.keys(state.identity).some(field => !['resourceKind','orderedSpool'].includes(field) &&
@@ -901,7 +901,7 @@ function ownerJournalReader(capability, session, input) {
 	};
 	guard();
 	return {guard, accepts(value) {
-		assertClosedOwnerRevisionLiveSelection(session, selection);
+		assertOwnerRevisionJournalSelection(session, selection);
 		return ['auth-session','cancel-auth-session',campaignRevisionFixtureKind,
 			`cancel-${campaignRevisionFixtureKind}`].includes(value);
 	}};

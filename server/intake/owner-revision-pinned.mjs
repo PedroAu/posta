@@ -1,6 +1,7 @@
 // Pre-activation only. Both sealed SQLite files must already be under a
 // continuous external writer fence. Never use immutable=1 on an active store.
 import {createHash,randomBytes} from 'node:crypto';
+import {inspectOwnerRevisionHead,verifyOwnerRevisionCatalogue} from './owner-revision-catalogue.mjs';
 import {bindOwnerAuthRequest} from './owner-revision-operation.mjs';
 import {abortOwnerRevisionWrite,assertOwnerRevisionScope,beginOwnerRevisionScope,endOwnerRevisionScope} from './operational-owner-revision-scope.mjs';
 import {inspectOperationalV2DispatchHandover} from './operational-v2-dispatch-client.mjs';
@@ -311,7 +312,7 @@ function verifyLogin(db,anchor,selection,inspection,version,revision) {
   } finally { db.exec('ROLLBACK'); }
 }
 
-async function verifyPinned(session, client, input, live, inspection, revision, login) {
+async function verifyPinned(session, client, input, live, inspection, revision, login, recovery) {
   const databases = [], keys = [];
   try {
     if (process.platform !== 'linux') fail();
@@ -325,7 +326,9 @@ async function verifyPinned(session, client, input, live, inspection, revision, 
     const selection = live ? liveSelection.archive : captureOwnerRevisionSelection(data.selection);
     const guard = () => {
       requireSynchronousGuard(data.assertFence(),message,false);
-      if (live) assertClosedOwnerRevisionLiveSelection(session,liveSelection);
+      if (recovery) {
+        if (assertOwnerRevisionScope(session,recovery.scope,liveSelection,recovery.binding) !== null) fail();
+      } else if (live) assertClosedOwnerRevisionLiveSelection(session,liveSelection);
       else assertClosedOwnerRevisionSelection(session,selection);
     };
     guard();
@@ -361,6 +364,12 @@ async function verifyPinned(session, client, input, live, inspection, revision, 
       pinned.push(active);
       assertFence();
       const version = active.db.prepare('PRAGMA main.data_version').get().data_version;
+      if (recovery) {
+        const result = await recoverCommittedLogin(client,audit,target.anchor,active,version,liveSelection,authKey,recovery);
+        assertFence();
+        for (const pin of pinned) pin.inspect();
+        return result;
+      }
       report = await verifyClosedOwnerRevisionLiveOrigin(session,client,
         {...audit,selection:liveSelection,activeDb:active.db,authKey});
       report = {...report,activeWalVerified:true};
@@ -514,4 +523,89 @@ async function commitLogin(session,client,handover,selection,target,active,versi
       if (verifier) closeFreshnessJournalVerifier(verifier);
     }
   }
+}
+
+// One-shot repair of a locally committed login at the tip of the journal.
+// No password, cookie or caller-provided "success" is part of the repair.
+// A prepared operation without this local effect needs a different protocol.
+export async function reconcilePinnedOwnerLogin(session,client,input,operation) {
+  try {
+    const intent = exact(operation,['operationUuid','operationId','requestDigest','operationKind']);
+    if (intent.operationKind !== 'reconcile-committed' || session.report.mode !== 'recovery') fail();
+    const binding = Object.freeze({...intent,action:'reconcile'});
+    const selection = captureOwnerRevisionLiveSelection(capturePlainData(input).selection);
+    const scope = await beginOwnerRevisionScope(session,selection,binding);
+    const result = await verifyPinned(session,client,input,true,undefined,undefined,undefined,{scope,binding});
+    await endOwnerRevisionScope(session,scope,selection,binding);
+    session.check();
+    return result;
+  } catch {
+    abortOwnerRevisionWrite(session);
+    throw consentDomainFailure(503);
+  }
+}
+
+async function recoverCommittedLogin(client,audit,anchor,active,version,selection,authKey,{scope,binding}) {
+  const {db} = active;
+  const {operationId,operationUuid,requestDigest} = binding;
+  const expected = bindOwnerAuthRequest(selection,anchor,{
+    operation:'auth.login',operationId:operationUuid,session:'',payload:{email:anchor.ownerEmail},
+  });
+  if (expected.operationId !== operationId || expected.requestDigest !== requestDigest) fail();
+  const check = () => {
+    audit.assertFence();
+    active.inspect();
+    if (inspectOperationalV2DispatchHandover(client,'host') !== audit.verifiedHandover) fail();
+    const status = client.status();
+    if (status.busy || status.closed || status.channelBroken || db.isTransaction ||
+        db.prepare('PRAGMA query_only').get().query_only !== 1 ||
+        db.prepare('PRAGMA main.data_version').get().data_version !== version) fail();
+  };
+  check();
+  if (client.status().uncertain) fail();
+  verifyOwnerRevisionCatalogue(audit);
+  async function inspect() {
+    check();
+    const head = await inspectOwnerRevisionHead(audit.target,db,scope,selection,authKey,audit.assertFence,true);
+    check();
+    const last = head.last;
+    if (!last || last.operation_type !== 'auth-session' || last.operation_id !== operationId ||
+        !head.snapshotVerified || !head.journalVerified || last.position !== head.position ||
+        last.version !== head.version || last.commitment !== head.commitment || last.snapshot !== head.snapshot ||
+        BigInt(head.position) < 1n || BigInt(head.version) < 2n) fail();
+    const row = db.prepare(`SELECT 1 FROM main.login_operations o JOIN main.sessions s
+      ON o.session_token=s.token AND o.user_id=s.user AND o.expires=s.expires
+      WHERE o.operation_id=? AND o.request_fingerprint=? AND o.state='active' AND o.user_id=? AND o.tenant=?`)
+      .get(operationUuid,requestDigest,selection.archive.actor,selection.archive.tenantId);
+    if (!row) fail();
+    check();
+    return head;
+  }
+  const head = await inspect();
+  const base = Object.freeze({operationId,operationType:'auth-session',expectedVersion:String(BigInt(head.version)-2n),
+    previousCommitment:head.last.prior_commitment,previousPosition:String(BigInt(head.position)-1n)});
+  const committed = Object.freeze({...base,position:head.position,nextCommitment:head.commitment});
+  const successor = Object.freeze({expectedVersion:head.version,previousPosition:head.position,previousCommitment:head.commitment});
+  async function rpc(method,payload,state) {
+    check();
+    const observation = await client[method](payload);
+    check();
+    if (observation.transport !== 'RESPONSE_RECEIVED' || observation.remoteState !== state) fail();
+    return observation;
+  }
+  const {operation} = await rpc('discoverPrepared',{},'PREPARED');
+  if (!operation || Object.keys(base).some(field => operation[field] !== base[field])) fail();
+  await rpc('observe',base,'PREPARED');
+  await rpc('observeFinalizationPrepared',committed,'PREPARED');
+  const sameHead = async () => {
+    const current = await inspect();
+    if (['version','position','commitment','snapshot'].some(k => current[k] !== head[k])) fail();
+  };
+  await sameHead();
+  await rpc('confirm',committed,'UNCERTAIN');
+  await rpc('observe',committed,'CONFIRMED');
+  await rpc('observeHead',successor,'CONFIRMED');
+  await rpc('observeFinalization',successor,'CONFIRMED');
+  await sameHead();
+  return Object.freeze({reconciled:true,operationId,ack:false,send:false,admission:false});
 }

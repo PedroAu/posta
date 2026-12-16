@@ -1,15 +1,16 @@
-// Linux socketpairs only. The synthetic authority survives both Node processes.
+// Linux socketpairs only. The synthetic authority can be rebuilt from its persisted rows.
 // Credentials and the synthetic login cookie travel on private IPC, never argv.
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import {randomBytes,randomUUID} from 'node:crypto';
 import {once} from 'node:events';
-import {fstatSync,readFileSync,statSync} from 'node:fs';
+import {fstatSync,readFileSync,statSync,unlinkSync} from 'node:fs';
 import {DatabaseSync} from 'node:sqlite';
 import {fileURLToPath} from 'node:url';
 import test from 'node:test';
 import {assertRevisionInspection,holdReader,inspectRequest,isolateOwnerRevision,setup} from './helpers/owner-revision-live.mjs';
 
+import {bindOwnerAuthRequest} from '../server/intake/owner-revision-operation.mjs';
 import {inspectOwnerRevisionHead} from '../server/intake/owner-revision-catalogue.mjs';
 import {captureOperationalV2AuthorityRequest,buildOperationalV2AuthorityResponse} from '../server/intake/operational-v2-authority-protocol.mjs';
 
@@ -44,10 +45,19 @@ async function run(role, data, handlers) {
     const ack = once(gate,'data');
     gate.write(JSON.stringify(frame)+'\n');
     const [bytes] = await Promise.race([ack,exit.then(() => { throw new Error('supervisor stopped'); })]);
+    if (bytes.toString() === 'ledger-refused\n') throw new Error('ledger refused before dispatch');
     assert.equal(bytes.toString(),'ok\n');
   }
   child.stdout.on('data',() => { output = true; });
-  child.stderr.on('data',() => { output = true; });
+  // Surface only Python source locations if the supervisor fails. Do not
+  // include traceback text or protocol bytes in test diagnostics.
+  const trace = [];
+  child.stderr.on('data',chunk => {
+    output = true;
+    for (const hit of chunk.toString().matchAll(/(?:^|\/)([a-zA-Z0-9_-]+\.py)", line ([0-9]+)/gm)) {
+      if (trace.length < 10) trace.push(hit[1]+':'+hit[2]);
+    }
+  });
   child.on('message',async message => {
     try {
       if (message.failure) throw new Error('isolated '+role+' failed at '+message.failure);
@@ -62,11 +72,11 @@ async function run(role, data, handlers) {
       child.send({id,reply});
     } catch (error) { stop(error); }
   });
-  child.stdio[4].end(JSON.stringify(data.selection));
+  child.stdio[4].end(JSON.stringify(role === 'recovery' ? [data.selection,data.recovery] : data.selection));
   child.send(data);
   const status = await exit;
   if (failure) throw failure;
-  assert.deepEqual(status,[0,null]);
+  assert.deepEqual(status,[0,null],role+' supervisor '+trace.join(' '));
   assert.equal(output,false);
   assert.equal(result.supervisor,child.pid);
   assert.notEqual(result.pid,child.pid);
@@ -127,8 +137,40 @@ function wire(pair,session,password,dispatch,restart,drop) {
   const login = {operation:'auth.login',operationId:randomUUID(),session:'',
     payload:{email:JSON.parse(pair.target.anchorBytes).ownerEmail,password}};
   let commitment;
+  const storage = {journal:restart.recordsPath+'.ledger',labKey:randomBytes(32).toString('hex')};
+  const anchor = JSON.parse(pair.target.anchorBytes);
+  const {operationUuid,operationId,requestDigest} = bindOwnerAuthRequest(pair.selection,anchor,
+    {...login,payload:{email:anchor.ownerEmail}});
+  const recovery = {operationUuid,operationId,requestDigest,operationKind:'reconcile-committed'};
+  async function auditCommit() {
+    const proof = {authority:restart.authority,...storage};
+    // Independent connection, distinct process from the writer. Verify
+    // the cursor and journal link before allowing remote confirmation.
+    const db = new DatabaseSync(common.path,{readOnly:true});
+    const archive = new DatabaseSync('file:/proc/self/fd/'+pair.target.fd+'?mode=ro&immutable=1',{readOnly:true});
+    try {
+      db.exec('PRAGMA trusted_schema=OFF; PRAGMA query_only=ON; PRAGMA foreign_keys=ON');
+      archive.exec('PRAGMA trusted_schema=OFF; PRAGMA query_only=ON; PRAGMA foreign_keys=ON');
+      const {mainDev,mainIno} = pair.selection.archive;
+      const {anchorBytes,integrityKey} = pair.target;
+      const audited = await inspectOwnerRevisionHead({db:archive,anchorBytes,integrityKey,mainDev,mainIno},
+        db,session,pair.selection,pair.authFingerprintKey,() => { session.check(); return true; },true);
+      assert.equal(audited.journalVerified,true);
+      assert.equal(audited.snapshotVerified,true);
+      assert.equal(audited.last.operation_id,operationId);
+      proof.successor = db.prepare(`SELECT h.version,h.position,h.commitment FROM posta_freshness_head h
+        JOIN posta_freshness_log l USING(version,position,commitment,snapshot)
+        WHERE h.singleton=1 AND l.operation_type='auth-session' AND l.operation_id=?`).get(operationId);
+      for (const field of ['position','version','commitment']) assert.equal(proof.successor[field],audited[field]);
+      assert.equal(proof.successor.version,'44');
+      assert.equal(proof.successor.position,'1');
+      proof.predecessor = {version:String(BigInt(audited.version)-2n),position:String(BigInt(audited.position)-1n),
+        commitment:audited.last.prior_commitment};
+      return proof;
+    } finally { archive.close(); db.close(); }
+  }
   const handlers = {
-    witness:restart.witness,
+    witness:request => restart.witness(request),
     async read(method,body,authorize) {
       if (['observeHead','observeFinalization'].includes(method)) return restart.read(method,body);
       const request = captureOperationalV2AuthorityRequest(method,JSON.parse(body));
@@ -138,31 +180,15 @@ function wire(pair,session,password,dispatch,restart,drop) {
         const {version,position,commitment} = JSON.parse(pair.target.anchorBytes).genesis;
         proof.predecessor = {version,position,commitment};
         proof.authority = restart.authority;
+        assert.equal(request.payload.operationId,operationId);
+        Object.assign(proof,storage);
       }
       if (method === 'confirm') {
-        // Independent connection, distinct process from the writer. Verify
-        // the cursor and journal link before allowing remote confirmation.
-        const db = new DatabaseSync(common.path,{readOnly:true});
-        const archive = new DatabaseSync('file:/proc/self/fd/'+pair.target.fd+'?mode=ro&immutable=1',{readOnly:true});
-        try {
-          db.exec('PRAGMA trusted_schema=OFF; PRAGMA query_only=ON; PRAGMA foreign_keys=ON');
-          archive.exec('PRAGMA trusted_schema=OFF; PRAGMA query_only=ON; PRAGMA foreign_keys=ON');
-          const {mainDev,mainIno} = pair.selection.archive;
-          const {anchorBytes,integrityKey} = pair.target;
-          const audited = await inspectOwnerRevisionHead({db:archive,anchorBytes,integrityKey,mainDev,mainIno},
-            db,session,pair.selection,pair.authFingerprintKey,() => { session.check(); return true; });
-          assert.equal(audited.journalVerified,true);
-          assert.equal(audited.snapshotVerified,true);
-          assert.equal(audited.last.operation_id,request.payload.operationId);
-          proof.successor = db.prepare(`SELECT h.version,h.position,h.commitment FROM posta_freshness_head h
-            JOIN posta_freshness_log l USING(version,position,commitment,snapshot)
-            WHERE h.singleton=1 AND l.operation_type='auth-session' AND l.operation_id=?`).get(request.payload.operationId);
-          for (const field of ['position','version','commitment']) assert.equal(proof.successor[field],audited[field]);
-          assert.equal(proof.successor.version,'44');
-          assert.equal(proof.successor.position,'1');
-          commitment = proof.successor.commitment;
-          assert.equal(commitment,request.payload.nextCommitment);
-        } finally { archive.close(); db.close(); }
+        assert.equal(request.payload.operationId,operationId);
+        proof.successor = (await auditCommit()).successor;
+        commitment = proof.successor.commitment;
+        assert.equal(commitment,request.payload.nextCommitment);
+        if (drop === 'before-confirm') throw new Error('kill before remote confirmation');
       }
       await authorize({method,body,...proof});
       const outcome = await dispatch(method,request.payload);
@@ -172,7 +198,26 @@ function wire(pair,session,password,dispatch,restart,drop) {
       return Buffer.from(JSON.stringify(reply));
     },
   };
-  return {common,login,handlers,writes,confirmed:() => commitment};
+  const repairs = [],forwarded = [];
+  const repair = {
+    witness:request => restart.witness(request),
+    async read(method,body,authorize) {
+      repairs.push(method);
+      const request = captureOperationalV2AuthorityRequest(method,JSON.parse(body));
+      await authorize({method,body,...(method === 'discoverPrepared' ? await auditCommit() : {})});
+      forwarded.push(method);
+      if (['observeHead','observeFinalization'].includes(method)) {
+        const bytes = await restart.read(method,body);
+        await authorize({reply:JSON.parse(bytes)});
+        return bytes;
+      }
+      const result = await restart.recover(method,request.payload);
+      const reply = buildOperationalV2AuthorityResponse(method,request,body,result);
+      await authorize({reply});
+      return Buffer.from(JSON.stringify(reply));
+    },
+  };
+  return {common,login,handlers,writes,confirmed:() => commitment,recovery,repair,repairs,forwarded,journal:storage.journal};
 }
 
 test('lost login confirmation closes FD6 and a new verified writer recovers the same login without another reservation',
@@ -220,7 +265,7 @@ test('unobserved reservation stops before local login and a fresh client refuses
     if (isolateOwnerRevision(t,import.meta.url)) return;
     const restart = {};
     const {pair,session,password,dispatch,calls} = await setup(t,{revision:true,restart});
-    const {common,login,handlers,writes} = wire(pair,session,password,dispatch,restart,'reserve');
+    const {common,login,handlers,writes,recovery,repair,repairs} = wire(pair,session,password,dispatch,restart,'reserve');
     const before = readFileSync(common.path);
     for (let i=0; i<2; i++) {
       const result = await run('writer',{...common,login,refuse:true},handlers);
@@ -236,4 +281,64 @@ test('unobserved reservation stops before local login and a fresh client refuses
       } finally { db.close(); }
     }
     assert.deepEqual(calls.map(c => c.method),['observeHead','observeFinalization','observeHead']);
+    await restart.reboot();
+    const denied = await run('recovery',{...common,recovery,refuse:true},repair);
+    assert.equal(denied.refused,true);
+    assert.deepEqual(repairs,[]);
+  });
+
+test('a committed login is reconciled after writer death and authority adapter restart without issuing a second login',
+  {skip:process.platform !== 'linux' || process.getuid() === 0}, async t => {
+    if (isolateOwnerRevision(t,import.meta.url)) return;
+    const restart = {};
+    const {pair,session,password,dispatch,client} = await setup(t,{revision:true,restart});
+    const {common,login,handlers,writes,confirmed,recovery,repair,repairs} =
+      wire(pair,session,password,dispatch,restart,'before-confirm');
+    await assert.rejects(run('writer',{...common,login},handlers),/kill before remote confirmation/);
+    assert.deepEqual(writes,['reserve','observe','confirm']);
+    // The failed writer requested confirm, but the harness killed its process
+    // group before the RPC could be forwarded. Only the PREPARED row survived.
+    const before = [common.path,common.path+'-wal'].map(path => readFileSync(path));
+    const next = await restart.reboot();
+    assert.equal(client.status().closed,true);
+    assert.notEqual(next,client);
+    const result = await run('recovery',{...common,recovery},repair);
+    assert.deepEqual(result.report,{reconciled:true,operationId:recovery.operationId,ack:false,send:false,admission:false});
+    assert.deepEqual(repairs,['discoverPrepared','observe','observeFinalizationPrepared','confirm','observe',
+      'observeHead','observeFinalization']);
+    assert.ok(before[0].equals(readFileSync(common.path)) && before[1].equals(readFileSync(common.path+'-wal')));
+    // The repaired result must survive another loss of all authority adapters.
+    await restart.reboot();
+    const repeated = await run('writer',{...common,login},handlers);
+    assert.equal(repeated.ok,true);
+    assert.match(repeated.cookie.token,/^[a-f0-9]{64}$/);
+    assert.deepEqual(writes,['reserve','observe','confirm']);
+    const db = new DatabaseSync(common.path,{readOnly:true});
+    try {
+      assert.equal(db.prepare('SELECT COUNT(*) n FROM login_operations').get().n,1);
+      assert.equal(db.prepare('SELECT COUNT(*) n FROM sessions').get().n,1);
+      assert.equal(db.prepare('SELECT token FROM sessions').get().token,repeated.cookie.token);
+      assert.equal(db.prepare('SELECT commitment FROM posta_freshness_head').get().commitment,confirmed());
+    } finally { db.close(); }
+  });
+
+test('recovery refuses a substituted login fingerprint and a missing dispatcher ledger before any remote call',
+  {skip:process.platform !== 'linux' || process.getuid() === 0}, async t => {
+    if (isolateOwnerRevision(t,import.meta.url)) return;
+    const restart = {};
+    const {pair,session,password,dispatch} = await setup(t,{revision:true,restart});
+    const {common,login,handlers,recovery,repair,repairs,forwarded,journal} =
+      wire(pair,session,password,dispatch,restart,'before-confirm');
+    await assert.rejects(run('writer',{...common,login},handlers),/kill before remote confirmation/);
+    await restart.reboot();
+    const original = readFileSync(restart.recordsPath);
+    const fake = {...recovery,requestDigest:'0'.repeat(64)};
+    const refused = await run('recovery',{...common,recovery:fake,refuse:true},repair);
+    assert.equal(refused.refused,true);
+    assert.deepEqual(repairs,[]);
+    unlinkSync(journal);
+    await assert.rejects(run('recovery',{...common,recovery},repair),/ledger refused before dispatch/);
+    assert.deepEqual(repairs,['discoverPrepared']);
+    assert.deepEqual(forwarded,[]);
+    assert.ok(original.equals(readFileSync(restart.recordsPath)));
   });

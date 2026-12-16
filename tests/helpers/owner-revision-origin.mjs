@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { chmodSync, closeSync, fstatSync, mkdirSync, mkdtempSync, openSync, readSync,
-  realpathSync, rmSync, writeFileSync, writeSync } from 'node:fs';
+  readFileSync, realpathSync, renameSync, rmSync, writeFileSync, writeSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -92,7 +92,23 @@ function pinnedAuthority(t, fixture, restart) {
   return loadOperationalV2CoordinatorArtifactsFixture({directory, pinFd, uid:process.getuid(), gid:process.getgid()});
 }
 
-// Only inside the isolated child. The backend receives a synthetic in-memory
+// Only synthetic table rows cross an adapter reboot. This models restart on
+// private temporary storage, not a power-loss durability or cloud test.
+function tableStorage(t,restart) {
+  const root = realpathSync(mkdtempSync(join(tmpdir(),'posta-owner-authority-')));
+  t.after(() => rmSync(root,{recursive:true,force:true}));
+  const path = join(root,'table.json');
+  restart.recordsPath = path;
+  return {
+    persist(rows) {
+      writeFileSync(path+'.new',JSON.stringify(rows),{flag:'wx',mode:0o600,flush:true});
+      renameSync(path+'.new',path);
+    },
+    restore() { return JSON.parse(readFileSync(path,'utf8')); },
+  };
+}
+
+// Only inside the isolated child. The backend receives a synthetic local
 // table and the fixture supplies both signed witness responses locally.
 async function backendRole(task) {
   process.env.NODE_ENV = 'production';
@@ -122,12 +138,22 @@ export async function createOwnerRevisionOrigin(t, {physical = false, changeProo
   }});
   if (physical || live) pair = await pinSnapshots(t, pair, changeProof);
   if (live) pair = live.open(t, pair);
-  const sharedTable = live && createOperationalV2FixtureState(fixture);
+  const storage = live && restart && tableStorage(t,restart);
+  let adapters;
+  async function shutdown() {
+    const previous = adapters;
+    adapters = undefined;
+    if (previous) await Promise.all(previous.close.map(close => close()));
+  }
+  t.after(shutdown);
   const session = await negotiateSnapshotSelection(pair);
   const calls = [], responses = [];
   async function connect({mutateRows, mutateReply} = {}) {
+    const current = adapters;
+    assert.ok(current);
     const witnessTransport = {
       async exchange(request) {
+        assert.ok(current === adapters);
         const {protocol, id, op, kind} = request;
         const observation = await fixture.observerFetch(fixture.environment[`${kind}WitnessEndpoint`],
           {body:JSON.stringify(witnessRequestForObservation(request))});
@@ -137,9 +163,9 @@ export async function createOwnerRevisionOrigin(t, {physical = false, changeProo
     };
     const witness = createOperationalV2CoordinatorWitnessSessionFixture(artifacts,
       createOperationalV2WitnessChannelFixture(witnessTransport));
-    t.after(() => witness.close());
+    current.close.push(() => witness.close());
     const bindings = await witness.resolveBindings();
-    const table = sharedTable ?? createOperationalV2FixtureState(fixture);
+    const table = current.table ?? createOperationalV2FixtureState(fixture);
     let method;
     const backend = await backendRole(() => createOperationalV2InspectedDynamoAuthority({
       bindings:fixture.bindings, verifiedHandover:fixture.verifiedHandover, timeoutMs:2000, assertDispatchAllowed:() => true,
@@ -150,8 +176,9 @@ export async function createOwnerRevisionOrigin(t, {physical = false, changeProo
         return result;
       }},
     }));
-    t.after(() => backend.closeAndWait());
+    current.close.push(() => backend.closeAndWait());
     const transport = {async exchange(operation, body) {
+      assert.ok(current === adapters);
       method = operation;
       const request = captureOperationalV2AuthorityRequest(method, JSON.parse(body));
       calls.push({method, request});
@@ -168,20 +195,46 @@ export async function createOwnerRevisionOrigin(t, {physical = false, changeProo
     const channel = createOperationalV2DispatchChannelFixture(transport);
     const client = createOperationalV2DispatchClient({bindings, verifiedHandover:artifacts.verifiedHandover, channel});
     if (restart) restart.authority = assertOperationalV2DispatchClient(client, "host");
-    t.after(() => client.closeAndWait());
+    current.close.push(() => client.closeAndWait());
     return client;
   }
+  async function boot(restore) {
+    const table = live && createOperationalV2FixtureState(fixture,{restore,persist:storage?.persist});
+    const current = {table,close:[]};
+    adapters = current;
+    if (live) {
+      const writer = await backendRole(() => createOperationalV2InspectedDynamoAuthority({
+        bindings:fixture.bindings, verifiedHandover:fixture.verifiedHandover, timeoutMs:2000,
+        assertDispatchAllowed:() => current === adapters, client:table.client,
+      }));
+      current.writer = writer;
+      current.close.push(() => writer.closeAndWait());
+      if (restart) restart.recover = async (method,payload) => {
+        assert.ok(current === adapters);
+        if (method === 'discoverPrepared') assert.deepEqual(payload,{});
+        else {
+          assert.ok(['observe','observeFinalizationPrepared','confirm'].includes(method));
+          assert.equal(payload.operationType,'auth-session');
+        }
+        const result = await backendRole(() => writer[method](payload));
+        if (result.operation) assert.equal(result.operation.operationType,'auth-session');
+        return result;
+      };
+    }
+    return connect();
+  }
   if (live) {
-    const writer = await backendRole(() => createOperationalV2InspectedDynamoAuthority({
-      bindings:fixture.bindings, verifiedHandover:fixture.verifiedHandover, timeoutMs:2000,
-      assertDispatchAllowed:() => true, client:sharedTable.client,
-    }));
-    t.after(() => writer.closeAndWait());
     live.attach((method, payload) => {
       assert.ok(['reserve','observe','confirm'].includes(method));
       assert.equal(payload.operationType,'auth-session');
+      const {writer} = adapters;
       return backendRole(() => writer[method](payload));
     });
+    if (restart) restart.reboot = async () => {
+      assert.ok(adapters);
+      await shutdown();
+      return boot(storage.restore);
+    };
   }
-  return {pair, session, client:await connect(), calls, responses, connect};
+  return {pair, session, client:await boot(), calls, responses, connect};
 }

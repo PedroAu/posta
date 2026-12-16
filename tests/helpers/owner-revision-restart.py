@@ -1,4 +1,5 @@
 """Synthetic Linux launcher. Keep the Python end of FD6 out of the Node worker."""
+import errno
 import fcntl
 import hashlib
 import json
@@ -49,8 +50,8 @@ def main():
     grant_test = scenario.startswith('grant-')
     with os.fdopen(0 if grant_test else 4, 'rb') as pins:
         selection = json.loads(pins.read(4097))
-    write = scenario == 'writer' or grant_test
-    recovery = scenario.startswith('grant-recovery')
+    write = scenario in ('writer', 'recovery') or grant_test
+    recovery = scenario == 'recovery' or scenario.startswith('grant-recovery')
     mode = dict(mode='normal', recoveryRequestSha256=None) if write else {}
     if recovery:
         from scripts.posta_supervisor_owner_revision import recovery_request_digest
@@ -75,26 +76,47 @@ def main():
         releaseSha256=hashlib.sha256(Path(__file__).read_bytes()).hexdigest())
     supervisor.settimeout(12)
 
-    bridge = os.fdopen(5, 'r+b', buffering=0) if scenario == 'writer' else None
-    scope_id = binding = dispatch = token = None
+    bridge = os.fdopen(5, 'r+b', buffering=0) if scenario in ('writer', 'recovery') else None
+    scope_id = binding = dispatch = durable = ledger = None
 
     def authorize():
-        nonlocal dispatch, token
+        nonlocal dispatch, durable, ledger
         frame = json.loads(bridge.readline(16385))
         if 'reply' in frame:
-            dispatch.accept(token, frame['reply'], identity, selection)
-            token = None
+            response = json.dumps(frame['reply'], separators=(',', ':')).encode('ascii')
+            if durable.finish(response, identity, selection) != response:
+                raise RuntimeError('ledger response changed')
         else:
             method = frame['method']
+            if method == 'discoverPrepared':
+                from scripts.posta_supervisor_owner_dispatch import claim_owner_recovery
+                dispatch = claim_owner_recovery(owner, identity, selection, scope_id=scope_id,
+                                                binding=binding, authority=frame['authority'],
+                                                predecessor=frame['predecessor'], successor=frame['successor'])
             if method == 'reserve':
                 dispatch = claim_owner_dispatch(owner, identity, selection, scope_id=scope_id,
                                                 binding=binding, authority=frame['authority'],
                                                 predecessor=frame['predecessor'])
-            if method == 'confirm':
+            if method == 'confirm' and not recovery:
                 dispatch.pin_commit(binding, frame['successor'], identity, selection)
             body = frame['body'].encode('ascii')
-            token = dispatch.prepare(method, json.loads(body)['requestId'], body, identity, selection)
-            dispatch.consume(token, method, body, identity, selection)
+            if method in ('reserve', 'discoverPrepared'):
+                from tests.posta_authority_v2_dispatch_openat_test import MODULE as v2, anchor
+                from scripts.posta_supervisor_owner_dispatch import OwnerLedgerDispatch
+                # Only the parent has this lab link. Never send ledger material
+                # to the Node coordinator, or derive a filename from an RPC.
+                settings = (Path(frame['journal']), dict(anchor(), **frame['authority']),
+                            bytes.fromhex(frame['labKey']))
+                opener = v2.DurableDispatchLedger if recovery else v2.DurableDispatchLedger.provision
+                try:
+                    ledger = opener(*settings)
+                except RuntimeError:
+                    owner.close()
+                    bridge.write(b'ledger-refused\n')
+                    return
+                durable = OwnerLedgerDispatch(dispatch, v2, ledger)
+            if durable.authorize(method, body, identity, selection) is not True:
+                raise RuntimeError('ledger refused dispatch')
         bridge.write(b'ok\n')
 
     def respond():
@@ -181,14 +203,20 @@ def main():
                     raise RuntimeError('unexpected command')
                 try:
                     check_pair()
-                except FileNotFoundError:
-                    # Exit may close the worker's FDs just after the poll.
-                    # A live worker with an incomplete pair is still rejected.
-                    if worker.wait(timeout=0.5) == 0:
-                        break
-                    raise
+                except OSError as error:
+                    # /proc can lose the task, its FD directory, or permission
+                    # to follow a task link during exit. Only a successful
+                    # worker exit *and* monitor EOF end the idle poll. Never
+                    # tolerate a failed inspection on an RPC or FD6 command.
+                    if error.errno not in (errno.ENOENT, errno.ESRCH, errno.EACCES):
+                        raise
+                    if worker.wait(timeout=0.5) != 0 or monitor.recv(1, socket.MSG_DONTWAIT) != b'':
+                        raise
+                    break
                 owner.check(identity, selection)
             owner.close()
+            if ledger:
+                ledger.close()
             if bridge:
                 bridge.close()
             supervisor.close()

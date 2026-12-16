@@ -3,7 +3,7 @@
 // each event must explain its own V2 root, including indexes and triggers.
 import {createHash} from 'node:crypto';
 import {DatabaseSync} from 'node:sqlite';
-import {assertClosedOwnerRevisionLiveSelection} from './operational-owner-revision-scope.mjs';
+import {assertOwnerRevisionJournalSelection} from './operational-owner-revision-scope.mjs';
 import {captureOwnerRevisionLiveSelection} from './owner-revision-selection.mjs';
 import {canonicalMainCheckpointV2AnchorBytes} from './main-checkpoint-v2-anchor.mjs';
 import {inspectMainCheckpointV2Catalogue} from './main-checkpoint-v2.mjs';
@@ -148,7 +148,7 @@ function replayRevision(db,active,id,selection,logins) {
 export function verifyOwnerRevisionHistory(archive,config,anchor,session,input,authKey) {
   const live = captureOwnerRevisionLiveSelection(input);
   const selection = live.archive;
-  assertClosedOwnerRevisionLiveSelection(session,live);
+  assertOwnerRevisionJournalSelection(session,live);
   if (createHash('sha256').update(canonicalMainCheckpointV2AnchorBytes(anchor)).digest('hex') !== selection.anchorSha256 ||
       inspectMainCheckpointV2Catalogue({...config,db:archive}).schema !== anchor.checkpoint.schemaHash) fail();
   const {db:active,assertFence} = config;
@@ -174,7 +174,7 @@ export function verifyOwnerRevisionHistory(archive,config,anchor,session,input,a
       if (root !== snapshot) fail();
     }
     assertFence();
-    assertClosedOwnerRevisionLiveSelection(session,live);
+    assertOwnerRevisionJournalSelection(session,live);
   } finally {
     try { if (gateway) closeMainCheckpointV2Gateway(gateway); }
     finally { db.close(); }

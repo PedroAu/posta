@@ -240,7 +240,7 @@ export async function beginOwnerRevisionScope(session,selection,input) {
         !frame({...echo(state,request),grant:true,clock,scopeId:reply.scopeId}).equals(bytes)) fail();
     state.check();
     const scope = Object.freeze({});
-    const record = {state,scopeId:reply.scopeId,clock,start,end,binding};
+    const record = {state,session,scopeId:reply.scopeId,clock,start,end,binding};
     state.active = record;
     grants.set(scope,record);
     return scope;
@@ -294,4 +294,13 @@ export function abortOwnerRevisionWrite(session) {
     const fd = fstatSync(6,{bigint:true});
     if (fd.isSocket() && fd.ino === BigInt(state.launcher.identity.scopeInode)) closeSync(6);
   } catch { /* already gone */ }
+}
+
+// Only the low-level journal readers understand a recovery grant. Never
+// register a recovery session as an ordinary closed reader or HTTP peer.
+export function assertOwnerRevisionJournalSelection(capability,selection) {
+  const grant = grants.get(capability);
+  if (!grant) return assertClosedOwnerRevisionLiveSelection(capability,selection);
+  if (grant.binding.operationKind !== 'reconcile-committed' ||
+      assertOwnerRevisionScope(grant.session,capability,selection,grant.binding) !== null) fail();
 }
