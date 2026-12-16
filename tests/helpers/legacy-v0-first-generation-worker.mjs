@@ -1,0 +1,121 @@
+// Test-only process. A separate private cwd holds the fixed-scope authority.
+// Neither process accepts database paths or operational actions.
+import { createPrivateKey, generateKeyPairSync } from 'node:crypto';
+import { lstatSync, readFileSync, realpathSync, readdirSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { basename, dirname } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { pathToFileURL } from 'node:url';
+import { canonical, sha, publicId, requireProof, signStatement } from './legacy-v0-admin-contract.mjs';
+import { authenticate, current, image, verifyFile, verifyIntent, scope } from './legacy-v0-first-generation-contract.mjs';
+import { projectFixture, installFixture } from './legacy-v0-first-generation-checkpoint.mjs';
+
+function init(reviews) {
+  requireProof(!readdirSync('.').length);
+  const { publicKey, privateKey } = generateKeyPairSync('ed25519');
+  const authority = publicId(publicKey);
+  const save = (name, data) => writeFileSync(name, data, { mode: 0o400, flag: 'wx', flush: true });
+  save('role', privateKey.export({ type: 'pkcs8', format: 'der' }));
+  const db = new DatabaseSync('record.sqlite');
+  try {
+    db.exec('CREATE TABLE binding(scope TEXT PRIMARY KEY, revision INTEGER NOT NULL, t TEXT NOT NULL, f TEXT NOT NULL)');
+    db.prepare("INSERT INTO binding VALUES(?,0,'-','-')").run(canonical(scope));
+  } finally { db.close(); }
+  const { dev, ino } = lstatSync('record.sqlite', { bigint: true });
+  save('pins', JSON.stringify({ reviews, authority, dev: String(dev), ino: String(ino) }));
+  return { authority };
+}
+
+function registry({ action, input, nonce, crash }) {
+  const registryPins = JSON.parse(readFileSync('pins', 'utf8'));
+  const review = registryPins.reviews.find(p => p.observed === input?.request?.body);
+  const pins = { ...review, authority: registryPins.authority };
+  requireProof(action === 'observe' || review);
+  const stat = lstatSync('record.sqlite', { bigint: true });
+  requireProof(stat.isFile() && stat.nlink === 1n && String(stat.dev) === registryPins.dev && String(stat.ino) === registryPins.ino);
+  const db = new DatabaseSync('record.sqlite');
+  try {
+    db.exec('PRAGMA synchronous=FULL; BEGIN IMMEDIATE');
+    const key = canonical(scope);
+    const read = () => db.prepare('SELECT revision,t,f FROM binding WHERE scope=?').get(key);
+    const prior = read();
+    current(nonce, prior.revision, prior.t, prior.f);
+    if (action === 'reserve') {
+      verifyIntent(input, pins);
+      requireProof(prior.revision === 0 || prior.t === input.t);
+      if (prior.revision === 0) requireProof(db.prepare('UPDATE binding SET revision=1,t=? WHERE scope=? AND revision=0').run(input.t, key).changes === 1);
+    } else if (action === 'bind') {
+      verifyFile(input, pins);
+      requireProof(prior.t === input.t && (prior.revision === 1 || prior.f === input.f));
+      if (prior.revision === 1) requireProof(db.prepare('UPDATE binding SET revision=2,f=? WHERE scope=? AND revision=1 AND t=?')
+        .run(input.f, key, input.t).changes === 1);
+    } else requireProof(action === 'observe');
+    const { revision, t, f } = read();
+    if (crash === 'before-commit') process.exit(42);
+    db.exec('COMMIT');
+    if (crash === 'after-commit') process.exit(42);
+    const body = current(nonce, revision, t, f);
+    const role = createPrivateKey({ key: readFileSync('role'), format: 'der', type: 'pkcs8' });
+    return { signature: signStatement(body, role) };
+  } finally { db.close(); }
+}
+
+// The controller keeps the local exclusion across this subprocess. Deliberately
+// exit after COMMIT, before returning the head or any file receipt.
+async function interruptAfterCommit({input,pins,nonce,signature,secret,created}) {
+  verifyIntent(input,pins);
+  authenticate(pins.authority,current(nonce,1,input.t,'-'),signature);
+  const fence=()=>{
+    const stat=lstatSync('main.sqlite',{bigint:true});
+    return stat.isFile() && stat.nlink===1n && (stat.mode & 0o777n)===0o600n &&
+      canonical([input.t,String(stat.dev),String(stat.ino)])===canonical(created);
+  };
+  requireProof(fence() && sha(readFileSync('main.sqlite'))===input.candidate);
+  const db=new DatabaseSync('main.sqlite');
+  const key=Buffer.from(secret,'hex');
+  try {
+    await installFixture(db,input,key,fence);
+    requireProof(!db.isTransaction && fence());
+    process.exit(42);
+  } finally {key.fill(0);db.close();}
+}
+
+async function reopen({ input, pins, nonce, signature, secret }) {
+  verifyFile(input, pins);
+  authenticate(pins.authority, current(nonce, 2, input.t, input.f), signature);
+  const path = pathToFileURL('main.sqlite');
+  const unchanged = () => canonical(image(path)) === canonical(input.file);
+  requireProof(unchanged());
+  const db = new DatabaseSync(path, { readOnly: true });
+  const integrityKey = Buffer.from(secret, 'hex');
+  const { dev, ino } = lstatSync(path, { bigint: true });
+  const fence = () => {
+    const now = lstatSync(path, { bigint: true });
+    return now.dev === dev && now.ino === ino && now.nlink === 1n;
+  };
+  try {
+    db.exec('PRAGMA trusted_schema=OFF; PRAGMA foreign_keys=ON; PRAGMA recursive_triggers=ON');
+    const report = await projectFixture(db, input, integrityKey, fence);
+    requireProof(unchanged());
+    return report;
+  } finally { integrityKey.fill(0); db.close(); }
+}
+
+try {
+  process.umask(0o077);
+  const root = process.cwd();
+  const data = JSON.parse(readFileSync(0, 'utf8'));
+  requireProof(dirname(root) === realpathSync(tmpdir()) && (lstatSync(root).mode & 0o777) === 0o700 && process.argv.length === 2);
+  let result;
+  if (data.action === 'reopen' || data.action === 'interrupt-after-commit') {
+    requireProof(/^posta-v0-first-clone-[a-z0-9]{6}$/i.test(basename(root)));
+    if (data.action === 'interrupt-after-commit') await interruptAfterCommit(data);
+    result = await reopen(data);
+  } else {
+    requireProof(/^posta-v0-first-authority-[a-z0-9]{6}$/i.test(basename(root)));
+    result = data.action === 'init' ? init(data.pins) : registry(data);
+  }
+  process.stdout.write(JSON.stringify(result));
+} catch {
+  process.stdout.write('null');
+}
