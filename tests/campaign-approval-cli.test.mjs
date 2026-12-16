@@ -241,3 +241,42 @@ test('CLI recusa confirmação indevida, campos extras, JSON ambíguo e excesso 
     }
   }
 });
+
+test('test-status performs one scoped read, even when the result is uncertain', async () => {
+  const operationId = '11111111-1111-4111-8111-111111111111';
+  const id = '22222222-2222-4222-8222-222222222222';
+  const argv = ['test-status','https://posta.example.invalid','campaign',operationId];
+  const input = {session:'a'.repeat(64)};
+  const status = {operationId,id,campaign:'campaign',attemptState:'accepted',feedback:null,resendAllowed:false};
+  const requests = [];
+  const request = (reply) => run(argv,input,async (url,options) => {
+    requests.push({url,options});
+    return reply();
+  });
+  assert.deepEqual(await request(()=>Response.json(status)),status);
+  for (const reply of [
+    ()=>{ throw new Error('private'); },
+    ...[302,401,404,503].map(code=>()=>new Response('private',{status:code})),
+    ()=>new Response('x'.repeat(4097)),
+    ...[{operationId:id},{campaign:'other'},{resendAllowed:true},{email:'private'},
+      {attemptState:'uncertain',feedback:'delivered'}].map(change=>()=>Response.json({...status,...change})),
+  ]) {
+    const before=requests.length;
+    await assert.rejects(request(reply),{message:'Resultado indisponível. Não repita o envio.'});
+    assert.equal(requests.length,before+1);
+  }
+  for(const {url,options} of requests) {
+    assert.equal(url.href,argv[1]+'/api/campaigns/campaign/send-test/'+operationId);
+    assert.equal(options.method,'GET');
+    assert.equal(options.redirect,'error');
+    assert.equal(options.body,undefined);
+    assert.equal(options.headers.cookie,'posta_session='+input.session);
+  }
+  let calls=0;
+  for(const [args,data] of [[argv,{email:'private',password:'private'}],[argv,{...input,tenant:'other'}],
+    [[...argv,'--operation',id],input],[[argv[0],argv[1],'..',id],input],
+    [[argv[0],'http://example.invalid','campaign',id],input],[argv.slice(0,3),input]]) {
+    await assert.rejects(run(args,data,async()=>{calls++;}));
+  }
+  assert.equal(calls,0);
+});

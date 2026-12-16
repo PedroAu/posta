@@ -114,6 +114,7 @@ def _start_materializer():
             "POSTA_SYSTEMD_COMPOSITION_MATERIALIZER": "1",
             "POSTA_SYSTEMD_RECOVERY_FIXTURE": os.environ.get('POSTA_SYSTEMD_RECOVERY_FIXTURE', '0'),
             "POSTA_SYSTEMD_CHECKPOINT_V3_FIXTURE": os.environ.get("POSTA_SYSTEMD_CHECKPOINT_V3_FIXTURE", "0"),
+            "POSTA_SYSTEMD_OWNER_STATUS_FIXTURE": os.environ.get("POSTA_SYSTEMD_OWNER_STATUS_FIXTURE", "0"),
             "POSTA_SYSTEMD_CHECKPOINT_V4_FIXTURE": os.environ.get("POSTA_SYSTEMD_CHECKPOINT_V4_FIXTURE", "0"),
             "POSTA_SYSTEMD_CHECKPOINT_REFUSE_AUTHORITY": os.environ.get("POSTA_SYSTEMD_CHECKPOINT_REFUSE_AUTHORITY", "0"),
             "POSTA_SYSTEMD_APPLICATION_FIXTURE": os.environ.get('POSTA_SYSTEMD_APPLICATION_FIXTURE', '0'),
@@ -1202,7 +1203,7 @@ while True:
 """], check=True, timeout=22)
 
 
-def _application_auth_proof(name):
+def _application_auth_proof(name, owner_status=False):
     value=_docker(['exec',name,'/usr/bin/python3','-I','-B','-c',r"""
 import json,urllib.request,urllib.error,time,sys
 base='http://127.0.0.1:4311'
@@ -1242,19 +1243,42 @@ status,body,new_cookie=request(campaign+'/send-test',{'email':payload['email'],'
 if status!=403 or body!={'error':'Teste indisponível para esta conta.'} or new_cookie is not None:
     raise RuntimeError('authenticated owner test unexpectedly available')
 closed['testSend']=status
+proof={}
+if sys.argv[1]=='owner-status':
+    lookup=campaign+'/send-test/'+operation
+    missing=request(lookup,cookie=session)
+    if missing!=(404,{'error':'Resultado indisponível. Não repita o envio.'},None):
+        raise RuntimeError('read-only test lookup failed after refused POST: '+str(missing[0]))
+    prior='44444444-4444-4444-8444-444444444444'
+    lookup=campaign+'/send-test/'+prior
+    expected={'operationId':prior,'campaign':'campaign','id':'55555555-5555-4555-8555-555555555555',
+              'attemptState':'accepted','feedback':'delivered','resendAllowed':False}
+    for _ in range(2):
+        result=request(lookup,cookie=session)
+        if result!=(200,expected,None):raise RuntimeError('owner history mismatch: '+str(result[0]))
+    proof['ownerAttemptLookup']={'noAttempt':404,'historical':200,'repeat':200,'syntheticFeedback':'delivered'}
+else:
+    unavailable=request(campaign+'/send-test/'+operation,cookie=session)
+    if unavailable!=(503,{'error':'Resultado indisponível. Não repita o envio.'},None):
+        raise RuntimeError('incomplete history must remain unavailable')
+    if request('/api/session',cookie=session)[0]!=200:
+        raise RuntimeError('incomplete history shut down the authenticated channel')
 logout=request('/api/auth/logout',{},session,logout_id)
 if logout[0]!=200 or 'Expires=Thu, 01 Jan 1970' not in logout[2]:raise RuntimeError('auth logout fixture failed')
 if request('/api/auth/logout',{},session,logout_id)[0]!=200 or request('/api/session',cookie=session)[1]['user'] is not None:raise RuntimeError('auth revocation fixture failed')
 if request('/api/auth/login',payload)[0]!=409:raise RuntimeError('auth resurrection fixture failed')
-print(json.dumps({'login':200,'loginRetrySameSession':True,'wrongPassword':401,'session':200,'logout':200,'logoutRetry':200,'revokedSessionAbsent':True,'oldLoginReplay':409,'cookieAttributesVerified':True,'secretsPrinted':False,'closedCampaignRoutes':closed}))
-"""],check=False,capture_output=True,text=True,timeout=75)
+if sys.argv[1]=='owner-status':
+    if request(lookup,cookie=session)[0]!=401:raise RuntimeError('revoked session retained test visibility')
+    proof['ownerAttemptLookup']['revokedSession']=401
+print(json.dumps({**proof,'login':200,'loginRetrySameSession':True,'wrongPassword':401,'session':200,'logout':200,'logoutRetry':200,'revokedSessionAbsent':True,'oldLoginReplay':409,'cookieAttributesVerified':True,'secretsPrinted':False,'closedCampaignRoutes':closed}))
+""", "owner-status" if owner_status else "auth"],check=False,capture_output=True,text=True,timeout=75)
     if value.returncode:
         sys.stderr.write(value.stderr)
         raise RuntimeError('auth HTTP fixture unavailable')
     return json.loads(value.stdout)
 
 
-def _outer(domain=False, recovery=False, refuse_mutation=False, application=False, refuse_application=False, diagnostics=False, diagnostics_positive=False, diagnostics_loss=False, checkpoint_v3=False, checkpoint_refuse=False, checkpoint_v4=False, auth_only=False, ingress=False, certificate=False, certificate_tls=False, closed_application=False, projection_pin=None, native_closed_e2=False, service_closed_e2=False, node_closed_e2=False, live_pair_closed_e2=False, extra_fd=False, activated_pair=False):
+def _outer(domain=False, recovery=False, refuse_mutation=False, application=False, refuse_application=False, diagnostics=False, diagnostics_positive=False, diagnostics_loss=False, checkpoint_v3=False, checkpoint_refuse=False, checkpoint_v4=False, auth_only=False, owner_status=False, ingress=False, certificate=False, certificate_tls=False, closed_application=False, projection_pin=None, native_closed_e2=False, service_closed_e2=False, node_closed_e2=False, live_pair_closed_e2=False, extra_fd=False, activated_pair=False):
     if sys.platform != "darwin" or os.geteuid() == 0:
         raise RuntimeError("operational V2 systemd composition unavailable")
     selected = _selected()
@@ -1326,6 +1350,7 @@ def _outer(domain=False, recovery=False, refuse_mutation=False, application=Fals
             "-e", "POSTA_SYSTEMD_INGRESS_FIXTURE=" + ("1" if ingress else "0"),
             "-e", "POSTA_SYSTEMD_CERTIFICATE_FIXTURE=" + ("1" if certificate else "0"),
             "-e", "POSTA_SYSTEMD_CERTIFICATE_TLS_FIXTURE=" + ("1" if certificate_tls else "0"),
+            "-e", "POSTA_SYSTEMD_OWNER_STATUS_FIXTURE=" + ("1" if owner_status else "0"),
             "-e", "POSTA_SYSTEMD_CHECKPOINT_V4_FIXTURE=" + ("1" if checkpoint_v4 else "0"),
             "-e", "POSTA_SYSTEMD_CHECKPOINT_V3_FIXTURE=" + ("1" if checkpoint_v3 else "0"),
             "-e", "POSTA_SYSTEMD_CHECKPOINT_REFUSE_AUTHORITY=" + ("1" if checkpoint_refuse else "0"),
@@ -1428,7 +1453,7 @@ def _outer(domain=False, recovery=False, refuse_mutation=False, application=Fals
             live_profile = _live_profile_proof(name, states) if checkpoint_v4 and _all_active(states, dependencies) else None
             if auth_only:
                 if not _all_active(states,dependencies):raise RuntimeError('auth composition unavailable')
-                auth_proof=_application_auth_proof(name)
+                auth_proof=_application_auth_proof(name,owner_status)
                 auth_proof['startupOrder'] = [
                     ['systemctl', 'start', POSTA_UNITS[0]],
                     ['systemctl', 'start', *POSTA_UNITS[1:]],
@@ -1709,6 +1734,8 @@ def main():
         _outer(application=True, diagnostics=True, checkpoint_v3=True, recovery=True, refuse_application=True)
     elif sys.argv[1:] == ["--checkpoint-v4"]:
         _outer(application=True, diagnostics=True, checkpoint_v3=True, checkpoint_v4=True)
+    elif sys.argv[1:] == ["--checkpoint-v4-owner-status"]:
+        _outer(application=True, diagnostics=True, checkpoint_v3=True, checkpoint_v4=True, auth_only=True, owner_status=True)
     elif sys.argv[1:] == ["--checkpoint-v4-auth"]:
         _outer(application=True, diagnostics=True, checkpoint_v3=True, checkpoint_v4=True, auth_only=True)
     elif sys.argv[1:] == ["--checkpoint-v4-recovery"]:

@@ -1,10 +1,12 @@
 // AC4–6. Test-only model of a single installation. The observable provider is
-// an array append. No callback, network client, positive receipt or clear API.
+// a synchronous observation. No network client, positive receipt or clear API.
 import assert from 'node:assert/strict';
+import {spawnSync} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
 import {closeSync,fsyncSync,lstatSync,openSync} from 'node:fs';
 import {join} from 'node:path';
 import {DatabaseSync} from 'node:sqlite';
+import {fileURLToPath} from 'node:url';
 
 const path = root => join(root.dir,'notice.sqlite');
 const poison = root => join(root.dir,'unavailable');
@@ -88,11 +90,41 @@ function serialize(root,operation) {
   }
 }
 
+function markPending(db,root) {
+  assert.equal(db.prepare('UPDATE veto SET pending=1 WHERE singleton=1').run().changes,1);
+  assert.equal(state(db,root).pending,1);
+}
+
 export function registerNotice(root) {
   serialize(root,db => {
-    assert.equal(db.prepare('UPDATE veto SET pending=1 WHERE singleton=1').run().changes,1);
-    assert.equal(state(db,root).pending,1);
+    markPending(db,root);
     return true;
+  });
+}
+
+// Test-only. Record the veto even if the old sender cannot be contained.
+// Only a cut inside this transaction can precede this first notice. A later
+// retry cannot retroactively establish ordering for a prior commit.
+export function registerNoticeWithSenderCut(root,assertHeld,pin,descriptor,afterCut) {
+  assert.equal(process.env.NODE_ENV,'test');
+  assert.equal(process.platform,'linux');
+  const adapter = fileURLToPath(new URL('../linux/ingress_consent_sender_cut.py',import.meta.url));
+  return serialize(root,(db,row) => {
+    assertHeld();
+    let stopped = false;
+    if (Number.isSafeInteger(descriptor) && descriptor >= 3 &&
+        pin?.file === root.file && pin.generation === row.generation &&
+        pin.id === root.id && pin.id === row.attempt && (row.phase === 'armed' || row.phase === 'started')) {
+      const result = spawnSync('/usr/bin/python3',['-I','-B',adapter,JSON.stringify(pin.sender)],{
+        env:{NODE_ENV:'test'},stdio:['ignore','ignore','pipe',descriptor],timeout:3000,
+      });
+      stopped = !result.error && result.status === 0;
+    }
+    // Test rendezvous only. The caller cannot supply a successful result.
+    assert.equal(afterCut?.(stopped),undefined);
+    assertHeld();
+    markPending(db,root);
+    return row.pending === 0 && stopped;
   });
 }
 

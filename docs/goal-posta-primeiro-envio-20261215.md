@@ -82,3 +82,17 @@ O objetivo exclui disparos para a base, agendamentos, automações, relatórios 
 | 17h30 | 19% | O Caddy separou as rotas públicas no ensaio. A retirada do aplicativo agora verifica continuidade do processo. As cinco contraprovas falharam antes e passaram depois. QA aceitou a conferência de continuidade durante a retirada para publicação na integração. |
 | 17h30 | 19% | As 14 verificações do [CI de 83b7061](https://github.com/PedroAu/posta/actions/runs/49637611918) passaram. A rota pública de saúde retornou HTTP 200 e ok verdadeiro com certificado validado. Essa rota não identifica a revisão em execução. |
 | 17h33 | 19% | Oitavo lote local. Node com 2.303 aprovações e 281 omissões. Python com 828 aprovações e 215 omissões. Lint, tipos, build, denylist e actionlint passaram. Sem nova intervenção na EC2, migração, deploy ou envio. |
+| 17h34 | 19% | O oitavo lote [e335c67](https://github.com/PedroAu/posta/commit/e335c673316c547333bf83dfe6622e1c7beae763) chegou à integração. |
+| 17h41 | 20% | [Limpeza concluída](qa/post-p1-host-observation-20261215.md). Após aprovação específica, confirmadas a exclusão do documento pelo nome e a retirada da permissão separada. |
+| 17h49 | 20% | O [CI de e335c67](https://github.com/PedroAu/posta/actions/runs/49641061474) passou nas 14 verificações. |
+| 18h00 | 21% | Consulta autenticada ao histórico local de teste com 18 migrações e evento sintético em Linux isolado. Sem solicitação ao SES. |
+| Após 18h00 | 22% | Pausa solicitada pelo titular. Lote I local em revisão, sem mudança de instalação. |
+
+## Registro de execução em 16/12 · Horário de Brasília
+
+| Hora | Uso semanal | Resultado e condição de retomada |
+| --- | --- | --- |
+| 09h32 | 22% | Pedro reativou o goal. Mantida a parada em 27%. Integração local em e335c67 com as mudanças do lote I preservadas. |
+| 09h35 | 23% | Confirmado e335c67 no remoto e CI verde. Em Linux/systemd, a sessão resistiu à ausência das tabelas. Com histórico completo, 200 repetível para o job sintético e 401 após revogação. Aprovação 503 e teste 403. |
+| 09h38 | 23% | Pedro aceitou [planejar a verificação de integridade a partir de uma cópia conferida](architecture/decisao-linhagem-v0-20261216.md). Escolha da cópia e janela pendentes. QA confirmou 41/41 testes V0 e aprovou a consulta para integração. A [decisão sobre veto](architecture/decisao-transporte-veto-20261216.md) identifica o remetente como responsável pela primeira escrita sob exclusão. |
+| 09h40 | 23% | Lote I. A suíte Node passou com 2.304 aprovações e 294 omissões. Python passou com 828 aprovações e 215 omissões. Após acrescentar a consulta à CLI, o foco de CLI e API passou em 14/14. Linux isolado passou em 71/71 casos do motor e 3/3 diagnósticos. Lint, tipos, build, denylist, actionlint e conferência do diff passaram. Sem migração real, deploy ou envio. |

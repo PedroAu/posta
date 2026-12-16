@@ -7,11 +7,14 @@ import {backup,DatabaseSync} from 'node:sqlite';
 import {executeOperationalCampaignRevisionFixture as execute, executeOperationalMainOperation} from '../server/intake/operational-main-coordinator-context-engine.mjs';
 import {runOperationalCoordinatorRecovery} from '../server/intake/operational-coordinator-recovery.mjs';
 import {closeOperationalSupervisorSession} from '../server/intake/operational-supervisor-scope.mjs';
-import {authenticateMainCheckpointV2JournalHead,createMainCheckpointV2JournalHeadVerifier,createMainCheckpointV2JournalVerifier,inspectFreshnessJournal,closeFreshnessJournalVerifier} from '../server/intake/freshness-journal-verifier.mjs';
+import {deriveFreshnessJournalEntryCommitment,authenticateMainCheckpointV2JournalHead,createMainCheckpointV2JournalHeadVerifier,createMainCheckpointV2JournalVerifier,inspectFreshnessJournal,closeFreshnessJournalVerifier} from '../server/intake/freshness-journal-verifier.mjs';
 import {openMainCheckpointV2Gateway,closeMainCheckpointV2Gateway,describeMainCheckpointV2Gateway} from '../server/intake/main-checkpoint-v2-gateway.mjs';
 import {parseMainCheckpointAnchor} from '../server/intake/main-checkpoint-v2-anchor.mjs';
 import {FIXTURE_REVISION_RECEIPT_SCHEMA_PIN} from '../server/intake/operational-campaign-revision-fixture.mjs';
 import {checkpointBusinessCatalogueHashV2} from '../server/intake/stage-revision-identity-schema-v2.mjs';
+import {executeCampaignRevisionReceiptInTransaction} from '../server/campaign-revision-receipts.mjs';
+import {operationalScheduleStore} from '../server/intake/operational-schedule-domain.mjs';
+import {operationalV2AuthorityFixtureIdentity} from './helpers/operational-v2-authority-fixture.mjs';
 import {createMainV3Fixture, createMainV3Supervisor} from './helpers/operational-main-v3-fixture.mjs';
 
 const linux = {skip: process.platform !== 'linux'};
@@ -196,10 +199,17 @@ function pinFixtureImage(path,mode){
   return {path,dev:stat.dev,ino:stat.ino,uid:stat.uid,gid:stat.gid,nlink:stat.nlink,mode:stat.mode};
 }
 
-async function authenticateRecoveryImage(main,path){
+function recoveryConfig(main,db){
   const anchor=parseMainCheckpointAnchor(readFileSync(join(main.credentialDirectory,'posta-intake-main-anchor')));
   const integrityKey=readFileSync(join(main.credentialDirectory,'posta-intake-main-integrity-key'));
+  const settings=Object.fromEntries(['installationId','storeId','generationId','epochId','policyVersion','genesis','maxRows','maxBytes','maxJournalEntries'].map(key=>[key,anchor[key]]));
+  return {anchor,config:{...settings,db,integrityKey,assertFence:()=>true,resourceKind:'main',orderedSpool:false}};
+}
+
+async function authenticateRecoveryImage(main,path){
   const db=new DatabaseSync(path,{readOnly:true});
+  const {anchor,config}=recoveryConfig(main,db);
+  const {integrityKey}=config;
   let headVerifier,gateway,journal;
   try{
     db.exec('PRAGMA trusted_schema=OFF; PRAGMA foreign_keys=ON');
@@ -208,8 +218,6 @@ async function authenticateRecoveryImage(main,path){
     assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[]);
     assert.equal(checkpointBusinessCatalogueHashV2(db),FIXTURE_REVISION_RECEIPT_SCHEMA_PIN);
     assert.equal(createHash('sha256').update(integrityKey).digest('hex'),anchor.integrityKeySha256);
-    const settings=Object.fromEntries(['installationId','storeId','generationId','epochId','policyVersion','genesis','maxRows','maxBytes','maxJournalEntries'].map(key=>[key,anchor[key]]));
-    const config={...settings,db,integrityKey,assertFence:()=>true,resourceKind:'main',orderedSpool:false};
     headVerifier=createMainCheckpointV2JournalHeadVerifier(config);
     db.exec('BEGIN');
     const authenticated=authenticateMainCheckpointV2JournalHead(headVerifier);
@@ -389,5 +397,94 @@ test('0019 restores authenticated backups to the pinned fixture inode and recove
     chmodSync(path,0o400);
     pinFixtureImage(path,0o400n);
     await assert.rejects(authenticateRecoveryImage(main,path),undefined,name);
+  }
+});
+
+// These copies deliberately carry a valid local chain and an unchanged physical
+// checkpoint. A correct MAC alone cannot establish a receipt's causal origin.
+test('0019 full recovery rejects valid journal MACs disconnected from the receipt set',linux,async t=>{
+  const main=await fixture(t);
+  const binding=pinFixtureImage(main.mainPath,0o600n);
+  const empty=await backupRecoveryImage(main,'empty',binding);
+  const normal=await open(t,main);
+  const created=await execute(normal.context,normal.supervisor,reviewRequest());
+  assert.equal(created.status,201);
+  closeTestMain(normal);
+  const reviewed=await backupRecoveryImage(main,'reviewed',binding);
+  const id=reviewed.image.receipts[0].authority_id;
+
+  // A physically checkpointed receipt whose authority ID matches the journal
+  // but does not belong to its claimed actor/tenant/operation.
+  const foreign=await fixture(t,{beforeSeal(db){
+    db.prepare(`INSERT INTO campaign_revision_receipts VALUES(
+      'tenant','actor','absent',?,?,1,'review',?,?,404,NULL,NULL,NULL,'campaign_not_found')`)
+      .run(randomUUID(),id,'b'.repeat(64),new Date().toISOString());
+  }});
+  const foreignImage={path:foreign.mainPath,image:{head:rows(foreign,'SELECT snapshot FROM posta_freshness_head')[0]}};
+
+  for(const [label,owner,source,entries] of [
+    ['missing',main,empty,[['campaign-revision',id]]],
+    ['orphan',main,reviewed,[['checkpoint',id]]],
+    ['mismatched',main,reviewed,[['campaign-revision','e'.repeat(64)]]],
+    ['cancelled',main,reviewed,[['checkpoint','e'.repeat(64)],['cancel-campaign-revision',id]]],
+    ['foreign-scope',foreign,foreignImage,[['campaign-revision',id]]],
+  ])await t.test(label,async()=>{
+    const path=join(main.root,label+'.sqlite');
+    copyFileSync(source.path,path);
+    chmodSync(path,0o600);
+    writeSyntheticChain(owner,path,source.image.head.snapshot,entries);
+    await assert.rejects(authenticateRecoveryImage(owner,path),/external journal unavailable/);
+  });
+});
+
+function writeSyntheticChain(owner,path,snapshot,entries){
+  const db=new DatabaseSync(path);
+  const {config}=recoveryConfig(owner,db);
+  const head=createMainCheckpointV2JournalHeadVerifier(config);
+  try{
+    db.exec('BEGIN IMMEDIATE; DELETE FROM posta_freshness_log');
+    let prior=config.genesis;
+    for(const [operationType,operationId] of entries){
+      const entry={previousCommitment:prior.commitment,operationId,operationType,
+        position:String(BigInt(prior.position)+1n),version:String(BigInt(prior.version)+2n),
+        snapshot:snapshot};
+      const commitment=deriveFreshnessJournalEntryCommitment(head,entry);
+      db.prepare('INSERT INTO posta_freshness_log VALUES(?,?,?,?,?,?,?)')
+        .run(entry.position,entry.version,operationId,operationType,entry.previousCommitment,entry.snapshot,commitment);
+      prior={...entry,commitment};
+    }
+    db.prepare('UPDATE posta_freshness_head SET position=?,version=?,commitment=?,snapshot=?')
+      .run(prior.position,prior.version,prior.commitment,prior.snapshot);
+    assert.equal(authenticateMainCheckpointV2JournalHead(head).snapshot,snapshot);
+    db.exec('COMMIT');
+  }finally{
+    closeFreshnessJournalVerifier(head);
+    config.integrityKey.fill(0);
+    db.close();
+  }
+}
+
+test('0019 inherited receipts require verified provenance and cannot be reused by any journal kind',linux,async t=>{
+  const main=await fixture(t,{beforeSeal(db){
+    const {id:revision}=db.prepare("SELECT id FROM campaign_revisions WHERE tenant='tenant' AND campaign='campaign'").get();
+    const prior={installationId:operationalV2AuthorityFixtureIdentity.installationId,storeId:'main',
+      actor:'actor',tenant:'tenant',campaign:'campaign',operationId:randomUUID(),payload:{action:'approve',revision}};
+    assert.equal(executeCampaignRevisionReceiptInTransaction(operationalScheduleStore(db),prior,Date.now()).status,200);
+  }});
+  const [{authority_id:id}]=rows(main,'SELECT authority_id FROM campaign_revision_receipts');
+  // An independent database handle without the authenticated source projection
+  // must not infer historical ownership just because no operation is present.
+  await assert.rejects(authenticateRecoveryImage(main,main.mainPath),/external journal unavailable/);
+  const initial=await open(t,main);
+  assert.equal((await execute(initial.context,initial.supervisor,reviewRequest())).status,201);
+  closeTestMain(initial);
+  const reopened=await open(t,main);
+  closeTestMain(reopened);
+  const [entry]=rows(main,'SELECT operation_id,snapshot FROM posta_freshness_log');
+  const calls=main.calls.length;
+  for(const kind of ['checkpoint','campaign-revision','cancel-campaign-revision']){
+    writeSyntheticChain(main,main.mainPath,entry.snapshot,[['campaign-revision',entry.operation_id],[kind,id]]);
+    await assert.rejects(main.load(),/external journal unavailable/);
+    assert.equal(main.calls.length,calls);
   }
 });

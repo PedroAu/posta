@@ -39,3 +39,17 @@ export function readOwnerTestReceipt(request, result) {
       row.email !== request.payload.email.toLowerCase()) invalid();
   return {id:row.id, status:row.status, email:row.email};
 }
+
+// Read-only reconciliation. This operation cannot be used as an invitation to
+// submit the draft again. Provider feedback is distinct from the attempt state.
+export const ownerTestInspectOperation = 'queue.owner-test-inspect';
+
+export function readOwnerTestStatus(request, result) {
+  const row = exact(result, ['operationId','campaign','id','attemptState','feedback','resendAllowed']);
+  if (request.operation !== ownerTestInspectOperation || row.operationId !== request.operationId ||
+      row.campaign !== request.payload.campaign || !campaignRevisionOperationIdValid(row.id) ||
+      !['prepared','accepted','uncertain','not_started'].includes(row.attemptState) ||
+      row.resendAllowed !== false || (row.feedback !== null &&
+      (row.attemptState !== 'accepted' || !['delivered','bounced','complained'].includes(row.feedback)))) invalid();
+  return {...row};
+}

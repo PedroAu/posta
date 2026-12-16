@@ -1,4 +1,6 @@
-import {captureOwnerTestRequest, ownerTestOperation, ownerTestPayload, readOwnerTestReceipt} from './owner-test-contract.mjs';
+import {campaignRevisionOperationIdValid} from './campaign-revision-write-contract.mjs';
+import {validCampaignRevisionInspectId} from './campaign-approval-inspection-contract.mjs';
+import {captureOwnerTestRequest, ownerTestOperation, ownerTestPayload, readOwnerTestReceipt, ownerTestInspectOperation, readOwnerTestStatus} from './owner-test-contract.mjs';
 import {campaignRevisionFixtureEnabled} from './intake/operational-campaign-revision-fixture.mjs';
 import {revisionJson} from './campaign-revision-http.mjs';
 import {readOperationalSessionCookie, inspectCampaignRevisionHttp} from './campaign-revision-http-inspection.mjs';
@@ -136,6 +138,23 @@ export function createOperationalApplication({ channel, appUrl }) {
       }
       const receipt = readOwnerTestReceipt(request, response.result);
       return res.status(201).json(receipt);
+    } catch { return res.status(503).json(unavailable); }
+  });
+  app.get(ownerTestPath+'/:operationId', async (req,res) => {
+    const {campaign,operationId}=req.params;
+    const unavailable={error:'Resultado indisponível. Não repita o envio.'};
+    if (queued>=32) return res.status(503).json(unavailable);
+    if (!validCampaignRevisionInspectId(campaign)||!campaignRevisionOperationIdValid(operationId))
+      return res.status(400).json({error:'Operação inválida.'});
+    const session=readOperationalSessionCookie(req.headers.cookie);
+    if (session===null) return res.status(400).json({error:'Sessão inválida.'});
+    if (!session || Buffer.byteLength(session)>4096) return res.status(401).json({error:'Sessão indisponível.'});
+    const request={operation:ownerTestInspectOperation,operationId,session,payload:{campaign}};
+    try {
+      const response=await enqueueDomain(request);
+      if (response.status!==200)
+        return res.status([400,401,403,404].includes(response.status)?response.status:503).json(unavailable);
+      return res.json(readOwnerTestStatus(request,response.result));
     } catch { return res.status(503).json(unavailable); }
   });
   app.get('/api/session',authRoute('auth.inspect'));

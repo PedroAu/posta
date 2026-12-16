@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { resolve } from "node:path";
 import {campaignRevisionOperationIdValid, captureCampaignRevisionWritePayload, encodeCampaignRevisionWriteReply, validateCampaignRevisionWriteRejection} from '../server/campaign-revision-write-contract.mjs';
 import {campaignRevisionInspectionMaximum, validCampaignRevisionInspectId, validateCampaignRevisionInspection} from '../server/campaign-approval-inspection-contract.mjs';
+import {ownerTestInspectOperation,readOwnerTestStatus} from '../server/owner-test-contract.mjs';
 import {parseStrictJson} from '../server/intake/strict-json.mjs';
 
 async function readJson(response, maximum) {
@@ -68,8 +69,41 @@ async function readReply(response, revision, request, operationId) {
   }
 }
 
+function apiOrigin(base) {
+  const url = new URL(base);
+  if (url.username || url.password || url.search || url.hash || url.pathname !== '/' || !(url.protocol === 'https:' || (url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)))) {
+    throw new Error('URL deve ser uma origem HTTPS ou HTTP de loopback');
+  }
+  return url;
+}
+
+// Deliberately separate from review/approve retries, login and logout.
+// A missing result never authorizes sending the message again.
+async function testStatus(argv, input, fetcher) {
+  let response;
+  try {
+    const [,base,campaign,operationId] = argv;
+    if (argv.length !== 4 || !validCampaignRevisionInspectId(campaign) || ['.','..'].includes(campaign) ||
+        !campaignRevisionOperationIdValid(operationId) || Object.keys(input).length !== 1 ||
+        typeof input.session !== 'string' || !/^[a-f0-9]{64}$/.test(input.session)) throw new Error();
+    const url = new URL(`/api/campaigns/${encodeURIComponent(campaign)}/send-test/${operationId}`,apiOrigin(base));
+    response = await fetcher(url, {
+      method:'GET', redirect:'error', cache:'no-store', signal:AbortSignal.timeout(40000),
+      headers:{cookie:`posta_session=${input.session}`},
+    });
+    if (response.status !== 200) throw new Error();
+    const request = {operation:ownerTestInspectOperation,operationId,payload:{campaign}};
+    return readOwnerTestStatus(request,await readJson(response,4096));
+  } catch {
+    throw Object.assign(new Error('Resultado indisponível. Não repita o envio.'),{uncertain:true});
+  } finally {
+    if (response && !response.bodyUsed) await response.body?.cancel().catch(()=>{});
+  }
+}
+
 // A sessão é fornecida somente por stdin; tenant e ator vêm da sessão na API.
 export async function run(argv, input, fetcher = fetch) {
+  if (argv[0] === 'test-status') return testStatus(argv,input,fetcher);
   const flag = argv.indexOf('--operation');
   const operationId = flag === -1 ? undefined : argv[flag + 1];
   const [command, base, campaign, revision, ...extra] = flag === -1 ? argv : argv.slice(0, flag);
@@ -81,10 +115,7 @@ export async function run(argv, input, fetcher = fetch) {
     throw new Error('Uso: review <url> <campanha> ou inspect|approve <url> <campanha> <revisão>; escritas operacionais usam --operation <UUID>; JSON via stdin');
   }
   if ([campaign, revision].some(id => id === '.' || id === '..')) throw new Error('Identificador inválido.');
-  const url = new URL(base);
-  if (url.username || url.password || url.search || url.hash || url.pathname !== '/' || !(url.protocol === 'https:' || (url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)))) {
-    throw new Error('URL deve ser uma origem HTTPS ou HTTP de loopback');
-  }
+  const url = apiOrigin(base);
   const legacyBody = command === 'review' ? {purpose: input?.purpose, windowStart: input?.windowStart, windowEnd: input?.windowEnd} : {};
   const request = command === 'inspect' ? undefined : captureCampaignRevisionWritePayload(
     command === 'review' ? {action: command, ...legacyBody} : {action: command, revision},
@@ -141,8 +172,19 @@ export async function run(argv, input, fetcher = fetch) {
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {
-    const result = await run(process.argv.slice(2), parseStrictJson(readFileSync(0)));
-    process.stdout.write(`${JSON.stringify(result)}\n`);
+    if (process.argv.length === 3 && process.argv[2] === '--help') {
+      process.stdout.write([
+        'review <origem> <campanha> [--operation <UUID>]',
+        'inspect <origem> <campanha> <revisão>',
+        'approve <origem> <campanha> <revisão> [--operation <UUID>]',
+        'test-status <origem> <campanha> <UUID original>',
+        'Para test-status, forneça apenas session no JSON da entrada padrão.',
+        'A consulta lê o registro local. Em caso de dúvida, não repita o envio.',
+      ].join('\n')+'\n');
+    } else {
+      const result = await run(process.argv.slice(2), parseStrictJson(readFileSync(0)));
+      process.stdout.write(`${JSON.stringify(result)}\n`);
+    }
   } catch (error) {
     const message = error?.uncertain || error?.httpStatus ? error.message : 'Operação recusada. Confira argumentos, sessão e permissões.';
     process.stderr.write(`${message}\n`);

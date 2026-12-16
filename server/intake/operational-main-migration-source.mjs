@@ -1,6 +1,8 @@
 // Private read-only source audit for V3 bootstrap. No source DB, key or caller
 // callback escapes the opaque resource; this is not an admission capability.
 import {createHash} from 'node:crypto';
+import {campaignRevisionReceiptBindings} from '../campaign-revision-authority.mjs';
+import {classifyRevisionIdentityBusinessCatalogueV2} from './stage-revision-identity-schema-v2.mjs';
 import {closeSync,constants,fstatSync,lstatSync,openSync,readSync,realpathSync} from 'node:fs';
 import {join} from 'node:path';
 import {DatabaseSync} from 'node:sqlite';
@@ -79,6 +81,16 @@ export function openMainMigrationSourceForAnchor(options, anchor) {
   return openMainMigrationSource({...options,expectedManifestSha256:link.statement.sourceManifestSha256,expectedArtifactSha256:link.statement.sourceArtifactSha256});
  }finally{bytes?.fill(0);closeSync(fd);}
 }
+// A successful exact projection authenticates the pre-generation receipts.
+// Never infer inheritance from an absent journal entry or from the target DB.
+const projectedReceipts = new WeakMap();
+export function inheritedMainRevisionReceipts(db, genesisRoot) {
+ const prior = projectedReceipts.get(db);
+ if (!prior) return new Map();
+ if (prior.root !== genesisRoot || !stateFor(prior.cap).audited) fail();
+ return new Map(prior.bindings);
+}
+
 export function auditMainMigrationSourceProjection(cap,target,anchor) {
  const state=stateFor(cap);if(!state.db || !state.key || state.audited || !state.lineageVerified || state.lineageAnchor!==JSON.stringify(anchor))fail();
  state.db.exec('BEGIN');
@@ -86,7 +98,17 @@ export function auditMainMigrationSourceProjection(cap,target,anchor) {
   const options={source:state.sourceOptions,target,expectedSourceCommitment:state.manifest.sourceHead.snapshot,expectedGenesisRoot:anchor.checkpoint.genesisRoot};
   const result=state.plan?rebuildMainCheckpointV2PlannedSourceProjection({...options,plan:state.plan}):rebuildMainCheckpointV2SourceProjection(options);
   if(result.schemaHash!==anchor.checkpoint.schemaHash || result.indexCatalogHash!==anchor.checkpoint.indexCatalogHash)fail();
+  let bindings;
+  if (!state.plan && state.db.prepare("SELECT 1 FROM main.sqlite_schema WHERE name='campaign_revision_receipts'").get()) {
+    if (classifyRevisionIdentityBusinessCatalogueV2(state.db) !== '0019') fail();
+    bindings = new Map();
+    for (const [id, hash] of campaignRevisionReceiptBindings(state.db, anchor.installationId, anchor.storeId)) {
+      if (bindings.has(id) || bindings.size >= anchor.maxRows) fail();
+      bindings.set(id, hash);
+    }
+  }
   stateFor(cap);state.audited=true;
+  if (bindings?.size) projectedReceipts.set(target.db,{cap,root:anchor.checkpoint.genesisRoot,bindings});
   return result;
  }finally{
   if(state.db.isTransaction)state.db.exec('ROLLBACK');

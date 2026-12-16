@@ -1,6 +1,7 @@
 // Offline composition. The eventual gateway supplies authenticated scope
 // and owns the enclosing transaction, journal, and remote confirmation.
 import {createHash} from 'node:crypto';
+import {campaignRevisionAuthorityId} from './campaign-revision-authority.mjs';
 import {campaignRevisionConflicts, campaignRevisionOperationIdValid, campaignRevisionRejections, captureCampaignRevisionWritePayload} from './campaign-revision-write-contract.mjs';
 import {validCampaignRevisionInspectId} from './campaign-approval-inspection-contract.mjs';
 import {
@@ -45,7 +46,7 @@ function captureRequest(input) {
         !campaignRevisionOperationIdValid(operationId)) throw unavailable();
     const {action, ...body} = captureCampaignRevisionWritePayload(payload);
     const scope = [tenant, actor, campaign, operationId];
-    const authorityId = digest(['posta/campaign-revision/authority/v1', installationId, storeId, ...scope]);
+    const authorityId = campaignRevisionAuthorityId(installationId, storeId, ...scope);
     const values = action === 'review' ? [body.purpose, body.windowStart, body.windowEnd] : [body.revision];
     const requestDigest = digest(['posta/campaign-revision/request/v1', ...scope, action, ...values]);
     return {scope, tenant, actor, campaign, action, body, authorityId, requestDigest};

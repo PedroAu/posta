@@ -169,7 +169,9 @@ function trustedNodeDigest(target) {
 	return digest;
 }
 
-function writeMain(fixtureIdentity) {
+async function writeMain(fixtureIdentity) {
+ const ownerStatus = process.env.POSTA_SYSTEMD_OWNER_STATUS_FIXTURE === '1';
+ const mainBytes = ownerStatus ? 2_000_000 : 100000;
  const checkpointV3 = process.env.POSTA_SYSTEMD_CHECKPOINT_V3_FIXTURE === "1";
  const domainApi = process.env.POSTA_SYSTEMD_APPLICATION_FIXTURE === '1';
  const path = "/var/lib/posta-intake-coordinator/main.sqlite";
@@ -180,7 +182,13 @@ function writeMain(fixtureIdentity) {
  chmodSync(path, 0o600);
  chownSync(path, fixedIdentity.coordinatorUid, fixedIdentity.coordinatorGid);
  try {
-  if (domainApi) {
+  if (ownerStatus) {
+   if (!domainApi || !checkpointV3 || process.env.POSTA_SYSTEMD_CHECKPOINT_V4_FIXTURE!=='1') throw unavailable();
+   const {prepareOwnerHistory} = await import('./operational-v4-owner-history.mjs');
+   await prepareOwnerHistory(database,path,identity);
+   database.exec(`PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;
+     ${FRESHNESS_JOURNAL_SCHEMA.head};${FRESHNESS_JOURNAL_SCHEMA.log}; BEGIN`);
+  } else if (domainApi) {
    database.exec(`PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;
     CREATE TABLE users(id TEXT,tenant TEXT,email TEXT,name TEXT,password TEXT);
     CREATE TABLE tenants(id TEXT,demo INTEGER,name TEXT,settings TEXT);
@@ -210,7 +218,7 @@ function writeMain(fixtureIdentity) {
    ${FRESHNESS_JOURNAL_SCHEMA.head};${FRESHNESS_JOURNAL_SCHEMA.log}; BEGIN`);
   }
   if (process.env.POSTA_SYSTEMD_CHECKPOINT_V4_FIXTURE === '1') { database.exec('ROLLBACK'); database.prepare('UPDATE users SET password=? WHERE id=?').run(hashPasswordCredential('senha-sintetica-de-teste'),'actor'); database.exec('BEGIN'); }
-  const snapshot = computeMainCommitment({db: database, ...identity, integrityKey: key, assertFence: () => true, maxRows: 1000, maxBytes: 100000}).commitment;
+  const snapshot = computeMainCommitment({db: database, ...identity, integrityKey: key, assertFence: () => true, maxRows: 1000, maxBytes: mainBytes}).commitment;
   database.exec("ROLLBACK");
   const genesis = { position: "0", version: checkpointV3 ? "41" : "42", commitment: "3".repeat(64), snapshot };
   database.prepare("INSERT INTO posta_freshness_head VALUES(1,?,?,?,?)").run(genesis.position,genesis.version,genesis.commitment,snapshot);
@@ -220,7 +228,7 @@ function writeMain(fixtureIdentity) {
   const anchor = {protocol: domainApi ? "POSTA_INTAKE_MAIN_ANCHOR_V2" : "POSTA_INTAKE_MAIN_ANCHOR_V1",
    ...(domainApi ? {ownerEmail:'owner@example.invalid'} : {}), ...identity, tenantId: "tenant", mainPath: path,
    mainDev: String(info.dev), mainIno: String(info.ino), integrityKeySha256: sha256(key), genesis,
-   maxRows: 1000, maxBytes: 100000, maxJournalEntries: 1000};
+   maxRows: 1000, maxBytes: mainBytes, maxJournalEntries: 1000};
   const bytes = canonical(anchor);
   stableFile(`${intake}/posta-intake-main-anchor.json`, bytes);
   stableFile(`${intake}/posta-intake-main-anchor.sha256`, Buffer.from(`${sha256(bytes)}\n`), 0o444);
@@ -453,7 +461,7 @@ export async function createOperationalV2SystemdCompositionMaterializer(options)
 	const nodeRuntimeSha256 = trustedNodeDigest(`${dispatchRoot}/bin/node`);
 	const transportSha256 = bundleTransport(`${dispatchRoot}/app/transport.mjs`);
 	writeSpool(operationalV2AuthorityFixtureIdentity);
-	let main = writeMain(operationalV2AuthorityFixtureIdentity);
+	let main = await writeMain(operationalV2AuthorityFixtureIdentity);
  const checkpointV3 = process.env.POSTA_SYSTEMD_CHECKPOINT_V3_FIXTURE === "1";
  const migration = checkpointV3 ? await prepareSystemdCheckpointV3Fixture(main, operationalV2AuthorityFixtureIdentity, pki.certificateSha256) : null;
  if (migration) main = migration.main;

@@ -1,3 +1,6 @@
+import {campaignRevisionReceiptBindings} from '../campaign-revision-authority.mjs';
+import {inheritedMainRevisionReceipts} from './operational-main-migration-source.mjs';
+import {classifyRevisionIdentityBusinessCatalogueV2} from './stage-revision-identity-schema-v2.mjs';
 import {campaignRevisionFixtureKind, campaignRevisionFixtureEnabled} from './operational-campaign-revision-fixture.mjs';
 // Single internal verifier for the freshness journal used by both the runtime
 // executor and closed recovery. It authenticates one already-open, privately
@@ -47,7 +50,8 @@ const ownerTestJournalTypes = new Set([
 ]);
 const recognisedJournalType = (state, value) => journalTypes.has(value) ||
   (state.resourceKind === "main" && ownerTestJournalTypes.has(value)) ||
-  (campaignRevisionFixtureEnabled() && [campaignRevisionFixtureKind,`cancel-${campaignRevisionFixtureKind}`].includes(value));
+  (state.mainCheckpointV2Format && campaignRevisionFixtureEnabled() &&
+    [campaignRevisionFixtureKind,`cancel-${campaignRevisionFixtureKind}`].includes(value));
 const configFields = Object.freeze([
 	"db",
 	"installationId",
@@ -631,7 +635,30 @@ export function assertFreshnessJournalIntegrityKey(capability, candidateKey) {
 	}
 }
 
-function inspectJournalState(state) {
+// Only the full V2 check reads physical receipts. The bootstrap and indexed
+// head checks authenticate the chain without projecting business rows.
+function verifyRevisionReceipts(state, revisions, inherited) {
+	const table = state.db.prepare("SELECT type FROM main.sqlite_schema WHERE name='campaign_revision_receipts'").get();
+	if (!table && revisions.size === 0 && inherited.size === 0) return;
+	if (table?.type !== "table" || classifyRevisionIdentityBusinessCatalogueV2(state.db) !== "0019")
+		throw unavailable();
+	for (const [authority, hash] of campaignRevisionReceiptBindings(state.db, state.installationId, state.storeId)) {
+		fence(state);
+		if (inherited.has(authority)) {
+			if (inherited.get(authority) !== hash) throw unavailable();
+			inherited.delete(authority);
+		} else {
+			if (revisions.get(authority) !== campaignRevisionFixtureKind) throw unavailable();
+			revisions.delete(authority);
+		}
+	}
+	if (inherited.size !== 0) throw unavailable();
+	// A cancellation is terminal precisely when it has no persisted receipt.
+	for (const kind of revisions.values()) if (kind === campaignRevisionFixtureKind) throw unavailable();
+	fence(state);
+}
+
+function inspectJournalState(state, revisions, inherited) {
 	const rows = state.db
 		.prepare(
 			"SELECT name,type,typeof(sql) sql_type,CAST(sql AS BLOB) sql_bytes,tbl_name FROM main.sqlite_schema WHERE name IN ('posta_freshness_head','posta_freshness_log') OR (tbl_name IN ('posta_freshness_head','posta_freshness_log') AND type IN ('trigger','index') AND sql IS NOT NULL)",
@@ -741,6 +768,13 @@ function inspectJournalState(state) {
 			commitment: row.commitment,
 			snapshot: row.snapshot,
 		};
+		// Check every authenticated journal kind, independently of SQLite's ID index.
+		if (inherited?.has(row.operation_id)) throw unavailable();
+		if (revisions && (row.operation_type === campaignRevisionFixtureKind ||
+			row.operation_type === `cancel-${campaignRevisionFixtureKind}`)) {
+			if (!hash.test(row.operation_id) || revisions.has(row.operation_id)) throw unavailable();
+			revisions.set(row.operation_id, row.operation_type);
+		}
 		last = row;
 	}
 	if (Object.keys(current).some((field) => head[field] !== current[field]))
@@ -778,7 +812,10 @@ function inspectFreshnessJournalInternal(
 	if (state.mainCheckpointV2Format && !state.mainCheckpointV2) throw unavailable();
 	if (state.db.isTransaction !== true) throw unavailable();
 	if (state.operationalOrderedSpoolJournalV2) fence(state);
-	const initialJournal = inspectJournalState(state);
+	// Bounded by maxJournalEntries. Only verified MAIN V2 entries participate.
+	const revisions = state.mainCheckpointV2 ? new Map() : undefined;
+	const inherited = revisions && inheritedMainRevisionReceipts(state.db, state.genesis.snapshot);
+	const initialJournal = inspectJournalState(state, revisions, inherited);
 	const checked = (actualSnapshot) => {
 		if (state.resourceKind === "main" || state.orderedSpool) {
 			fence(state);
@@ -793,6 +830,7 @@ function inspectFreshnessJournalInternal(
 			actualSnapshot !== finalJournal.head.snapshot
 		)
 			throw unavailable();
+		if (revisions) verifyRevisionReceipts(state, revisions, inherited);
 		return Object.freeze({
 			...finalJournal.head,
 			count: finalJournal.count,

@@ -49,3 +49,23 @@ test('V1 journal entries cannot be reinterpreted as an incremental V2 chain',()=
   f.db.exec('ROLLBACK');
  }finally{closeFreshnessJournalVerifier(legacy);f.close();}
 });
+
+test('receipt journal kinds stay confined to MAIN V2 even in the offline profile',
+  {skip:process.platform!=='linux'},t=>{
+  const saved = new Map(['NODE_ENV','POSTA_TEST_SLICE','AWS_LAMBDA_FUNCTION_NAME'].map(key=>[key,process.env[key]]));
+  t.after(()=>{for(const [key,value] of saved) if(value===undefined)delete process.env[key];else process.env[key]=value;});
+  process.env.NODE_ENV='test';
+  process.env.POSTA_TEST_SLICE='1';
+  delete process.env.AWS_LAMBDA_FUNCTION_NAME;
+  const f=fixture();
+  t.after(()=>f.close());
+  const incompatible=[f.config,{...f.config,resourceKind:'spool'},{...f.config,resourceKind:'spool',orderedSpool:true}]
+    .map(config=>createFreshnessJournalVerifier(config));
+  t.after(()=>incompatible.forEach(closeFreshnessJournalVerifier));
+  for(const operationType of ['campaign-revision','cancel-campaign-revision']){
+    const entry={position:'1',version:'2',operationId:'f'.repeat(64),operationType,
+      previousCommitment:f.genesis.commitment,snapshot:f.genesis.snapshot};
+    assert.match(deriveFreshnessJournalEntryCommitment(f.verifier,entry),/^[a-f0-9]{64}$/);
+    for(const verifier of incompatible)assert.throws(()=>deriveFreshnessJournalEntryCommitment(verifier,entry));
+  }
+});

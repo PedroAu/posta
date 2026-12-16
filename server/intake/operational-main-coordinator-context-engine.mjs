@@ -1,5 +1,5 @@
 import {requireSynchronousGuard} from './guard-result.mjs';
-import {captureOwnerTestRequest} from '../owner-test-contract.mjs';
+import {captureOwnerTestRequest,ownerTestInspectOperation} from '../owner-test-contract.mjs';
 import {isOwnerSesCoordinator} from './operational-owner-ses-coordinator.mjs';
 import {authorizeOwnerTest,captureOwnerTestProvider,ownerTestKinds,inspectNewOwnerTest,ownerTestPlan,
   prepareOwnerTest,ownerTestDelivery,assertOwnerTestCurrent,markOwnerTestStarted,finishOwnerTest,ownerTestReceipt,ownerTestAuthorityId} from './operational-owner-test.mjs';
@@ -1268,6 +1268,7 @@ export async function executeOperationalCampaignRevisionFixture(context, session
 export async function executeOperationalQueueRequest(context,session,input,diagnostics){
  const request=captureOperationalQueueRequest(input),state=contexts.get(context);
  const revisionInspect=request.operation===campaignRevisionInspectOperation;
+ if(request.operation===ownerTestInspectOperation&&!state?.mainCheckpointV2)throw consentDomainFailure(503);
  if(revisionInspect&&(!state?.config.fixture||!state.mainCheckpointV2))throw consentDomainFailure(503);
  if(!state||state.operationBusy||state.domainBusy||state.recoveryRequired)throw consentDomainFailure(503);
  state.domainBusy=true;
@@ -1308,7 +1309,7 @@ export async function executeOperationalQueueRequest(context,session,input,diagn
    assertOperationalSupervisorSession(session,context);
   }finally{if(state.db.isTransaction)state.db.exec('ROLLBACK');}
   assertOperationalSupervisorSession(session,context);
-  if(revisionInspect||['queue.report','queue.result'].includes(request.operation))return Object.freeze(result);
+  if(revisionInspect||[ownerTestInspectOperation,'queue.report','queue.result'].includes(request.operation))return Object.freeze(result);
   if(result.result)return Object.freeze(result.result);
   const plan=result,args=authorizeOperationalQueueRequest(state.db,state.anchor,request);
   const kind=request.operation==='queue.control'&&request.payload.action==='resume'&&plan.mode!=='local'?'queue-resume':'queue-operation';

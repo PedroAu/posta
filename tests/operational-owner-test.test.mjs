@@ -177,7 +177,14 @@ async function start(t, options = {}) {
       `Expected JSON from owner test, HTTP ${response.status}`);
     return {status:response.status,body:await response.json(),operation:response.headers.get('x-posta-operation-id')};
   };
-  return {post,commands,read,f,closedEndpoints};
+  const inspect = async (operation, {campaign='campaign',cookie='posta_session=fixture-session'}={}) => {
+    const response = await fetch('http://127.0.0.1:'+server.address().port+'/api/campaigns/'+campaign+'/send-test/'+operation,{
+      headers:{cookie,connection:'close'},
+    });
+    assert.equal(response.headers.get('cache-control'),'no-store');
+    return {status:response.status,body:await response.json()};
+  };
+  return {post,inspect,commands,read,f,closedEndpoints};
 }
 
 test('FD7 review, approval and private owner test share one MAIN journal',linux,async t => {
@@ -240,6 +247,28 @@ for (const scenario of ['accepted','corruptReply','denyAtChallenge','loseConfirm
     assert.equal(commands.length,scenario === 'denyAtChallenge' ? 0 : 1);
   });
 }
+
+test('owner test reconciliation uses the original operation without a second transmission', linux, async t => {
+  const {post,inspect,read,commands} = await start(t,{privateSender:true});
+  const operation = randomUUID();
+  assert.equal((await inspect(operation)).status,404);
+  assert.equal(commands.length,0);
+  const accepted = await post(valid,{operation});
+  assert.equal(accepted.status,201);
+  const rows=read();
+  const result={operationId:operation,campaign:'campaign',id:accepted.body.id,attemptState:'accepted',feedback:null,resendAllowed:false};
+  for (const [cookie,status] of [['',401],['posta_session=expired',401],['posta_session=other-session',403],
+    ['posta_session=fixture-session; posta_session=other-session',400]]) {
+    assert.equal((await inspect(operation,{cookie})).status,status);
+  }
+  assert.equal((await inspect('invalid')).status,400);
+  assert.equal((await inspect(randomUUID())).status,404);
+  assert.equal((await inspect(operation,{campaign:'another'})).status,404);
+  assert.deepEqual(await inspect(operation),{status:200,body:result});
+  assert.deepEqual(await inspect(operation),{status:200,body:result});
+  assert.deepEqual(read(),rows);
+  assert.equal(commands.length,1);
+});
 
 test('HTTP/FD7 test persists a prepared owner-only attempt before one SES command and confirms both MAIN operations', linux, async t => {
   const {post,read,commands} = await start(t);
