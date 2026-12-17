@@ -79,6 +79,8 @@ export async function runPinnedOwnerLogin(channel,session,client,input) {
 // profile and must pin the supervisor's charged HTTP-login pair: FD6 grants
 // this login scope only after a confirmed FD9 charge for the same generation.
 // A wrong password is therefore counted before its scope can open and abort.
+// Its begin carries auth.login.v5, which the supervisor refuses on any
+// ordinary pair, so a launcher that wires the wrong writer fails closed.
 export async function runPinnedOwnerSessionLogin(channel,session,client,input,profile) {
   try {
     await runMutation(channel,session,client,input,runGuardedOperationalDomainRequestOnce,'auth.login',

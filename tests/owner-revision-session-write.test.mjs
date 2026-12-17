@@ -167,6 +167,32 @@ test('V5 HTTP login needs a confirmed FD9 charge before FD6, counts a wrong pass
   });
 });
 
+test('V5 HTTP login on an ordinary FD6 writer is refused at begin, then succeeds on the charged pair',linux,async t => {
+  if (isolateOwnerRevision(t,import.meta.url,180000)) return;
+  const {login,http,limitHits,writes,inspect} = await scenario(t);
+  // Misconfigured launcher: the FD9 charge is served, but this FD6 pair is an
+  // ordinary writer. Its supervisor refuses the auth.login.v5 begin, so no
+  // scope opens and no password is checked inside it.
+  const ordinary = await http(login,{ordinary:true});
+  assert.equal(ordinary.refused,true);
+  assert.equal(ordinary.http.status,503);
+  assert.deepEqual(ordinary.scopeFrames,['begin']);
+  assert.deepEqual(limitHits(),[1]);
+  assert.deepEqual(writes,[]);
+  inspect(db => {
+    for (const table of ['sessions','login_operations','posta_freshness_log']) {
+      assert.equal(db.prepare('SELECT COUNT(*) n FROM '+table).get().n,0);
+    }
+  });
+  // The same request on the supervisor's charged pair still logs in.
+  const issued = await http(login);
+  assert.equal(issued.http.status,200);
+  assert.match(issued.http.cookie.token,/^[0-9a-f]{64}$/);
+  assert.deepEqual(issued.scopeFrames,['begin','end']);
+  assert.deepEqual(limitHits(),[2]);
+  assert.deepEqual(writes,cycle);
+});
+
 test('V5 FD6 login replay withholds a cookie that expires while the scope end is pending',linux,async t => {
   if (isolateOwnerRevision(t,import.meta.url,180000)) return;
   const {profile,send,login,writes,inspect} = await scenario(t);
@@ -175,6 +201,10 @@ test('V5 FD6 login replay withholds a cookie that expires while the scope end is
   const {token,expiresAt} = issued.cookie;
   assert.equal(issued.replayed,false);
   assert.ok(expiresAt > Date.now() && expiresAt < Date.now()+45000);
+  // Control: the same replay and clock jump during the FD6 end, stopping 5 s
+  // before expiry, keeps its cookie. The lease and maxAge checks do not fail.
+  const kept = await send(login,false,false,{expireAtEnd:expiresAt,endShiftMargin:-5000});
+  assert.deepEqual(kept,{...issued,replayed:true});
   // The replay passes inspection and reaches endOwnerRevisionScope(expiresAt).
   // The worker then advances its clock past expiresAt during the FD6 end wait.
   const refused = await send(login,true,false,{expireAtEnd:expiresAt});

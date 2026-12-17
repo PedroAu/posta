@@ -47,21 +47,29 @@ def main():
     if sys.platform != 'linux' or os.geteuid() == 0 or os.environ.get('NODE_ENV') != 'test':
         raise RuntimeError('isolated test required')
     scenario = sys.argv[-1]
-    past = scenario in ('past-writer', 'past-revision')
+    past = scenario in ('past-writer', 'past-revision', 'past-charged-writer')
     if past:
         scenario = sys.argv[-1] = scenario.removeprefix('past-')
     # A V5 login issued under this clock expires about 40 s after its commit.
-    expiring = scenario == 'expiring-writer'
+    expiring = scenario in ('expiring-writer', 'expiring-charged-writer')
     if expiring:
+        scenario = sys.argv[-1] = scenario.removeprefix('expiring-')
+    # A direct V5 login uses the charged pair. Its worker sends the one FD9
+    # request itself, standing in for the HTTP application.
+    charged = scenario == 'charged-writer'
+    if charged:
         scenario = sys.argv[-1] = 'writer'
     logout_recovery = scenario in ('logout-recovery', 'logout-terminal')
     if logout_recovery:
         scenario = sys.argv[-1] = scenario.removeprefix('logout-')
     # A charged HTTP-login pair whose worker begins without the FD9 charge.
     uncharged = scenario == 'uncharged-http-writer'
-    if uncharged:
+    # A misconfigured launcher: HTTP V5 login and an FD9 limiter that is not
+    # bound to this ordinary FD6 writer. The supervisor must refuse the begin.
+    ordinary = scenario == 'ordinary-http-writer'
+    if uncharged or ordinary:
         scenario = sys.argv[-1] = 'http-writer'
-    login_http = scenario in ('http-writer', 'packaged-writer')
+    login_http = charged or scenario in ('http-writer', 'packaged-writer')
     packaged = scenario.startswith('packaged-')
     if packaged:
         scenario = scenario.removeprefix('packaged-')
@@ -102,6 +110,12 @@ def main():
     write = revision_recovery or scenario in ('writer', 'recovery', 'terminal', 'revision') or grant_test
     recovery = revision_recovery or scenario in ('recovery', 'terminal') or scenario.startswith('grant-recovery')
     mode = dict(mode='normal', recoveryRequestSha256=None) if write else {}
+    clock = TestClock()
+    if past:
+        # Only the pre-crash login and logout grant use this older wall time.
+        clock.offset -= 8 * 86400 * 1_000_000_000
+    elif expiring:
+        clock.offset -= 7 * 86400 * 1_000_000_000 - 40 * 1_000_000_000
     if recovery:
         from scripts.posta_supervisor_owner_revision import recovery_request_digest
         selection, operation = selection
@@ -109,16 +123,10 @@ def main():
         mode = dict(mode='recovery', recoveryRequestSha256=stamp)
         owner = OwnerRevisionWriteNegotiation(selection, mode='recovery', recovery=operation,
                                               recovery_request_sha256=stamp)
-    elif login_http:
+    elif login_http and not ordinary:
         owner = OwnerRevisionWriteNegotiation.for_http_login(
-            selection, clock_sampler=TestClock(), channel=limiter, limit_path=limit_path)
+            selection, clock_sampler=clock, channel=limiter, limit_path=limit_path)
     elif write:
-        clock = TestClock()
-        if past:
-            # Only the pre-crash login and logout grant use this older wall time.
-            clock.offset -= 8 * 86400 * 1_000_000_000
-        elif expiring:
-            clock.offset -= 7 * 86400 * 1_000_000_000 - 40 * 1_000_000_000
         owner = OwnerRevisionWriteNegotiation(selection, mode='normal', clock_sampler=clock)
     else:
         owner = OwnerRevisionLiveNegotiation(selection)
@@ -220,9 +228,12 @@ def main():
         request = json.loads(raw)
         if len(raw) > 4096 or raw != _canonical(request):
             raise RuntimeError('bad frame')
-        # Attribute the refusal: this pair is charged-login only and has no charge.
-        expected_refusal = (uncharged and not refused and request.get('op') == 'begin'
-                            and owner._login_peer is not None and owner._login_admitted is False)
+        # Attribute the refusal: this pair is charged-login only and has no
+        # charge, or it is an ordinary writer asked to grant a V5 login.
+        begin = not refused and request.get('op') == 'begin'
+        expected_refusal = begin and (
+            (uncharged and owner._login_peer is not None and owner._login_admitted is False)
+            or (ordinary and owner._login_peer is None and request.get('action') == 'auth.login.v5'))
         try:
             response = owner.respond(request, identity, selection)
         except RuntimeError:
@@ -302,7 +313,11 @@ def main():
                     check_pair()
                     watched.remove(limiter)
                     with limiter:
-                        owner.charge_http_login(identity, selection)
+                        if ordinary:
+                            from scripts.posta_owner_login_limiter import serve_once
+                            serve_once(limiter, limit_path)
+                        else:
+                            owner.charge_http_login(identity, selection)
                     continue
                 if bridge in ready:
                     check_pair()
@@ -342,8 +357,8 @@ def main():
                     break
                 if not refused:
                     owner.check(identity, selection)
-            if uncharged and not refused:
-                raise RuntimeError('uncharged begin was not refused')
+            if (uncharged or ordinary) and not refused:
+                raise RuntimeError('expected begin refusal did not happen')
             owner.close()
             if ledger:
                 ledger.close()

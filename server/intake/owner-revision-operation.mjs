@@ -35,9 +35,13 @@ export function bindOwnerAuthRequest(selection,anchor,input,logoutKey) {
 
 // V5 login still binds the normalized e-mail, never the persisted session
 // fingerprint. For logout, only the profile can derive the receipt reference.
+// V5 checks the password inside its FD6 scope. Its distinct action lets the
+// supervisor grant it only on the charged HTTP-login pair. The authority ID
+// keeps the shared auth.login domain of the journal and earlier seals.
 export function bindOwnerSessionRequest(profile,input) {
   const {selection,anchor} = ownerSessionContext(profile);
-  return authPins(selection,anchor,input,undefined,profile);
+  const pins = authPins(selection,anchor,input,undefined,profile);
+  return pins.action === 'auth.login' ? Object.freeze({...pins,action:'auth.login.v5'}) : pins;
 }
 
 function authPins(selection,anchor,input,logoutKey,profile) {

@@ -201,7 +201,7 @@ function operation(value,mode) {
   const {operationKind:kind,action} = data;
   if (mode === 'normal') {
     if (!(kind === 'campaign-revision' && ['review','approve'].includes(action) ||
-          kind === 'auth-session' && ['auth.login','auth.logout'].includes(action))) fail();
+          kind === 'auth-session' && ['auth.login','auth.login.v5','auth.logout'].includes(action))) fail();
   } else if (action !== 'reconcile' || !['reconcile-committed','reconcile-uncommitted'].includes(kind)) fail();
   return data;
 }

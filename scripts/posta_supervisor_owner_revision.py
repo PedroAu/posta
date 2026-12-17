@@ -188,7 +188,13 @@ class OwnerRevisionLiveNegotiation(OwnerRevisionNegotiation):
 _WRITE_PROTOCOL = 'POSTA_SUPERVISOR_OPERATION_SCOPE_OWNER_REVISION_V3'
 _LEASE_NS = 60_000_000_000
 _PINS = ('operationId', 'operationUuid', 'requestDigest')
-_NORMAL_ACTIONS = {'auth-session': ('auth.login', 'auth.logout'),
+# A V5 login verifies its password only inside the granted scope. Its own
+# action lets this supervisor require a confirmed FD9 charge for every V5
+# begin. The authority ID keeps the shared 'auth.login' domain, so existing
+# journals and seals that recorded 'auth.login' remain recoverable.
+_V5_LOGIN = 'auth.login.v5'
+_LOGIN_ACTIONS = ('auth.login', _V5_LOGIN)
+_NORMAL_ACTIONS = {'auth-session': ('auth.login', 'auth.logout', _V5_LOGIN),
                    'campaign-revision': ('review', 'approve')}
 _RECONCILE = ('reconcile-committed', 'reconcile-uncommitted')
 
@@ -226,7 +232,7 @@ def _authority_id(archive, action, operation_uuid):
     # Domain IDs use compact JSON *without* the LF of an FD6 frame.
     if action in _NORMAL_ACTIONS['auth-session']:
         data = ['posta/auth-session-operation/v1', archive['installationId'],
-                archive['tenantId'], action, operation_uuid]
+                archive['tenantId'], 'auth.login' if action == _V5_LOGIN else action, operation_uuid]
     else:
         data = ['posta/campaign-revision/authority/v1', archive['installationId'], 'main',
                 archive['tenantId'], archive['actor'], archive['campaign'], operation_uuid]
@@ -362,8 +368,12 @@ class OwnerRevisionWriteNegotiation(OwnerRevisionLiveNegotiation):
         kind, action = request['operationKind'], request['action']
         _require(self._active is None)
         if self._login_peer is not None:
-            _require(self._login_admitted and kind == 'auth-session' and action == 'auth.login')
+            _require(self._login_admitted and kind == 'auth-session' and action in _LOGIN_ACTIONS)
             self._login_admitted = False
+        else:
+            # Never grant a V5 login on an ordinary or recovery pair: its
+            # password check would run inside a scope without an FD9 charge.
+            _require(action != _V5_LOGIN)
         self._start_ns = self._tick()
         clock = None
         if self._mode == 'normal':

@@ -3,6 +3,7 @@ import {createHash,randomUUID} from 'node:crypto';
 import test from 'node:test';
 import {bindOwnerAuthRequest,bindOwnerSessionRequest} from '../server/intake/owner-revision-operation.mjs';
 import {findSessionUser} from '../server/session-identity.mjs';
+import {operationalAuthAuthorityId} from '../server/intake/operational-auth-domain.mjs';
 import {parseMainCheckpointAnchor} from '../server/intake/main-checkpoint-v2-anchor.mjs';
 import {
   canonicalOwnerSessionAnchorBytes, parseOwnerSessionAnchor, openOwnerSessionProfile, closeOwnerSessionProfile,
@@ -171,6 +172,11 @@ test('V5 supervisor pins separate the password-free login digest from the logout
   const first = bindOwnerSessionRequest(profile,request);
   const last = bindOwnerSessionRequest(profile,logout);
   assert.equal(first.requestDigest,sha(JSON.stringify(['posta/login-request/v1',anchor.ownerEmail])));
+  // Only the FD6 action separates V5: the supervisor grants it on the charged
+  // login pair. The authority ID stays in the journal's shared auth.login domain.
+  assert.equal(first.action,'auth.login.v5');
+  assert.equal(last.action,'auth.logout');
+  assert.equal(first.operationId,operationalAuthAuthorityId(anchor,request));
   assert.notEqual(first.requestDigest,fingerprint);
   assert.equal(last.requestDigest,reference);
   assert.equal(JSON.stringify(last).includes(token),false);

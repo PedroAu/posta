@@ -168,6 +168,8 @@ class LoginScopeTests(TestCase):
         self.identity = IDENTITY
         self.live = LIVE
         self.login = dict(BEGIN, operationId=LOGIN, action='auth.login', operationKind='auth-session')
+        # V5 keeps the auth.login authority ID but declares its in-scope password check.
+        self.v5 = dict(self.login, action='auth.login.v5')
 
     def pair(self):
         from unittest.mock import Mock
@@ -216,9 +218,9 @@ class LoginScopeTests(TestCase):
         # V5 opens the scope for its clock before a wrong password fails.
         # The abort ends this pair. The committed charge is never refunded.
         owner = self.charged()
-        self.assertTrue(owner.respond(self.login, self.identity, self.live)['grant'])
+        self.assertTrue(owner.respond(self.v5, self.identity, self.live)['grant'])
         owner.close()
-        self.denied(owner, dict(self.login, requestId='d' * 32))
+        self.denied(owner, dict(self.v5, requestId='d' * 32))
         with self.assertRaises(RuntimeError):
             owner.charge_http_login(self.identity, self.live)
         with closing(sqlite3.connect(self.path)) as database:
@@ -226,7 +228,68 @@ class LoginScopeTests(TestCase):
         retry = self.charged()
         with closing(sqlite3.connect(self.path)) as database:
             self.assertEqual(database.execute('SELECT hits FROM attempts').fetchall(), [(2,)])
-        self.assertTrue(retry.respond(self.login, self.identity, self.live)['grant'])
+        self.assertTrue(retry.respond(self.v5, self.identity, self.live)['grant'])
+
+    def test_v5_login_is_granted_only_after_a_charge_on_the_login_pair(self):
+        from tests.posta_supervisor_owner_dispatch_test import session
+        from tests.posta_supervisor_owner_recovery_test import BINDING, RECONCILE
+        from tests.posta_supervisor_owner_revision_write_test import end
+        # An ordinary normal pair never grants V5, but still grants the V4
+        # login, whose password is verified before its scope opens.
+        self.denied(session(), self.v5)
+        self.assertTrue(session().respond(self.login, self.identity, self.live)['grant'])
+        # A recovery pair accepts only its pinned reconcile action.
+        self.denied(session(recovery=True), dict(RECONCILE, **dict(BINDING, action='auth.login.v5')))
+        # The login pair refuses V5 before its charge and grants exactly one after it.
+        self.denied(self.pair()[0], self.v5)
+        owner = self.charged()
+        grant = owner.respond(self.v5, self.identity, self.live)
+        self.assertTrue(grant['grant'])
+        self.assertEqual(grant['action'], 'auth.login.v5')
+        owner.respond(end(grant), self.identity, self.live)
+        self.denied(owner, dict(self.v5, requestId='c' * 32))
+
+    def test_charged_v5_seal_recovers_like_an_earlier_auth_login_seal(self):
+        from scripts.posta_supervisor_owner_binding import BoundOwnerLedgerDispatch as Bound
+        from scripts.posta_supervisor_owner_dispatch import claim_owner_dispatch
+        from tests.posta_supervisor_owner_dispatch_test import AUTH, AUTHORITY, HEAD, attempt
+        from tests.posta_supervisor_owner_recovery_test import STEPS, V2, anchor, before, rpc, wire
+        from tests.posta_supervisor_owner_revision_write_test import end
+        # Seals written before lote AG record 'auth.login' for both V4 and V5.
+        # The recovery grant is the same reconcile pin for either action.
+        for action in ('auth.login', 'auth.login.v5'):
+            with self.subTest(action=action):
+                directory = TemporaryDirectory()
+                self.addCleanup(directory.cleanup)
+                params = (V2, Path(directory.name).resolve() / 'ledger', dict(anchor(), **AUTHORITY),
+                          b'k' * 32, self.live)
+                ledger = Bound.provision(*params)
+                owner = self.charged()
+                binding = dict(AUTH, action=action)
+                grant = owner.respond(dict(self.login, action=action), self.identity, self.live)
+                cap = claim_owner_dispatch(owner, self.identity, self.live, scope_id=grant['scopeId'],
+                                           binding=binding, authority=AUTHORITY, predecessor=HEAD)
+                gate = Bound(cap, V2, ledger)
+                for step in (0, 1):
+                    method, _, body, reply = attempt(step, binding)
+                    self.assertTrue(gate.authorize(method, body, self.identity, self.live))
+                    self.assertEqual(gate.finish(wire(reply), self.identity, self.live), wire(reply))
+                seal, = ledger.path.parent.glob('.owner-*')
+                self.assertIn(b'"action":"%s"' % action.encode('ascii'), seal.read_bytes())
+                owner.close()
+                ledger.close()
+                ledger = Bound.reopen(*params)
+                self.addCleanup(ledger.close)
+                owner, grant, cap = before(0)
+                gate = Bound(cap, V2, ledger)
+                for step in range(len(STEPS)):
+                    method, _, body, reply = rpc(step)
+                    self.assertTrue(gate.authorize(method, body, self.identity, self.live))
+                    self.assertEqual(gate.finish(wire(reply), self.identity, self.live), wire(reply))
+                self.assertTrue(cap.complete)
+                self.assertTrue(owner.respond(end(grant), self.identity, self.live)['ended'])
+                self.assertEqual([e['method'] for e in ledger.entries if e['method'] in V2.MUTATIONS],
+                                 ['reserve', 'confirm'])
 
     def test_failed_duplicate_or_over_limit_charge_cannot_grant(self):
         owner = self.charged()

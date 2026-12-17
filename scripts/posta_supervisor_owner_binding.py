@@ -12,7 +12,7 @@ import stat
 
 from scripts.posta_supervisor_owner_dispatch import OwnerLedgerDispatch
 from scripts.posta_supervisor_owner_revision import (
-    _NORMAL_ACTIONS, _authority_id, _fields, _operation_pins, _require, live_selection_sha256,
+    _LOGIN_ACTIONS, _NORMAL_ACTIONS, _authority_id, _fields, _operation_pins, _require, live_selection_sha256,
 )
 
 
@@ -80,6 +80,21 @@ def _read_binding(ledger, entry):
     except (KeyError, TypeError, ValueError, RecursionError):
         raise RuntimeError('owner binding unavailable') from None
     return name, raw
+
+
+def _sealed_login_action(ledger, name):
+    """Return the login domain of the original seal: 'auth.login' or the charged V5 login.
+
+    Both share one authority ID. Seals written before the V5 action existed
+    record 'auth.login' and stay recoverable. The full seal, including this
+    action, is compared again with the original reserve before any RPC.
+    """
+    try:
+        action = json.loads(_seal(ledger, name))['body']['binding']['action']
+    except (KeyError, TypeError, ValueError, RecursionError):
+        raise RuntimeError('owner binding unavailable') from None
+    _require(type(action) is str and action in _LOGIN_ACTIONS)
+    return action
 
 
 _LOGOUT_RECOVERY_READS = frozenset(('observe', 'discoverPrepared', 'observeFinalizationPrepared'))
@@ -249,7 +264,8 @@ class BoundOwnerLedgerDispatch(OwnerLedgerDispatch):
                     kind, action = 'campaign-revision', original['action']
                 else:
                     kind = 'auth-session'
-                    action = 'auth.logout' if capability._logout_recovery else 'auth.login'
+                    action = ('auth.logout' if capability._logout_recovery
+                              else _sealed_login_action(ledger, _name(ledger, op)))
             self._binding = dict(operationId=op, operationUuid=uuid, requestDigest=digest,
                                  operationKind=kind, action=action,
                                  selectionSha256=capability._session._selection_hash)

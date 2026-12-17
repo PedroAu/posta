@@ -1,10 +1,11 @@
 // Private synthetic child processes for the FD6 / FD7 restart test.
 import assert from 'node:assert/strict';
 import {fork} from 'node:child_process';
-import {randomUUID} from 'node:crypto';
+import {createHash,randomBytes,randomUUID} from 'node:crypto';
 import {once} from 'node:events';
 import fs,{closeSync,constants,fstatSync,openSync,readSync} from 'node:fs';
 import {syncBuiltinESMExports} from 'node:module';
+import {Socket} from 'node:net';
 import {closeOperationalDomainChannel,loadOperationalDomainApplicationChannel,loadOperationalDomainCoordinatorChannel,requestOperationalDomainOperation}
   from '../../server/intake/operational-domain-channel.mjs';
 import {createOperationalV2DispatchChannelFixture,createOperationalV2DispatchClient,loadOperationalV2DispatchChannel}
@@ -188,12 +189,13 @@ function tapScopeFrames(observe) {
 // Advance only this worker's monotonic clock while the supervisor answers
 // the FD6 end request, so that a replayed cookie expires during that wait.
 // The offset stays below the 60 s lease and only the expiry check can fail.
-function expireDuringScopeEnd(expiresAt,frames) {
+// A negative margin is the control: the same jump that stops before expiry.
+function expireDuringScopeEnd(expiresAt,frames,margin = 1000) {
   const tick = process.hrtime.bigint;
   let offset = 0n;
   const untap = tapScopeFrames(frame => {
     frames.push(frame.op);
-    if (frame.op === 'end' && offset === 0n) offset = BigInt(expiresAt-Date.now()+1000)*1000000n;
+    if (frame.op === 'end' && offset === 0n) offset = BigInt(expiresAt-Date.now()+margin)*1000000n;
   });
   process.hrtime.bigint = () => tick()+offset;
   return () => {
@@ -201,6 +203,21 @@ function expireDuringScopeEnd(expiresAt,frames) {
     process.hrtime.bigint = tick;
     return offset;
   };
+}
+
+// Lab stand-in for the HTTP application's one FD9 request on the charged
+// pair. The supervisor serves it and closes FD37 before any FD6 begin.
+async function chargeLogin() {
+  const nonce = randomBytes(16).toString('hex');
+  const digest = createHash('sha256').update('posta/login-limit/ip/v1\0').update('127.0.0.1').digest('hex');
+  const socket = new Socket({fd:37,readable:true,writable:true});
+  try {
+    socket.write('POSTA_LOGIN_LIMIT_V1 '+nonce+' '+digest+'\n');
+    let reply = '';
+    for await (const bytes of socket) reply += bytes.toString('latin1');
+    const match = /^POSTA_LOGIN_LIMIT_V1 ([a-f0-9]{32}) ([1-9][0-9]?) ([1-9][0-9]{12})\n$/.exec(reply);
+    assert.ok(match && match[1] === nonce && Number(match[2]) <= 30);
+  } finally { socket.destroy(); }
 }
 
 // V5 login on the supervisor's charged HTTP-login pair. The HTTP child owns
@@ -241,30 +258,36 @@ async function ownerSessionOperation(session,client,pair,data) {
     else if (data.request.operation === 'auth.login') operation = api.loginPinnedOwnerSession;
     else if (data.request.operation === 'auth.logout') operation = api.logoutPinnedOwnerSession;
     else operation = api.writePinnedOwnerSessionRevision;
+    if (data.charged) {
+      assert.equal(role,'writer');
+      assert.equal(data.request.operation,'auth.login');
+      await chargeLogin();
+    }
     const frames = [];
-    const restore = data.expireAtEnd === undefined ? null : expireDuringScopeEnd(data.expireAtEnd,frames);
-    const pending = operation(session,client,pair,profile,recovering ? data.recovery : data.request);
-    if (data.refuse) {
-      try {
+    const shift = data.expireAtEnd !== undefined;
+    const restore = shift ? expireDuringScopeEnd(data.expireAtEnd,frames,data.endShiftMargin)
+      : tapScopeFrames(frame => frames.push(frame.op));
+    let reply;
+    try {
+      const pending = operation(session,client,pair,profile,recovering ? data.recovery : data.request);
+      if (data.refuse) {
         await assert.rejects(pending,error => {
           assert.deepEqual({...error},{status:503});
           assert.equal(error.cause,undefined);
           return true;
         });
-      } finally {
-        if (restore) {
-          const offset = restore();
-          assert.ok(offset > 0n && offset < 45000000000n);
-        }
-      }
+      } else reply = await pending;
+    } finally {
+      const offset = restore();
+      if (shift) assert.ok(offset > 0n && offset < 45000000000n);
+    }
+    if (data.refuse) {
       assert.throws(session.check);
       assert.throws(() => fstatSync(6),{code:'EBADF'});
-      return {refused:true,...(restore ? {scopeFrames:frames} : {})};
+      return {refused:true,scopeFrames:frames};
     }
-    assert.equal(restore,null);
-    const reply = await pending;
     session.check();
-    return {reply};
+    return {reply,scopeFrames:frames};
   } finally {
     closeOwnerSessionProfile(profile);
     data.sessionKeys.issueKey.fill(0);

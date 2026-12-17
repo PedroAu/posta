@@ -242,6 +242,47 @@ class OwnerLogoutRecoveryTests(TestCase):
         with self.assertRaises(RuntimeError):
             claim_cancellation(terminal=True, binding=RECOVERY)
 
+    def forge(self, ledger, method):
+        # Append a MAC-valid entry that no bound gate would have authorized,
+        # to model a ledger that already holds a foreign mutation.
+        payload = dict(BASE, operationId=LOGOUT)
+        body = wire(dict(protocol='POSTA_AUTHORITY_RPC_V2', requestId=str(uuid4()), identity=AUTHORITY, payload=payload))
+        parts = V2._request_parts(method, V2.capture_request(method, body), body)
+        unknown = dict(body='', bodySha256=hashlib.sha256(b'').hexdigest(), transport='UNKNOWN', remoteState='UNCERTAIN')
+        entry = dict(sequence=len(ledger.entries) + 1, **parts, recoveryOf=None, adoptionOf=None,
+                     phase='UNCERTAIN', response=unknown)
+        ledger._persist([*ledger.entries, entry])
+
+    def test_committed_logout_recovery_refuses_any_mutation_after_the_original_reservation(self):
+        for fault in ('claimCancellation', 'finalizeCancellation', 'installRecoveryBarrier', 'second-reserve'):
+            with self.subTest(fault=fault):
+                ledger = self.history()
+                if fault in ('claimCancellation', 'finalizeCancellation'):
+                    owner, _, cap, gate = self.start_cancellation(ledger)
+                    if fault == 'finalizeCancellation':
+                        cap.pin_cancellation(CANCELLATION, NEXT, IDENTITY, LIVE)
+                        self.assertTrue(gate.authorize(*frame(4, steps=CANCELLATION_STEPS)[:2], IDENTITY, LIVE))
+                    owner.close()
+                else:
+                    self.forge(ledger, 'reserve' if fault == 'second-reserve' else fault)
+                ledger.close()
+                if fault == 'second-reserve':
+                    # A second reservation of the same sealed operation never reopens.
+                    with self.assertRaises(RuntimeError):
+                        Bound.reopen(*self.params)
+                    continue
+                ledger = self.reopen()
+                methods = [e['method'] for e in ledger.entries]
+                self.assertIn(fault, methods)
+                original = ledger.path.read_bytes()
+                for terminal in (False, True):
+                    owner, _, cap = claim(terminal=terminal)
+                    with self.assertRaises(RuntimeError):
+                        Bound(cap, V2, ledger)
+                    with self.assertRaises(RuntimeError):
+                        owner.check(IDENTITY, LIVE)
+                    self.assertEqual(ledger.path.read_bytes(), original)
+
     def test_cancel_finalization_requires_the_verified_successor(self):
         ledger = self.history()
         owner, _, cap, gate = self.start_cancellation(ledger)
