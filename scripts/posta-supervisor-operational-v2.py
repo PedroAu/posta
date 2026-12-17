@@ -28,6 +28,10 @@ CERTIFICATE_PAIR = '/opt/posta-supervisor/lib/posta_supervisor_sns_certificate_p
 CERTIFICATE_RELEASE = '/opt/posta-supervisor/lib/posta_supervisor_certificate_release.py'
 INGRESS_PAIR = '/opt/posta-supervisor/lib/posta_supervisor_ingress_pair.py'
 RECEIVER_RELEASE = '/opt/posta-supervisor/lib/posta_supervisor_receiver_release.py'
+INGRESS_PROOF = '/opt/posta-supervisor/lib/posta_ingress_proof.py'
+# Policy 9 = policy 8 composition plus the ingress proof module and a pinned
+# witness public key. It is valid only for authenticated succession manifests.
+INGRESS_PROOF_POLICY = 9
 LAUNCHER = '/opt/posta/libexec/posta-intake-coordinator-openat.py'
 APPLICATION_LAUNCHER = '/opt/posta/libexec/posta-operational-application-openat.py'
 LEDGER = '/opt/posta-supervisor/lib/posta_generation_ledger.py'
@@ -97,11 +101,23 @@ CERTIFICATE_FRAGMENTS = ('/etc/systemd/system/posta-sns-certificate.service',)
 
 
 def sources_for_policy(version, *, succession=False):
+    if version == INGRESS_PROOF_POLICY:
+        return sources_for_policy(8, succession=succession) + (INGRESS_PROOF,)
     return SOURCES + (DIAGNOSTIC_SOURCES if version in (6, 7, 8) else ()) + (INGRESS_SOURCES if version in (7, 8) else ()) + (CERTIFICATE_SOURCES if version == 8 else ()) + ((PREAUTHORIZATION, PREAUTHORIZATION_ENTRY, ADMINISTRATIVE_RELEASE) if succession else ())
 
 
 def fragments_for_policy(version, *, succession=False):
+    if version == INGRESS_PROOF_POLICY:
+        return fragments_for_policy(8, succession=succession)
     return FRAGMENTS + (DIAGNOSTIC_FRAGMENTS if version in (6, 7, 8) else ()) + (INGRESS_FRAGMENTS if version in (7, 8) else ()) + (CERTIFICATE_FRAGMENTS if version == 8 else ()) + ((PREAUTHORIZATION_FRAGMENT,) if succession else ())
+
+
+def _witness_key(value):
+    # Format only; the pinned peer verifies signatures with this key.
+    if (not isinstance(value, dict) or set(value) != {'publicKeyEd25519'} or
+            not isinstance(value['publicKeyEd25519'], str) or
+            not re.fullmatch(r'[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]', value['publicKeyEd25519'])):
+        _fail()
 
 
 _DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
@@ -257,13 +273,18 @@ def validate_manifest(payload):
     succession = isinstance(payload, dict) and payload.get('protocol') in (SUCCESSION_PROTOCOL, RECOVERY_V3_PROTOCOL)
     if succession:
         fields |= {'protocol'}
-        if payload.get('policyVersion') not in (6, 7, 8):
+        if payload.get('policyVersion') not in (6, 7, 8, INGRESS_PROOF_POLICY):
             _fail()
+    if isinstance(payload, dict) and payload.get('policyVersion') == INGRESS_PROOF_POLICY:
+        if not succession:
+            _fail()
+        fields |= {'ingressWitness'}
+        _witness_key(payload.get('ingressWitness'))
     if (not isinstance(payload, dict) or set(payload) !=
             fields or
             type(payload['version']) is not int or payload['version'] != 1 or
             payload['profile'] != 'RoleProfileV2' or type(payload['policyVersion']) is not int or
-            payload['policyVersion'] not in (4, 5, 6, 7, 8)):
+            payload['policyVersion'] not in (4, 5, 6, 7, 8, INGRESS_PROOF_POLICY)):
         _fail()
     for name in ('interpreter', 'rolePolicy'):
         value = payload[name]
@@ -390,28 +411,31 @@ def load_runtime():
             chain_verifier=bound_chain, ledger=ledger, release_verifier=release_verifier)
         profile.operation_scope_server_class = scope_module.OperationScopeServer
         profile.clock_sampler_class = clock_module.KernelClock
-        if manifest['policyVersion'] in (5, 6, 7, 8):
+        if manifest['policyVersion'] in (5, 6, 7, 8, INGRESS_PROOF_POLICY):
             application = release_module.ApplicationReleaseVerifier(
                 read_protected=read_protected, manifest=manifest, captured=captured)
             profile.enable_application(application)
-        if manifest['policyVersion'] in (6, 7, 8):
+        if manifest['policyVersion'] in (6, 7, 8, INGRESS_PROOF_POLICY):
             diagnostics = release_module.ProviderDiagnosticsReleaseVerifier(
                 read_protected=read_protected, manifest=manifest, captured=captured)
             profile.enable_diagnostics(diagnostics)
-        if manifest['policyVersion'] in (7, 8):
+        if manifest['policyVersion'] in (7, 8, INGRESS_PROOF_POLICY):
             receiver_module = _module('posta_supervisor_receiver_release', RECEIVER_RELEASE, captured[RECEIVER_RELEASE])
             receiver = receiver_module.ReceiverReleaseVerifier(read_protected=read_protected,
                 manifest=manifest, captured=captured, base_release_module=release_module)
             profile.enable_ingress(receiver)
             ingress_module = _module('posta_supervisor_ingress_pair', INGRESS_PAIR, captured[INGRESS_PAIR])
             profile.ingress_pair_class = ingress_module.SupervisorIngressPair
-        if manifest['policyVersion'] == 8:
+        if manifest['policyVersion'] in (8, INGRESS_PROOF_POLICY):
             certificate_module = _module('posta_supervisor_certificate_release', CERTIFICATE_RELEASE, captured[CERTIFICATE_RELEASE])
             certificate = certificate_module.CertificateReleaseVerifier(read_protected=read_protected,
                 manifest=manifest, captured=captured, base_release_module=release_module)
             profile.enable_certificate(certificate)
             pair_module = _module('posta_supervisor_sns_certificate_pair', CERTIFICATE_PAIR, captured[CERTIFICATE_PAIR])
             profile.certificate_pair_class = pair_module.SupervisorCertificatePair
+        if manifest['policyVersion'] == INGRESS_PROOF_POLICY:
+            profile.ingress_proof = _module('posta_ingress_proof', INGRESS_PROOF, captured[INGRESS_PROOF])
+            profile.ingress_witness = dict(manifest['ingressWitness'])
         if manifest.get('protocol') == SUCCESSION_PROTOCOL:
             profile.succession_adapter = _module('posta_main_checkpoint_preauthorization', PREAUTHORIZATION, captured[PREAUTHORIZATION])
             profile.succession_manifest = manifest

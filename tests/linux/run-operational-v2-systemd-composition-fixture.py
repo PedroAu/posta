@@ -1085,6 +1085,35 @@ print(json.dumps(outcome))
     return json.loads(result.stdout)
 
 
+def _ingress_refusal_probe(name, states, extra_units):
+    supervisor = POSTA_UNITS[0]
+    dependents = (*POSTA_UNITS[1:], *extra_units)
+    if states[supervisor].get('ActiveState') != 'failed':
+        raise RuntimeError('ingress refusal: supervisor did not fail')
+    started = [unit for unit in dependents if states[unit].get('ActiveState') == 'active' or states[unit].get('MainPID') not in ('0', None, '')]
+    if started:
+        raise RuntimeError('ingress refusal: dependent service started')
+    value = _docker(['exec', name, '/usr/bin/python3', '-I', '-B', '-c', """
+import json,pathlib,subprocess,sys
+root=pathlib.Path('/var/lib/posta-supervisor')
+show=subprocess.run(['systemctl','show','--value','--property=ActiveEnterTimestampMonotonic',sys.argv[1]],capture_output=True,text=True,check=True).stdout.strip()
+journal=subprocess.run(['journalctl','--no-pager','-u',sys.argv[1]],capture_output=True,text=True,check=True).stdout
+print(json.dumps({'claims':sorted(p.name for p in root.glob('*claim*')),
+ 'pairSocket':pathlib.Path('/run/posta-supervisor/ingress-pair.sock').exists(),
+ 'publicSocket':pathlib.Path('/run/posta-public-intake/http.sock').exists(),
+ 'activeEnter':show,
+ 'readyStatus':'authority and application admission remain closed' in journal,
+ 'reasons':sorted({line.split('reason=',1)[1].strip() for line in journal.splitlines() if 'ingress proof refused reason=' in line})}))
+""", supervisor], check=True, capture_output=True, text=True, timeout=20)
+    proof = json.loads(value.stdout)
+    if (proof['claims'] or proof['pairSocket'] or proof['readyStatus'] or proof['activeEnter'] not in ('0', '') or
+            proof['reasons'] != ['succession-required']):
+        raise RuntimeError('ingress refusal proof incomplete')
+    return {'ingressRefused': True, 'reason': proof['reasons'][0], 'supervisor': 'failed', 'claims': 0,
+            'pairSocket': False, 'ready': False, 'dependentsStarted': False, 'publicSocketPresent': proof['publicSocket'],
+            'ack': False, 'send': False, 'awsUsed': False, 'productionReady': False}
+
+
 def _ingress_closed_probe(name, states, certificate=False, tls_positive=False):
     value = _docker(['exec', name, '/usr/bin/python3', '-I', '-B', '-c', """
 import http.client,json,os,socket,stat
@@ -1475,6 +1504,15 @@ def _outer(domain=False, recovery=False, refuse_mutation=False, application=Fals
                 print(json.dumps(result, sort_keys=True))
                 return
             states, dependencies = _observe_until_settled(name, extra_units=extra_units)
+            if ingress:
+                # The bootstrap refuses an ingress release without authenticated
+                # succession and a sealed witness (fail closed, before any claim).
+                # This composition has neither, so every ingress mode proves the
+                # refusal: supervisor failed, no claim, no pair socket, no READY,
+                # no dependent service started and no HTTP listener.
+                refusal = _ingress_refusal_probe(name, states, extra_units)
+                print(json.dumps(refusal, sort_keys=True))
+                return
             if closed_application:
                 if not _all_active(states, dependencies):
                     raise RuntimeError("closed fixture roles unavailable")

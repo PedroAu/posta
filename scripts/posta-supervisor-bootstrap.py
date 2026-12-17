@@ -759,6 +759,152 @@ def _retire_slice_if_present(expected_identity):
     return _retire_generation_slice(expected_identity, missing_ok=True)
 
 
+RECEIVER_SOCKET_UNIT = 'posta-receiver.socket'
+RECEIVER_SERVICE_UNIT = 'posta-receiver.service'
+PUBLIC_INTAKE_SOCKET = '/run/posta-public-intake/http.sock'
+INGRESS_PAIR_SOCKET = '/run/posta-supervisor/ingress-pair.sock'
+
+
+def _ingress_profile(profile):
+    return profile is not None and getattr(profile, 'ingress_pair_class', None) is not None
+
+
+def _receiver_paths_absent(owned_pair=None):
+    # 90-stop-intake.conf stops the receiver with --no-block, so absence is
+    # observed here instead of inferred from a stopped coordinator.
+    for path in (PUBLIC_INTAKE_SOCKET, INGRESS_PAIR_SOCKET):
+        try:
+            info = os.lstat(path)
+        except FileNotFoundError:
+            continue
+        if (path == INGRESS_PAIR_SOCKET and owned_pair is not None and
+                (info.st_dev, info.st_ino, info.st_uid, info.st_gid, info.st_mode) == owned_pair):
+            continue
+        raise RuntimeError('receiver containment unavailable')
+
+
+def _receiver_unit_inactive(unit):
+    output = subprocess.run(['/usr/bin/systemctl', '--system', 'show', '--all',
+        '--property=LoadState,ActiveState,MainPID,ControlPID', unit],
+        check=True, capture_output=True, text=True, timeout=5,
+        env={'PATH': '/usr/bin:/bin', 'LC_ALL': 'C'}).stdout
+    rows = [line.split('=', 1) for line in output.splitlines()]
+    value = dict(rows)
+    if (len(value) != len(rows) or value.get('LoadState') != 'loaded' or
+            value.get('ActiveState') not in ('inactive', 'failed') or
+            any(value.get(key, '0') != '0' for key in ('MainPID', 'ControlPID'))):
+        raise RuntimeError('receiver containment unavailable')
+    return tuple(sorted(value.items()))
+
+
+def _prove_receiver_contained(profile, *, owned_pair=None):
+    """Observe the public receiver as stopped, before and after the unit checks."""
+    if not _ingress_profile(profile):
+        return True
+    if sys.platform != 'linux' or os.geteuid() != 0:
+        raise RuntimeError('receiver containment unavailable')
+    _receiver_paths_absent(owned_pair)
+    first = tuple(_receiver_unit_inactive(unit) for unit in (RECEIVER_SOCKET_UNIT, RECEIVER_SERVICE_UNIT))
+    _receiver_paths_absent(owned_pair)
+    if tuple(_receiver_unit_inactive(unit) for unit in (RECEIVER_SOCKET_UNIT, RECEIVER_SERVICE_UNIT)) != first:
+        raise RuntimeError('receiver containment unavailable')
+    _receiver_paths_absent(owned_pair)
+    return True
+
+
+class _IngressSuccession:
+    """One live-session witness observation and the following ``open``.
+
+    The pinned peer verifies the witness signature. This object checks only
+    echo, freshness and the fields that bind the predecessor; nothing is kept
+    across sessions and nothing here can write ``seal`` or clear a record.
+    """
+
+    def __init__(self, profile, material, before):
+        proof = getattr(profile, 'ingress_proof', None)
+        if proof is None:
+            raise RuntimeError('ingress witness unavailable')
+        proof.validate_witness_config(getattr(profile, 'ingress_witness', None))
+        self.proof, self.profile, self.material, self.before = proof, profile, material, before
+        request = material.request
+        self.expected = {'installationId': request['installationId'],
+                         'predecessorSha256': material.predecessor['predecessorSha256'],
+                         'mainDev': request['mainDev'], 'mainIno': request['mainIno'],
+                         'spoolDev': None, 'spoolIno': None}
+        self.request = proof.observe_request(installation_id=request['installationId'],
+            predecessor_sha256=self.expected['predecessorSha256'], boot_id=before[0],
+            supervisor_invocation_id=before[1])
+        self.deadline = time.monotonic() + proof.DEADLINE_SECONDS
+        self.observation = None
+        self.open = None
+        self.open_request = None
+
+    def challenge(self):
+        return {'nonce': self.request['nonce'], 'observeRequestSha256': self.proof.request_sha256(self.request)}
+
+    def _verify(self, value):
+        payload = self.proof.validate_observation(value, request=self.request, deadline=self.deadline)
+        record = self.proof.require_sealed_predecessor(payload, expected=self.expected)
+        local = self.profile.ledger.inspect_ingress_marker()
+        if local['predecessorSha256'] != self.expected['predecessorSha256']:
+            raise self.proof.ProofRefused('ledger-tip-mismatch')
+        self.proof.check_local_marker(record, local['marker'])
+        return payload
+
+    def accept(self, value):
+        if self.observation is not None:
+            raise self.proof.ProofRefused('observation-replay')
+        payload = self._verify(value)
+        self.observation = (self.proof.canonical(value), payload)
+        return True
+
+    def recheck(self):
+        # Same-session revalidation only; without a valid observation, no claim.
+        if self.observation is None:
+            raise self.proof.ProofRefused('observation-missing')
+        raw, payload = self.observation
+        if self._verify(self.proof.parse(raw)) != payload:
+            raise self.proof.ProofRefused('observation-changed')
+        return True
+
+    def prepare_open(self, generation, claim_sha256):
+        if self.observation is None or self.open is not None:
+            raise self.proof.ProofRefused('observation-missing')
+        request = self.material.request
+        self.open = self.proof.open_record(installation_id=request['installationId'],
+            generation_id=request['generationId'], epoch_id=request['epochId'], local_generation=generation,
+            boot_id=self.before[0], supervisor_invocation_id=self.before[1],
+            release_sha256=request['releaseSelectionSha256'], ledger_tip_sha256=claim_sha256,
+            main_dev=request['mainDev'], main_ino=request['mainIno'],
+            previous_record_sha256=self.observation[1]['recordSha256'])
+        self.open_request = self.proof.observe_request(installation_id=request['installationId'],
+            predecessor_sha256=claim_sha256, boot_id=self.before[0], supervisor_invocation_id=self.before[1])
+        return self.proof.canonical(self.open)
+
+    def open_receipt(self, claim_sha256):
+        if self.open is None or self.open['ledgerTipSha256'] != claim_sha256:
+            raise self.proof.ProofRefused('open-unconfirmed')
+        return {'open': self.open, 'nonce': self.open_request['nonce'],
+                'observeRequestSha256': self.proof.request_sha256(self.open_request)}
+
+    def confirm_open(self, value):
+        self.proof.validate_open_confirmation(value, request=self.open_request, record=self.open,
+                                              deadline=self.deadline)
+        return True
+
+
+def _report_ingress_refusal(error):
+    reason = getattr(error, 'reason', None)
+    if isinstance(reason, str) and re.fullmatch(r'[a-z-]{1,40}', reason):
+        print(f'ingress proof refused reason={reason}', file=sys.stderr, flush=True)
+    else:
+        fixed = {'receiver containment unavailable': 'receiver-containment',
+                 'ingress requires authenticated succession': 'succession-required',
+                 'ingress witness unavailable': 'witness-unavailable'}.get(str(error))
+        if fixed is not None:
+            print(f'ingress proof refused reason={fixed}', file=sys.stderr, flush=True)
+
+
 def prove_recovery_containment(profile):
     """Read-only precondition for a new recovery session, never stop/clear state."""
     if sys.platform != 'linux' or os.geteuid() != 0 or profile is None:
@@ -769,6 +915,10 @@ def prove_recovery_containment(profile):
                'posta-authority-egress-v2-dlq-guard.service')
     sockets = ('posta-authority-v2-dispatch.socket', 'posta-witness-observe.socket',
                'posta-witness-egress-main.socket', 'posta-witness-egress-dlq.socket')
+    ingress = _ingress_profile(profile)
+    if ingress:
+        # Profiles without the receiver unit keep the previous list.
+        sockets += (RECEIVER_SOCKET_UNIT,)
     paths = [Path(profile.generation_slice_path)]
     paths += [Path('/sys/fs/cgroup/system.slice') / unit for unit in outside]
 
@@ -790,6 +940,8 @@ def prove_recovery_containment(profile):
             os.close(fd)
 
     def observe():
+        if ingress:
+            _receiver_paths_absent()
         _load_role_policy(profile)
         observations = []
         for unit in (*roles, *outside, *sockets):
@@ -799,10 +951,12 @@ def prove_recovery_containment(profile):
                 env={'PATH': '/usr/bin:/bin', 'LC_ALL': 'C'}).stdout
             rows = [line.split('=', 1) for line in output.splitlines()]
             value = dict(rows)
+            failure = ('receiver containment unavailable' if unit in (RECEIVER_SOCKET_UNIT, RECEIVER_SERVICE_UNIT)
+                       else 'recovery containment unavailable')
             if len(value) != len(rows) or value.get('LoadState') != 'loaded' or value.get('ActiveState') not in ('inactive', 'failed'):
-                raise RuntimeError('recovery containment unavailable')
+                raise RuntimeError(failure)
             if any(value.get(key, '0') != '0' for key in ('MainPID', 'ControlPID')):
-                raise RuntimeError('recovery containment unavailable')
+                raise RuntimeError(failure)
             expected = ('/system.slice/system-posta.slice/' if unit in roles else '/system.slice/') + unit
             if value.get('ControlGroup', '') not in ('', expected):
                 raise RuntimeError('recovery containment unavailable')
@@ -827,6 +981,8 @@ def prove_recovery_containment(profile):
                     raise RuntimeError('recovery containment unavailable')
             finally:
                 os.close(fd)
+        if ingress:
+            _receiver_paths_absent()
         return tuple(observations)
 
     first = observe()
@@ -1237,6 +1393,8 @@ def _supervise_allowlisted(stop, notify, *, interval=1, startup_timeout=20, prof
     ingress_server = None
     certificate_server = None
     succession = not recovery and getattr(profile, 'succession_adapter', None) is not None
+    ingress_required = not recovery and _ingress_profile(profile)
+    ingress_session = None
     material = None
     try:
         # V2 must reject a legacy generation before recording or pinning its
@@ -1248,6 +1406,14 @@ def _supervise_allowlisted(stop, notify, *, interval=1, startup_timeout=20, prof
             requires = getattr(getattr(profile, 'release_verifier', None), 'requires_checkpoint_succession', None)
             if callable(requires) and requires() is not False:
                 raise RuntimeError('V3 normal startup requires authenticated succession')
+        if ingress_required:
+            # Ingress starts only through authenticated succession with a
+            # configured witness. Refused before any record or claim.
+            if not succession:
+                raise RuntimeError('ingress requires authenticated succession')
+            if getattr(profile, 'ingress_proof', None) is None:
+                raise RuntimeError('ingress witness unavailable')
+            profile.ingress_proof.validate_witness_config(getattr(profile, 'ingress_witness', None))
         if recovery:
             prove_recovery_containment(profile)
             ledger = _load_ledger(profile)
@@ -1264,20 +1430,35 @@ def _supervise_allowlisted(stop, notify, *, interval=1, startup_timeout=20, prof
             adapter = profile.succession_adapter
             prove_recovery_containment(profile)
             material = adapter.SuccessionMaterial(profile, before)
+            if ingress_required:
+                ingress_session = _IngressSuccession(profile, material, before)
             def recheck_preclaim():
                 if identity() != before or stop.is_set():
                     raise RuntimeError('supervisor succession unavailable')
                 prove_recovery_containment(profile)
-                return material.check_predecessor()
+                if material.check_predecessor() is not True:
+                    raise RuntimeError('supervisor succession unavailable')
+                if ingress_session is not None:
+                    ingress_session.recheck()
+                return True
+            options = {} if ingress_session is None else {'ingress': ingress_session}
             with adapter.obtain_authorization(manifest=profile.succession_manifest,
-                    bindings=material.bindings, recheck=recheck_preclaim, stop=stop) as peer:
+                    bindings=material.bindings, recheck=recheck_preclaim, stop=stop, **options) as peer:
                 recheck_preclaim(); peer.check()
                 claim = profile.ledger.claim_succession(material.request_raw, generation, before[1], before[0])
                 recorded = True
                 pin = adapter.SuccessionPin(claim, material)
                 if pin.check() is not True or identity() != before or stop.is_set():
                     raise RuntimeError('supervisor succession unavailable')
-                adapter.finish_claim(peer, claim.claim_sha256)
+                if ingress_session is None:
+                    adapter.finish_claim(peer, claim.claim_sha256)
+                else:
+                    # The local marker is synced before the witness may record
+                    # ``open``; any loss after this point leaves ``open``.
+                    claim.record_ingress_open(ingress_session.prepare_open(generation, claim.claim_sha256))
+                    if pin.check() is not True:
+                        raise RuntimeError('supervisor succession unavailable')
+                    adapter.finish_claim(peer, claim.claim_sha256, ingress=ingress_session)
             material = None  # Ownership moved into the combined ledger/material pin.
         else:
             result = prepare(generation, profile=profile)
@@ -1291,6 +1472,11 @@ def _supervise_allowlisted(stop, notify, *, interval=1, startup_timeout=20, prof
         acquired = True
         ingress_class = getattr(profile, 'ingress_pair_class', None)
         if ingress_class is not None and not recovery:
+            # Repeat receiver containment after the confirmed ``open`` and
+            # before the FD32 broker exists.
+            _prove_receiver_contained(profile)
+            if pin.check() is not True or identity() != before or stop.is_set():
+                raise RuntimeError('supervisor unavailable')
             ingress_server = ingress_class(bootstrap=sys.modules.get(__name__) or types.SimpleNamespace(
                 identity=identity, inspect_allowlisted_generation=inspect_allowlisted_generation),
                 profile=profile, generation=generation, before=before, pin=pin, stop=stop)
@@ -1310,6 +1496,12 @@ def _supervise_allowlisted(stop, notify, *, interval=1, startup_timeout=20, prof
             inspect_allowlisted_generation(before)
         else:
             inspect_allowlisted_generation(before, profile=profile)
+        if ingress_server is not None:
+            # Same receiver check immediately before READY; only the broker
+            # socket created by this generation may exist.
+            _prove_receiver_contained(profile, owned_pair=getattr(ingress_server, 'socket_identity', None))
+            if pin.check() is not True or identity() != before or stop.is_set():
+                raise RuntimeError('supervisor unavailable')
         if notify('READY=1\nSTATUS=authority and application admission remain closed') is not True:
             raise RuntimeError('supervisor unavailable')
         startup_started = time.monotonic()
@@ -1386,7 +1578,9 @@ def _supervise_allowlisted(stop, notify, *, interval=1, startup_timeout=20, prof
             inspect_allowlisted_generation(before, stopping=True)
         else:
             inspect_allowlisted_generation(before, stopping=True, profile=profile)
-    except BaseException:
+    except BaseException as error:
+        if ingress_required:
+            _report_ingress_refusal(error)
         if scope_server is not None and 'cycle_start' in locals():
             elapsed = (time.monotonic_ns() - cycle_start) // 1_000_000
             trace = sys.exc_info()[2]
@@ -1415,7 +1609,8 @@ def _supervise_allowlisted(stop, notify, *, interval=1, startup_timeout=20, prof
                             'posta-authority-v2-dispatch.socket', 'posta-authority-v2-dispatch.service',
                             'posta-witness-observe.socket', 'posta-witness-egress-main.socket',
                             'posta-witness-egress-dlq.socket', 'posta-authority-egress-v2-main-guard.service',
-                            'posta-authority-egress-v2-dlq-guard.service'],
+                            'posta-authority-egress-v2-dlq-guard.service',
+                            *((RECEIVER_SOCKET_UNIT,) if _ingress_profile(profile) else ())],
                             check=True, capture_output=True, text=True, timeout=10,
                             env={'PATH': '/usr/bin:/bin', 'LC_ALL': 'C'})
                         prove_recovery_containment(profile)

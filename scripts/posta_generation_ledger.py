@@ -291,6 +291,44 @@ def _canonical(value):
     return (json.dumps(value, sort_keys=True, separators=(',', ':'), ensure_ascii=True) + '\n').encode('ascii')
 
 
+_INGRESS_PROTOCOL = 'POSTA_INGRESS_PROOF_V1'
+
+
+def _marker_pairs(pairs):
+    keys = [key for key, _ in pairs]
+    if len(set(keys)) != len(keys):
+        raise ValueError('duplicate key')
+    return dict(pairs)
+
+
+def _marker_constant(_name):
+    raise ValueError('non-finite number')
+
+
+def _ingress_marker_name(tip):
+    return 'recovery-' + tip + '.ingress.json'
+
+
+def _validate_ingress_marker(raw, tip, normal):
+    """Bind one local POSTA_INGRESS_PROOF_V1 marker to its chain node only.
+
+    Full record validation belongs to the pinned proof module. The ledger only
+    refuses a marker that is non-canonical, of the wrong kind for its node, or
+    bound to another tip. Releases without this rule see an unknown chain file
+    and refuse to start, which is intended for an open ingress generation.
+    """
+    try:
+        if type(raw) is not bytes or not 0 < len(raw) <= 4096:
+            raise LedgerUnavailable('ingress marker unavailable')
+        value = json.loads(raw, object_pairs_hook=_marker_pairs, parse_constant=_marker_constant)
+        if (type(value) is not dict or _canonical(value) != raw or value.get('protocol') != _INGRESS_PROTOCOL or
+                value.get('kind') != ('open' if normal else 'seal') or value.get('ledgerTipSha256') != tip):
+            raise LedgerUnavailable('ingress marker unavailable')
+        return value
+    except (ValueError, TypeError, UnicodeError) as exc:
+        raise LedgerUnavailable('ingress marker unavailable') from exc
+
+
 def _sha(raw):
     return hashlib.sha256(raw).hexdigest()
 
@@ -469,6 +507,12 @@ def _recovery_chain_at(directory, owner):
         files[name] = (raw, pin)
         names.remove(name)
         tip = _sha(raw)
+        marker_name = _ingress_marker_name(tip)
+        if marker_name in names:
+            marker_raw, marker_pin = _read_recovery_file(directory, marker_name, owner)
+            _validate_ingress_marker(marker_raw, tip, normal)
+            files[marker_name] = (marker_raw, marker_pin)
+            names.remove(marker_name)
         result_name = 'recovery-' + tip + '.result.json'
         if result_name in names:
             if normal:
@@ -558,6 +602,24 @@ def _claim_recovery_at(directory, raw, generation, invocation, boot, *, owner=0,
                 expected.update(current)
                 self.check()
                 return True
+            def record_ingress(self, raw):
+                # One exclusive marker per chain node, written and synced
+                # before the witness is asked to accept the same record.
+                # This patch writes only ``open``; no seal writer exists.
+                if not _succession:
+                    raise LedgerUnavailable('recovery sessions cannot record ingress markers')
+                self.check()
+                _validate_ingress_marker(raw, tip, _succession)
+                name = _ingress_marker_name(tip)
+                if name in expected:
+                    raise LedgerUnavailable('ingress marker already recorded')
+                _write_exclusive(held, name, raw)
+                current, current_tip, _, _ = _recovery_chain_at(held, owner)
+                if current_tip != tip or current.get(name, (None,))[0] != raw or any(current.get(key) != value for key, value in expected.items()):
+                    raise LedgerUnavailable('recovery chain changed during ingress marker')
+                expected.update(current)
+                self.check()
+                return True
             def close(self):
                 if not self.closed:
                     self.closed = True
@@ -569,6 +631,7 @@ def _claim_recovery_at(directory, raw, generation, invocation, boot, *, owner=0,
             class SuccessionPin:
                 claim_sha256 = tip
                 def check(self): return pin.check()
+                def record_ingress_open(self, raw): return pin.record_ingress(raw)
                 def close(self): pin.close()
             return SuccessionPin()
         return pin
@@ -638,6 +701,33 @@ def inspect_succession_predecessor():
                 'recoveryClaimSha256': tip if recovery and result and result['outcome'] == 'reconciled' else None,
                 'recoveryResultSha256': _sha(files[result_name][0]) if recovery and result and result['outcome'] == 'reconciled' else None,
                 'admission': False, 'ack': False}
+    finally: os.close(directory)
+
+
+def _latest_ingress_marker(files):
+    # Chain files are collected root first, so the last marker is the newest.
+    markers = [name for name in files if name.endswith('.ingress.json')]
+    return files[markers[-1]][0] if markers else None
+
+
+def inspect_ingress_marker():
+    """Return the latest local ingress marker of the verified chain, or None.
+
+    A marker is diagnostic and comparison material only. Its absence never
+    proves coverage; the independent witness remains the admission source.
+    """
+    directory = _open_state_dir()
+    try:
+        identity = os.fstat(directory)
+        files, tip, _, _ = _recovery_chain_at(directory, 0)
+        current = _open_state_dir()
+        try:
+            actual = os.fstat(current)
+            checked, checked_tip, _, _ = _recovery_chain_at(current, 0)
+            if (actual.st_dev, actual.st_ino) != (identity.st_dev, identity.st_ino) or checked != files or checked_tip != tip:
+                raise LedgerUnavailable('ingress marker changed during inspection')
+        finally: os.close(current)
+        return {'predecessorSha256': tip, 'marker': _latest_ingress_marker(files)}
     finally: os.close(directory)
 
 

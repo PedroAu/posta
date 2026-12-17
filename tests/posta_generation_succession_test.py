@@ -11,6 +11,9 @@ from unittest.mock import patch
 spec = importlib.util.spec_from_file_location('succession_ledger', Path(__file__).resolve().parents[1] / 'scripts/posta_generation_ledger.py')
 ledger = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(ledger)
+proof_spec = importlib.util.spec_from_file_location('succession_ingress_proof', Path(__file__).resolve().parents[1] / 'scripts/posta_ingress_proof.py')
+proof = importlib.util.module_from_spec(proof_spec)
+proof_spec.loader.exec_module(proof)
 
 
 class SuccessionTests(unittest.TestCase):
@@ -39,6 +42,17 @@ class SuccessionTests(unittest.TestCase):
         raw = {key: request[key] for key in ledger._RECOVERY_REQUEST_FIELDS}
         raw.update(protocol='POSTA_SUPERVISOR_RECOVERY_REQUEST_V1', requestId=str(uuid.uuid4()), predecessorSha256=predecessor)
         return ledger._claim_recovery_at(self.fd, ledger._canonical(raw), str(uuid.uuid4()), uuid.uuid4().hex, self.boot, owner=os.getuid())
+
+    def test_ingress_marker_rejects_nan_and_duplicate_keys(self):
+        tip = '3'*64
+        good = {'protocol': 'POSTA_INGRESS_PROOF_V1', 'kind': 'open', 'ledgerTipSha256': tip}
+        self.assertEqual(ledger._validate_ingress_marker(ledger._canonical(good), tip, True), good)
+        for raw in (b'{"kind":"open","kind":"open","ledgerTipSha256":"' + tip.encode() + b'","protocol":"POSTA_INGRESS_PROOF_V1"}\n',
+                    b'{"kind":"open","ledgerTipSha256":"' + tip.encode() + b'","n":NaN,"protocol":"POSTA_INGRESS_PROOF_V1"}\n',
+                    b'{"kind":"open","ledgerTipSha256":"' + tip.encode() + b'","n":Infinity,"protocol":"POSTA_INGRESS_PROOF_V1"}\n',
+                    b'{"kind":"open","ledgerTipSha256":"' + tip.encode() + b'","n":-Infinity,"protocol":"POSTA_INGRESS_PROOF_V1"}\n'):
+            with self.assertRaises(ledger.LedgerUnavailable):
+                ledger._validate_ingress_marker(raw, tip, True)
 
     def test_normal_claim_preserves_dirty_and_cannot_masquerade_as_recovery(self):
         pin = self.claim()
@@ -128,6 +142,59 @@ class SuccessionTests(unittest.TestCase):
         self.assertEqual(sorted(outcomes),[0,1])
         self.assertEqual(len(list(self.path.glob('recovery-*.claim.json'))),1)
         ledger._recovery_chain_at(self.fd,os.getuid())
+
+    def marker(self, tip, kind='open'):
+        record = proof.open_record(installation_id='installation', generation_id='new-generation', epoch_id='new-epoch',
+            local_generation=str(uuid.uuid4()), boot_id=self.boot, supervisor_invocation_id='a'*32, release_sha256='c'*64,
+            ledger_tip_sha256=tip, main_dev='1', main_ino='2', previous_record_sha256=None)
+        if kind == 'seal':
+            record = {**record, 'kind': 'seal', 'coverage': 'complete', 'receiverSocket': 'inactive'}
+        return proof.canonical(record)
+
+    def test_ingress_open_marker_is_exclusive_bound_to_its_claim_and_survives_reopen(self):
+        pin = self.claim()
+        try:
+            with self.assertRaises(ledger.LedgerUnavailable): pin.record_ingress_open(self.marker('2'*64))
+            with self.assertRaises(ledger.LedgerUnavailable): pin.record_ingress_open(self.marker(pin.claim_sha256, 'seal'))
+            raw = self.marker(pin.claim_sha256)
+            self.assertTrue(pin.record_ingress_open(raw))
+            self.assertTrue(pin.check())
+            path = self.path/f'recovery-{pin.claim_sha256}.ingress.json'
+            self.assertEqual((path.read_bytes(), path.stat().st_mode & 0o777), (raw, 0o600))
+            with self.assertRaises(ledger.LedgerUnavailable): pin.record_ingress_open(raw)
+            files, tip, _, _ = ledger._recovery_chain_at(self.fd, os.getuid())
+            self.assertEqual((tip, ledger._latest_ingress_marker(files)), (pin.claim_sha256, raw))
+            self.assertEqual((self.path/'generation.dirty').read_bytes(), self.original)
+        finally: pin.close()
+        recovery = self.recover(self.request, pin.claim_sha256)
+        try:
+            with self.assertRaises(ledger.LedgerUnavailable): recovery.record_ingress(self.marker(recovery.claim_sha256, 'seal'))
+            self.assertFalse((self.path/f'recovery-{recovery.claim_sha256}.ingress.json').exists())
+            files, tip, _, _ = ledger._recovery_chain_at(self.fd, os.getuid())
+            self.assertEqual((tip, ledger._latest_ingress_marker(files)), (recovery.claim_sha256, raw))
+        finally: recovery.close()
+
+    def test_chain_refuses_misbound_markers_and_accepts_only_seal_after_recovery(self):
+        pin = self.claim(); pin.close()
+        def place(name, raw):
+            (self.path/name).write_bytes(raw); (self.path/name).chmod(0o600)
+        name = f'recovery-{pin.claim_sha256}.ingress.json'
+        for raw in (self.marker(pin.claim_sha256, 'seal'), self.marker('2'*64), self.marker(pin.claim_sha256)[:-1],
+                    self.marker(pin.claim_sha256).replace(b'"kind"', b'"kind" ', 1)):
+            with self.subTest(raw=raw[:30]):
+                place(name, raw)
+                with self.assertRaises(ledger.LedgerUnavailable): ledger._recovery_chain_at(self.fd, os.getuid())
+                (self.path/name).unlink()
+        place('recovery-' + '3'*64 + '.ingress.json', self.marker('3'*64))
+        with self.assertRaises(ledger.LedgerUnavailable): ledger._recovery_chain_at(self.fd, os.getuid())
+        (self.path/('recovery-' + '3'*64 + '.ingress.json')).unlink()
+        recovery = self.recover(self.request, pin.claim_sha256); recovery.close()
+        place(f'recovery-{recovery.claim_sha256}.ingress.json', self.marker(recovery.claim_sha256))
+        with self.assertRaises(ledger.LedgerUnavailable): ledger._recovery_chain_at(self.fd, os.getuid())
+        seal = self.marker(recovery.claim_sha256, 'seal')
+        place(f'recovery-{recovery.claim_sha256}.ingress.json', seal)
+        files, tip, _, _ = ledger._recovery_chain_at(self.fd, os.getuid())
+        self.assertEqual((tip, ledger._latest_ingress_marker(files)), (recovery.claim_sha256, seal))
 
 
 if __name__=='__main__':unittest.main()

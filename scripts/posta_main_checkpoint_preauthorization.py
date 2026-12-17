@@ -21,6 +21,8 @@ SUPERVISOR_UNIT='posta-coordinator-supervisor.service'
 ADMIN_ENTRY='/opt/posta-supervisor/lib/posta-main-checkpoint-preauthorize.py'
 SUPERVISOR_ENTRY='/opt/posta-supervisor/lib/posta-supervisor-operational-v2.py'
 PROTOCOL='POSTA_MAIN_CHECKPOINT_PREAUTHORIZATION_V1'
+# V2 is selected only for ingress manifests; V1 bytes and schema stay unchanged.
+PROTOCOL_V2='POSTA_MAIN_CHECKPOINT_PREAUTHORIZATION_V2'
 CRED=struct.Struct('iII')
 FIELDS=('st_dev','st_ino','st_mode','st_uid','st_gid','st_nlink','st_size','st_mtime_ns','st_ctime_ns')
 
@@ -131,9 +133,27 @@ def validate_challenge(value):
         if type(head[key]) is not str or not re.fullmatch('[a-f0-9]{64}',head[key]):fail()
     return value
 
+def challenge_v2(bindings,ingress):
+    value=challenge(bindings);value['protocol']=PROTOCOL_V2;value['ingress']=ingress
+    validate_challenge_v2(value);return value
+
+def validate_challenge_v2(value):
+    if type(value) is not dict or value.get('protocol')!=PROTOCOL_V2:fail()
+    ingress=value.get('ingress')
+    if type(ingress) is not dict or set(ingress)!={'nonce','observeRequestSha256'}:fail()
+    for name in ('nonce','observeRequestSha256'):
+        if type(ingress[name]) is not str or not re.fullmatch('[a-f0-9]{64}',ingress[name]):fail()
+    base={k:v for k,v in value.items() if k!='ingress'};base['protocol']=PROTOCOL
+    validate_challenge(base);return value
+
 @contextlib.contextmanager
-def obtain_authorization(*,manifest,bindings,recheck,stop):
-    """Yield authenticated peer only after fixed live observation; caller claims."""
+def obtain_authorization(*,manifest,bindings,recheck,stop,ingress=None):
+    """Yield authenticated peer only after fixed live observation; caller claims.
+
+    With ``ingress`` the V2 challenge also carries one fresh witness request.
+    The pinned peer verifies the Ed25519 signature; ``ingress.accept`` checks
+    echo and fields before recheck. No observation survives this session.
+    """
     end=time.monotonic()+20;peer=None;listener=None;channel=None;inode=None
     try:
         parent=os.lstat('/run/posta-supervisor')
@@ -146,9 +166,15 @@ def obtain_authorization(*,manifest,bindings,recheck,stop):
         listener.bind(SOCKET);os.chmod(SOCKET,0o600);inode=os.lstat(SOCKET).st_ino;listener.listen(1)
         subprocess.run(['/usr/bin/systemctl','--system','start','--no-block',ADMIN_UNIT],check=True,capture_output=True,timeout=3,env={'PATH':'/usr/bin:/bin','LC_ALL':'C'})
         listener.settimeout(remaining(end));channel,_=listener.accept();channel.setsockopt(socket.SOL_SOCKET,socket.SO_PASSCRED,1)
-        peer=Peer(channel,ADMIN_UNIT,ADMIN_ENTRY,manifest,end);request=challenge(bindings);peer.send(request)
+        peer=Peer(channel,ADMIN_UNIT,ADMIN_ENTRY,manifest,end)
+        request=challenge(bindings) if ingress is None else challenge_v2(bindings,ingress.challenge())
+        peer.send(request)
         response=peer.receive()
-        if response!={'protocol':PROTOCOL,'op':'observed','request':request,'remoteState':'CONFIRMED'}:fail()
+        if ingress is None:
+            if response!={'protocol':PROTOCOL,'op':'observed','request':request,'remoteState':'CONFIRMED'}:fail()
+        else:
+            if type(response) is not dict or set(response)!={'protocol','op','request','remoteState','ingress'} or {k:response[k] for k in ('protocol','op','request','remoteState')}!={'protocol':PROTOCOL_V2,'op':'observed','request':request,'remoteState':'CONFIRMED'}:fail()
+            ingress.accept(response['ingress'])
         if stop.is_set() or recheck() is not True:fail()
         peer.check()
         yield peer
@@ -164,11 +190,19 @@ def obtain_authorization(*,manifest,bindings,recheck,stop):
         subprocess.run(['/usr/bin/systemctl','--system','stop',ADMIN_UNIT],check=True,capture_output=True,timeout=5,env={'PATH':'/usr/bin:/bin','LC_ALL':'C'})
 
 
-def finish_claim(peer,claim_sha256):
+def finish_claim(peer,claim_sha256,ingress=None):
     if type(claim_sha256) is not str or not re.fullmatch('[a-f0-9]{64}',claim_sha256):fail()
-    receipt={'protocol':PROTOCOL,'op':'claimed','claimSha256':claim_sha256}
+    if ingress is None:
+        receipt={'protocol':PROTOCOL,'op':'claimed','claimSha256':claim_sha256}
+        peer.send(receipt)
+        if peer.receive()!=receipt:fail()
+        peer.check();return
+    # V2: the witness must confirm ``open`` before the caller may continue.
+    receipt={'protocol':PROTOCOL_V2,'op':'claimed','claimSha256':claim_sha256,'ingress':ingress.open_receipt(claim_sha256)}
     peer.send(receipt)
-    if peer.receive()!=receipt:fail()
+    response=peer.receive()
+    if type(response) is not dict or set(response)!={'protocol','op','claimSha256','ingress'} or response['protocol']!=PROTOCOL_V2 or response['op']!='opened' or response['claimSha256']!=claim_sha256:fail()
+    ingress.confirm_open(response['ingress'])
     peer.check()
 
 class SuccessionMaterial:
