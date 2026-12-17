@@ -130,14 +130,17 @@ def _load_v2_contract():
     return module, hashlib.sha256(raw).hexdigest()
 
 
-def build_v2_manifest(*, application=False, diagnostics=False, succession=False, ingress=False, certificate=False):
+def build_v2_manifest(*, application=False, diagnostics=False, succession=False, ingress=False, certificate=False, ingress_witness=None):
     if certificate and not ingress:
         raise RuntimeError("integrity manifest unavailable")
+    # Policy 9 = policy 8 + ingress proof + pinned witness key; succession only.
+    if ingress_witness is not None and not (succession and ingress and certificate):
+        raise RuntimeError('integrity manifest unavailable')
     if (succession or ingress) and not diagnostics:
         raise RuntimeError('integrity manifest unavailable')
     contract, entry_digest = _load_v2_contract()
     interpreter = os.path.realpath(PYTHON)
-    version = 8 if certificate else 7 if ingress else 6 if diagnostics else 5 if application else 4
+    version = 9 if ingress_witness is not None else 8 if certificate else 7 if ingress else 6 if diagnostics else 5 if application else 4
     payload = {
         'version': 1, 'profile': 'RoleProfileV2', 'policyVersion': version,
         'interpreter': {'path': interpreter, 'sha256': _digest(interpreter)},
@@ -147,12 +150,14 @@ def build_v2_manifest(*, application=False, diagnostics=False, succession=False,
     }
     if succession:
         payload['protocol'] = contract.SUCCESSION_PROTOCOL
+    if ingress_witness is not None:
+        payload['ingressWitness'] = {'publicKeyEd25519': ingress_witness}
     if payload['sources'].get(V2_ENTRY) != entry_digest:
         raise RuntimeError('integrity manifest unavailable')
     return contract.validate_manifest(payload)
 
 
-def build_v2_policy(*, application=False, diagnostics=False, ingress=False, certificate=False):
+def build_v2_policy(*, application=False, diagnostics=False, ingress=False, certificate=False, ingress_proof=False):
     """Measure fixed commands and identities; never learn an allowlist from /proc.
 
     Must run during administrative maintenance before the V2 manifest is
@@ -162,6 +167,8 @@ def build_v2_policy(*, application=False, diagnostics=False, ingress=False, cert
     if certificate and not ingress:
         raise RuntimeError("integrity manifest unavailable")
     if ingress and not diagnostics:
+        raise RuntimeError('integrity manifest unavailable')
+    if ingress_proof and not certificate:
         raise RuntimeError('integrity manifest unavailable')
     units, artifacts, identities = {}, {}, {}
     roles = dict(V2_ROLES)
@@ -204,7 +211,7 @@ def build_v2_policy(*, application=False, diagnostics=False, ingress=False, cert
                  'posta-witness-egress-main.socket', 'posta-witness-egress-dlq.socket')
     if ingress:
         fragments += ('posta-receiver.socket',)
-    return {'version': 8 if certificate else 7 if ingress else 6 if diagnostics else 5 if application else 4, 'profile': 'RoleProfileV2', 'units': units, 'helpers': helpers,
+    return {'version': 9 if ingress_proof else 8 if certificate else 7 if ingress else 6 if diagnostics else 5 if application else 4, 'profile': 'RoleProfileV2', 'units': units, 'helpers': helpers,
             'artifacts': artifacts,
             'fragments': {unit: _digest('/etc/systemd/system/' + unit) for unit in fragments}}
 
@@ -251,9 +258,13 @@ def write_manifest(payload, output=OUTPUT, *, owner=0):
 
 
 def main():
-    if sys.platform != 'linux' or os.geteuid() != 0 or sys.argv[1:] not in ([], ['--v2'], ['--v2-policy'], ['--v2-domain'], ['--v2-domain-policy'], ['--v2-diagnostics'], ['--v2-diagnostics-policy'], ['--v2-ingress'], ['--v2-ingress-policy'], ['--v2-certificate'], ['--v2-certificate-policy'], ['--v3-succession']):
+    if sys.platform != 'linux' or os.geteuid() != 0 or sys.argv[1:] not in ([], ['--v2'], ['--v2-policy'], ['--v2-domain'], ['--v2-domain-policy'], ['--v2-diagnostics'], ['--v2-diagnostics-policy'], ['--v2-ingress'], ['--v2-ingress-policy'], ['--v2-certificate'], ['--v2-certificate-policy'], ['--v3-succession'], ['--v3-ingress-proof-policy']) and not (len(sys.argv) == 3 and sys.argv[1] == '--v3-ingress-proof'):
         raise RuntimeError('integrity manifest unavailable')
-    if sys.argv[1:] == ['--v2-certificate-policy']:
+    if sys.argv[1:] == ['--v3-ingress-proof-policy']:
+        output, payload = V2_POLICY, build_v2_policy(diagnostics=True, ingress=True, certificate=True, ingress_proof=True)
+    elif len(sys.argv) == 3 and sys.argv[1] == '--v3-ingress-proof':
+        output, payload = V2_OUTPUT, build_v2_manifest(diagnostics=True, succession=True, ingress=True, certificate=True, ingress_witness=sys.argv[2])
+    elif sys.argv[1:] == ['--v2-certificate-policy']:
         output, payload = V2_POLICY, build_v2_policy(diagnostics=True, ingress=True, certificate=True)
     elif sys.argv[1:] == ['--v2-certificate']:
         output, payload = V2_OUTPUT, build_v2_manifest(diagnostics=True, ingress=True, certificate=True)

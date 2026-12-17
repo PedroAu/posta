@@ -90,6 +90,56 @@ class PrepareSupervisorIntegrityTest(unittest.TestCase):
             self.assertEqual(json.loads(Path(output).read_text(encoding='ascii')), payload)
             self.assertEqual(stat.S_IMODE(Path(output).stat().st_mode), 0o600)
 
+    def _contract(self):
+        v2spec = importlib.util.spec_from_file_location('v2c',
+            Path(__file__).resolve().parents[1] / 'scripts/posta-supervisor-operational-v2.py')
+        contract = importlib.util.module_from_spec(v2spec)
+        v2spec.loader.exec_module(contract)
+        return contract
+
+    def _manifest(self, contract, **options):
+        with patch.object(integrity, '_load_v2_contract', return_value=(contract, 'a' * 64)), \
+                patch.object(integrity, '_digest', return_value='a' * 64), \
+                patch.object(integrity.os.path, 'realpath', return_value='/usr/bin/python3.11'):
+            return integrity.build_v2_manifest(**options)
+
+    def test_policy_9_manifest_adds_only_ingress_proof_and_witness_key(self):
+        contract = self._contract()
+        key = 'A' * 42 + 'A'
+        base = dict(diagnostics=True, succession=True, ingress=True, certificate=True)
+        eight = self._manifest(contract, **base)
+        nine = self._manifest(contract, ingress_witness=key, **base)
+        self.assertEqual(eight['policyVersion'], 8)
+        self.assertNotIn('ingressWitness', eight)
+        self.assertEqual(nine['policyVersion'], 9)
+        self.assertEqual(nine['ingressWitness'], {'publicKeyEd25519': key})
+        self.assertEqual(set(nine['sources']), set(eight['sources']) | {contract.INGRESS_PROOF})
+        self.assertEqual(nine['fragments'], eight['fragments'])
+        # Policy 7/8 output is unchanged by the new parameter.
+        seven = self._manifest(contract, diagnostics=True, ingress=True)
+        self.assertEqual((seven['policyVersion'], 'ingressWitness' in seven), (7, False))
+        for options in (dict(diagnostics=True, ingress=True, certificate=True),
+                        dict(diagnostics=True, succession=True, ingress=True),
+                        dict(diagnostics=True, succession=True)):
+            with self.assertRaises(RuntimeError):
+                self._manifest(contract, ingress_witness=key, **options)
+        with self.assertRaises(RuntimeError):
+            self._manifest(contract, ingress_witness='x', **base)
+
+    def test_policy_9_role_policy_matches_policy_8_except_version(self):
+        identities = {role[0]: 22000 + index for index, role in enumerate({**integrity.V2_ROLES,
+            'a': ('posta-application', 0), 'd': ('posta-provider-diagnostics', 0),
+            'r': ('posta-receiver', 0), 'c': ('posta-sns-certificate', 0)}.values())}
+        with patch.object(integrity.pwd, 'getpwnam', side_effect=lambda name: SimpleNamespace(pw_uid=identities[name])), \
+                patch.object(integrity.grp, 'getgrnam', side_effect=lambda name: SimpleNamespace(gr_gid=identities[name])), \
+                patch.object(integrity, '_digest', return_value='a' * 64):
+            eight = integrity.build_v2_policy(diagnostics=True, ingress=True, certificate=True)
+            nine = integrity.build_v2_policy(diagnostics=True, ingress=True, certificate=True, ingress_proof=True)
+            with self.assertRaises(RuntimeError):
+                integrity.build_v2_policy(diagnostics=True, ingress=True, ingress_proof=True)
+        self.assertEqual((eight['version'], nine['version']), (8, 9))
+        self.assertEqual({**nine, 'version': 8}, eight)
+
 
 if __name__ == '__main__':
     unittest.main()
