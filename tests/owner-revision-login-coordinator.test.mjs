@@ -12,7 +12,7 @@ import {
   requestOperationalDomainOperation,
 } from '../server/intake/operational-domain-channel.mjs';
 import {negotiateOwnerRevisionWrite} from '../server/intake/operational-owner-revision-scope.mjs';
-import {runPinnedOwnerLogin} from '../server/intake/owner-revision-coordinator.mjs';
+import {runPinnedOwnerLogin,runPinnedOwnerSessionLogin} from '../server/intake/owner-revision-coordinator.mjs';
 import {selection as archive} from './helpers/owner-revision-snapshots.mjs';
 
 const selection = {archive, activeMainDev:'0', activeMainIno:'8'};
@@ -39,7 +39,16 @@ async function exercise(scenario) {
   const session = await negotiateOwnerRevisionWrite(JSON.parse(buffer.subarray(0, readSync(8,buffer))));
   const request = frame();
   const pair = {selection, assertFence:() => true};
-  if (scenario === 'socket') {
+  if (scenario === 'session-profile') {
+    // A live normal session, but no verified V5 profile for this selection.
+    let reads = 0, closed = 0;
+    process.env.NODE_ENV = 'test';
+    const channel = fixture({read:() => { reads++; }, write:assert.fail, close:() => { closed++; }});
+    process.env.NODE_ENV = 'production';
+    await assert.rejects(runPinnedOwnerSessionLogin(channel,session,{},pair,{}), unavailable);
+    assert.equal(reads,0);
+    assert.equal(closed,1);
+  } else if (scenario === 'socket') {
     process.argv.splice(1);
     process.env.POSTA_INTAKE_ROLE = 'coordinator';
     process.env.SYSTEMD_EXEC_PID = String(process.pid);
@@ -142,23 +151,29 @@ if (mode?.startsWith('grant-login-')) {
     assert.equal(closed,1);
   });
 
-  test('login rejects recovery, copied sessions and a failing fence before reading credentials', async () => {
-    for (const mode of ['recovery','copied','fence']) {
-      let reads = 0, closed = 0;
-      const channel = fixture({read:() => { reads++; }, write:assert.fail, close:() => { closed++; }});
-      const session = {report:{mode:mode === 'recovery' ? mode : 'normal'}, check:() => true};
-      const pair = {selection, assertFence() {
-        if (mode === 'fence') throw new Error('synthetic-password');
-        return true;
-      }};
-      await assert.rejects(runPinnedOwnerLogin(channel,session,{},pair), unavailable);
-      assert.equal(reads,0);
-      assert.equal(closed,1);
-    }
-  });
+  for (const [name,run] of [
+    ['login',(channel,session,pair) => runPinnedOwnerLogin(channel,session,{},pair)],
+    // The V5 runner shares the same gate before any FD7 read.
+    ['V5 login',(channel,session,pair) => runPinnedOwnerSessionLogin(channel,session,{},pair,{})],
+  ]) {
+    test(name+' rejects recovery, copied sessions and a failing fence before reading credentials', async () => {
+      for (const mode of ['recovery','copied','fence']) {
+        let reads = 0, closed = 0;
+        const channel = fixture({read:() => { reads++; }, write:assert.fail, close:() => { closed++; }});
+        const session = {report:{mode:mode === 'recovery' ? mode : 'normal'}, check:() => true};
+        const pair = {selection, assertFence() {
+          if (mode === 'fence') throw new Error('synthetic-password');
+          return true;
+        }};
+        await assert.rejects(run(channel,session,pair), unavailable);
+        assert.equal(reads,0);
+        assert.equal(closed,1);
+      }
+    });
+  }
 
   const launcher = fileURLToPath(new URL('./helpers/owner-revision-restart.py',import.meta.url));
-  for (const scenario of ['login','wrong-operation','frozen','socket']) {
+  for (const scenario of ['login','wrong-operation','frozen','socket','session-profile']) {
     test('normal V3 login coordinator closes without leaking credentials: '+scenario,
       {skip:process.platform !== 'linux' || process.getuid() === 0}, () => {
         const child = spawnSync('python3', ['-I','-B',launcher,process.execPath,'--no-warnings',

@@ -42,7 +42,7 @@ async function loginViaCli(origin, input) {
   const {operation,operationId,session,payload} = exact(request,['operation','operationId','session','payload']);
   assert.equal(operation,'auth.login');
   assert.equal(session,'');
-  let status,hasCookie,attempts = 0;
+  let status,hasCookie,retryAfter,attempts = 0;
   try {
     const cookie = await loginOwnerSession(origin,payload,operationId,async (target,options) => {
       assert.equal(++attempts,1);
@@ -51,6 +51,7 @@ async function loginViaCli(origin, input) {
       assert.equal(response.headers.get('cache-control'),'no-store');
       assert.equal(response.headers.get('x-posta-operation-id'),operationId);
       hasCookie = response.headers.has('set-cookie');
+      retryAfter = response.headers.get('retry-after');
       const body = await response.clone().json();
       if (response.ok) assert.deepEqual(body,{ok:true});
       else assert.ok(!hasCookie && Object.keys(body).length === 1 && typeof body.error === 'string');
@@ -62,8 +63,15 @@ async function loginViaCli(origin, input) {
     // prints a bearer token and the HTTP response body contains none.
     return {status,cookie};
   } catch {
-    assert.ok(status === 503 && hasCookie === false && attempts === 1);
-    return {status};
+    // 429 is the persistent limiter's refusal, with its retry deadline.
+    assert.ok([429,503].includes(status) && hasCookie === false && attempts === 1);
+    if (status === 503) {
+      assert.equal(retryAfter,null);
+      return {status};
+    }
+    assert.match(retryAfter,/^[1-9][0-9]{0,2}$/);
+    assert.ok(Number(retryAfter) <= 900);
+    return {status,retryAfter:Number(retryAfter)};
   }
 }
 

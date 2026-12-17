@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import {randomBytes, randomUUID} from 'node:crypto';
+import crypto, {randomBytes, randomUUID} from 'node:crypto';
+import {syncBuiltinESMExports} from 'node:module';
 import {DatabaseSync} from 'node:sqlite';
 import test from 'node:test';
 import {AUTH_SESSION_SCHEMA_SQL, AUTH_FINGERPRINT_SCHEMA_SQL} from '../server/auth-session-schema.mjs';
@@ -32,6 +33,34 @@ async function fixture(t) {
   const prepare = () => prepareOwnerLogin(profile, db, request, () => now, () => true);
   return {profile, db, request, prepare};
 }
+
+// Observe the exact buffer retained as expected.passwordBytes without a
+// production hook. Every recheck compares a fresh candidate copy against it,
+// so the builtin timingSafeEqual binding sees that object as its second
+// argument. The test restores the original binding before it ends.
+function observeRetainedPasswordBytes(t, db) {
+  const stored = Buffer.from(db.prepare('SELECT password FROM users').get().password, 'utf8');
+  const original = crypto.timingSafeEqual;
+  const seen = new Set();
+  crypto.timingSafeEqual = function (left, right) {
+    if (Buffer.isBuffer(right) && right.length === stored.length && right.equals(stored)) seen.add(right);
+    return original.call(this, left, right);
+  };
+  syncBuiltinESMExports();
+  t.after(() => {
+    crypto.timingSafeEqual = original;
+    syncBuiltinESMExports();
+  });
+  return async pending => {
+    const before = new Set(seen);
+    const outcome = await Promise.allSettled([pending()]);
+    const added = [...seen].filter(bytes => !before.has(bytes));
+    assert.equal(added.length, 1);
+    return {bytes:added[0], outcome:outcome[0]};
+  };
+}
+
+const zeroed = bytes => bytes.length > 0 && bytes.every(byte => byte === 0);
 
 test('V5 inspection reads only, preserves an unseen login and consumes a confirmed replay', async t => {
   const {profile, db, request, prepare} = await fixture(t);
@@ -90,4 +119,62 @@ test('V5 reservations cannot reuse a discarded login or bypass a changed credent
   assert.equal(applyOwnerLogin(profile, db, first, now).replayed, false);
   assert.throws(() => applyOwnerLogin(profile, db, second, now), {status:409});
   db.exec('ROLLBACK');
+});
+
+test('V5 zero-fills the retained password bytes once a prepared login is consumed, discarded or refused', async t => {
+  const {profile, db, request, prepare} = await fixture(t);
+  const observe = observeRetainedPasswordBytes(t, db);
+  const prepared = async () => {
+    const {bytes, outcome} = await observe(prepare);
+    assert.equal(outcome.status, 'fulfilled');
+    assert.equal(zeroed(bytes), false);
+    return {bytes, prepared:outcome.value};
+  };
+
+  // Inspection keeps an unseen login for the writer, then discard wipes it.
+  const unseen = await prepared();
+  assert.throws(() => inspectPreparedOwnerLogin(profile, db, unseen.prepared, now), {status:503});
+  assert.equal(zeroed(unseen.bytes), false);
+  db.exec('BEGIN');
+  assert.equal(inspectPreparedOwnerLogin(profile, db, unseen.prepared, now), null);
+  db.exec('ROLLBACK');
+  assert.equal(zeroed(unseen.bytes), false);
+  discardPreparedOwnerLogin(unseen.prepared);
+  assert.equal(zeroed(unseen.bytes), true);
+  db.exec('BEGIN');
+  assert.throws(() => inspectPreparedOwnerLogin(profile, db, unseen.prepared, now), {status:503});
+  db.exec('ROLLBACK');
+
+  // A committed login and a losing duplicate are both wiped by the writer path.
+  const first = await prepared(), duplicate = await prepared();
+  db.exec('BEGIN IMMEDIATE');
+  const issued = applyOwnerLogin(profile, db, first.prepared, now);
+  assert.equal(zeroed(first.bytes), true);
+  db.exec('COMMIT; BEGIN IMMEDIATE');
+  assert.throws(() => applyOwnerLogin(profile, db, duplicate.prepared, now), {status:409});
+  assert.equal(zeroed(duplicate.bytes), true);
+  db.exec('ROLLBACK');
+
+  // A replay is consumed by inspection itself, as is an expired replay.
+  const replay = await prepared(), expired = await prepared();
+  db.exec('BEGIN');
+  assert.deepEqual(inspectPreparedOwnerLogin(profile, db, replay.prepared, now), {...issued, replayed:true});
+  assert.equal(zeroed(replay.bytes), true);
+  assert.throws(() => inspectPreparedOwnerLogin(profile, db, expired.prepared, issued.cookie.expiresAt), {status:401});
+  assert.equal(zeroed(expired.bytes), true);
+  db.exec('ROLLBACK');
+
+  // A changed credential refuses inspection and wipes the retained copy.
+  const changed = await prepared();
+  db.exec("BEGIN; UPDATE users SET password='changed'");
+  assert.throws(() => inspectPreparedOwnerLogin(profile, db, changed.prepared, now), {status:401});
+  assert.equal(zeroed(changed.bytes), true);
+  db.exec('ROLLBACK');
+
+  // A wrong password fails derivation after the first recheck. Nothing is retained.
+  const wrong = {...request, payload:{...request.payload, password:randomUUID()}};
+  const refused = await observe(() => prepareOwnerLogin(profile, db, wrong, () => now, () => true));
+  assert.equal(refused.outcome.status, 'rejected');
+  assert.match(refused.outcome.reason.message, /indisponível/);
+  assert.equal(zeroed(refused.bytes), true);
 });

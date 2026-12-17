@@ -246,3 +246,9 @@ Pedro reativou o goal e retirou os limites de consumo do projeto. Na retomada, c
 - Em Linux sem rede, com UID 1001, passaram 158 testes Node de revisão e sessão, com uma omissão. O caso empacotado omitido passou 1/1 no driver próprio. Python dirigido passou 29/29 e o ensaio systemd 26/26. QA independente aprovou a integração fechada local sem P1 ou P2 e deixou quatro pendências P3, registradas na story.
 - A suíte geral Node teve 2.428 aprovações e 447 omissões. A Python teve 920 aprovações e 217 omissões. Nenhuma falha. Lint com seis informes, tipos, build, denylist, actionlint e conferência do diff passaram.
 - Antes de expor a rota HTTP V5 falta ligar o limitador de tentativas, porque uma senha errada abre e aborta o escopo FD6. Também faltam o lançador da instalação, a autoridade real e a ativação V5. O CI remoto continua bloqueado pela cobrança do GitHub. Sem alteração na AWS, deploy ou envio.
+
+### 17/12 · Lote AF · Pendências do QA e limitador do login V5
+
+O lote AF fechou as pendências P3 do lote AE e ligou o login V5 ao limitador persistente. Sem cobrança confirmada o supervisor recusa o escopo, e a 31ª tentativa recebe 429 sem abrir FD6. As suítes completas passaram em worktree limpo, inclusive em Linux sem rede, e o QA independente aprovou para o laboratório fechado. O CI remoto continua parado pela cobrança do GitHub.
+
+Pendências: o QA apontou um P2 latente. O supervisor ainda não distingue o login V5 do V4 num par normal comum, então a rota HTTP V5 segue sem exposição até separar o domínio. Pedro escolheu, em 17/12, guardar a testemunha da prova de ingresso numa conta AWS independente (opção C).

@@ -212,6 +212,22 @@ class LoginScopeTests(TestCase):
         self.assertTrue(owner.check(self.identity, self.live))
         self.denied(owner, dict(self.login, requestId='c'*32))
 
+    def test_aborted_v5_login_scope_keeps_its_charge_and_cannot_grant_again(self):
+        # V5 opens the scope for its clock before a wrong password fails.
+        # The abort ends this pair. The committed charge is never refunded.
+        owner = self.charged()
+        self.assertTrue(owner.respond(self.login, self.identity, self.live)['grant'])
+        owner.close()
+        self.denied(owner, dict(self.login, requestId='d' * 32))
+        with self.assertRaises(RuntimeError):
+            owner.charge_http_login(self.identity, self.live)
+        with closing(sqlite3.connect(self.path)) as database:
+            self.assertEqual(database.execute('SELECT hits FROM attempts').fetchall(), [(1,)])
+        retry = self.charged()
+        with closing(sqlite3.connect(self.path)) as database:
+            self.assertEqual(database.execute('SELECT hits FROM attempts').fetchall(), [(2,)])
+        self.assertTrue(retry.respond(self.login, self.identity, self.live)['grant'])
+
     def test_failed_duplicate_or_over_limit_charge_cannot_grant(self):
         owner = self.charged()
         with self.assertRaises(RuntimeError):

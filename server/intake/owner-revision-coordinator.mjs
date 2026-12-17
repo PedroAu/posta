@@ -9,7 +9,8 @@ import {consentDomainFailure} from './operational-consent-domain.mjs';
 import {closeOperationalDomainChannel,runGuardedOperationalDomainRequestLoop,runGuardedOperationalDomainRequestOnce} from './operational-domain-channel.mjs';
 import {abortOwnerRevisionWrite,assertClosedOwnerRevisionLiveSelection} from './operational-owner-revision-scope.mjs';
 import {captureOwnerRevisionLiveSelection} from './owner-revision-selection.mjs';
-import {inspectPinnedOwnerRevision,loginPinnedOwnerRevision,verifyPinnedOwnerRevisionLive,writePinnedOwnerRevision} from './owner-revision-pinned.mjs';
+import {inspectPinnedOwnerRevision,loginPinnedOwnerRevision,loginPinnedOwnerSession,verifyPinnedOwnerRevisionLive,writePinnedOwnerRevision} from './owner-revision-pinned.mjs';
+import {assertOwnerSessionSelection} from './owner-session-snapshot.mjs';
 
 export function runPinnedOwnerRevisionRequests(channel,session,client,input) {
   return runInspection(channel,session,client,input,runGuardedOperationalDomainRequestLoop);
@@ -74,6 +75,26 @@ export async function runPinnedOwnerLogin(channel,session,client,input) {
   }
 }
 
+// V5 login over the dedicated HTTP profile. The launcher supplies the verified
+// profile and must pin the supervisor's charged HTTP-login pair: FD6 grants
+// this login scope only after a confirmed FD9 charge for the same generation.
+// A wrong password is therefore counted before its scope can open and abort.
+export async function runPinnedOwnerSessionLogin(channel,session,client,input,profile) {
+  try {
+    await runMutation(channel,session,client,input,runGuardedOperationalDomainRequestOnce,'auth.login',
+      (pinned,dispatch,pair,request) => {
+        // Capture happens synchronously inside the call, before the password is dropped.
+        const pending = loginPinnedOwnerSession(pinned,dispatch,pair,profile,request);
+        return pending.then(({cookie}) => Object.freeze({ok:true,
+          cookie:Object.freeze({token:cookie.token,expiresAt:cookie.expiresAt})}));
+      },
+      selection => assertOwnerSessionSelection(profile,selection));
+  } catch {
+    abortOwnerRevisionWrite(session);
+    throw consentDomainFailure(503);
+  }
+}
+
 function discardPassword(payload) {
   if (!payload || typeof payload !== 'object' || types.isProxy(payload)) return;
   const field = Object.getOwnPropertyDescriptor(payload,'password');
@@ -81,7 +102,7 @@ function discardPassword(payload) {
   else if (field?.writable) payload.password = '';
 }
 
-async function runMutation(channel,session,client,input,run,operation,handle) {
+async function runMutation(channel,session,client,input,run,operation,handle,admit) {
   let watch;
   try {
     const data = capturePlainData(input);
@@ -95,6 +116,11 @@ async function runMutation(channel,session,client,input,run,operation,handle) {
     }
     if (session.report.mode !== 'normal') throw consentDomainFailure(503);
     check();
+    // Refuse a profile for another selection before reading any credential.
+    if (admit) {
+      admit(selection);
+      check();
+    }
     watch = setInterval(() => {
       try { session.check(); }
       catch {

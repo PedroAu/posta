@@ -82,6 +82,9 @@ def _read_binding(ledger, entry):
     return name, raw
 
 
+_LOGOUT_RECOVERY_READS = frozenset(('observe', 'discoverPrepared', 'observeFinalizationPrepared'))
+
+
 def _reads(entries, steps, base):
     """Validate earlier read-only attempts. A restart always starts at step zero."""
     progress = 0
@@ -283,7 +286,11 @@ class BoundOwnerLedgerDispatch(OwnerLedgerDispatch):
                  and _reads(cycle[1:2], [('observe', base, 'PREPARED')], base))
         if not cap._terminal:
             # Any previous confirm attempt must be resolved by terminal observation.
+            # Refuse it explicitly instead of relying on _reads raising.
+            _require(all(e['method'] in _LOGOUT_RECOVERY_READS for e in cycle[1:]))
             confirmation = cap._payloads['confirmation']
+            # The result is ignored on purpose: an incomplete earlier preflight
+            # is harmless because recovery restarts its reads at step zero.
             _reads(cycle[2:], [('discoverPrepared', {}, 'PREPARED'), ('observe', base, 'PREPARED'),
                                ('observeFinalizationPrepared', confirmation, 'PREPARED')], base)
 

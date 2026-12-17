@@ -47,7 +47,7 @@ export async function run(role, data, handlers) {
   const selection = role === 'writer' && data.http ? [data.selection,handlers.limitFile()] : data.selection;
   const packaged = !!data.packaged;
   const direct = packaged || role === 'coordinator' || (role === 'writer' && data.http);
-  const scenario = data.past ? 'past-'+role : handlers.logoutRecovery ? 'logout-'+role : packaged ? 'packaged-'+role : direct && role === 'writer' ? 'http-writer' : role;
+  const scenario = data.past ? 'past-'+role : data.expiring ? 'expiring-'+role : handlers.logoutRecovery ? 'logout-'+role : packaged ? 'packaged-'+role : direct && role === 'writer' ? (data.uncharged ? 'uncharged-http-writer' : 'http-writer') : role;
   const child = spawn('python3',['-I','-B',launcher,process.execPath,'--no-warnings',packaged ? runtimeChild : worker,scenario],{
     env:{PATH:process.env.PATH,NODE_ENV:'test',POSTA_TEST_SLICE:'1',INVOCATION_ID:randomBytes(16).toString('hex')},
     stdio:['ignore','pipe','pipe','ipc','pipe','pipe',...(direct ? ['pipe','pipe'] : [])],serialization:'advanced',detached:true,
@@ -140,6 +140,8 @@ export async function run(role, data, handlers) {
   assert.equal(output,false);
   if (direct) {
     if (role === 'revoke-read') assert.equal(queries,1);
+    // A login refused by the FD9 charge never reaches FD7 or the authority.
+    else if (data.chargeRefused) assert.equal(queries,0);
     else assert.ok(queries >= 2);
     assert.deepEqual(witnessKinds,new Set(['main','dlq']));
   }

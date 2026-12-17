@@ -50,9 +50,17 @@ def main():
     past = scenario in ('past-writer', 'past-revision')
     if past:
         scenario = sys.argv[-1] = scenario.removeprefix('past-')
+    # A V5 login issued under this clock expires about 40 s after its commit.
+    expiring = scenario == 'expiring-writer'
+    if expiring:
+        scenario = sys.argv[-1] = 'writer'
     logout_recovery = scenario in ('logout-recovery', 'logout-terminal')
     if logout_recovery:
         scenario = sys.argv[-1] = scenario.removeprefix('logout-')
+    # A charged HTTP-login pair whose worker begins without the FD9 charge.
+    uncharged = scenario == 'uncharged-http-writer'
+    if uncharged:
+        scenario = sys.argv[-1] = 'http-writer'
     login_http = scenario in ('http-writer', 'packaged-writer')
     packaged = scenario.startswith('packaged-')
     if packaged:
@@ -109,6 +117,8 @@ def main():
         if past:
             # Only the pre-crash login and logout grant use this older wall time.
             clock.offset -= 8 * 86400 * 1_000_000_000
+        elif expiring:
+            clock.offset -= 7 * 86400 * 1_000_000_000 - 40 * 1_000_000_000
         owner = OwnerRevisionWriteNegotiation(selection, mode='normal', clock_sampler=clock)
     else:
         owner = OwnerRevisionLiveNegotiation(selection)
@@ -126,6 +136,7 @@ def main():
 
     bridge = os.fdopen(5, 'r+b', buffering=0) if revoke_read or revision_recovery or scenario in ('writer', 'recovery', 'terminal', 'revision') else None
     scope_id = binding = dispatch = durable = ledger = None
+    refused = False
 
     def authorize():
         nonlocal dispatch, durable, ledger
@@ -204,12 +215,24 @@ def main():
         bridge.write(b'ok\n')
 
     def respond():
-        nonlocal scope_id, binding
+        nonlocal scope_id, binding, refused
         raw = supervisor.recv(4097)
         request = json.loads(raw)
         if len(raw) > 4096 or raw != _canonical(request):
             raise RuntimeError('bad frame')
-        response = owner.respond(request, identity, selection)
+        # Attribute the refusal: this pair is charged-login only and has no charge.
+        expected_refusal = (uncharged and not refused and request.get('op') == 'begin'
+                            and owner._login_peer is not None and owner._login_admitted is False)
+        try:
+            response = owner.respond(request, identity, selection)
+        except RuntimeError:
+            # Only the expected refusal of an uncharged begin ends quietly.
+            # The negotiation is already closed. Half-close FD6 for the worker.
+            if not expected_refusal:
+                raise
+            refused = True
+            supervisor.shutdown(socket.SHUT_WR)
+            return
         if request['op'] == 'begin':
             scope_id = response['scopeId']
             binding = {key: request[key] for key in
@@ -272,6 +295,8 @@ def main():
             if limiter:
                 watched.append(limiter)
             while True:
+                if refused and limiter in watched:
+                    watched.remove(limiter)
                 ready, _, _ = select.select(watched, [], [], 0.05)
                 if limiter in ready:
                     check_pair()
@@ -315,7 +340,10 @@ def main():
                     if worker.wait(timeout=0.5) != 0 or monitor.recv(1, socket.MSG_DONTWAIT) != b'':
                         raise
                     break
-                owner.check(identity, selection)
+                if not refused:
+                    owner.check(identity, selection)
+            if uncharged and not refused:
+                raise RuntimeError('uncharged begin was not refused')
             owner.close()
             if ledger:
                 ledger.close()

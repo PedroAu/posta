@@ -724,6 +724,10 @@ async function recoverOwnerOperation(session,client,audit,anchor,active,version,
     const expected = profile ? bindOwnerSessionRequest(profile,login) : bindOwnerAuthRequest(selection,anchor,login);
     if (expected.operationId !== operationId || expected.requestDigest !== requestDigest) fail();
   }
+  // A logout digest derives from the session reference, which this process
+  // cannot recompute without the cookie. It is trusted only because the
+  // supervisor seal binds it to the original reserve (posta_supervisor_owner_
+  // binding.py) and the receipt below must carry the same request_fingerprint.
   const fence = () => {
     audit.assertFence();
     active.inspect();

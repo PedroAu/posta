@@ -23,19 +23,19 @@ async function scenario(t,drop) {
   });
   const fixture = wire(pair,session,password,dispatch,restart,drop,profile);
   const common = {...fixture.common,sessionKeys};
-  async function send(request,refuse=false,past=false) {
+  async function send(request,refuse=false,past=false,options={}) {
     await restart.reboot();
     // The writer launcher provisions the first ledger. The revision launcher
     // reopens that same ledger for later normal grants, including logout.
     const login = request.operation === 'auth.login', logout = request.operation === 'auth.logout';
     const handlers = login ? fixture.handlers : logout ? fixture.logoutHandlers(request) : fixture.revisionHandlers(request);
-    const data = {...common,request,refuse,past};
+    const data = {...common,request,refuse,past,...options};
     if (!login && !logout) data.backend = restart.backend;
     const result = await run(login ? 'writer' : 'revision',data,handlers);
     if (refuse) {
       assert.equal(result.refused,true);
       assert.equal(result.reply,undefined);
-      return;
+      return result;
     }
     return login || logout ? result.reply : decodeCampaignRevisionWriteReply(result.reply,request.payload.request);
   }
@@ -70,7 +70,18 @@ async function scenario(t,drop) {
       'finalizeCancellation','observe','observeHead','observeFinalization']);
     return recovery.operationId;
   }
-  return {...fixture,profile,send,inspect,recover,cancelLogout,revision};
+  // Dedicated HTTP login: the launcher pins the supervisor's charged pair and
+  // the application child charges the private FD9 limiter before FD7.
+  async function http(request,options={}) {
+    await restart.reboot();
+    return run('writer',{...common,request,http:true,...options},fixture.handlers);
+  }
+  function limiter(task) {
+    const db = new DatabaseSync(fixture.handlers.limitFile());
+    try { return task(db); } finally { db.close(); }
+  }
+  const limitHits = () => limiter(db => db.prepare('SELECT hits FROM attempts').all().map(row => row.hits));
+  return {...fixture,profile,send,http,limiter,limitHits,inspect,recover,cancelLogout,revision};
 }
 
 test('V5 FD6 writers replay login, review, approval and logout across new processes and reject revoked access',linux,async t => {
@@ -116,6 +127,67 @@ test('V5 FD6 writers replay login, review, approval and logout across new proces
     assert.equal(db.prepare('SELECT COUNT(*) n FROM campaign_approvals').get().n,1);
     assert.deepEqual(db.prepare('SELECT operation_type FROM posta_freshness_log ORDER BY position').all()
       .map(row => row.operation_type),['auth-session','campaign-revision','campaign-revision','auth-session']);
+  });
+});
+
+test('V5 HTTP login needs a confirmed FD9 charge before FD6, counts a wrong password and refuses attempt 31',linux,async t => {
+  if (isolateOwnerRevision(t,import.meta.url,300000)) return;
+  const {login,http,limiter,limitHits,writes,inspect} = await scenario(t);
+  const wrong = {...login,payload:{...login.payload,password:randomUUID()}};
+  // Same supervisor pair, no FD9 charge: FD6 refuses the begin itself.
+  const uncharged = await http(login,{uncharged:true});
+  assert.equal(uncharged.refused,true);
+  assert.deepEqual(uncharged.scopeFrames,['begin']);
+  assert.deepEqual(limitHits(),[]);
+  // A wrong password is charged before its scope opens and aborts.
+  const denied = await http(wrong);
+  assert.equal(denied.http.status,503);
+  assert.deepEqual(denied.scopeFrames,['begin']);
+  assert.deepEqual(limitHits(),[1]);
+  assert.deepEqual(writes,[]);
+  // Attempts 2 to 29 share the persistent window of this client address.
+  limiter(db => assert.equal(db.prepare('UPDATE attempts SET hits=29').run().changes,1));
+  const issued = await http(login);
+  assert.equal(issued.http.status,200);
+  assert.match(issued.http.cookie.token,/^[0-9a-f]{64}$/);
+  assert.deepEqual(issued.scopeFrames,['begin','end']);
+  assert.deepEqual(limitHits(),[30]);
+  assert.deepEqual(writes,cycle);
+  // Attempt 31 is refused before FD7, even with the right password and UUID.
+  const limited = await http(login,{chargeRefused:true});
+  assert.equal(limited.http.status,429);
+  assert.ok(limited.http.retryAfter >= 1 && limited.http.retryAfter <= 900);
+  assert.deepEqual(limited.scopeFrames,[]);
+  assert.deepEqual(limitHits(),[31]);
+  assert.deepEqual(writes,cycle);
+  inspect(db => {
+    assert.equal(db.prepare('SELECT COUNT(*) n FROM sessions').get().n,1);
+    assert.equal(db.prepare('SELECT COUNT(*) n FROM login_operations').get().n,1);
+    assert.equal(db.prepare('SELECT COUNT(*) n FROM posta_freshness_log').get().n,1);
+  });
+});
+
+test('V5 FD6 login replay withholds a cookie that expires while the scope end is pending',linux,async t => {
+  if (isolateOwnerRevision(t,import.meta.url,180000)) return;
+  const {profile,send,login,writes,inspect} = await scenario(t);
+  // The grant clock places expiry about 40 s after this commit, inside one lease.
+  const issued = await send(login,false,false,{expiring:true});
+  const {token,expiresAt} = issued.cookie;
+  assert.equal(issued.replayed,false);
+  assert.ok(expiresAt > Date.now() && expiresAt < Date.now()+45000);
+  // The replay passes inspection and reaches endOwnerRevisionScope(expiresAt).
+  // The worker then advances its clock past expiresAt during the FD6 end wait.
+  const refused = await send(login,true,false,{expireAtEnd:expiresAt});
+  assert.deepEqual(refused.scopeFrames,['begin','end']);
+  assert.deepEqual(writes,cycle);
+  inspect(db => {
+    const marker = ownerSessionMarker(ownerSessionReference(profile,token));
+    assert.deepEqual(db.prepare('SELECT token,expires FROM sessions').all().map(row => ({...row})),
+      [{token:marker,expires:expiresAt}]);
+    assert.equal(db.prepare('SELECT COUNT(*) n FROM login_operations').get().n,1);
+    assert.equal(db.prepare('SELECT COUNT(*) n FROM logout_operations').get().n,0);
+    assert.deepEqual(db.prepare('SELECT operation_type FROM posta_freshness_log').all()
+      .map(row => row.operation_type),['auth-session']);
   });
 });
 

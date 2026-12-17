@@ -136,8 +136,8 @@ class IntakeReleaseTest(unittest.TestCase):
         entry = self.root / "owner-entry.mjs"
         modules = {
             "owner-revision-runtime": ("runOwnerLoginRuntime", "runOwnerReviewRuntime", "runOwnerInspectionRuntime"),
-            "owner-revision-coordinator": ("runPinnedOwnerLogin", "runPinnedOwnerRevisionRequests",
-                                           "runPinnedOwnerRevisionWrite"),
+            "owner-revision-coordinator": ("runPinnedOwnerLogin", "runPinnedOwnerSessionLogin",
+                                           "runPinnedOwnerRevisionRequests", "runPinnedOwnerRevisionWrite"),
             "owner-session-profile": ("openOwnerSessionProfile", "closeOwnerSessionProfile"),
             "owner-session-domain": ("prepareOwnerLogin", "applyOwnerLogin", "applyOwnerLogout", "requireOwnerSession",
                                      "discardPreparedOwnerLogin", "inspectPreparedOwnerLogin", "inspectOwnerLogout", "ownerSessionExpiry"),

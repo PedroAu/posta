@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import {fork} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
 import {once} from 'node:events';
-import {closeSync,constants,fstatSync,openSync,readSync} from 'node:fs';
+import fs,{closeSync,constants,fstatSync,openSync,readSync} from 'node:fs';
+import {syncBuiltinESMExports} from 'node:module';
 import {closeOperationalDomainChannel,loadOperationalDomainApplicationChannel,loadOperationalDomainCoordinatorChannel,requestOperationalDomainOperation}
   from '../../server/intake/operational-domain-channel.mjs';
 import {createOperationalV2DispatchChannelFixture,createOperationalV2DispatchClient,loadOperationalV2DispatchChannel}
@@ -134,8 +135,9 @@ async function inspect(session,client,pair,request) {
   }
 }
 
-async function httpWrite(session,client,pair,request,login=false) {
-  const {runPinnedOwnerLogin,runPinnedOwnerRevisionWrite} = await import('../../server/intake/owner-revision-coordinator.mjs');
+async function httpWrite(session,client,pair,request,login=false,profile) {
+  const {runPinnedOwnerLogin,runPinnedOwnerSessionLogin,runPinnedOwnerRevisionWrite} =
+    await import('../../server/intake/owner-revision-coordinator.mjs');
   const app = fork(new URL('./owner-revision-http-child.mjs',import.meta.url),[login ? 'login' : 'revision'],{
     stdio:['ignore','ignore','pipe','ipc','ignore','ignore','ignore',27,...(login ? ['ignore',37] : [])],
     env:{NODE_ENV:'production',PATH:process.env.PATH},timeout:45000,killSignal:'SIGKILL',
@@ -146,14 +148,16 @@ async function httpWrite(session,client,pair,request,login=false) {
   const incoming = once(app,'message');
   app.stderr.resume();
   const channel = loadDomainChannel('coordinator');
-  const run = login ? runPinnedOwnerLogin : runPinnedOwnerRevisionWrite;
+  const run = !login ? runPinnedOwnerRevisionWrite : !profile ? runPinnedOwnerLogin :
+    (...args) => runPinnedOwnerSessionLogin(...args,profile);
   const loop = run(channel,session,client,pair).catch(() => {});
   try {
     app.send({request});
     const [result] = await Promise.race([incoming,exit.then(() => {throw new Error('HTTP stopped');})]);
     assert.deepEqual(await exit,[0,null]);
     await loop;
-    if (login && result.status === 503) {
+    // 503 follows an opened or refused scope, 429 a refused FD9 charge.
+    if (login && [429,503].includes(result.status)) {
       assert.throws(session.check);
       assert.throws(() => fstatSync(6),{code:'EBADF'});
       return {http:result,refused:true};
@@ -166,6 +170,59 @@ async function httpWrite(session,client,pair,request,login=false) {
   }
 }
 
+// Lab-only tap on the FD6 frames this worker writes. The scope module's
+// builtin binding follows fs.writeSync. Frames are observed, never changed.
+function tapScopeFrames(observe) {
+  const write = fs.writeSync;
+  fs.writeSync = function (fd,data,...rest) {
+    if (fd === 6 && Buffer.isBuffer(data)) observe(JSON.parse(data.toString('utf8')));
+    return write.call(this,fd,data,...rest);
+  };
+  syncBuiltinESMExports();
+  return () => {
+    fs.writeSync = write;
+    syncBuiltinESMExports();
+  };
+}
+
+// Advance only this worker's monotonic clock while the supervisor answers
+// the FD6 end request, so that a replayed cookie expires during that wait.
+// The offset stays below the 60 s lease and only the expiry check can fail.
+function expireDuringScopeEnd(expiresAt,frames) {
+  const tick = process.hrtime.bigint;
+  let offset = 0n;
+  const untap = tapScopeFrames(frame => {
+    frames.push(frame.op);
+    if (frame.op === 'end' && offset === 0n) offset = BigInt(expiresAt-Date.now()+1000)*1000000n;
+  });
+  process.hrtime.bigint = () => tick()+offset;
+  return () => {
+    untap();
+    process.hrtime.bigint = tick;
+    return offset;
+  };
+}
+
+// V5 login on the supervisor's charged HTTP-login pair. The HTTP child owns
+// the only FD9 charge. An uncharged direct call must be refused at FD6 begin.
+async function ownerSessionHttpLogin(session,client,pair,profile,data) {
+  assert.equal(role,'writer');
+  assert.equal(data.request.operation,'auth.login');
+  const frames = [];
+  const untap = tapScopeFrames(frame => frames.push(frame.op));
+  try {
+    if (!data.uncharged) return {...await httpWrite(session,client,pair,data.request,true,profile),scopeFrames:frames};
+    const {loginPinnedOwnerSession} = await import('../../server/intake/owner-revision-pinned.mjs');
+    await assert.rejects(loginPinnedOwnerSession(session,client,pair,profile,data.request),error => {
+      assert.deepEqual({...error},{status:503});
+      return true;
+    });
+    assert.throws(session.check);
+    assert.throws(() => fstatSync(6),{code:'EBADF'});
+    return {refused:true,scopeFrames:frames};
+  } finally { untap(); }
+}
+
 // Only private IPC in this synthetic child carries the test profile.
 // Each invocation opens a new profile, including read-only recovery.
 async function ownerSessionOperation(session,client,pair,data) {
@@ -175,6 +232,7 @@ async function ownerSessionOperation(session,client,pair,data) {
   try {
     const recovering = role === 'recovery' || role === 'terminal';
     phase = 'V5 '+(recovering ? role : data.request.operation);
+    if (data.http) return await ownerSessionHttpLogin(session,client,pair,profile,data);
     if (recovering) assert.equal(data.request,undefined);
     let operation;
     if (role === 'terminal') operation = api.observePinnedOwnerSessionTerminal;
@@ -183,17 +241,27 @@ async function ownerSessionOperation(session,client,pair,data) {
     else if (data.request.operation === 'auth.login') operation = api.loginPinnedOwnerSession;
     else if (data.request.operation === 'auth.logout') operation = api.logoutPinnedOwnerSession;
     else operation = api.writePinnedOwnerSessionRevision;
+    const frames = [];
+    const restore = data.expireAtEnd === undefined ? null : expireDuringScopeEnd(data.expireAtEnd,frames);
     const pending = operation(session,client,pair,profile,recovering ? data.recovery : data.request);
     if (data.refuse) {
-      await assert.rejects(pending,error => {
-        assert.deepEqual({...error},{status:503});
-        assert.equal(error.cause,undefined);
-        return true;
-      });
+      try {
+        await assert.rejects(pending,error => {
+          assert.deepEqual({...error},{status:503});
+          assert.equal(error.cause,undefined);
+          return true;
+        });
+      } finally {
+        if (restore) {
+          const offset = restore();
+          assert.ok(offset > 0n && offset < 45000000000n);
+        }
+      }
       assert.throws(session.check);
       assert.throws(() => fstatSync(6),{code:'EBADF'});
-      return {refused:true};
+      return {refused:true,...(restore ? {scopeFrames:frames} : {})};
     }
+    assert.equal(restore,null);
     const reply = await pending;
     session.check();
     return {reply};
