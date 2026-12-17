@@ -64,6 +64,14 @@ async function exercise() {
   else if (scenario === 'grant-copy') assert.throws(() => verify({...scope},approval));
   else if (scenario === 'grant-drift') assert.throws(() => verify(scope,{...approval,requestDigest:'0'.repeat(64)}));
   else if (scenario === 'grant-end') await assert.rejects(close(scope,approval));
+  else if (scenario === 'grant-expiry') {
+    const expiry = Number(upper/1000000n)+100;
+    const pending = endOwnerRevisionScope(session,scope,selection,approval,expiry);
+    // Hold this worker's continuation until after expiry, even on a fast peer.
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,150);
+    await assert.rejects(pending);
+    assert.throws(session.check);
+  }
   else {
     assert.equal(scenario,'grant-normal');
     await close(scope,approval);
@@ -103,7 +111,7 @@ if (scenario?.startsWith('grant-')) {
     assert.throws(() => bindOwnerAuthRequest(selection,anchor,logout,randomBytes(32)));
   });
   const launcher = fileURLToPath(new URL('./helpers/owner-revision-restart.py',import.meta.url));
-  for (const name of ['normal','parallel','copy','drift','end','send','digest','clock','stale','recovery','recovery-drift']) {
+  for (const name of ['normal','parallel','copy','drift','end','expiry','send','digest','clock','stale','recovery','recovery-drift']) {
     test('Python to Node V3 grant: '+name,{skip:process.platform !== 'linux' || process.getuid() === 0},()=>{
       const child = spawnSync('python3',['-I','-B',launcher,process.execPath,'--no-warnings',fileURLToPath(import.meta.url),'grant-'+name],{
         env:{PATH:process.env.PATH,NODE_ENV:'test',INVOCATION_ID:randomBytes(16).toString('hex')},

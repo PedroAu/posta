@@ -195,6 +195,13 @@ export function verifyOwnerRevisionCatalogue(input) {
   return verifyCatalogue(input);
 }
 
+// Recovery has a dedicated FD6 scope. Ordinary live observations would
+// require a confirmed head and would invalidate the recovery grant.
+export function verifyOwnerSessionRecoveryCatalogue(input,profile) {
+  if (!profile) fail();
+  return verifyCatalogue(input,profile);
+}
+
 function verifyCatalogue(input,profile) {
   try {
     const data = exact(input, ['selection', 'source', 'target', 'verifiedHandover', 'finalizationBytes', 'assertFence']);

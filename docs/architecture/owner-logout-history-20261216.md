@@ -1,6 +1,6 @@
 # Story 1.1 · Reabertura após logout do titular
 
-**16/12/2026 · Proposta para revisão de arquitetura e dados.** A reabertura após revogação permanece bloqueada no perfil atual. A alternativa abaixo é exclusiva de uma nova geração. O lote AC provou a reprodução das linhas de sessão. O lote AD integrou a leitura V5 em laboratório e verificou o histórico com revisão e aprovação. A escrita operacional e a ativação V5 continuam pendentes.
+**16/12/2026 · Proposta para revisão de arquitetura e dados.** A reabertura após revogação permanece bloqueada no perfil atual. A alternativa abaixo é exclusiva de uma nova geração. O lote AC provou a reprodução das linhas de sessão. O lote AD integrou a leitura V5 em laboratório e verificou o histórico com revisão e aprovação. O lote AE verificou o escritor e a recuperação com o supervisor local. A integração com o lançador da instalação e a ativação V5 continuam pendentes.
 
 O caso é um login criado depois da gênese selada, seguido de revisão ou aprovação e da revogação dessa sessão. A [reprodução do histórico](../../server/intake/owner-revision-history.mjs) precisa demonstrar cada transição até a ponta confirmada. No perfil V4, o banco final identifica a revogação, mas perdeu a informação necessária para reproduzir a primeira transição. A verificação continua recusando a reabertura nesse caso. Esta análise não altera o protocolo, a seleção nem as permissões.
 
@@ -81,8 +81,29 @@ As tuplas abaixo usam JSON compacto em UTF-8. O escopo segue a ordem da seção 
 
 O [ensaio Linux](../../tests/owner-revision-session-live.test.mjs) registrou dois logins, a revisão, o encerramento da segunda sessão, a aprovação pela primeira e seu encerramento. A reabertura em uma nova conexão com perfil recarregado verificou as seis transições sem cookie. A apresentação do cookie revogado falhou. Um novo login permitiu validar a sessão seguinte. A prova usa o mesmo processo de teste, escritor de laboratório, SQLite e autoridade simulada. Uma revisão inserida após a última revogação e uma alteração transitória desfeita antes da ponta impediram a reabertura. A contraprova de extensão de prazo usa uma projeção em memória.
 
-A [entrada de leitura](../../server/intake/owner-revision-pinned.mjs) não concede escrita. Ainda faltam o plano de instalação autenticado para V5, o escritor preso ao mesmo arquivo e à mesma geração, a recuperação após perda de confirmação, a emissão do cookie somente depois da confirmação externa e a rota HTTP de encerramento. O ensaio não demonstra posse histórica de um cookie específico em uma revisão com várias sessões. A ativação continua bloqueada.
+A [entrada de leitura](../../server/intake/owner-revision-pinned.mjs) não concede escrita. Ao fim do lote AD ainda faltavam o plano de instalação autenticado para V5, o escritor preso ao mesmo arquivo e à mesma geração, a recuperação após perda de confirmação, a emissão do cookie somente depois da confirmação externa e a rota HTTP de encerramento. O ensaio não demonstra posse histórica de um cookie específico em uma revisão com várias sessões. A ativação continua bloqueada.
 
 ```sh
 node --test tests/owner-revision-session-profile.test.mjs tests/owner-revision-session-live.test.mjs
 ```
+
+## Escrita e recuperação sob supervisão local · lote AE
+
+O [escritor V5](../../server/intake/owner-revision-pinned.mjs) recebe o perfil por uma entrada separada. Antes de gravar, confere o vínculo de origem, o selo, os descritores, o arquivo ativo com seus arquivos auxiliares e todo o histórico. Duas consultas à autoridade precisam confirmar a mesma ponta. No laboratório, os processos de Node e Python se comunicam pelo FD6. A autoridade, as credenciais e os dados são sintéticos.
+
+- **Login.** O supervisor associa o UUID ao digest do e-mail e fornece os limites do relógio. A preparação do login verifica o diário antes da derivação, confere a credencial sem manter transação aberta e verifica novamente a guarda e a versão do banco. Uma repetição válida consome a preparação e devolve o mesmo cookie com a validade original. Só um pedido inédito pode reservar. A gravação e a atualização do diário ocorrem juntas. O resultado exige confirmação observada da autoridade e resposta de encerramento pelo FD6. Uma segunda leitura do limite superior do relógio depois dessa resposta impede devolver um cookie que expirou durante a espera.
+- **Revisão e aprovação.** O escritor verifica a sessão por referência derivada do cookie, incluindo os dois extremos da janela de tempo. A autorização é revista no arquivo ativo antes da alteração, no commit e nas releituras. Cada revisão e aprovação permanece vinculada ao recibo da operação original.
+- **Logout.** O UUID e a referência identificam a revogação. O escritor exige a sessão ainda válida imediatamente antes do commit e verifica o recibo contra a remoção da sessão. Uma repetição só reconhece a mesma referência revogada. Não recria a sessão.
+
+### Decisão após interrupção
+
+| Estado verificado | Ação admitida |
+| --- | --- |
+| Reserva de logout sem efeito local | Conferir o selo original e a referência ainda presente no arquivo ativo. Obter o cancelamento da reserva e registrar uma única transição com a raiz de dados inalterada. Uma sessão expirada continua expirada. |
+| Efeito local confirmado no diário e confirmação externa ainda não despachada | Revalidar a operação, o predecessor, o sucessor e o recibo. Confirmar a mesma operação e conferir a ponta e a finalização. |
+| Tentativa de confirmação ou de finalização de cancelamento já registrada | Somente consultar operação, ponta e finalização. Não despachar novamente. |
+| Provas divergentes ou incompletas | Recusar a recuperação e conservar o estado para investigação. |
+
+A [validação do supervisor](../../scripts/posta_supervisor_owner_binding.py) exige o selo da ação original no diário privado. As [entradas de recuperação](../../scripts/posta_supervisor_owner_dispatch.py) distinguem login, logout, cancelamento e observação final. A recuperação não libera cookie. Para recuperar uma resposta de login perdida, o cliente ainda deve apresentar a senha e o UUID originais, com a sessão vigente.
+
+O [ensaio entre processos](../../tests/owner-revision-session-write.test.mjs) exercita os descritores do laboratório e a autoridade simulada. O perfil não está selecionável pelo lançador instalado. Ainda faltam a autenticação do pacote e das duas chaves da instalação, a ligação das rotas HTTP e FD7 ao perfil V5, a prova da continuidade das proteções de login e a validação com a autoridade real. O ensaio não concede permissão de envio.

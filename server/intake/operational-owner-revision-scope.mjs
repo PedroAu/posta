@@ -266,7 +266,7 @@ export function assertOwnerRevisionScope(session,scope,selection,input) {
   } catch { state.revoke(); }
 }
 
-export async function endOwnerRevisionScope(session,scope,selection,input) {
+export async function endOwnerRevisionScope(session,scope,selection,input,expiresAt) {
   assertOwnerRevisionScope(session,scope,selection,input);
   const state = writers.get(session);
   try {
@@ -275,6 +275,12 @@ export async function endOwnerRevisionScope(session,scope,selection,input) {
     const bytes = await state.exchange(request);
     if (!frame({...echo(state,request),ended:true}).equals(bytes)) fail();
     state.check();
+    // A cookie valid before the FD6 exchange can expire while the supervisor
+    // replies. Sample the authenticated upper bound before deleting the grant.
+    if (expiresAt !== undefined) {
+      const bounds = assertOwnerRevisionScope(session,scope,selection,input);
+      if (!bounds || !Number.isSafeInteger(expiresAt) || BigInt(expiresAt)*1000000n <= bounds.upper) fail();
+    }
     grants.delete(scope);
     state.active = null;
     state.spent = state.launcher.mode === 'recovery';

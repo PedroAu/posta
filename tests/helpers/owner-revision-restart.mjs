@@ -166,6 +166,44 @@ async function httpWrite(session,client,pair,request,login=false) {
   }
 }
 
+// Only private IPC in this synthetic child carries the test profile.
+// Each invocation opens a new profile, including read-only recovery.
+async function ownerSessionOperation(session,client,pair,data) {
+  const {openOwnerSessionProfile,closeOwnerSessionProfile} = await import('../../server/intake/owner-session-profile.mjs');
+  const api = await import('../../server/intake/owner-revision-pinned.mjs');
+  const profile = openOwnerSessionProfile({selection:pair.selection,anchorBytes:pair.target.anchorBytes,...data.sessionKeys});
+  try {
+    const recovering = role === 'recovery' || role === 'terminal';
+    phase = 'V5 '+(recovering ? role : data.request.operation);
+    if (recovering) assert.equal(data.request,undefined);
+    let operation;
+    if (role === 'terminal') operation = api.observePinnedOwnerSessionTerminal;
+    else if (role === 'recovery') operation = data.recovery.operationKind === 'reconcile-uncommitted' ?
+      api.cancelPinnedOwnerSessionLogout : api.reconcilePinnedOwnerSession;
+    else if (data.request.operation === 'auth.login') operation = api.loginPinnedOwnerSession;
+    else if (data.request.operation === 'auth.logout') operation = api.logoutPinnedOwnerSession;
+    else operation = api.writePinnedOwnerSessionRevision;
+    const pending = operation(session,client,pair,profile,recovering ? data.recovery : data.request);
+    if (data.refuse) {
+      await assert.rejects(pending,error => {
+        assert.deepEqual({...error},{status:503});
+        assert.equal(error.cause,undefined);
+        return true;
+      });
+      assert.throws(session.check);
+      assert.throws(() => fstatSync(6),{code:'EBADF'});
+      return {refused:true};
+    }
+    const reply = await pending;
+    session.check();
+    return {reply};
+  } finally {
+    closeOwnerSessionProfile(profile);
+    data.sessionKeys.issueKey.fill(0);
+    data.sessionKeys.lookupKey.fill(0);
+  }
+}
+
 async function start(data) {
   let sequence = 0;
   const pending = new Map();
@@ -202,7 +240,7 @@ async function start(data) {
   const {verifiedHandover} = artifacts;
   const pair = {active,target,assertFence,verifiedHandover,source:{...data.source,...open(data.source.path)},
     selection:data.selection,provenance:{link:open(data.link),seal:open(data.seal)},
-    finalizationBytes:data.finalizationBytes,authFingerprintKey:data.authFingerprintKey};
+    finalizationBytes:data.finalizationBytes,...(data.sessionKeys ? {} : {authFingerprintKey:data.authFingerprintKey})};
   phase = 'fresh witness';
   if (direct) {
     selectProcessRole('coordinator');
@@ -235,6 +273,7 @@ async function start(data) {
       },
     });
     client = createOperationalV2DispatchClient({bindings,verifiedHandover,channel});
+    if (data.sessionKeys) return await ownerSessionOperation(session,client,pair,data);
     if (revision) {
       phase = 'pinned campaign revision';
       if (data.http) return await httpWrite(session,client,pair,data.request);

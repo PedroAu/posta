@@ -153,8 +153,24 @@ function requireOne(statement) {
   if (statement.changes !== 1) fail();
 }
 
+export function discardPreparedOwnerLogin(prepared) {
+  const entry = preparedLogins.get(prepared);
+  preparedLogins.delete(prepared);
+  entry?.expected.passwordBytes.fill(0);
+}
+
+// Only an unseen login survives inspection. The writer must revalidate it
+// in its own transaction after reserving the journal operation.
+export function inspectPreparedOwnerLogin(profile, db, prepared, nowMs) {
+  return processOwnerLogin(profile, db, prepared, nowMs, false);
+}
+
 // The caller owns BEGIN IMMEDIATE, the journal mutation and rollback on error.
 export function applyOwnerLogin(profile, db, prepared, nowMs) {
+  return processOwnerLogin(profile, db, prepared, nowMs, true);
+}
+
+function processOwnerLogin(profile, db, prepared, nowMs, write) {
   const entry = preparedLogins.get(prepared);
   if (!entry || entry.profile !== profile || db.isTransaction !== true) fail();
   preparedLogins.delete(prepared);
@@ -173,6 +189,10 @@ export function applyOwnerLogin(profile, db, prepared, nowMs) {
     const fingerprint = ownerSessionFingerprint(profile, reference);
     if (db.prepare(sessionByMarker).get(marker) || db.prepare(loginByMarker).get(marker) ||
         db.prepare(loginByFingerprint).get(fingerprint) || db.prepare(logoutByReference).get(reference)) fail(409);
+    if (!write) {
+      preparedLogins.set(prepared, entry);
+      return null;
+    }
     const {actor, tenantId} = context.selection.archive;
     const expiresAt = now + sessionLifetime;
     requireOne(db.prepare('INSERT INTO sessions(token,user,expires) VALUES(?,?,?)').run(marker, actor, expiresAt));
@@ -181,7 +201,7 @@ export function applyOwnerLogin(profile, db, prepared, nowMs) {
     activeSession(profile, db, context, db.prepare(loginById).get(operationId), reference, now);
     return {cookie:{token, expiresAt}, replayed:false};
   } finally {
-    entry.expected.passwordBytes.fill(0);
+    if (!preparedLogins.has(prepared)) entry.expected.passwordBytes.fill(0);
   }
 }
 
@@ -192,9 +212,13 @@ function sessionLogin(profile, db, context, reference, now) {
   return login;
 }
 
-export function requireOwnerSession(profile, db, token, nowMs) {
+export function ownerSessionExpiry(profile, db, token, nowMs) {
   const context = ownerSessionContext(profile);
-  sessionLogin(profile, db, context, ownerSessionReference(profile, readToken(token)), readNow(nowMs));
+  return sessionLogin(profile, db, context, ownerSessionReference(profile, readToken(token)), readNow(nowMs)).expires;
+}
+
+export function requireOwnerSession(profile, db, token, nowMs) {
+  ownerSessionExpiry(profile,db,token,nowMs);
   return true;
 }
 
@@ -207,7 +231,15 @@ function assertRevoked(db, context, reference, fingerprint, logoutTime, operatio
       login.expires <= logoutTime || db.prepare(sessionByMarker).get(ownerSessionMarker(reference))) fail(409);
 }
 
+export function inspectOwnerLogout(profile, db, input, nowMs) {
+  return processOwnerLogout(profile, db, input, nowMs, false);
+}
+
 export function applyOwnerLogout(profile, db, input, nowMs) {
+  return processOwnerLogout(profile, db, input, nowMs, true);
+}
+
+function processOwnerLogout(profile, db, input, nowMs, write) {
   if (db.isTransaction !== true) fail();
   const context = ownerSessionContext(profile);
   const request = captureOperationalAuthRequest(input);
@@ -231,6 +263,7 @@ export function applyOwnerLogout(profile, db, input, nowMs) {
   }
   if (key || references.length !== 0) fail(409);
   const login = sessionLogin(profile, db, context, reference, now);
+  if (!write) return null;
   requireOne(db.prepare('DELETE FROM sessions WHERE token=?').run(ownerSessionMarker(reference)));
   assertRevoked(db, context, reference, fingerprint, now, login.operation_id);
   const {actor, tenantId} = context.selection.archive;

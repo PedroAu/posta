@@ -47,6 +47,12 @@ def main():
     if sys.platform != 'linux' or os.geteuid() == 0 or os.environ.get('NODE_ENV') != 'test':
         raise RuntimeError('isolated test required')
     scenario = sys.argv[-1]
+    past = scenario in ('past-writer', 'past-revision')
+    if past:
+        scenario = sys.argv[-1] = scenario.removeprefix('past-')
+    logout_recovery = scenario in ('logout-recovery', 'logout-terminal')
+    if logout_recovery:
+        scenario = sys.argv[-1] = scenario.removeprefix('logout-')
     login_http = scenario in ('http-writer', 'packaged-writer')
     packaged = scenario.startswith('packaged-')
     if packaged:
@@ -99,7 +105,11 @@ def main():
         owner = OwnerRevisionWriteNegotiation.for_http_login(
             selection, clock_sampler=TestClock(), channel=limiter, limit_path=limit_path)
     elif write:
-        owner = OwnerRevisionWriteNegotiation(selection, mode='normal', clock_sampler=TestClock())
+        clock = TestClock()
+        if past:
+            # Only the pre-crash login and logout grant use this older wall time.
+            clock.offset -= 8 * 86400 * 1_000_000_000
+        owner = OwnerRevisionWriteNegotiation(selection, mode='normal', clock_sampler=clock)
     else:
         owner = OwnerRevisionLiveNegotiation(selection)
     scope, supervisor = pair(socket.SOCK_SEQPACKET)
@@ -138,19 +148,28 @@ def main():
             if terminal:
                 if method != 'observe':
                     raise RuntimeError('expected terminal observation')
-                from scripts.posta_supervisor_owner_dispatch import claim_owner_terminal, claim_owner_revision_terminal
-                claim = claim_owner_revision_terminal if revision_recovery else claim_owner_terminal
+                from scripts.posta_supervisor_owner_dispatch import (
+                    claim_owner_terminal, claim_owner_revision_terminal,
+                    claim_owner_logout_terminal, claim_owner_logout_cancellation_terminal)
+                if logout_recovery:
+                    claim = (claim_owner_logout_cancellation_terminal
+                             if binding['operationKind'] == 'reconcile-uncommitted' else claim_owner_logout_terminal)
+                else:
+                    claim = claim_owner_revision_terminal if revision_recovery else claim_owner_terminal
                 dispatch = claim(owner, identity, selection, scope_id=scope_id,
                                                 binding=binding, authority=frame['authority'],
                                                 predecessor=frame['predecessor'], successor=frame['successor'])
             elif method == 'discoverPrepared' and binding['operationKind'] == 'reconcile-uncommitted':
-                from scripts.posta_supervisor_owner_dispatch import claim_owner_cancellation
-                dispatch = claim_owner_cancellation(owner, identity, selection, scope_id=scope_id,
-                                                    binding=binding, authority=frame['authority'],
-                                                    predecessor=frame['predecessor'])
+                from scripts.posta_supervisor_owner_dispatch import (
+                    claim_owner_cancellation, claim_owner_logout_cancellation)
+                claim = claim_owner_logout_cancellation if logout_recovery else claim_owner_cancellation
+                dispatch = claim(owner, identity, selection, scope_id=scope_id,
+                                 binding=binding, authority=frame['authority'], predecessor=frame['predecessor'])
             elif method == 'discoverPrepared':
-                from scripts.posta_supervisor_owner_dispatch import claim_owner_recovery, claim_owner_revision_recovery
-                claim = claim_owner_revision_recovery if revision_recovery else claim_owner_recovery
+                from scripts.posta_supervisor_owner_dispatch import (
+                    claim_owner_recovery, claim_owner_revision_recovery, claim_owner_logout_recovery)
+                claim = (claim_owner_logout_recovery if logout_recovery else
+                         claim_owner_revision_recovery if revision_recovery else claim_owner_recovery)
                 dispatch = claim(owner, identity, selection, scope_id=scope_id,
                                                 binding=binding, authority=frame['authority'],
                                                 predecessor=frame['predecessor'], successor=frame['successor'])

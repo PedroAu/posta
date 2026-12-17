@@ -245,7 +245,8 @@ class BoundOwnerLedgerDispatch(OwnerLedgerDispatch):
                              and (target is None or target == capability._payloads['confirmation']))
                     kind, action = 'campaign-revision', original['action']
                 else:
-                    kind, action = 'auth-session', 'auth.login'
+                    kind = 'auth-session'
+                    action = 'auth.logout' if capability._logout_recovery else 'auth.login'
             self._binding = dict(operationId=op, operationUuid=uuid, requestDigest=digest,
                                  operationKind=kind, action=action,
                                  selectionSha256=capability._session._selection_hash)
@@ -260,9 +261,31 @@ class BoundOwnerLedgerDispatch(OwnerLedgerDispatch):
                     _require(original == self._binding)
                 self._sealed = True
                 self._check_ledger()
+                if capability._logout_recovery:
+                    self._check_logout_history()
         except BaseException:
             capability._session.close()
             raise
+
+    def _check_logout_history(self):
+        cap = self._cap
+        entries = self._ledger.entries
+        reserve = next((i for i in reversed(range(len(entries))) if entries[i]['method'] == 'reserve'), None)
+        _require(reserve is not None)
+        cycle = entries[reserve:]
+        base = cap._base
+        _require(cycle[0]['payload'] == base)
+        if cap._cancellation:
+            # The ordinary cancellation checks already verify the original
+            # local mutations. A sealed reserve can have lost its first reply.
+            return
+        _require(cycle[0]['phase'] == 'RESOLVED'
+                 and _reads(cycle[1:2], [('observe', base, 'PREPARED')], base))
+        if not cap._terminal:
+            # Any previous confirm attempt must be resolved by terminal observation.
+            confirmation = cap._payloads['confirmation']
+            _reads(cycle[2:], [('discoverPrepared', {}, 'PREPARED'), ('observe', base, 'PREPARED'),
+                               ('observeFinalizationPrepared', confirmation, 'PREPARED')], base)
 
     def _expected(self):
         ledger = self._ledger

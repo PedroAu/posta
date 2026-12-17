@@ -1,14 +1,14 @@
 // Pre-activation only. Both sealed SQLite files must already be under a
 // continuous external writer fence. Never use immutable=1 on an active store.
 import {createHash,randomBytes} from 'node:crypto';
-import {inspectOwnerRevisionHead,verifyOwnerRevisionCatalogue} from './owner-revision-catalogue.mjs';
+import {inspectOwnerRevisionHead,verifyOwnerRevisionCatalogue,verifyOwnerSessionRecoveryCatalogue} from './owner-revision-catalogue.mjs';
 import {campaignRevisionWriteOperation,captureCampaignRevisionWritePayload,campaignRevisionConflicts,
   encodeCampaignRevisionWriteReply} from '../campaign-revision-write-contract.mjs';
 import {campaignRevisionRequestWindowEndInTransaction,executeCampaignRevisionReceiptInTransaction,
   inspectCampaignRevisionReceiptInTransaction} from '../campaign-revision-receipts.mjs';
 import {operationalScheduleStore} from './operational-schedule-domain.mjs';
 import {createOwnerRevisionRecoveryPermit,createOwnerRevisionRpcPermit} from './owner-revision-rpc-scope.mjs';
-import {bindOwnerAuthRequest,bindOwnerRevisionRequest} from './owner-revision-operation.mjs';
+import {bindOwnerAuthRequest,bindOwnerRevisionRequest,bindOwnerSessionRequest} from './owner-revision-operation.mjs';
 import {abortOwnerRevisionWrite,assertOwnerRevisionScope,beginOwnerRevisionScope,endOwnerRevisionScope} from './operational-owner-revision-scope.mjs';
 import {dispatchOwnerRevisionRpc,inspectOperationalV2DispatchHandover} from './operational-v2-dispatch-client.mjs';
 import {applyOperationalAuthRequest,discardOperationalAuthPassword,readOperationalLoginCandidate,
@@ -31,8 +31,10 @@ import {assertMainCheckpointV2AnchorBinding,canonicalMainCheckpointV2AnchorBytes
 import {assertClosedOwnerRevisionSelection,assertClosedOwnerRevisionLiveSelection} from './operational-owner-revision-scope.mjs';
 import {captureOwnerRevisionSelection,captureOwnerRevisionLiveSelection} from './owner-revision-selection.mjs';
 import {assertOwnerRevisionMigrationFiles} from './owner-revision-provenance.mjs';
+import {ownerSessionMarker} from './owner-session-profile.mjs';
 import {assertOwnerSessionSelection,bindOwnerSessionSnapshot} from './owner-session-snapshot.mjs';
-import {requireOwnerSession} from './owner-session-domain.mjs';
+import {applyOwnerLogin,applyOwnerLogout,discardPreparedOwnerLogin,inspectOwnerLogout,
+  inspectPreparedOwnerLogin,ownerSessionExpiry,prepareOwnerLogin,requireOwnerSession} from './owner-session-domain.mjs';
 import {verifyClosedOwnerRevisionOrigin,verifyClosedOwnerRevisionLiveOrigin,verifyOwnerSessionOrigin} from './owner-revision-origin.mjs';
 
 const message = 'Cópias de revisão indisponíveis.';
@@ -267,7 +269,7 @@ export async function verifyPinnedOwnerRevisionSession(session, client, input, r
     inspection = captureOperationalAuthRequest(request);
     if (inspection.operation !== 'auth.inspect' || !/^[0-9a-f]{64}$/.test(inspection.session)) fail();
   } catch { fail(); }
-  return verifyPinned(session, client, input, true, inspection);
+  return verifyPinned(session, client, input, true, {inspection});
 }
 
 // Only a completed, authenticated observation may release a projection or a
@@ -283,7 +285,7 @@ export async function inspectPinnedOwnerRevision(session, client, input, request
   });
   let outcome;
   try {
-    outcome = await verifyPinned(session,client,input,true,inspection,revision);
+    outcome = await verifyPinned(session,client,input,true,{inspection,revision});
   } catch { throw consentDomainFailure(503); }
   if (outcome.status !== 200) throw consentDomainFailure(outcome.status);
   return outcome.result;
@@ -329,16 +331,16 @@ function verifyLogin(db,anchor,selection,inspection,version,revision) {
 
 // Distinct read-only entry. No capability or write path is issued here.
 export function verifyPinnedOwnerSessionLive(session,client,input,profile,token) {
-  return verifyPinned(session,client,input,true,undefined,undefined,undefined,undefined,undefined,{profile,token});
+  return verifyPinned(session,client,input,true,{references:{profile,token}});
 }
 
-async function verifyPinned(session, client, input, live, inspection, revision, login, recovery, write, references) {
+async function verifyPinned(session,client,input,live,{inspection,revision,login,recovery,write,references} = {}) {
   const databases = [], keys = [];
   try {
     if (process.platform !== 'linux') fail();
     const fields = ['selection','source','target','verifiedHandover','finalizationBytes','assertFence','provenance'];
     const profile = references?.profile;
-    if (references && (!profile || !live || inspection || login || revision || recovery || write)) fail();
+    if (references && (!profile || !live || inspection || revision)) fail();
     const data = exact(input,profile ? [...fields,'active'] : live ? [...fields,'active','authFingerprintKey'] : fields);
     const provenance = exact(data.provenance,['link','seal']);
     if (!Buffer.isBuffer(data.finalizationBytes) || data.finalizationBytes.length > 65536) fail();
@@ -362,6 +364,7 @@ async function verifyPinned(session, client, input, live, inspection, revision, 
     if (selection.mainDev !== target.snapshot.mainDev || selection.mainIno !== target.snapshot.mainIno ||
         selection.anchorSha256 !== createHash('sha256').update(target.snapshot.anchorBytes).digest('hex')) fail();
     function independentFence() {
+      if (profile) assertOwnerSessionSelection(profile,liveSelection);
       requireSynchronousGuard(data.assertFence(),message,false);
       for (const pin of pinned) pin.check();
       return true;
@@ -376,47 +379,46 @@ async function verifyPinned(session, client, input, live, inspection, revision, 
     const audit = {verifiedHandover,finalizationBytes,selection,assertFence,source:source.open(databases),target:target.open(databases)};
     assertFence();
     let report, outcome;
-    if (profile) {
-      const active = openActive(data.active,liveSelection,databases,false);
-      pinned.push(active);
-      const version = active.db.prepare('PRAGMA main.data_version').get().data_version;
-      report = await verifyOwnerSessionOrigin(session,client,
-        {...audit,selection:liveSelection,activeDb:active.db,authKey:undefined},profile);
-      assertFence();
-      active.db.exec('BEGIN');
-      try {
-        if (active.db.prepare('PRAGMA main.data_version').get().data_version !== version) fail();
-        if (references.token !== undefined &&
-            requireOwnerSession(profile,active.db,references.token,Date.now()) !== true) fail();
-      } finally { active.db.exec('ROLLBACK'); }
-      report = {...report,activeWalVerified:true,ownerSessionVerified:references.token !== undefined};
-    } else if (live) {
-      const key = data.authFingerprintKey;
-      if (!Buffer.isBuffer(key) || key.length !== 32 ||
-          createHash('sha256').update(key).digest('hex') !== target.anchor.authFingerprintKeySha256 ||
-          key.equals(source.snapshot.integrityKey) || key.equals(target.snapshot.integrityKey)) fail();
-      const authKey = Buffer.from(key);
-      keys.push(authKey);
+    if (live) {
+      let authKey;
+      if (!profile) {
+        const key = data.authFingerprintKey;
+        if (!Buffer.isBuffer(key) || key.length !== 32 ||
+            createHash('sha256').update(key).digest('hex') !== target.anchor.authFingerprintKeySha256 ||
+            key.equals(source.snapshot.integrityKey) || key.equals(target.snapshot.integrityKey)) fail();
+        authKey = Buffer.from(key);
+        keys.push(authKey);
+      }
       const active = openActive(data.active,liveSelection,databases,!!login || !!write || recovery?.mode === 'cancel');
       pinned.push(active);
       assertFence();
       const version = active.db.prepare('PRAGMA main.data_version').get().data_version;
       if (recovery) {
-        const result = await recoverOwnerOperation(session,client,audit,target.anchor,active,version,liveSelection,authKey,recovery);
+        const result = await recoverOwnerOperation(session,client,audit,target.anchor,active,version,liveSelection,authKey,recovery,profile);
         assertFence();
         for (const pin of pinned) pin.inspect();
         return result;
       }
-      report = await verifyClosedOwnerRevisionLiveOrigin(session,client,
-        {...audit,selection:liveSelection,activeDb:active.db,authKey});
+      const liveAudit = {...audit,selection:liveSelection,activeDb:active.db,authKey};
+      report = profile ? await verifyOwnerSessionOrigin(session,client,liveAudit,profile) :
+        await verifyClosedOwnerRevisionLiveOrigin(session,client,liveAudit);
+      if (profile && !login && !write) {
+        assertFence();
+        active.db.exec('BEGIN');
+        try {
+          if (active.db.prepare('PRAGMA main.data_version').get().data_version !== version) fail();
+          if (references.token !== undefined) requireOwnerSession(profile,active.db,references.token,Date.now());
+        } finally { active.db.exec('ROLLBACK'); }
+        report = {...report,ownerSessionVerified:references.token !== undefined};
+      }
       report = {...report,activeWalVerified:true};
       if (login) {
         assertFence();
-        outcome = await commitLogin(session,client,verifiedHandover,liveSelection,target,active,version,independentFence,login);
+        outcome = await commitLogin(session,client,verifiedHandover,liveSelection,target,active,version,independentFence,login,profile);
       }
       if (write) {
         assertFence();
-        outcome = await commitRevision(session,client,verifiedHandover,liveSelection,target,active,version,independentFence,write);
+        outcome = await commitRevision(session,client,verifiedHandover,liveSelection,target,active,version,independentFence,write,profile);
       }
       if (inspection) {
         assertFence();
@@ -446,7 +448,29 @@ export async function loginPinnedOwnerRevision(session,client,input,request) {
   try {
     const login = captureOperationalAuthRequest(request);
     if (login.operation !== 'auth.login' || login.session !== '' || session.report.mode !== 'normal') fail();
-    return await verifyPinned(session,client,input,true,undefined,undefined,login);
+    return await verifyPinned(session,client,input,true,{login});
+  } catch {
+    abortOwnerRevisionWrite(session);
+    throw consentDomainFailure(503);
+  }
+}
+
+// Keep V5 behind explicit entry points. The launcher must supply the verified
+// profile, never a field on a request or a fallback from the earlier writer.
+export function loginPinnedOwnerSession(session,client,input,profile,request) {
+  return mutateSession(session,client,input,profile,request,'auth.login');
+}
+
+export function logoutPinnedOwnerSession(session,client,input,profile,request) {
+  return mutateSession(session,client,input,profile,request,'auth.logout');
+}
+
+async function mutateSession(session,client,input,profile,request,operation) {
+  try {
+    const login = captureOperationalAuthRequest(request);
+    if (login.operation !== operation || session.report.mode !== 'normal' ||
+        (operation === 'auth.login' ? login.session !== '' : !/^[0-9a-f]{64}$/.test(login.session))) fail();
+    return await verifyPinned(session,client,input,true,{login,references:{profile}});
   } catch {
     abortOwnerRevisionWrite(session);
     throw consentDomainFailure(503);
@@ -481,9 +505,13 @@ function appendJournal(tx,verifier,head,operationId,operationType,position,nextV
   return commitment;
 }
 
-async function commitLogin(session,client,handover,selection,target,active,version,fence,raw) {
+async function commitLogin(session,client,handover,selection,target,active,version,fence,raw,profile) {
   const {db} = active, {anchor} = target;
-  let verifier,gateway,candidate,scope,operationPins;
+  const logout = raw.operation === 'auth.logout';
+  if (logout && !profile) fail();
+  let verifier,gateway,candidate,scope,operationPins,prepared;
+  const earliest = () => Number(now().lower/1000000n);
+  const latest = () => Number((now().upper+999999n)/1000000n);
   const now = () => assertOwnerRevisionScope(session,scope,selection,operationPins);
   function check() {
     fence();
@@ -506,26 +534,39 @@ async function commitLogin(session,client,handover,selection,target,active,versi
     verifier = createMainCheckpointV2JournalHeadVerifier(config);
     db.exec('BEGIN');
     const head = authenticateOwnerRevisionJournalHead(verifier,session,selection);
-    candidate = readOperationalLoginCandidate(db,anchor,raw);
+    if (!profile) candidate = readOperationalLoginCandidate(db,anchor,raw);
     db.exec('ROLLBACK');
-    const valid = await verifyOperationalLoginPassword(raw,candidate);
-    const request = discardOperationalAuthPassword(raw);
-    raw = null;
-    check();
-    if (!valid || candidate.id !== selection.archive.actor) fail();
-    operationPins = bindOwnerAuthRequest(selection,anchor,request);
+    const request = logout ? raw : discardOperationalAuthPassword(raw);
+    if (profile) {
+      operationPins = bindOwnerSessionRequest(profile,request);
+    } else {
+      const valid = await verifyOperationalLoginPassword(raw,candidate);
+      check();
+      if (!valid || candidate.id !== selection.archive.actor) fail();
+      operationPins = bindOwnerAuthRequest(selection,anchor,request);
+    }
     const operation = Object.freeze({operationId:operationPins.operationId,operationType:operationPins.operationKind,
       expectedVersion:head.version,previousCommitment:head.commitment,previousPosition:head.position});
     scope = await beginOwnerRevisionScope(session,selection,operationPins);
     check();
+    // The supervisor supplies the clock. No SQLite transaction spans either KDF.
+    if (profile && !logout) {
+      const existing = db.prepare('SELECT operation_type FROM main.posta_freshness_log WHERE operation_id=?')
+        .get(operationPins.operationId);
+      if (existing && existing.operation_type !== 'auth-session') fail();
+      prepared = await prepareOwnerLogin(profile,db,raw,earliest,check);
+    }
+    raw = null;
+    check();
     db.exec('BEGIN');
-    const previous = inspectOperationalAuthRequest(db,anchor,request,candidate,undefined,Number((now().upper+999999n)/1000000n));
+    const previous = !profile ? inspectOperationalAuthRequest(db,anchor,request,candidate,undefined,latest()) :
+      logout ? inspectOwnerLogout(profile,db,request,latest()) : inspectPreparedOwnerLogin(profile,db,prepared,latest());
     const logged = db.prepare('SELECT operation_type FROM main.posta_freshness_log WHERE operation_id=?').get(operationPins.operationId);
     db.exec('ROLLBACK');
     if (previous !== null) {
       if (logged?.operation_type !== 'auth-session') fail();
       check();
-      await endOwnerRevisionScope(session,scope,selection,operationPins);
+      await endOwnerRevisionScope(session,scope,selection,operationPins,logout ? undefined : previous.cookie.expiresAt);
       scope = null;
       check();
       return previous;
@@ -540,13 +581,26 @@ async function commitLogin(session,client,handover,selection,target,active,versi
     if (['position','version','commitment','snapshot'].some(key => current[key] !== head[key])) fail();
     gateway = openMainCheckpointV2Gateway({...config,db:tx,expectedRoot:head.snapshot});
     beginMainCheckpointV2Mutation(gateway,head.snapshot);
-    const material = {token:randomBytes(32).toString('hex'),expiresAt:Number(now().lower/1000000n)+7*86400000};
-    const result = applyOperationalAuthRequest(tx,anchor,request,candidate,material);
-    if (result.cookie.token !== material.token || result.cookie.expiresAt !== material.expiresAt) fail();
+    let result,logoutExpiry;
+    if (profile) {
+      if (logout) logoutExpiry = ownerSessionExpiry(profile,tx,request.session,latest());
+      result = logout ? applyOwnerLogout(profile,tx,request,earliest()) : applyOwnerLogin(profile,tx,prepared,earliest());
+      if (result.replayed !== false) fail();
+    } else {
+      const material = {token:randomBytes(32).toString('hex'),expiresAt:earliest()+7*86400000};
+      result = applyOperationalAuthRequest(tx,anchor,request,candidate,material);
+      if (result.cookie.token !== material.token || result.cookie.expiresAt !== material.expiresAt) fail();
+    }
     const snapshot = finishMainCheckpointV2Mutation(gateway).commitment;
     const commitment = appendJournal(tx,verifier,head,operationPins.operationId,operationPins.operationKind,position,nextVersion,snapshot);
     check();
-    active.commit();
+    active.commit(profile ? () => {
+      check();
+      if (logout) {
+        const cutoff = latest();
+        if (logoutExpiry <= cutoff || !inspectOwnerLogout(profile,tx,request,cutoff)?.replayed) fail();
+      } else requireOwnerSession(profile,tx,result.cookie.token,latest());
+    } : undefined);
     closeMainCheckpointV2Gateway(gateway);
     gateway = undefined;
     active.stopWrite();
@@ -560,12 +614,13 @@ async function commitLogin(session,client,handover,selection,target,active,versi
     await rpc('confirm',confirmation,'UNCERTAIN');
     await rpc('observe',confirmation,'CONFIRMED');
     check();
-    if (BigInt(result.cookie.expiresAt)*1000000n <= now().upper) fail();
-    await endOwnerRevisionScope(session,scope,selection,operationPins);
+    if (!logout && BigInt(result.cookie.expiresAt)*1000000n <= now().upper) fail();
+    await endOwnerRevisionScope(session,scope,selection,operationPins,logout ? undefined : result.cookie.expiresAt);
     scope = null;
     check();
     return result;
   } finally {
+    if (prepared) discardPreparedOwnerLogin(prepared);
     candidate?.password_bytes.fill(0);
     try {
       active.stopWrite();
@@ -606,7 +661,33 @@ export async function observePinnedOwnerRevisionTerminal(session,client,input,op
   return runOwnerRecovery(session,client,input,operation,'terminal',true);
 }
 
-async function runOwnerRecovery(session,client,input,operation,mode,campaign=false) {
+// Only the signed UUID and request digest are transported on recovery.
+// The operation ID separates login from logout even though both use auth-session.
+export function reconcilePinnedOwnerSession(session,client,input,profile,operation) {
+  return runOwnerRecovery(session,client,input,operation,'confirm',false,{profile});
+}
+
+export function observePinnedOwnerSessionTerminal(session,client,input,profile,operation) {
+  return runOwnerRecovery(session,client,input,operation,'terminal',false,{profile});
+}
+
+export function cancelPinnedOwnerSessionLogin(session,client,input,profile,operation) {
+  return runOwnerRecovery(session,client,input,operation,'cancel',false,{profile,cancelLogout:false});
+}
+
+export function cancelPinnedOwnerSessionLogout(session,client,input,profile,operation) {
+  return runOwnerRecovery(session,client,input,operation,'cancel',false,{profile,cancelLogout:true});
+}
+
+export function reconcilePinnedOwnerSessionRevision(session,client,input,profile,operation) {
+  return runOwnerRecovery(session,client,input,operation,'confirm',true,{profile});
+}
+
+export function observePinnedOwnerSessionRevisionTerminal(session,client,input,profile,operation) {
+  return runOwnerRecovery(session,client,input,operation,'terminal',true,{profile});
+}
+
+async function runOwnerRecovery(session,client,input,operation,mode,campaign=false,references) {
   try {
     const intent = exact(operation,['operationUuid','operationId','requestDigest','operationKind']);
     const cancel = mode === 'terminal' ? intent.operationKind === 'reconcile-uncommitted' : mode === 'cancel';
@@ -614,8 +695,15 @@ async function runOwnerRecovery(session,client,input,operation,mode,campaign=fal
     if ((campaign && cancel) || intent.operationKind !== kind || session.report.mode !== 'recovery') fail();
     const operationPins = Object.freeze({...intent,action:'reconcile'});
     const selection = captureOwnerRevisionLiveSelection(capturePlainData(input).selection);
+    if (references) {
+      const anchor = assertOwnerSessionSelection(references.profile,selection);
+      if (mode === 'cancel') {
+        const operation = references.cancelLogout ? 'auth.logout' : 'auth.login';
+        if (intent.operationId !== operationalAuthAuthorityId(anchor,{operation,operationId:intent.operationUuid})) fail();
+      }
+    }
     const scope = await beginOwnerRevisionScope(session,selection,operationPins);
-    const result = await verifyPinned(session,client,input,true,undefined,undefined,undefined,{scope,operationPins,cancel,mode,campaign});
+    const result = await verifyPinned(session,client,input,true,{references,recovery:{scope,operationPins,cancel,mode,campaign}});
     await endOwnerRevisionScope(session,scope,selection,operationPins);
     session.check();
     return result;
@@ -625,14 +713,15 @@ async function runOwnerRecovery(session,client,input,operation,mode,campaign=fal
   }
 }
 
-async function recoverOwnerOperation(session,client,audit,anchor,active,version,selection,authKey,{scope,operationPins,cancel,mode,campaign}) {
+async function recoverOwnerOperation(session,client,audit,anchor,active,version,selection,authKey,{scope,operationPins,cancel,mode,campaign},profile) {
   const {db} = active;
   const {operationId,operationUuid,requestDigest} = operationPins;
   const operationType = campaign ? 'campaign-revision' : 'auth-session';
-  if (!campaign) {
-    const expected = bindOwnerAuthRequest(selection,anchor,{
-      operation:'auth.login',operationId:operationUuid,session:'',payload:{email:anchor.ownerEmail},
-    });
+  const logout = !campaign && !!profile && operationId === operationalAuthAuthorityId(anchor,
+    {operation:'auth.logout',operationId:operationUuid});
+  if (!campaign && !logout) {
+    const login = {operation:'auth.login',operationId:operationUuid,session:'',payload:{email:anchor.ownerEmail}};
+    const expected = profile ? bindOwnerSessionRequest(profile,login) : bindOwnerAuthRequest(selection,anchor,login);
     if (expected.operationId !== operationId || expected.requestDigest !== requestDigest) fail();
   }
   const fence = () => {
@@ -650,14 +739,26 @@ async function recoverOwnerOperation(session,client,audit,anchor,active,version,
   };
   check();
   if (client.status().uncertain) fail();
-  verifyOwnerRevisionCatalogue(audit);
+  if (profile) verifyOwnerSessionRecoveryCatalogue(audit,profile);
+  else verifyOwnerRevisionCatalogue(audit);
   async function inspect() {
     check();
-    const head = await inspectOwnerRevisionHead(audit.target,db,scope,selection,authKey,audit.assertFence,true);
+    const head = await inspectOwnerRevisionHead(audit.target,db,scope,selection,authKey,audit.assertFence,true,profile);
     check();
     if (!head.snapshotVerified || !head.journalVerified) fail();
     if (cancel) {
       if (db.prepare('SELECT 1 FROM main.login_operations WHERE operation_id=?').get(operationUuid)) fail();
+      if (profile && db.prepare('SELECT 1 FROM main.logout_operations WHERE operation_id=?').get(operationUuid)) fail();
+      if (logout) {
+        // An expired session can still have an abandoned logout reservation.
+        // Require the original active marker, with no revocation, but never
+        // treat its presence or the recovery grant as permission to sign in.
+        const marker = ownerSessionMarker(requestDigest);
+        if (!db.prepare(`SELECT 1 FROM main.login_operations
+            WHERE state='active' AND session_token=? AND user_id=? AND tenant=?`)
+          .get(marker,selection.archive.actor,selection.archive.tenantId) ||
+            db.prepare('SELECT 1 FROM main.logout_operations WHERE request_fingerprint=?').get(requestDigest)) fail();
+      }
       const seen = db.prepare('SELECT operation_type FROM main.posta_freshness_log WHERE operation_id=?').get(operationId);
       if (seen && (seen.operation_type !== 'cancel-auth-session' || head.last?.operation_id !== operationId)) fail();
       if (mode !== 'terminal') {
@@ -685,6 +786,20 @@ async function recoverOwnerOperation(session,client,audit,anchor,active,version,
       check();
       return head;
     }
+    if (profile) {
+      // Full replay above already checked the exact marker, F, the trigger,
+      // ownership and lifetime at the historical position. Never ask for T.
+      const {actor,tenantId} = selection.archive;
+      const receipt = logout ? db.prepare(`SELECT 1 FROM main.logout_operations o
+        JOIN main.logout_operation_keys k ON k.operation_id=o.operation_id
+        WHERE o.operation_id=? AND o.request_fingerprint=? AND o.user_id=? AND o.tenant=?
+          AND k.key_id=? AND k.state='confirmed'`).get(operationUuid,requestDigest,actor,tenantId,anchor.lookupKeyId) :
+        db.prepare(`SELECT 1 FROM main.login_operations WHERE operation_id=? AND user_id=? AND tenant=?
+          AND state='active'`).get(operationUuid,actor,tenantId);
+      if (!receipt) fail();
+      check();
+      return head;
+    }
     const row = db.prepare(`SELECT 1 FROM main.login_operations o JOIN main.sessions s
       ON o.session_token=s.token AND o.user_id=s.user AND o.expires=s.expires
       WHERE o.operation_id=? AND o.request_fingerprint=? AND o.state='active' AND o.user_id=? AND o.tenant=?`)
@@ -694,12 +809,12 @@ async function recoverOwnerOperation(session,client,audit,anchor,active,version,
     return head;
   }
   const head = await inspect();
-  // The login cancellation path also calls rpc() before returning.
+  // Auth cancellation also calls rpc() before returning.
   // Initialize its dispatch context before either branch can run.
   const permit = campaign ? createOwnerRevisionRecoveryPermit(session,scope,selection,operationPins,
     {position:String(BigInt(head.position)-1n),version:String(BigInt(head.version)-2n),commitment:head.last.prior_commitment},
     {position:head.position,version:head.version,commitment:head.commitment},mode === 'terminal') : undefined;
-  if (mode === 'cancel') return cancelUncommittedLogin({active,anchor,operationId,integrityKey:audit.target.integrityKey,
+  if (mode === 'cancel') return cancelUncommittedAuth({active,anchor,operationId,integrityKey:audit.target.integrityKey,
     check,fence,inspect,rpc,head,advanceVersion() {
       const current = db.prepare('PRAGMA main.data_version').get().data_version;
       if (current === version) fail();
@@ -740,7 +855,7 @@ async function recoverOwnerOperation(session,client,audit,anchor,active,version,
 
 // Both the authority reservation and the selected local predecessor must
 // agree. A cancellation is one journal advance with an unchanged data root.
-async function cancelUncommittedLogin({active,anchor,operationId,integrityKey,check,fence,inspect,rpc,head,advanceVersion}) {
+async function cancelUncommittedAuth({active,anchor,operationId,integrityKey,check,fence,inspect,rpc,head,advanceVersion}) {
   const {db} = active;
   const resumed = head.last?.operation_id === operationId;
   if (resumed && head.last.operation_type !== 'cancel-auth-session') fail();
@@ -800,7 +915,15 @@ async function cancelUncommittedLogin({active,anchor,operationId,integrityKey,ch
 
 // One private FD7 write. No HTTP configuration or request field can choose the
 // selected installation, actor, signing material or dispatcher.
-export async function writePinnedOwnerRevision(session,client,input,raw) {
+export function writePinnedOwnerRevision(session,client,input,raw) {
+  return writeOwnerRevision(session,client,input,raw);
+}
+
+export function writePinnedOwnerSessionRevision(session,client,input,profile,raw) {
+  return writeOwnerRevision(session,client,input,raw,{profile});
+}
+
+async function writeOwnerRevision(session,client,input,raw,references) {
   let write;
   try {
     const request = exact(raw,['operation','operationId','session','payload']);
@@ -812,7 +935,7 @@ export async function writePinnedOwnerRevision(session,client,input,raw) {
   if (typeof write.session !== 'string' || !/^[0-9a-f]{64}$/.test(write.session)) throw consentDomainFailure(401);
   try {
     if (session.report.mode !== 'normal') fail();
-    const result = await verifyPinned(session,client,input,true,undefined,undefined,undefined,undefined,write);
+    const result = await verifyPinned(session,client,input,true,{write,references});
     return encodeCampaignRevisionWriteReply(result,write.payload);
   } catch {
     abortOwnerRevisionWrite(session);
@@ -820,7 +943,7 @@ export async function writePinnedOwnerRevision(session,client,input,raw) {
   }
 }
 
-async function commitRevision(session,client,handover,selection,target,active,version,fence,write) {
+async function commitRevision(session,client,handover,selection,target,active,version,fence,write,profile) {
   const {archive} = selection, {db} = active, {anchor} = target;
   const {campaign,operationId,payload} = write;
   const args = Object.freeze({installationId:archive.installationId,storeId:archive.storeId,
@@ -841,6 +964,12 @@ async function commitRevision(session,client,handover,selection,target,active,ve
   function authorize(connection) {
     if (!connection.isTransaction) fail();
     const bounds = now();
+    if (profile) {
+      // Full history was replayed against the same FD and data_version before this scope.
+      requireOwnerSession(profile,connection,write.session,Number(bounds.lower/1000000n));
+      requireOwnerSession(profile,connection,write.session,Number((bounds.upper+999999n)/1000000n));
+      return;
+    }
     const {user} = inspectOperationalAuthRequest(connection,anchor,inspection,undefined,undefined,
       Number((bounds.upper+999999n)/1000000n));
     if (!user || user.demo || user.id !== archive.actor || user.tenant !== archive.tenantId) fail();

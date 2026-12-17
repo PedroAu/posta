@@ -93,7 +93,33 @@ def claim_owner_revision_terminal(session, identity, selection, *, scope_id, bin
                   'terminal', successor, revision=True)
 
 
-def _claim(session, identity, selection, scope_id, binding, authority, predecessor, flow, successor, *, revision=False):
+def claim_owner_logout_recovery(session, identity, selection, *, scope_id, binding, authority, predecessor, successor):
+    """Confirm a committed logout on its original sealed reservation."""
+    return _claim(session, identity, selection, scope_id, binding, authority, predecessor,
+                  'reconcile-committed', successor, logout_flow='reconcile-committed')
+
+
+def claim_owner_logout_terminal(session, identity, selection, *, scope_id, binding, authority, predecessor, successor):
+    """Observe the original logout confirmation attempt without redispatch."""
+    return _claim(session, identity, selection, scope_id, binding, authority, predecessor,
+                  'terminal', successor, logout_flow='reconcile-committed')
+
+
+def claim_owner_logout_cancellation(session, identity, selection, *, scope_id, binding, authority, predecessor):
+    """Attach to a sealed logout reserve after the journal proves no local effect."""
+    return _claim(session, identity, selection, scope_id, binding, authority, predecessor,
+                  'reconcile-uncommitted', None, logout_flow='reconcile-uncommitted')
+
+
+def claim_owner_logout_cancellation_terminal(session, identity, selection, *, scope_id, binding, authority,
+                                             predecessor, successor):
+    """Observe an attempted logout cancellation with a verified local cancel entry."""
+    return _claim(session, identity, selection, scope_id, binding, authority, predecessor,
+                  'terminal', successor, logout_flow='reconcile-uncommitted')
+
+
+def _claim(session, identity, selection, scope_id, binding, authority, predecessor, flow, successor,
+           *, revision=False, logout_flow=None):
     mode = 'normal' if flow == 'normal' else 'recovery'
     _require(type(session) is OwnerRevisionWriteNegotiation)
     try:
@@ -114,6 +140,9 @@ def _claim(session, identity, selection, scope_id, binding, authority, predecess
             # Review and approval have one ID namespace. The reserve seal
             # supplies the original action before any recovery RPC is allowed.
             action = 'review' if revision else 'auth.login'
+            if logout_flow is not None:
+                action = 'auth.logout'
+                _require(flow == logout_flow)
             _require((not revision or flow == 'reconcile-committed') and pins[3:] == (flow, 'reconcile')
                      and pins[0] == _authority_id(selection['archive'], action, pins[1]))
         _fields(authority, *_AUTHORITY)
@@ -129,7 +158,7 @@ def _claim(session, identity, selection, scope_id, binding, authority, predecess
         # different authority root or rewind a previously confirmed head.
         _require(session._dispatch_origin is None or session._dispatch_origin == (authority, predecessor))
         dispatch = _OwnerDispatch(session, scope_id, pins, authority, predecessor, successor,
-                                  terminal=terminal, revision=revision)
+                                  terminal=terminal, revision=revision, logout=logout_flow is not None)
         session._dispatch_operations.add(pins[0])
         session._dispatch = dispatch
         return dispatch
@@ -139,10 +168,11 @@ def _claim(session, identity, selection, scope_id, binding, authority, predecess
 
 
 class _OwnerDispatch:
-    def __init__(self, session, scope_id, pins, authority, head, successor, *, terminal, revision):
+    def __init__(self, session, scope_id, pins, authority, head, successor, *, terminal, revision, logout):
         self._session, self._scope_id, self._pins = session, scope_id, pins
         self._attached = None
         self._terminal = terminal
+        self._logout_recovery = logout
         self._authority = {key: authority[key] for key in _AUTHORITY}
         recovery = session._mode == 'recovery'
         self._revision = revision or pins[3] == 'campaign-revision'
@@ -170,7 +200,7 @@ class _OwnerDispatch:
     def complete(self):
         if self._step != len(self._steps) or self._pending is not None:
             return False
-        if (self._terminal or self._revision) and not self._attached._dispatching:
+        if (self._terminal or self._revision or self._logout_recovery) and not self._attached._dispatching:
             # Keep the same exclusive ledger through the supervisor's end.
             _require(self._attached._attempt is None)
             self._attached._check_ledger()
@@ -182,7 +212,7 @@ class _OwnerDispatch:
         try:
             _require(owner._dispatch_pid == os.getpid())
             owner.check(identity, selection)
-            if self._terminal or self._cancellation or self._revision:
+            if self._terminal or self._cancellation or self._revision or self._logout_recovery:
                 _require(self._attached is not None and (self._attached._dispatching or (pin and not self._terminal)))
             _require(owner._dispatch is self and owner._active == (self._pins[0], self._scope_id)
                      and owner._active_binding == self._pins and not self.complete)
@@ -313,7 +343,8 @@ class OwnerLedgerDispatch:
                          and getattr(ledger, '_selection_hash', None) == capability._session._selection_hash
                          and ledger._revision_only == (capability._revision and capability._session._mode == 'recovery'))
             else:
-                _require(not capability._revision and type(ledger) is v2.DurableDispatchLedger)
+                _require(not (capability._revision or capability._logout_recovery)
+                         and type(ledger) is v2.DurableDispatchLedger)
             self._check_ledger()
             if capability._terminal:
                 self._require_terminal_history()
