@@ -252,3 +252,12 @@ Pedro reativou o goal e retirou os limites de consumo do projeto. Na retomada, c
 O lote AF fechou as pendências P3 do lote AE e ligou o login V5 ao limitador persistente. Sem cobrança confirmada o supervisor recusa o escopo, e a 31ª tentativa recebe 429 sem abrir FD6. As suítes completas passaram em worktree limpo, inclusive em Linux sem rede, e o QA independente aprovou para o laboratório fechado. O CI remoto continua parado pela cobrança do GitHub.
 
 Pendências: o QA apontou um P2 latente. O supervisor ainda não distingue o login V5 do V4 num par normal comum, então a rota HTTP V5 segue sem exposição até separar o domínio. Pedro escolheu, em 17/12, guardar a testemunha da prova de ingresso numa conta AWS independente (opção C).
+
+### 17/12 · Lotes AG a AJ · Login V5 separado e prova de ingresso
+
+- **AG (`2cd1f8c`)**: o login V5 ganhou a ação `auth.login.v5`, que o supervisor só concede depois da cobrança do limitador. Fecha o P2 latente do lote AF; a rota HTTP V5 ainda depende do lançador, da autoridade real e da ativação.
+- **AH (`52c7095`)**: contrato da prova de ingresso V1 e primeiro patch de recusa. Sem prova nova e selada da testemunha, a partida com ingresso é recusada antes do claim. Pedro escolheu guardar a testemunha numa conta AWS independente (opção C).
+- **AI (`6fd8eaa`)**: geração da política 9 com a chave da testemunha; políticas 7 e 8 inalteradas.
+- **AJ (`5496030`)**: com testemunha selada de fixture, receiver e coordenador reais chegam a `READY` e o POST recebe 503, com ACK e envio fechados. O ensaio passou 3 vezes seguidas.
+
+Estado: CI remoto ainda parado pela cobrança do GitHub. Para produção faltam a conta AWS independente da testemunha, o peer V2 de produção, o lançador e a autoridade real do V5, a migração da Frente 2 e as autorizações de Pedro para cópia, janela, deploy e o envio único.
