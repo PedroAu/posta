@@ -1204,7 +1204,10 @@ def inspect_allowlisted_generation(expected_identity, *, stopping=False, require
                     options['inspect_role'] = inspect_role
                 role = _role_identity(unit, cgroup_processes=processes, stopping=stopping,
                                       allow_starting=not stopping and not require_all, policy=policy, **options)
-                if _parse_cgroup_processes(_read_events('cgroup.procs', dir_fd=unit_fd)) != processes:
+                after = _parse_cgroup_processes(_read_events('cgroup.procs', dir_fd=unit_fd))
+                if after != processes:
+                    print(f'posta-supervisor: cgroup population changed unit={unit} '
+                          f'before={len(processes)} after={len(after)}', file=sys.stderr)
                     raise RuntimeError('supervisor unavailable')
                 return role
 

@@ -1,4 +1,5 @@
 import importlib.util
+import io
 import hashlib
 import json
 import os
@@ -167,6 +168,31 @@ class BootstrapTest(unittest.TestCase):
                                 bootstrap.inspect_allowlisted_generation(identity, profile=profile, require_all=True)
                             host.assert_not_called()
                         self.assertEqual(sorted(checked), list(units))
+
+    def test_egress_child_appearing_between_snapshots_fails_and_logs_unit_and_counts(self):
+        identity = ('boot', 'invocation', '7', bootstrap.GROUP)
+        unit = 'posta-witness-egress-main.service'
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / unit).mkdir()
+            (root / unit / 'cgroup.events').write_text('populated 1\n')
+            (root / unit / 'cgroup.procs').write_text('11\n')
+
+            def role(name, **kwargs):
+                self.assertEqual(kwargs['cgroup_processes'], frozenset((11,)))
+                (root / name / 'cgroup.procs').write_text('11\n12\n')
+                return (name, 11)
+
+            profile = types.SimpleNamespace(
+                generation_slice_path=root, allowed_generation_units=(unit,),
+                role_identity=role, load_policy=lambda _: ROLE_POLICY)
+            with patch.object(bootstrap, 'identity', return_value=identity), patch.object(
+                    bootstrap, '_verify_host_role_processes') as host, patch.object(
+                    bootstrap.sys, 'stderr', new_callable=io.StringIO) as stderr, \
+                    self.assertRaisesRegex(RuntimeError, 'supervisor unavailable'):
+                bootstrap.inspect_allowlisted_generation(identity, profile=profile, require_all=True)
+            host.assert_not_called()
+            self.assertIn(f'unit={unit} before=1 after=2', stderr.getvalue())
 
     def test_allowlisted_role_accepts_only_exact_control_pid_during_bounded_startup(self):
         unit = bootstrap.ALLOWED_GENERATION_UNITS[-1]

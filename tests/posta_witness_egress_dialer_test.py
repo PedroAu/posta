@@ -5,9 +5,12 @@ import json
 import os
 from pathlib import Path
 import socket
+import subprocess
+import tempfile
 import stat
 import types
 import unittest
+from contextlib import ExitStack
 from unittest.mock import MagicMock, patch
 
 
@@ -150,52 +153,100 @@ class WitnessEgressDialerTest(unittest.TestCase):
         ), self.assertRaisesRegex(RuntimeError, "unavailable"):
             DIALER.listener_from_systemd(config, 222, 333)
 
-    def test_initial_identity_requires_exact_mainpid_uid_gid_cgroup_and_no_restart(self):
-        cgroup = "/system.slice/system-posta.slice/posta-witness-observe.service"
-        fields = {
-            "ActiveState": "activating",
-            "MainPID": "321",
-            "InvocationID": "a" * 32,
-            "ControlGroup": cgroup,
-            "Restart": "no",
-            "User": "posta-witness-observer",
-        }
-        result = types.SimpleNamespace(
-            stdout="".join(f"{name}={value}\n" for name, value in fields.items())
+    def identity_tree(self, root, procs="321\n", link="a" * 32, uid=222, cgroup=None, xattr="a" * 32):
+        unit = "posta-witness-observe.service"
+        group = cgroup or f"/system.slice/system-posta.slice/{unit}"
+        proc = root / "proc/321"
+        proc.mkdir(parents=True)
+        (proc / "cgroup").write_text(f"0::{group}\n")
+        (proc / "status").write_text(
+            f"State:\tS (sleeping)\nUid:\t{uid}\t{uid}\t{uid}\t{uid}\nGid:\t333\t333\t333\t333\n"
         )
-        status = (
-            "State:\tS (sleeping)\n"
-            "Uid:\t222\t222\t222\t222\n"
-            "Gid:\t333\t333\t333\t333\n"
-        )
-        with patch.object(DIALER.subprocess, "run", return_value=result), patch.object(
-            DIALER, "process_cgroup", return_value=cgroup
-        ), patch.object(DIALER.Path, "read_text", return_value=status):
-            self.assertEqual(
-                DIALER.service_identity(321, 222, 333, initial=True),
-                ("a" * 32, cgroup),
-            )
-            with self.assertRaisesRegex(RuntimeError, "unavailable"):
-                DIALER.service_identity(321, 222, 333)
+        procs_dir = root / "sys" / group.lstrip("/")
+        procs_dir.mkdir(parents=True)
+        self.xattrs = {} if xattr is None else {str(procs_dir): xattr.encode("ascii")}
+        (procs_dir / "cgroup.procs").write_text(procs)
+        links = root / "run"
+        links.mkdir()
+        if link is not None:
+            os.symlink(link, links / f"invocation:{unit}")
+        return group
 
-        for mutation, observed, changed_status in (
-            ({"MainPID": "322"}, cgroup, status),
-            ({"Restart": "always"}, cgroup, status),
-            ({"ControlGroup": "/wrong"}, "/wrong", status),
-            ({}, cgroup, status.replace("333\t333\t333\t333", "334\t334\t334\t334")),
-        ):
-            current = {**fields, **mutation}
-            output = types.SimpleNamespace(
-                stdout="".join(f"{name}={value}\n" for name, value in current.items())
-            )
-            with self.subTest(mutation=mutation), patch.object(
-                DIALER.subprocess, "run", return_value=output
-            ), patch.object(
-                DIALER, "process_cgroup", return_value=observed
-            ), patch.object(
-                DIALER.Path, "read_text", return_value=changed_status
+    def patched_roots(self, root):
+        def getxattr(path, name):
+            self.assertEqual(name, "user.invocation_id")
+            try:
+                return self.xattrs[str(path)]
+            except KeyError:
+                raise OSError(61, "no data") from None
+
+        stack = ExitStack()
+        stack.enter_context(patch.multiple(
+            DIALER,
+            PROC_ROOT=root / "proc",
+            CGROUP_ROOT=root / "sys",
+            INVOCATION_LINK_DIR=root / "run",
+        ))
+        stack.enter_context(patch.object(DIALER.os, "getxattr", getxattr, create=True))
+        return stack
+
+    def no_spawn(self):
+        error = AssertionError("identity must not spawn a process")
+        return (
+            patch.object(subprocess, "run", side_effect=error),
+            patch.object(subprocess, "Popen", side_effect=error),
+            patch.object(DIALER.os, "fork", side_effect=error),
+            patch.object(DIALER.os, "posix_spawn", side_effect=error),
+        )
+
+    def test_identity_uses_only_link_proc_and_cgroup_without_spawning(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            group = self.identity_tree(root)
+            spawn = self.no_spawn()
+            with self.patched_roots(root), spawn[0], spawn[1], spawn[2], spawn[3]:
+                self.assertEqual(DIALER.service_identity(321, 222, 333), ("a" * 32, group))
+
+    def test_identity_rejects_extra_pid_bad_link_uid_or_cgroup(self):
+        cases = (
+            {"procs": "321\n322\n"},
+            {"procs": "322\n"},
+            {"procs": ""},
+            {"link": None},
+            {"link": "A" * 32},
+            {"link": "a" * 31},
+            {"uid": 223},
+            {"cgroup": "/system.slice/other.service"},
+            {"cgroup": "/delegated/system.slice/system-posta.slice/posta-witness-observe.service"},
+            {"cgroup": "/system.slice/system-posta.slice/sub/posta-witness-observe.service"},
+            {"cgroup": "/system.slice/system-posta.slice/xposta-witness-observe.service"},
+            {"xattr": "b" * 32},
+            {"xattr": None},
+        )
+        for case in cases:
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                self.identity_tree(root, **case)
+                with self.patched_roots(root), self.assertRaises((RuntimeError, OSError)):
+                    DIALER.service_identity(321, 222, 333)
+
+    def test_identity_rejects_invocation_link_changed_during_checks(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.identity_tree(root)
+            link = root / "run/invocation:posta-witness-observe.service"
+            original = DIALER.process_cgroup
+
+            def replace_link(pid):
+                result = original(pid)
+                link.unlink()
+                os.symlink("b" * 32, link)
+                return result
+
+            with self.patched_roots(root), patch.object(
+                DIALER, "process_cgroup", side_effect=replace_link
             ), self.assertRaisesRegex(RuntimeError, "unavailable"):
-                DIALER.service_identity(321, 222, 333, initial=True)
+                DIALER.service_identity(321, 222, 333)
 
     def test_peer_pin_rejects_wrong_uid_or_gid_before_pidfd(self):
         for peer in ((321, 223, 333), (321, 222, 334), (1, 222, 333)):

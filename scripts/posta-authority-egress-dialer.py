@@ -22,7 +22,6 @@ import sys
 import time
 import re
 import select
-import subprocess
 
 
 STATE = Path("/run/posta-authority-egress/allowlist.json")
@@ -38,6 +37,9 @@ IDLE_TIMEOUT_SECONDS = 15
 CRED = struct.Struct("iII")
 OBSERVER_UNIT = "posta-authority-observer.service"
 INVOCATION = re.compile(r"^[0-9a-f]{32}$")
+PROC_ROOT = Path("/proc")
+CGROUP_ROOT = Path("/sys/fs/cgroup")
+INVOCATION_LINK_DIR = Path("/run/systemd/units")
 SAFE_FAILURE_STAGES = frozenset(
     {"listener", "accept", "peer", "pin", "state", "connect", "relay", "runtime"}
 )
@@ -89,7 +91,6 @@ def fail_stage(stage, operation):
         ValueError,
         KeyError,
         struct.error,
-        subprocess.SubprocessError,
     ) as error:
         raise DialerStageError(stage) from error
 
@@ -217,43 +218,33 @@ def initialize_listener(observer_uid):
 
 
 def process_cgroup(pid):
-    entries = Path(f"/proc/{pid}/cgroup").read_text(encoding="ascii").splitlines()
+    entries = (PROC_ROOT / str(pid) / "cgroup").read_text(encoding="ascii").splitlines()
     unified = [line.split("::", 1)[1] for line in entries if line.startswith("0::")]
     require(len(unified) == 1)
     return os.path.normpath(unified[0])
 
 
-def service_identity(pid, observer_uid, initial=False):
-    output = subprocess.run(
-        [
-            "/usr/bin/systemctl",
-            "--system",
-            "show",
-            "--property=ActiveState,MainPID,InvocationID,ControlGroup,Restart,User",
-            OBSERVER_UNIT,
-        ],
-        check=True,
-        capture_output=True,
-        text=True,
-        timeout=3,
-        env={"PATH": "/usr/bin:/bin", "LC_ALL": "C"},
-    ).stdout.splitlines()
-    require(all("=" in line for line in output))
-    fields = dict(line.split("=", 1) for line in output)
+def observer_invocation():
+    value = os.readlink(INVOCATION_LINK_DIR / f"invocation:{OBSERVER_UNIT}")
+    require(INVOCATION.fullmatch(value) is not None)
+    return value
+
+
+def service_identity(pid, observer_uid):
+    # No process is spawned here: the Posta supervisor counts every PID in
+    # this dialer's cgroup, so a child would fail its role inspection.
+    invocation = observer_invocation()
     cgroup = process_cgroup(pid)
+    directory = CGROUP_ROOT / cgroup.lstrip("/")
     require(
-        set(fields)
-        == {"ActiveState", "MainPID", "InvocationID", "ControlGroup", "Restart", "User"}
-        and fields["ActiveState"] in ({"active", "activating"} if initial else {"active"})
-        and fields["MainPID"] == str(pid)
-        and INVOCATION.fullmatch(fields["InvocationID"]) is not None
-        and fields["ControlGroup"] == cgroup
-        and cgroup.endswith(f"/system.slice/system-posta.slice/{OBSERVER_UNIT}")
-        and fields["Restart"] == "no"
-        and fields["User"] == OBSERVER_USER
+        cgroup == f"/system.slice/system-posta.slice/{OBSERVER_UNIT}"
+        and (directory / "cgroup.procs").read_text(encoding="ascii").split() == [str(pid)]
+        # systemd stamps each service cgroup with its invocation: bind the
+        # link to this exact cgroup, not only to the unit name.
+        and os.getxattr(directory, "user.invocation_id").decode("ascii") == invocation
     )
     status = {}
-    for line in Path(f"/proc/{pid}/status").read_text(encoding="ascii").splitlines():
+    for line in (PROC_ROOT / str(pid) / "status").read_text(encoding="ascii").splitlines():
         if ":" in line:
             name, value = line.split(":", 1)
             status[name] = value.strip()
@@ -261,7 +252,8 @@ def service_identity(pid, observer_uid, initial=False):
         status["State"].split()[0] not in {"T", "t", "X", "Z"}
         and [int(item) for item in status["Uid"].split()] == [observer_uid] * 4
     )
-    return fields["InvocationID"], cgroup
+    require(observer_invocation() == invocation)
+    return invocation, cgroup
 
 
 def pin_observer(peer, observer_uid):
@@ -272,7 +264,7 @@ def pin_observer(peer, observer_uid):
         poller = select.poll()
         poller.register(pidfd, select.POLLIN)
         require(not poller.poll(0))
-        invocation, cgroup = service_identity(pid, observer_uid, initial=True)
+        invocation, cgroup = service_identity(pid, observer_uid)
         require(not poller.poll(0))
         return pidfd, pid, invocation, cgroup
     except BaseException:

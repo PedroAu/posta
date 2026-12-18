@@ -2,10 +2,14 @@ import hashlib
 import errno
 import importlib.util
 import json
+import os
 from pathlib import Path
 import socket
+import subprocess
+import tempfile
 import types
 import unittest
+from contextlib import ExitStack
 from unittest.mock import MagicMock, patch
 
 
@@ -164,7 +168,7 @@ class AuthorityEgressDialerTest(unittest.TestCase):
                 DIALER.pin_observer(peer, 222),
                 (9, 321, "a" * 32, "/fixed"),
             )
-            identity.assert_called_once_with(321, 222, initial=True)
+            identity.assert_called_once_with(321, 222)
         with patch.object(DIALER.os, "pidfd_open", return_value=9, create=True), patch.object(
             DIALER, "service_identity", side_effect=RuntimeError("mismatch")
         ), patch.object(DIALER.os, "close") as close, patch.object(
@@ -174,79 +178,100 @@ class AuthorityEgressDialerTest(unittest.TestCase):
             DIALER.pin_observer(peer, 222)
         close.assert_called_once_with(9)
 
-    def test_systemd_identity_does_not_require_cross_uid_proc_exe_access(self):
-        cgroup = "/system.slice/system-posta.slice/posta-authority-observer.service"
-        result = types.SimpleNamespace(
-            stdout=(
-                "ActiveState=active\n"
-                "MainPID=321\n"
-                f"InvocationID={'a' * 32}\n"
-                f"ControlGroup={cgroup}\n"
-                "Restart=no\n"
-                "User=posta-authority-observer\n"
-            )
+    def identity_tree(self, root, procs="321\n", link="a" * 32, uid=222, cgroup=None, xattr="a" * 32):
+        unit = "posta-authority-observer.service"
+        group = cgroup or f"/system.slice/system-posta.slice/{unit}"
+        proc = root / "proc/321"
+        proc.mkdir(parents=True)
+        (proc / "cgroup").write_text(f"0::{group}\n")
+        (proc / "status").write_text(
+            f"State:\tS (sleeping)\nUid:\t{uid}\t{uid}\t{uid}\t{uid}\n"
         )
-        status = "State:\tS (sleeping)\nUid:\t222\t222\t222\t222\n"
-        with patch.object(DIALER.subprocess, "run", return_value=result), patch.object(
-            DIALER, "process_cgroup", return_value=cgroup
-        ), patch.object(DIALER.Path, "read_text", return_value=status), patch.object(
-            DIALER.Path,
-            "resolve",
-            side_effect=AssertionError("dialer must not read a cross-UID proc exe link"),
-        ):
-            self.assertEqual(DIALER.service_identity(321, 222), ("a" * 32, cgroup))
+        procs_dir = root / "sys" / group.lstrip("/")
+        procs_dir.mkdir(parents=True)
+        self.xattrs = {} if xattr is None else {str(procs_dir): xattr.encode("ascii")}
+        (procs_dir / "cgroup.procs").write_text(procs)
+        links = root / "run"
+        links.mkdir()
+        if link is not None:
+            os.symlink(link, links / f"invocation:{unit}")
+        return group
 
-    def test_initial_identity_accepts_activating_but_recheck_requires_active(self):
-        cgroup = "/system.slice/system-posta.slice/posta-authority-observer.service"
-        result = types.SimpleNamespace(
-            stdout=(
-                "ActiveState=activating\n"
-                "MainPID=321\n"
-                f"InvocationID={'a' * 32}\n"
-                f"ControlGroup={cgroup}\n"
-                "Restart=no\n"
-                "User=posta-authority-observer\n"
-            )
+    def patched_roots(self, root):
+        def getxattr(path, name):
+            self.assertEqual(name, "user.invocation_id")
+            try:
+                return self.xattrs[str(path)]
+            except KeyError:
+                raise OSError(61, "no data") from None
+
+        stack = ExitStack()
+        stack.enter_context(patch.multiple(
+            DIALER,
+            PROC_ROOT=root / "proc",
+            CGROUP_ROOT=root / "sys",
+            INVOCATION_LINK_DIR=root / "run",
+        ))
+        stack.enter_context(patch.object(DIALER.os, "getxattr", getxattr, create=True))
+        return stack
+
+    def no_spawn(self):
+        error = AssertionError("identity must not spawn a process")
+        return (
+            patch.object(subprocess, "run", side_effect=error),
+            patch.object(subprocess, "Popen", side_effect=error),
+            patch.object(DIALER.os, "fork", side_effect=error),
+            patch.object(DIALER.os, "posix_spawn", side_effect=error),
         )
-        status = "State:\tS (sleeping)\nUid:\t222\t222\t222\t222\n"
-        with patch.object(DIALER.subprocess, "run", return_value=result), patch.object(
-            DIALER, "process_cgroup", return_value=cgroup
-        ), patch.object(DIALER.Path, "read_text", return_value=status):
-            self.assertEqual(
-                DIALER.service_identity(321, 222, initial=True),
-                ("a" * 32, cgroup),
-            )
-            with self.assertRaisesRegex(RuntimeError, "unavailable"):
-                DIALER.service_identity(321, 222)
 
-    def test_initial_identity_rejects_wrong_main_pid_uid_and_cgroup(self):
-        cgroup = "/system.slice/system-posta.slice/posta-authority-observer.service"
-        base = {
-            "ActiveState": "activating",
-            "MainPID": "321",
-            "InvocationID": "a" * 32,
-            "ControlGroup": cgroup,
-            "Restart": "no",
-            "User": "posta-authority-observer",
-        }
+    def test_identity_uses_only_link_proc_and_cgroup_without_spawning(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            group = self.identity_tree(root)
+            spawn = self.no_spawn()
+            with self.patched_roots(root), spawn[0], spawn[1], spawn[2], spawn[3]:
+                self.assertEqual(DIALER.service_identity(321, 222), ("a" * 32, group))
+
+    def test_identity_rejects_extra_pid_bad_link_uid_or_cgroup(self):
         cases = (
-            ({"MainPID": "322"}, cgroup, "State:\tS (sleeping)\nUid:\t222\t222\t222\t222\n"),
-            ({"ControlGroup": "/wrong"}, "/wrong", "State:\tS (sleeping)\nUid:\t222\t222\t222\t222\n"),
-            ({}, cgroup, "State:\tS (sleeping)\nUid:\t223\t223\t223\t223\n"),
+            {"procs": "321\n322\n"},
+            {"procs": "322\n"},
+            {"procs": ""},
+            {"link": None},
+            {"link": "A" * 32},
+            {"link": "a" * 31},
+            {"uid": 223},
+            {"cgroup": "/system.slice/other.service"},
+            {"cgroup": "/delegated/system.slice/system-posta.slice/posta-authority-observer.service"},
+            {"cgroup": "/system.slice/system-posta.slice/sub/posta-authority-observer.service"},
+            {"cgroup": "/system.slice/system-posta.slice/xposta-authority-observer.service"},
+            {"xattr": "b" * 32},
+            {"xattr": None},
         )
-        for fields, observed_cgroup, status in cases:
-            values = {**base, **fields}
-            result = types.SimpleNamespace(
-                stdout="".join(f"{name}={value}\n" for name, value in values.items())
-            )
-            with self.subTest(fields=fields, status=status), patch.object(
-                DIALER.subprocess, "run", return_value=result
-            ), patch.object(
-                DIALER, "process_cgroup", return_value=observed_cgroup
-            ), patch.object(
-                DIALER.Path, "read_text", return_value=status
+        for case in cases:
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                self.identity_tree(root, **case)
+                with self.patched_roots(root), self.assertRaises((RuntimeError, OSError)):
+                    DIALER.service_identity(321, 222)
+
+    def test_identity_rejects_invocation_link_changed_during_checks(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.identity_tree(root)
+            link = root / "run/invocation:posta-authority-observer.service"
+            original = DIALER.process_cgroup
+
+            def replace_link(pid):
+                result = original(pid)
+                link.unlink()
+                os.symlink("b" * 32, link)
+                return result
+
+            with self.patched_roots(root), patch.object(
+                DIALER, "process_cgroup", side_effect=replace_link
             ), self.assertRaisesRegex(RuntimeError, "unavailable"):
-                DIALER.service_identity(321, 222, initial=True)
+                DIALER.service_identity(321, 222)
 
     def test_failure_stage_is_fixed_and_does_not_expose_cause(self):
         with self.assertRaises(DIALER.DialerStageError) as raised:

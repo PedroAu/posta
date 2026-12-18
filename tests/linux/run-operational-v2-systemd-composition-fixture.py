@@ -17,6 +17,7 @@ from datetime import datetime, timedelta, timezone
 import json
 import os
 from pathlib import Path
+import re
 import select
 import shutil
 import stat
@@ -1504,6 +1505,38 @@ print(json.dumps({**proof,'login':200,'loginRetrySameSession':True,'wrongPasswor
     return json.loads(value.stdout)
 
 
+def _invocation_link_probe(name, states):
+    # The egress dialers resolve the observer identity from this link and its
+    # cgroup.procs without spawning a process. Prove both are readable from
+    # inside each dialer's own mount namespace and UID.
+    observer = 'posta-witness-observe.service'
+    proof = {}
+    for unit in ('posta-witness-egress-main.service', 'posta-witness-egress-dlq.service'):
+        pid = states[unit]['MainPID']
+        user = unit[:-len('.service')]
+        code = (
+            "import os,re,sys\n"
+            f"link=os.readlink('/run/systemd/units/invocation:{observer}')\n"
+            "assert re.fullmatch(r'[0-9a-f]{32}',link)\n"
+            f"pid=open('/proc/{states[observer]['MainPID']}/cgroup').read().split('0::')[1].strip()\n"
+            "procs=open('/sys/fs/cgroup'+pid+'/cgroup.procs').read().split()\n"
+            f"assert procs==['{states[observer]['MainPID']}'],procs\n"
+            "d='/sys/fs/cgroup'+pid\n"
+            "assert pid=='/system.slice/system-posta.slice/posta-witness-observe.service',pid\n"
+            "assert os.getxattr(d,'user.invocation_id').decode('ascii')==link\n"
+            "print(link)\n"
+        )
+        result = _docker(['exec', name, 'nsenter', '-t', pid, '-m', '--', 'setpriv', '--reuid=' + user,
+                          '--regid=' + user, '--clear-groups', '/usr/bin/python3', '-I', '-c', code],
+                         capture_output=True, text=True)
+        if result.returncode != 0 or not re.fullmatch(r'[0-9a-f]{32}\n', result.stdout):
+            raise RuntimeError('witness egress invocation link unreadable in sandbox: ' + result.stderr[-300:])
+        proof[unit] = result.stdout.strip()
+    if len(set(proof.values())) != 1:
+        raise RuntimeError('witness egress invocation links differ')
+    return proof
+
+
 def _outer(domain=False, recovery=False, refuse_mutation=False, application=False, refuse_application=False, diagnostics=False, diagnostics_positive=False, diagnostics_loss=False, checkpoint_v3=False, checkpoint_refuse=False, checkpoint_v4=False, auth_only=False, owner_status=False, revision_read=False, ingress=False, certificate=False, certificate_tls=False, closed_application=False, projection_pin=None, native_closed_e2=False, service_closed_e2=False, node_closed_e2=False, live_pair_closed_e2=False, extra_fd=False, activated_pair=False, ingress_proof=False, witness_state='sealed', owner_launcher=False):
     if sys.platform != "darwin" or os.geteuid() == 0:
         raise RuntimeError("operational V2 systemd composition unavailable")
@@ -1723,6 +1756,8 @@ def _outer(domain=False, recovery=False, refuse_mutation=False, application=Fals
                 if denied['claims']!=0 or not denied['dirtyPreserved'] or not denied['allGenerationPidsGone'] or denied['authority']['position']!='0' or denied['authority']['administrativeReads']['sts']<1 or denied['authority']['administrativeReads']['describe']!=0:raise RuntimeError('authority mismatch was not contained')
                 denied['authorityMismatchRefused']=True;print(json.dumps(denied,sort_keys=True));return
             application_proof = _application_probe(name) if application and _all_active(states, dependencies) else None
+            link_probe = _invocation_link_probe(name, states) if ingress_proof and _all_active(states, dependencies) else None
+            print('invocationLinkProbe=' + json.dumps(link_probe, sort_keys=True), file=sys.stderr)
             witness_proof = _witness_opened(name) if ingress_proof and _all_active(states, dependencies) else None
             ingress_proof_http = _ingress_closed_probe(name, states, certificate=certificate, tls_positive=certificate_tls) if ingress and _all_active(states, dependencies) else None
             diagnostics_credential_proof = None  # Separate isolation probe causes expected containment; never add peer processes to this active-generation proof.
@@ -1935,6 +1970,12 @@ print(json.dumps({'observedTimestamps':len(values),'maxObservedGapMicroseconds':
             )):
                 raise RuntimeError("operational V2 systemd composition unavailable")
         except BaseException:
+            # Keep the whole journal on the host: the container is removed below.
+            full = _docker(["exec", name, "journalctl", "--no-pager", "-o", "short-precise"],
+                check=False, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=30)
+            keep = Path(os.environ.get("POSTA_FIXTURE_FAILURE_DIR") or "/tmp")
+            keep.mkdir(parents=True, exist_ok=True)
+            (keep / f"{name}-journal.log").write_text(full.stdout or "")
             failure_journal = _docker(["exec", name, "journalctl", "--no-pager", "-n", "350"],
                 check=False, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=5)
             Path('/tmp/posta-operational-v2-systemd-composition-journal.log').write_text(failure_journal.stdout)

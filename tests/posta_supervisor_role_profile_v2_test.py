@@ -233,6 +233,35 @@ class RoleProfileV2Test(unittest.TestCase):
             profile.role_identity(unit, allow_starting=True,
                                   cgroup_processes=frozenset((123,)), policy=policy)
 
+    def test_egress_role_rejects_child_process_in_cgroup_without_loosening(self):
+        # Regression for the dialer spawning a child during inspection: a
+        # {pid} snapshot is accepted, {pid, child} is refused.
+        raw = policy_fixture()
+        profile, _encoded = self.make_profile(raw)
+        policy = profile.load_policy()
+        unit = "posta-witness-egress-main.service"
+        group = MODULE.GENERATION_PREFIX + unit
+        props = {
+            "ControlGroup": group, "Restart": "no", "LoadState": "loaded",
+            "FragmentPath": "/etc/systemd/system/" + unit, "DropInPaths": "",
+            "NeedDaemonReload": "no", "User": MODULE.ROLE_IDENTITIES[unit][0],
+            "Group": MODULE.ROLE_IDENTITIES[unit][1], "Slice": MODULE.GENERATION_SLICE,
+            "ActiveState": "active", "InvocationID": "a" * 32,
+            "MainPID": "123", "ControlPID": "0",
+            **MODULE.SANDBOX[unit],
+        }
+        with patch.object(MODULE, "sys_platform_linux_root", return_value=True), \
+                patch.object(profile, "_properties", return_value=props), \
+                patch.object(profile, "_effective_commands", return_value=policy["units"][unit]), \
+                patch.object(MODULE, "_proc_cmdline", return_value=list(policy["units"][unit]["ExecStart"][0][1])), \
+                patch.object(MODULE, "_proc_cgroup", return_value="0::" + group + "\n"):
+            self.assertEqual(
+                profile.role_identity(unit, cgroup_processes=frozenset((123,)), policy=policy)[1], 123)
+            for allow_starting in (False, True):
+                with self.subTest(allow_starting=allow_starting), self.assertRaises(RuntimeError):
+                    profile.role_identity(unit, cgroup_processes=frozenset((123, 124)),
+                                          allow_starting=allow_starting, policy=policy)
+
     def test_helper_uid_and_gid_are_independent_identities(self):
         raw = policy_fixture()
         for helper in raw["helpers"].values():

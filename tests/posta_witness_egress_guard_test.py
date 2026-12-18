@@ -1,3 +1,4 @@
+import ast
 import hashlib
 import importlib.util
 import json
@@ -342,6 +343,118 @@ class WitnessEgressGuardTest(unittest.TestCase):
             self.assertNotRegex(unit, r"(?m)^\[Install\]$")
         self.assertNotIn("posta-witness-egress-dlq.json", units["main"])
         self.assertNotIn("posta-witness-egress-main.json", units["dlq"])
+
+
+class SupervisedExecutablesDoNotSpawnTest(unittest.TestCase):
+    """Every process in a supervised cgroup is counted by role inspection."""
+
+    FORBIDDEN_MODULES = {
+        "subprocess", "_posixsubprocess", "multiprocessing", "ctypes", "_ctypes",
+        "pty", "asyncio", "concurrent", "runpy", "code", "pdb",
+    }
+    FORBIDDEN_OS = {"fork", "forkpty", "system", "popen", "register_at_fork"}
+
+    def forbidden_os(self, name):
+        return name in self.FORBIDDEN_OS or name.startswith(("spawn", "posix_spawn", "exec"))
+
+    def spawning_calls(self, path, allow_exec=0):
+        tree = ast.parse(Path(path).read_text())
+        found = []
+        os_names = set()
+        module_names = {}
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    root = alias.name.split(".")[0]
+                    bound = alias.asname or root
+                    if root in self.FORBIDDEN_MODULES:
+                        found.append(f"import {alias.name}")
+                        module_names[bound] = root
+                    if root == "os":
+                        os_names.add(bound)
+            elif isinstance(node, ast.ImportFrom):
+                root = (node.module or "").split(".")[0]
+                if root in self.FORBIDDEN_MODULES:
+                    found.append(f"from {node.module} import")
+                elif root == "os":
+                    found += [f"from os import {a.name}" for a in node.names
+                              if self.forbidden_os(a.name) or a.name == "*"]
+                elif root == "importlib":
+                    found += [f"from importlib import {a.name}" for a in node.names
+                              if a.name in {"import_module", "*"}]
+        exec_calls = 0
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name):
+                if node.value.id in os_names and self.forbidden_os(node.attr):
+                    found.append(f"os.{node.attr}")
+                if node.value.id == "importlib" and node.attr == "import_module":
+                    found.append("importlib.import_module")
+            elif isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
+                name = node.func.id
+                if name in {"__import__", "eval"}:
+                    found.append(f"{name}()")
+                elif name == "exec":
+                    exec_calls += 1
+                elif name == "getattr" and node.args and isinstance(node.args[0], ast.Name) \
+                        and node.args[0].id in os_names | set(module_names):
+                    found.append("getattr(os-or-forbidden-module)")
+        if exec_calls > allow_exec:
+            found.append("exec()")
+        return found
+
+    def test_unit_executables_except_coordinator_launcher_do_not_spawn(self):
+        units = ROOT / "infra/aws/candidates/paired"
+        executables = set()
+        for unit in ("posta-witness-observe", "posta-witness-egress-main", "posta-witness-egress-dlq"):
+            text = (units / f"{unit}.service").read_text()
+            executables |= set(
+                line.rsplit("/", 1)[1].strip()
+                for line in text.splitlines()
+                if line.startswith("ExecStart=")
+            )
+        self.assertEqual(
+            executables, {"posta-witness-observe-service.py", "posta-witness-egress-dialer.py"})
+        scripts = ROOT / "scripts"
+        # The observer executes the pinned core from captured bytes (one exec);
+        # that core runs in the same cgroup, so it is scanned as well.
+        self.assertIn("exec(compile(source, CORE_PATH", (scripts / "posta-witness-observe-service.py").read_text())
+        targets = {
+            "posta-witness-observe-service.py": 1,
+            "posta-witness-observe-unix.py": 0,
+            "posta-witness-egress-dialer.py": 0,
+            "posta-authority-egress-dialer.py": 0,
+        }
+        for name, allowed_exec in targets.items():
+            with self.subTest(name=name):
+                self.assertEqual(self.spawning_calls(scripts / name, allowed_exec), [])
+
+    def test_guard_detects_spawn_variants(self):
+        samples = {
+            "import subprocess\nsubprocess.run(['x'])": "import subprocess",
+            "import os as o\no.fork()": "os.fork",
+            "from os import fork": "from os import fork",
+            "from os import posix_spawn as p": "from os import posix_spawn",
+            "import os\nos.execv('/x', [])": "os.execv",
+            "import os\nos.spawnl(0, 'x')": "os.spawnl",
+            "import os\ngetattr(os, 'fork')()": "getattr(os-or-forbidden-module)",
+            "import _posixsubprocess": "import _posixsubprocess",
+            "import ctypes": "import ctypes",
+            "import multiprocessing as m": "import multiprocessing",
+            "import asyncio\nasyncio.create_subprocess_exec('x')": "import asyncio",
+            "from concurrent.futures import ProcessPoolExecutor": "from concurrent.futures import",
+            "__import__('subprocess')": "__import__()",
+            "import importlib\nimportlib.import_module('subprocess')": "importlib.import_module",
+            "exec('1')": "exec()",
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            for source, expected in samples.items():
+                with self.subTest(source=source):
+                    sample = Path(directory) / "x.py"
+                    sample.write_text(source + "\n")
+                    self.assertIn(expected, self.spawning_calls(sample))
+            sample = Path(directory) / "clean.py"
+            sample.write_text("import os\nos.getpid()\n")
+            self.assertEqual(self.spawning_calls(sample), [])
 
 
 if __name__ == "__main__":
