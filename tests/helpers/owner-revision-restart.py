@@ -73,6 +73,10 @@ def main():
     # pair as the V4 packaged review. The ledger is reopened, never provisioned.
     if scenario in ('packaged-v5-revision', 'packaged-v5-logout'):
         scenario = 'packaged-revision'
+    # A later packaged V5 login on the charged pair reopens the same ledger.
+    relogin = scenario == 'packaged-v5-relogin-writer'
+    if relogin:
+        scenario = 'packaged-v5-writer'
     # Packaged V5 login: the charged V5 pair. A refused launcher or runtime
     # never speaks on FD6, so its supervisor sees only the EOF.
     v5 = scenario in ('packaged-v5-writer', 'packaged-v5-refused-writer')
@@ -230,7 +234,7 @@ def main():
                 settings = (Path(frame['journal']), dict(anchor(), **frame['authority']),
                             bytes.fromhex(frame['labKey']))
                 opener = (BoundOwnerLedgerDispatch.reopen_revision if revision_recovery else
-                          BoundOwnerLedgerDispatch.reopen if recovery or scenario == 'revision'
+                          BoundOwnerLedgerDispatch.reopen if recovery or relogin or scenario == 'revision'
                           else BoundOwnerLedgerDispatch.provision)
                 try:
                     ledger = opener(v2, *settings, selection)

@@ -31,7 +31,7 @@ import {assertMainCheckpointV2AnchorBinding,canonicalMainCheckpointV2AnchorBytes
 import {assertClosedOwnerRevisionSelection,assertClosedOwnerRevisionLiveSelection} from './operational-owner-revision-scope.mjs';
 import {captureOwnerRevisionSelection,captureOwnerRevisionLiveSelection} from './owner-revision-selection.mjs';
 import {assertOwnerRevisionMigrationFiles} from './owner-revision-provenance.mjs';
-import {ownerSessionMarker} from './owner-session-profile.mjs';
+import {ownerSessionMarker,ownerSessionReference} from './owner-session-profile.mjs';
 import {assertOwnerSessionSelection,bindOwnerSessionSnapshot} from './owner-session-snapshot.mjs';
 import {applyOwnerLogin,applyOwnerLogout,discardPreparedOwnerLogin,inspectOwnerLogout,
   inspectPreparedOwnerLogin,ownerSessionExpiry,prepareOwnerLogin,requireOwnerSession} from './owner-session-domain.mjs';
@@ -39,6 +39,31 @@ import {verifyClosedOwnerRevisionOrigin,verifyClosedOwnerRevisionLiveOrigin,veri
 
 const message = 'Cópias de revisão indisponíveis.';
 const fail = () => { throw new Error(message); };
+// Terminal V5 refusals decided under the trusted scope before any authority
+// RPC or local effect. The scope ends normally; nothing is left to reconcile,
+// so the caller gets 401 (invalid, expired or revoked session) or 409 (UUID
+// already bound to another request) instead of a retryable 503.
+const sessionRefused = Object.freeze({refused:401});
+const requestRefused = Object.freeze({refused:409});
+const terminalRefusal = outcome => outcome === sessionRefused || outcome === requestRefused;
+
+// Time-independent V5 refusals read before any FD6 scope is opened, so a
+// client that retries a revoked cookie or a reused UUID never takes a grant.
+function earlySessionRefusal(db,profile,token,logoutId) {
+  const reference = ownerSessionReference(profile,token);
+  db.exec('BEGIN');
+  try {
+    if (logoutId !== undefined) {
+      if (db.prepare('SELECT 1 FROM main.login_operations WHERE operation_id=?').get(logoutId)) return requestRefused;
+      const prior = db.prepare('SELECT request_fingerprint FROM main.logout_operations WHERE operation_id=?').get(logoutId);
+      // Same UUID and same cookie is a replay: the scoped path answers it.
+      if (prior) return prior.request_fingerprint === reference ? null : requestRefused;
+    }
+    // A cookie already revoked by a logout can never authenticate again.
+    if (db.prepare('SELECT 1 FROM main.logout_operations WHERE request_fingerprint=?').get(reference)) return sessionRefused;
+    return null;
+  } finally { db.exec('ROLLBACK'); }
+}
 const exact = (input,fields) => {
   const data = capturePlainData(input,fields);
   if (Object.keys(data).length !== fields.length) fail();
@@ -466,15 +491,18 @@ export function logoutPinnedOwnerSession(session,client,input,profile,request) {
 }
 
 async function mutateSession(session,client,input,profile,request,operation) {
+  let outcome;
   try {
     const login = captureOperationalAuthRequest(request);
     if (login.operation !== operation || session.report.mode !== 'normal' ||
         (operation === 'auth.login' ? login.session !== '' : !/^[0-9a-f]{64}$/.test(login.session))) fail();
-    return await verifyPinned(session,client,input,true,{login,references:{profile}});
+    outcome = await verifyPinned(session,client,input,true,{login,references:{profile}});
+    if (!terminalRefusal(outcome)) return outcome;
   } catch {
     abortOwnerRevisionWrite(session);
     throw consentDomainFailure(503);
   }
+  throw consentDomainFailure(outcome.refused);
 }
 
 function nextCounter(value,step) {
@@ -547,6 +575,11 @@ async function commitLogin(session,client,handover,selection,target,active,versi
     }
     const operation = Object.freeze({operationId:operationPins.operationId,operationType:operationPins.operationKind,
       expectedVersion:head.version,previousCommitment:head.commitment,previousPosition:head.position});
+    if (logout) {
+      const early = earlySessionRefusal(db,profile,request.session,request.operationId);
+      check();
+      if (early) return early;
+    }
     scope = await beginOwnerRevisionScope(session,selection,operationPins);
     check();
     // The supervisor supplies the clock. No SQLite transaction spans either KDF.
@@ -559,10 +592,27 @@ async function commitLogin(session,client,handover,selection,target,active,versi
     raw = null;
     check();
     db.exec('BEGIN');
-    const previous = !profile ? inspectOperationalAuthRequest(db,anchor,request,candidate,undefined,latest()) :
-      logout ? inspectOwnerLogout(profile,db,request,latest()) : inspectPreparedOwnerLogin(profile,db,prepared,latest());
+    let previous, refusal;
+    try {
+      previous = !profile ? inspectOperationalAuthRequest(db,anchor,request,candidate,undefined,latest()) :
+        logout ? inspectOwnerLogout(profile,db,request,latest()) : inspectPreparedOwnerLogin(profile,db,prepared,latest());
+    } catch (error) {
+      // Only a V5 logout refused by the domain, before any RPC, is terminal.
+      if (!logout || ![401,409].includes(error?.status)) throw error;
+      const bound = ['login_operations','logout_operations','logout_operation_keys'].some(table =>
+        db.prepare(`SELECT 1 FROM main.${table} WHERE operation_id=?`).get(request.operationId));
+      refusal = bound ? requestRefused : sessionRefused;
+    }
     const logged = db.prepare('SELECT operation_type FROM main.posta_freshness_log WHERE operation_id=?').get(operationPins.operationId);
     db.exec('ROLLBACK');
+    if (refusal) {
+      if (logged && refusal === sessionRefused) fail();
+      check();
+      await endOwnerRevisionScope(session,scope,selection,operationPins);
+      scope = null;
+      check();
+      return refusal;
+    }
     if (previous !== null) {
       if (logged?.operation_type !== 'auth-session') fail();
       check();
@@ -937,14 +987,16 @@ async function writeOwnerRevision(session,client,input,raw,references) {
       payload:captureCampaignRevisionWritePayload(body)});
   } catch { throw consentDomainFailure(400); }
   if (typeof write.session !== 'string' || !/^[0-9a-f]{64}$/.test(write.session)) throw consentDomainFailure(401);
+  let result;
   try {
     if (session.report.mode !== 'normal') fail();
-    const result = await verifyPinned(session,client,input,true,{write,references});
-    return encodeCampaignRevisionWriteReply(result,write.payload);
+    result = await verifyPinned(session,client,input,true,{write,references});
+    if (!terminalRefusal(result)) return encodeCampaignRevisionWriteReply(result,write.payload);
   } catch {
     abortOwnerRevisionWrite(session);
     throw consentDomainFailure(503);
   }
+  throw consentDomainFailure(result.refused);
 }
 
 async function commitRevision(session,client,handover,selection,target,active,version,fence,write,profile) {
@@ -1007,10 +1059,23 @@ async function commitRevision(session,client,handover,selection,target,active,ve
     db.exec('BEGIN');
     const head = authenticateOwnerRevisionJournalHead(verifier,session,selection);
     db.exec('ROLLBACK');
+    if (profile) {
+      const early = earlySessionRefusal(db,profile,write.session);
+      check();
+      if (early) return early;
+    }
     scope = await beginOwnerRevisionScope(session,selection,operationPins);
     check();
     db.exec('BEGIN');
-    authorize(db);
+    try { authorize(db); }
+    catch (error) {
+      // V5 only: an unknown, expired or revoked cookie is refused before any
+      // RPC or effect. End the scope normally and report a terminal 401.
+      if (!profile || ![401,409].includes(error?.status)) throw error;
+      db.exec('ROLLBACK');
+      await finish(null);
+      return sessionRefused;
+    }
     const store = operationalScheduleStore(db);
     let prior;
     try {

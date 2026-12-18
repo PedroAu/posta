@@ -62,6 +62,10 @@ function authRoute(operation, {appUrl, requestDomain, queueDepth, ownerLogin = f
     res.set('X-Posta-Operation-Id', operationId);
     try {
       const response = await requestDomain({operation,operationId,session,payload});
+      // A terminal 401 on owner logout means the session is already invalid:
+      // clear the cookie so the client stops presenting it.
+      if (ownerLogout && response.status === 401)
+        res.clearCookie('posta_session',{httpOnly:true,sameSite:'strict',secure:appUrl.startsWith('https://'),path:'/'});
       if (response.status !== 200)
         return res.status(response.status).json({error:response.status === 401 ? 'Autenticação recusada.' : 'Autenticação indisponível.'});
       const result = response.result;

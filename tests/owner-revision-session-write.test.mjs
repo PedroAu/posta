@@ -102,7 +102,8 @@ test('V5 FD6 writers replay login, review, approval and logout across new proces
   const write = request => ({operation:'campaign.revision.write',operationId:randomUUID(),session:token,
     payload:{campaign:common.selection.archive.campaign,request}});
   const review = write({action:'review',...revision.window});
-  await send({...review,session:reference},true);
+  // An unknown cookie is a terminal 401 under the scope (QA E3); FD6 stays.
+  assert.deepEqual((await send({...review,session:reference},401)).scopeFrames,['begin','end']);
   const created = await send(review);
   assert.equal(created.status,201);
   assert.notEqual(created.body.id,revision.id);
@@ -116,7 +117,10 @@ test('V5 FD6 writers replay login, review, approval and logout across new proces
   assert.deepEqual(await send(logout),{replayed:false});
   assert.deepEqual(await send(logout),{replayed:true});
   await send(login,true);
-  await send(approve,true);
+  // A revoked cookie is refused before any scope (QA E3): no FD6 frame.
+  assert.deepEqual((await send(approve,401)).scopeFrames,[]);
+  const again = {...logout,operationId:randomUUID()};
+  assert.deepEqual((await send(again,401)).scopeFrames,[]);
   assert.deepEqual(writes,[...cycle,...cycle]);
   assert.deepEqual(revisionCalls,[...cycle,...cycle]);
   inspect(db => {

@@ -66,6 +66,11 @@ async function exercise(scenario) {
   await assert.rejects(other(handoff,materials),unavailable);
   // Logout is V5 only: V4 materials are refused before FD6 is claimed.
   await assert.rejects(runtime.runOwnerLogoutRuntime(handoff,materials),unavailable);
+  // QA E3: V4 material under a V5 anchor never selects a V4 writer or the
+  // V2 reader. The refusal happens before FD6 is claimed.
+  for (const anchor of ['{"protocol":"POSTA_INTAKE_MAIN_ANCHOR_V5"}\n','{"sessionProfile":"owner-ref-v1"}\n']) {
+    await assert.rejects(run(handoff,{...materials,target:{...materials.target,anchorBytes:Buffer.from(anchor)}}),unavailable);
+  }
   assert.equal(fstatSync(6).ino,scope.ino);
   assert.deepEqual(signals(),initial);
 

@@ -264,6 +264,7 @@ async function ownerSessionOperation(session,client,pair,data) {
       await chargeLogin();
     }
     const frames = [];
+    const expected = data.refuse === true ? 503 : data.refuse;
     const shift = data.expireAtEnd !== undefined;
     const restore = shift ? expireDuringScopeEnd(data.expireAtEnd,frames,data.endShiftMargin)
       : tapScopeFrames(frame => frames.push(frame.op));
@@ -272,7 +273,7 @@ async function ownerSessionOperation(session,client,pair,data) {
       const pending = operation(session,client,pair,profile,recovering ? data.recovery : data.request);
       if (data.refuse) {
         await assert.rejects(pending,error => {
-          assert.deepEqual({...error},{status:503});
+          assert.deepEqual({...error},{status:expected});
           assert.equal(error.cause,undefined);
           return true;
         });
@@ -282,8 +283,11 @@ async function ownerSessionOperation(session,client,pair,data) {
       if (shift) assert.ok(offset > 0n && offset < 45000000000n);
     }
     if (data.refuse) {
-      assert.throws(session.check);
-      assert.throws(() => fstatSync(6),{code:'EBADF'});
+      // 401/409 are terminal refusals that keep FD6; 503 revokes it.
+      if (expected === 503) {
+        assert.throws(session.check);
+        assert.throws(() => fstatSync(6),{code:'EBADF'});
+      } else session.check();
       return {refused:true,scopeFrames:frames};
     }
     session.check();

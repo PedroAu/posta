@@ -97,7 +97,7 @@ test('selected V5 logout refuses a missing UUID, cookie, origin or body before F
 test('selected V5 logout keeps the cookie when FD7 refuses or returns an unexpected result',async t => {
   for (const [reply,status] of [
     [() => ({status:503,result:{error:'x'}}),503],
-    [() => ({status:401,result:{error:'x'}}),401],
+    [() => ({status:409,result:{error:'x'}}),409],
     [() => ({status:200,result:{ok:false}}),503],
   ]) {
     const {request} = await listen(t,reply);
@@ -105,6 +105,15 @@ test('selected V5 logout keeps the cookie when FD7 refuses or returns an unexpec
     assert.equal(response.status,status);
     assert.equal(response.cookie,null);
   }
+});
+
+test('selected V5 logout clears the cookie on a terminal 401 from FD7',async t => {
+  const {request,calls} = await listen(t,() => ({status:401,result:{error:'x'}}));
+  const response = await request();
+  assert.equal(response.status,401);
+  assert.equal(response.id,operationId);
+  assert.match(response.cookie,/^posta_session=;/);
+  assert.equal(calls.length,1);
 });
 
 test('CLI logout sends one POST with the session cookie and requires a cleared cookie',async t => {
@@ -144,7 +153,13 @@ test('CLI logout refuses invalid input before transport and incomplete replies a
     return new Response(body,{status,headers});
   };
   assert.deepEqual(await logoutOwnerSession(base,token,operationId,async () => reply()),{revoked:true});
-  for (const options of [{status:401},{status:503},{echo:null},{cache:null},{cookies:[]},
+  for (const [status,message] of [[401,'Sessão inválida, expirada ou já encerrada. Não repita.'],
+    [409,'O UUID já está vinculado a outro pedido. Não repita.']]) {
+    await assert.rejects(logoutOwnerSession(base,token,operationId,async () => reply({status,body:'{"error":"x"}'})),
+      error => error.message === message && error.terminal === true && error.httpStatus === status);
+  }
+  for (const options of [{status:503},{status:500},{echo:null},{cache:null},{cookies:[]},
+    {status:401,echo:null},
     {cookies:['posta_session=' + token + '; Path=/']},{body:'{"ok":false}'},{body:'{"ok":true,"x":1}'}]) {
     await assert.rejects(logoutOwnerSession(base,token,operationId,async () => reply(options)),refused);
   }

@@ -396,8 +396,8 @@ test('packaged owner runtime V5 refuses a V4 anchor even with fresh credential k
 // and no POSTA_TEST_SLICE. The keys come from the credential directory only.
 test('packaged owner runtime V5 reviews, approves and logs out once across authority restarts',
   packagedOnly,async t => {
-    const {sessionKeys,launch,writes,common,restart,pair,revisionHandlers,revisionCalls,logoutHandlers,profile} =
-      await packagedV5(t);
+    const {sessionKeys,launch,writes,common,restart,pair,revisionHandlers,revisionCalls,logoutHandlers,
+      reloginHandlers,login,profile} = await packagedV5(t);
     const keys = () => keyDirectory(t,sessionKeys.issueKey,sessionKeys.lookupKey);
     const issued = await launch(keys());
     assert.equal(issued.http.status,200);
@@ -411,11 +411,12 @@ test('packaged owner runtime V5 reviews, approves and logs out once across autho
       assert.equal(result.zeroed,4);
       return result.http;
     }
-    const write = payload => ({operation:'campaign.revision.write',operationId:randomUUID(),session:token,
+    const write = (payload,session = token) => ({operation:'campaign.revision.write',operationId:randomUUID(),session,
       payload:{campaign:pair.selection.archive.campaign,request:payload}});
-    const revise = request => send('revision',request,() => revisionHandlers(request));
-    const review = write({action:'review',purpose:'Cursos',windowStart:new Date(Date.now()-30000).toISOString(),
+    const window = () => ({action:'review',purpose:'Cursos',windowStart:new Date(Date.now()-30000).toISOString(),
       windowEnd:new Date(Date.now()+1800000).toISOString()});
+    const revise = request => send('revision',request,() => revisionHandlers(request));
+    const review = write(window());
     const created = await revise(review);
     assert.equal(created.status,201);
     assert.deepEqual(await revise(review),created);
@@ -433,19 +434,48 @@ test('packaged owner runtime V5 reviews, approves and logs out once across autho
     assert.equal((await send('logout',logout,() => logoutHandlers(logout))).status,200);
     assert.equal((await send('logout',logout,() => logoutHandlers(logout))).status,200);
     assert.deepEqual(writes,[...cycle,...cycle]);
-    // The revoked cookie can no longer open a write: the runtime fails closed.
-    await assert.rejects(revise(write({action:'approve',revision:created.body.id})),/isolated revision failed at runtime/);
+    // QA E3: a revoked cookie is a terminal 401 read before any FD6 scope or
+    // authority RPC. The runtime ends normally (no FD6 abort).
+    const stale = await revise(write({action:'approve',revision:created.body.id}));
+    assert.equal(stale.status,401);
     assert.deepEqual(revisionCalls,[...cycle,...cycle]);
+    // A logout with a new UUID over the revoked cookie is also terminal 401.
+    const again = {operation:'auth.logout',operationId:randomUUID(),session:token,payload:{}};
+    assert.equal((await send('logout',again,() => logoutHandlers(again))).status,401);
+    assert.deepEqual(writes,[...cycle,...cycle]);
+
+    // The pair, the supervisor and the ledger stay usable: a new login on the
+    // charged pair, then a review with the new cookie.
+    const relogin = {...login,operationId:randomUUID()};
+    await restart.reboot();
+    const second = await run('writer',{...common,login:relogin,http:true,v5:{directory:keys(),relogin:true}},
+      reloginHandlers(relogin));
+    assert.equal(second.http.status,200);
+    assert.equal(second.zeroed,4);
+    const fresh = second.http.cookie.token;
+    assert.notEqual(fresh,token);
+    const later = await revise(write(window(),fresh));
+    assert.equal(later.status,201);
+    assert.deepEqual(writes,[...cycle,...cycle,...cycle]);
+    assert.deepEqual(revisionCalls,[...cycle,...cycle,...cycle]);
+    // The first logout UUID with a different, valid cookie: terminal 409, no RPC.
+    const reused = {...logout,session:fresh};
+    assert.equal((await send('logout',reused,() => logoutHandlers(reused))).status,409);
+    assert.deepEqual(writes,[...cycle,...cycle,...cycle]);
+
     const reference = ownerSessionReference(profile,token);
     const db = new DatabaseSync(common.path,{readOnly:true});
     try {
-      assert.equal(db.prepare('SELECT COUNT(*) n FROM sessions').get().n,0);
+      assert.equal(db.prepare('SELECT COUNT(*) n FROM sessions').get().n,1);
       assert.equal(db.prepare("SELECT COUNT(*) n FROM login_operations WHERE state='revoked' AND session_token IS NULL").get().n,1);
+      assert.equal(db.prepare("SELECT COUNT(*) n FROM login_operations WHERE state='active'").get().n,1);
+      assert.equal(db.prepare('SELECT COUNT(*) n FROM logout_operations').get().n,1);
       assert.equal(db.prepare('SELECT COUNT(*) n FROM logout_operations WHERE request_fingerprint=?').get(reference).n,1);
-      assert.equal(db.prepare('SELECT COUNT(*) n FROM campaign_revision_receipts').get().n,2);
+      assert.equal(db.prepare('SELECT COUNT(*) n FROM campaign_revision_receipts').get().n,3);
       assert.equal(db.prepare('SELECT COUNT(*) n FROM campaign_approvals').get().n,1);
       assert.deepEqual(db.prepare('SELECT operation_type FROM posta_freshness_log ORDER BY position').all()
-        .map(row => row.operation_type),['auth-session','campaign-revision','campaign-revision','auth-session']);
+        .map(row => row.operation_type),['auth-session','campaign-revision','campaign-revision','auth-session',
+        'auth-session','campaign-revision']);
     } finally { db.close(); }
   });
 

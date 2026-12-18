@@ -20,6 +20,7 @@ import {
 } from './owner-revision-coordinator.mjs';
 import {captureOwnerRevisionLiveSelection} from './owner-revision-selection.mjs';
 import {closeOwnerSessionProfile, openOwnerSessionProfile} from './owner-session-profile.mjs';
+import {parseStrictJson} from './strict-json.mjs';
 
 let claimed = false;
 const fail = () => { throw consentDomainFailure(503); };
@@ -88,6 +89,16 @@ function snapshot(input,selection,buffers,keyed) {
   return {pair, v5, issueKey:copy(data.issueKey), lookupKey:copy(data.lookupKey)};
 }
 
+// A V5 anchor never runs a V4 writer or the V2 reader. Only a parsable anchor
+// can be classified here; anything else is left to the pinned verifier.
+function v5Anchor(bytes) {
+  let anchor;
+  try { anchor = parseStrictJson(bytes,{maxBytes:16384,maxDepth:4}); }
+  catch { return false; }
+  return !!anchor && typeof anchor === 'object' &&
+    (Object.hasOwn(anchor,'sessionProfile') || anchor.protocol === 'POSTA_INTAKE_MAIN_ANCHOR_V5');
+}
+
 async function run(handoff,materials,negotiate,serve,serveV5) {
   const write = negotiate === negotiateOwnerRevisionWrite;
   const buffers = [];
@@ -127,8 +138,9 @@ async function run(handoff,materials,negotiate,serve,serveV5) {
     const identity = capturePlainData(launcher.identity);
     const selection = captureOwnerRevisionLiveSelection(launcher.selection);
     const {pair:data,v5,issueKey,lookupKey} = snapshot(materials,selection,buffers,!!serveV5);
-    // A V5-only entry (logout) has no V4 writer: refuse before FD6 is claimed.
-    if (!v5 && !serve) fail();
+    // A V5-only entry (logout) has no V4 writer, and V4 material under a V5
+    // anchor never selects the V4 writer: refuse both before FD6 is claimed.
+    if (!v5 && (!serve || v5Anchor(data.target.anchorBytes))) fail();
     // The profile is derived from the pinned anchor and the credential keys,
     // never from the caller. It checks both key digests against the anchor.
     if (v5) profile = openOwnerSessionProfile({anchorBytes:data.target.anchorBytes,selection,issueKey,lookupKey});

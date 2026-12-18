@@ -144,7 +144,7 @@ export async function loginOwnerSession(base, input, operationId, fetcher = fetc
 // Internal composition only, like loginOwnerSession. One POST with the
 // caller's UUID; a lost reply is retried by the caller with the same UUID.
 export async function logoutOwnerSession(base, session, operationId, fetcher = fetch) {
-  let response;
+  let response, terminal;
   try {
     const origin = apiOrigin(base);
     if (!campaignRevisionOperationIdValid(operationId) || typeof session !== 'string' ||
@@ -156,9 +156,13 @@ export async function logoutOwnerSession(base, session, operationId, fetcher = f
         'content-type': 'application/json', 'x-posta-operation-id': operationId},
       body: '{}',
     });
-    if (response.status !== 200 || response.redirected || (response.url && response.url !== endpoint) ||
+    if (response.redirected || (response.url && response.url !== endpoint) ||
         response.headers.get('x-posta-operation-id') !== operationId ||
         response.headers.get('cache-control')?.toLowerCase() !== 'no-store') throw new Error();
+    // 401 and 409 are decided before any effect: retrying cannot succeed.
+    if (response.status === 401) terminal = 'Sessão inválida, expirada ou já encerrada. Não repita.';
+    if (response.status === 409) terminal = 'O UUID já está vinculado a outro pedido. Não repita.';
+    if (response.status !== 200) throw new Error();
     const result = await readJson(response, 4096);
     if (result?.ok !== true || Object.keys(result).length !== 1) throw new Error();
     // The server must clear the cookie it issued, never set a new one.
@@ -166,6 +170,7 @@ export async function logoutOwnerSession(base, session, operationId, fetcher = f
     if (cleared.length !== 1 || !/^posta_session=;/.test(cleared[0])) throw new Error();
     return Object.freeze({revoked: true});
   } catch {
+    if (terminal) throw Object.assign(new Error(terminal), {terminal: true, httpStatus: response.status});
     throw new Error('Encerramento recusado ou indisponível. Repita com a mesma operação.');
   } finally {
     if (response && !response.bodyUsed) await response.body?.cancel().catch(() => {});

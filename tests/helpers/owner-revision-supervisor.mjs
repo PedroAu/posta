@@ -56,7 +56,7 @@ export async function run(role, data, handlers) {
   const packaged = !!data.packaged;
   const direct = packaged || role === 'coordinator' || (role === 'writer' && data.http);
   const writer = charged ? 'charged-writer' : role;
-  const scenario = data.past ? 'past-'+writer : data.expiring ? 'expiring-'+writer : handlers.logoutRecovery ? 'logout-'+role : packaged ? 'packaged-'+(data.v5 ? (data.v5.refuse ? 'v5-refused-' : 'v5-') : '')+role : direct && role === 'writer' ? (data.uncharged ? 'uncharged-http-writer' : data.ordinary ? 'ordinary-http-writer' : 'http-writer') : writer;
+  const scenario = data.past ? 'past-'+writer : data.expiring ? 'expiring-'+writer : handlers.logoutRecovery ? 'logout-'+role : packaged ? 'packaged-'+(data.v5 ? (data.v5.refuse ? 'v5-refused-' : data.v5.relogin ? 'v5-relogin-' : 'v5-') : '')+role : direct && role === 'writer' ? (data.uncharged ? 'uncharged-http-writer' : data.ordinary ? 'ordinary-http-writer' : 'http-writer') : writer;
   const child = spawn('python3',['-I','-B',launcher,process.execPath,'--no-warnings',packaged ? runtimeChild : worker,scenario],{
     env:{PATH:process.env.PATH,NODE_ENV:'test',POSTA_TEST_SLICE:'1',INVOCATION_ID:randomBytes(16).toString('hex')},
     stdio:['ignore','pipe','pipe','ipc','pipe','pipe',...(direct ? ['pipe','pipe'] : [])],serialization:'advanced',detached:true,
@@ -215,7 +215,8 @@ export function wire(pair,session,password,dispatch,restart,drop,profile) {
       }
       const id = logout?.operationId ?? operationId;
       assert.equal(audited.last.operation_id,id);
-      if (logout && !cancelling) {
+      // A later V5 login reuses the logout audit path without a logout row.
+      if (logout && !cancelling && logout.action === 'auth.logout') {
         const row = db.prepare('SELECT request_fingerprint FROM logout_operations WHERE operation_id=?').get(logout.operationUuid);
         assert.equal(row.request_fingerprint,logout.requestDigest);
       }
@@ -402,7 +403,14 @@ export function wire(pair,session,password,dispatch,restart,drop,profile) {
     return {recovery:{operationId,operationUuid,requestDigest,operationKind},
       channel:recoveryChannel(cancelling,terminal,binding)};
   }
-  return {common,login,handlers,logoutHandlers,logoutRecovery,writes,revisionHandlers,revisionCalls,confirmed:() => commitment,recovery,repair:recoveryChannel(false),
+  // A V5 login after the genesis login (lot E3): the authority predecessor is
+  // the current journal tip, audited like a logout, never the anchor genesis.
+  const reloginHandlers = request => {
+    const binding = bindOwnerSessionRequest(profile,{...request,payload:{email:request.payload.email}});
+    assert.notEqual(binding.action,'auth.logout');
+    return authHandlers(binding);
+  };
+  return {common,login,handlers,logoutHandlers,reloginHandlers,logoutRecovery,writes,revisionHandlers,revisionCalls,confirmed:() => commitment,recovery,repair:recoveryChannel(false),
     terminal:recoveryChannel(false,true),cancelTerminal:recoveryChannel(true,true),
     cancel:recoveryChannel(true),cancelIntent,repairs,forwarded,journal:storage.journal};
 }
