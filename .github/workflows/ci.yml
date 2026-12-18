@@ -92,7 +92,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        fixture: [ordinary, administrative, stage-batch, release, receipt-baseline, receipt-approval, receipt-preparation, receipt-write]
+        fixture: [ordinary, administrative, stage-batch, release, receipt-baseline, owner-revision, owner-runtime, receipt-approval, receipt-preparation, receipt-write]
 
     steps:
       - name: Checkout code
@@ -164,7 +164,8 @@ jobs:
           publication=tests/schedule-publish-0018-operational.test.mjs
           receipts=tests/main-checkpoint-receipt-migration-materializer.test.mjs
           root_tests=("${administrative_tests[@]}" "${release_tests[@]}" "$batch" "$publication" "$receipts")
-          # These non-root suites share the receipt-baseline worker after its proof.
+          # Non-root suites that once followed the receipt-baseline proof on the same
+          # worker; split out because together they exceeded the 20-minute job limit.
           baseline_followup_tests=(
             tests/legacy-v0-first-generation.test.mjs
             tests/owner-revision-*.test.mjs
@@ -218,9 +219,17 @@ jobs:
               uid="$(id -u)"
               gid="$(id -g)"
               test "$uid" -ne 0
-              for file in "${baseline_followup_tests[@]}"; do
+              run_tests "$uid" "$gid" tests/legacy-v0-first-generation.test.mjs
+              ;;
+            owner-revision)
+              uid="$(id -u)"
+              gid="$(id -g)"
+              test "$uid" -ne 0
+              for file in tests/owner-revision-*.test.mjs; do
                 run_tests "$uid" "$gid" "$file"
               done
+              ;;
+            owner-runtime)
               # The root driver installs only the synthetic credential pin.
               # All Node processes, including the packager caller, run as UID 1001.
               docker run --rm --network none --read-only --cap-drop ALL \
