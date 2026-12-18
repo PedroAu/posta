@@ -3,6 +3,7 @@ import hashlib
 import importlib.util
 import json
 import os
+import re
 from pathlib import Path
 import stat
 import tempfile
@@ -562,6 +563,74 @@ class SupervisedExecutablesDoNotSpawnTest(unittest.TestCase):
         for name, allowed_function in targets.items():
             with self.subTest(name=name):
                 self.assertEqual(self.spawning_calls(scripts / name, allowed_function), [])
+
+    SPAWNING_IDENTITY = "_scope_supervisor_identity"
+    PEER_IDENTITY = "_supervisor_identity"
+    PEERS = ("posta_owner_ses_pair_peer.py", "posta_ingress_pair_peer.py", "posta_sns_certificate_pair_peer.py")
+
+    def identity_references(self, source):
+        """References to the spawning supervisor identity helper (by name or attribute)."""
+        return [node for node in ast.walk(ast.parse(source))
+                if (isinstance(node, ast.Attribute) and node.attr == self.SPAWNING_IDENTITY)
+                or (isinstance(node, ast.Name) and node.id == self.SPAWNING_IDENTITY)]
+
+    def reachable_spawns(self, source, entry):
+        """Spawn-capable references reachable from entry through module-level functions."""
+        tree = ast.parse(source)
+        functions = {node.name: node for node in tree.body if isinstance(node, ast.FunctionDef)}
+        pending, seen, found = [entry], set(), []
+        while pending:
+            name = pending.pop()
+            if name in seen or name not in functions:
+                continue
+            seen.add(name)
+            for node in ast.walk(functions[name]):
+                if isinstance(node, ast.Name):
+                    if node.id in self.FORBIDDEN_MODULES:
+                        found.append(f"{name}: {node.id}")
+                    if node.id in functions:
+                        pending.append(node.id)
+                elif isinstance(node, ast.Attribute) and self.forbidden_os(node.attr):
+                    found.append(f"{name}: .{node.attr}")
+        return found
+
+    def test_owner_ses_and_pair_peers_never_spawn_even_through_the_identity_helper(self):
+        scripts = ROOT / "scripts"
+        base = (scripts / "posta_intake_coordinator_openat.py").read_text()
+        # The coordinator launcher helper spawns systemctl; the peers must never reach it.
+        self.assertIn(f"{self.SPAWNING_IDENTITY}: subprocess",
+                      self.reachable_spawns(base, self.SPAWNING_IDENTITY))
+        for name in self.PEERS:
+            with self.subTest(name=name):
+                source = (scripts / name).read_text()
+                self.assertEqual(self.spawning_calls(scripts / name), [])
+                self.assertEqual(self.identity_references(source), [])
+                self.assertEqual(self.reachable_spawns(source, "acquire_" + (
+                    "sender" if "owner_ses" in name else "ingress" if "ingress" in name else "certificate") + "_descriptor"), [])
+                self.assertEqual(self.reachable_spawns(source, self.PEER_IDENTITY), [])
+                calls = [node for node in ast.walk(ast.parse(source)) if isinstance(node, ast.Call)
+                         and isinstance(node.func, ast.Name) and node.func.id == self.PEER_IDENTITY]
+                self.assertEqual(len(calls), 2)
+        with self.subTest(name="posta-owner-ses-supervised-openat.py"):
+            launcher = scripts / "posta-owner-ses-supervised-openat.py"
+            # The launcher only reads and hashes files, then replaces itself with node
+            # (one execve) and loads two pinned helpers with the compile/exec pair.
+            self.assertLessEqual(set(self.spawning_calls(launcher)), {"os.execve", "exec()", "compile()"})
+            self.assertEqual(self.identity_references(launcher.read_text()), [])
+            self.assertEqual(self.reachable_spawns(launcher.read_text(), "main"), ["_run: .execve"])
+
+    def test_identity_guard_fails_on_the_pre_fix_pattern(self):
+        scripts = ROOT / "scripts"
+        for name in self.PEERS:
+            with self.subTest(name=name):
+                old = re.sub(rf"(?<!def ){self.PEER_IDENTITY}\(\)", f"base.{self.SPAWNING_IDENTITY}()",
+                             (scripts / name).read_text())
+                self.assertEqual(len(self.identity_references(old)), 2)
+        with self.subTest(name="transitive"):
+            sample = ("import subprocess\n"
+                      "def helper():\n    return subprocess.run(['x'])\n"
+                      "def identity():\n    return helper()\n")
+            self.assertEqual(self.reachable_spawns(sample, "identity"), ["helper: subprocess"])
 
     def test_guard_detects_spawn_variants(self):
         samples = {

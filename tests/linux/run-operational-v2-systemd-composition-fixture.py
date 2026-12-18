@@ -49,6 +49,13 @@ DEPENDENCY_UNITS = (
 )
 MATERIALIZER = ROOT / "tests/helpers/operational-v2-systemd-composition-materializer.mjs"
 CLOSED_PROBE = ROOT / "tests/linux/probe-operational-v2-closed-selection.py"
+# Policy 11 (lote E1): '' (absent), 'sealed', or one fail-closed negative.
+OWNER_SES_MODE = os.environ.get('POSTA_SYSTEMD_OWNER_SES_FIXTURE', '')
+OWNER_SES_MODES = ('sealed', 'swapped-pin', 'unmeasured-release', 'duplicate-fd')
+OWNER_SES_PROBE = ROOT / "tests/linux/probe-owner-ses-inert.py"
+# Loopback plus the kernel's fallback tunnel devices created in every new netns.
+OWNER_SES_NETNS_DEVICES = frozenset(('lo', 'erspan0', 'gre0', 'gretap0', 'ip6_vti0', 'ip6gre0', 'ip6tnl0',
+                                     'ip_vti0', 'sit0', 'tunl0'))
 
 
 def _selected():
@@ -75,6 +82,8 @@ def _preflight_unit_credentials():
         extra += ('posta-receiver.service',)
     if os.environ.get('POSTA_SYSTEMD_CERTIFICATE_FIXTURE') == '1':
         extra += ('posta-sns-certificate.service',)
+    if OWNER_SES_MODE:
+        extra += ('posta-owner-ses.service',)
     for unit in (*POSTA_UNITS[1:], "posta-authority-v2-dispatch.service", *extra):
         path = Path("/etc/systemd/system") / unit
         for line in path.read_text(encoding="utf-8").splitlines():
@@ -479,6 +488,95 @@ def _seed_ingress_witness(selected, state):
 PRODUCTION_PEER = os.environ.get('POSTA_SYSTEMD_PRODUCTION_PEER_FIXTURE', '')
 
 
+def _prepare_owner_ses(selected):
+    """Policy 11 (E1): install the INERT sender, its launcher, FD34 peer and broker.
+
+    The release is assembled here (no esbuild, no SDK): its entry imports
+    nothing and only prints one marker. No SES credential exists anywhere.
+    The duplicate-fd negative installs a measured mutant of the FD34 peer that
+    keeps a second descriptor of the supervisor's socket.
+    """
+    if OWNER_SES_MODE not in OWNER_SES_MODES:
+        raise RuntimeError('owner SES composition unavailable')
+    _run(['groupadd', '--gid', '23114', 'posta-owner-ses'])
+    _run(['useradd', '--uid', '23114', '--gid', 'posta-owner-ses', '--no-create-home', '--no-log-init', 'posta-owner-ses'])
+    _run(['groupadd', '--gid', '23115', 'posta-owner-ses-channel'])
+    _run(['usermod', '--append', '--groups', 'posta-owner-ses-channel', 'posta-owner-ses'])
+    libexec = Path('/opt/posta/libexec')
+    selected._copy_owned(ROOT/'scripts/posta_supervisor_owner_ses_pair.py',
+                         Path('/opt/posta-supervisor/lib/posta_supervisor_owner_ses_pair.py'), 0o444, 0, 0)
+    launcher = libexec/'posta-owner-ses-supervised-openat.py'
+    selected._copy_owned(ROOT/'scripts/posta-owner-ses-supervised-openat.py', launcher, 0o555, 0, 0)
+    peer_source = ROOT/'scripts/posta_owner_ses_pair_peer.py'
+    if OWNER_SES_MODE == 'duplicate-fd':
+        text = peer_source.read_text()
+        anchor = "        channel.sendall(_canonical(dict(protocol=PROTOCOL, op='installed'"
+        if text.count(anchor) != 1:
+            raise RuntimeError('owner SES mutant unavailable')
+        peer_source = Path('/tmp/posta-owner-ses-pair-peer-mutant.py')
+        peer_source.write_text(text.replace(anchor, "        os.dup(CHANNEL_FD)\n" + anchor))
+    peer = libexec/'posta_owner_ses_pair_peer.py'
+    selected._copy_owned(peer_source, peer, 0o444, 0, 0)
+    selected._write(Path('/etc/posta/intake/posta-owner-ses-pair-peer-sha256'),
+                    (hashlib.sha256(peer.read_bytes()).hexdigest()+'\n').encode(), 0o400)
+    unit = Path('/etc/systemd/system/posta-owner-ses.service')
+    selected._copy_owned(ROOT/'infra/aws/candidates/owner-ses-inert/posta-owner-ses.service', unit, 0o644, 0, 0)
+    base = selected._module('fixture_owner_ses_base', libexec/'posta-intake-coordinator-openat.py')
+    packager = selected._module('fixture_owner_ses_packager', ROOT/'scripts/package-intake-coordinator-release.py')
+    values = {'app/intake-bootstrap.mjs': packager._bootstrap_source(),
+              'app/intake-coordinator-context.mjs': (ROOT/'scripts/posta-operational-owner-ses-inert.mjs').read_bytes(),
+              'app/intake-loader.mjs': packager._loader_source(()),
+              'bin/node': Path('/fixture-deps/node').read_bytes()}
+    manifest = selected._canonical(dict(version=1, protocol='POSTA_OWNER_SES_RELEASE_V1', requiredOwnerUid=0,
+        runtimePlatform='linux', runtimeArchitecture=os.uname().machine.lower(),
+        builderUid=selected.BUILDER_UID, builderGid=selected.BUILDER_GID,
+        artifacts={name: dict(mode=f'{base.ARTIFACTS[name][0]:04o}', sha256=hashlib.sha256(value).hexdigest(),
+                              size=len(value)) for name, value in sorted(values.items())}))
+    releases = Path('/opt/posta/releases/operational-owner-ses')
+    release = releases/('sha256-'+hashlib.sha256(manifest).hexdigest())
+    for part in ('app', 'bin'):
+        (release/part).mkdir(parents=True, mode=0o755)
+    for name, value in values.items():
+        selected._write(release/name, value, base.ARTIFACTS[name][0])
+    selected._write(release/'release-manifest.json', manifest, 0o444)
+    for directory in (release/'app', release/'bin', release, releases):
+        os.chown(directory, 0, 0)
+        directory.chmod(0o555)
+    python = Path(os.path.realpath('/usr/bin/python3'))
+    selection = selected._canonical(dict(version=1, protocol='POSTA_OWNER_SES_RELEASE_SELECTION_V1',
+        releaseDir=str(release), manifestSha256=hashlib.sha256(manifest).hexdigest(),
+        launcherSha256=hashlib.sha256(launcher.read_bytes()).hexdigest(),
+        pythonSha256=hashlib.sha256(python.read_bytes()).hexdigest(),
+        unitSha256=hashlib.sha256(unit.read_bytes()).hexdigest()))
+    selected._write(Path('/etc/posta/intake/posta-owner-ses-release-selection.json'), selection, 0o400)
+    return {'mode': OWNER_SES_MODE, 'releaseSha256': hashlib.sha256(manifest).hexdigest(),
+            'entrySha256': hashlib.sha256(values['app/intake-coordinator-context.mjs']).hexdigest(),
+            'sesCredential': False, 'transport': False}
+
+
+def _mutate_owner_ses_after_measurement():
+    """Fail-closed negatives applied after the manifest pinned every byte."""
+    if OWNER_SES_MODE == 'swapped-pin':
+        # The pinned FD34 peer is swapped: the supervisor's capture must refuse.
+        target = Path('/opt/posta/libexec/posta_owner_ses_pair_peer.py')
+        raw = target.read_bytes() + b'\n# swapped after measurement\n'
+        target.chmod(0o644); target.write_bytes(raw); target.chmod(0o444)
+    elif OWNER_SES_MODE == 'unmeasured-release':
+        # The selected release's entry no longer matches its measured manifest.
+        selection = json.loads(Path('/etc/posta/intake/posta-owner-ses-release-selection.json').read_bytes())
+        entry = Path(selection['releaseDir'])/'app/intake-coordinator-context.mjs'
+        for directory in (entry.parent,):
+            directory.chmod(0o755)
+        entry.chmod(0o644)
+        # Same size, different bytes: only the measured digest can refuse it.
+        raw = entry.read_bytes()
+        if raw.count(b'"ownerSes":"inert"') != 1:
+            raise RuntimeError('owner SES mutant unavailable')
+        entry.write_bytes(raw.replace(b'"ownerSes":"inert"', b'"ownerSes":"INERT"'))
+        entry.chmod(0o444)
+        entry.parent.chmod(0o555)
+
+
 def _prepare_checkpoint_succession(selected, provision, witness_key=None):
     """Fixture-only endpoint patch; installed Python/peer/worker logic is real."""
     base=Path('/var/lib/posta-main-checkpoint-admin-build')
@@ -528,8 +626,11 @@ def _prepare_checkpoint_succession(selected, provision, witness_key=None):
                      'posta_supervisor_owner_binding.py', 'posta_supervisor_owner_dispatch.py',
                      'posta_owner_login_limiter.py'):
             selected._copy_owned(ROOT/'scripts'/name,Path('/opt/posta-supervisor/lib')/name,0o444,0,0)
+    if OWNER_SES_MODE and not owner_launcher:
+        raise RuntimeError('owner SES composition requires the owner launcher')
     selected._copy_owned(ROOT/'infra/aws/candidates/operational-v2/posta-main-checkpoint-preauthorize.service',Path('/etc/systemd/system/posta-main-checkpoint-preauthorize.service'),0o644,0,0)
-    provision.write_manifest(provision.build_v2_manifest(diagnostics=True,succession=True,**({'ingress':True,'certificate':True,'ingress_witness':witness_key} if witness_key else {}),**({'owner_launcher':True} if owner_launcher else {})),provision.V2_OUTPUT)
+    provision.write_manifest(provision.build_v2_manifest(diagnostics=True,succession=True,**({'ingress':True,'certificate':True,'ingress_witness':witness_key} if witness_key else {}),**({'owner_launcher':True} if owner_launcher else {}),**({'owner_ses':True} if OWNER_SES_MODE else {})),provision.V2_OUTPUT)
+    _mutate_owner_ses_after_measurement()
     root=Path('/var/lib/posta-main-checkpoint-migration');anchor=json.loads((root/'anchor.json').read_bytes());link=json.loads((root/'link.json').read_bytes())
     sources={'preparedSelectionSha256':root/'prepared-selection.json','mainAnchorSha256':root/'anchor.json','migrationLinkSha256':root/'link.json','migrationSealSha256':root/'seal.json','sourceManifestSha256':root/'source-manifest.json','rebuildEvidenceSha256':root/'rebuild-evidence.json','finalizationEvidenceSha256':root/'finalization-evidence.json','releaseSelectionSha256':Path('/etc/posta/intake/posta-intake-coordinator-release-selection.json'),'supervisorManifestSha256':Path(provision.V2_OUTPUT),'coordinatorUnitSha256':Path('/etc/systemd/system/posta-intake-coordinator.service'),'rolePolicySha256':Path(provision.V2_POLICY)}
     value={'version':1,'protocol':'POSTA_MAIN_CHECKPOINT_ADMINISTRATIVE_SELECTION_V1','selectionId':str(uuid.uuid4()),**{name:hashlib.sha256(path.read_bytes()).hexdigest()for name,path in sources.items()},'handoverSha256':link['statement']['handoverSha256'],'target':{'path':'/var/lib/posta-intake-coordinator/main.sqlite','dev':anchor['mainDev'],'ino':anchor['mainIno']},'identity':{k:anchor[k]for k in ('installationId','storeId','generationId','epochId','policyVersion')},'head':anchor['genesis']}
@@ -673,7 +774,10 @@ def _prepare_and_init():
     sys.stderr.write("fixture-phase:materializer\n"); sys.stderr.flush()
     materializer_pid, materializer_ready = _start_materializer()
     certificate_fact = None
+    owner_ses_fact = None
     ingress_proof = os.environ.get('POSTA_SYSTEMD_INGRESS_PROOF_FIXTURE') == '1'
+    if OWNER_SES_MODE and not (os.environ.get('POSTA_SYSTEMD_OWNER_LAUNCHER_FIXTURE') == '1' and diagnostics_fact):
+        raise RuntimeError('owner SES composition requires policy 10')
     if os.environ.get('POSTA_SYSTEMD_OWNER_LAUNCHER_FIXTURE') == '1' and not ingress_proof:
         raise RuntimeError('owner launcher composition requires the ingress proof')
     if ingress_proof and not (os.environ.get('POSTA_SYSTEMD_CHECKPOINT_V3_FIXTURE') == '1' and receiver_fact and
@@ -683,7 +787,9 @@ def _prepare_and_init():
         _prepare_diagnostics_material(selected)
         if os.environ.get('POSTA_SYSTEMD_CERTIFICATE_FIXTURE') == '1':
             certificate_fact = _prepare_certificate_material(selected)
-        provision.write_manifest(provision.build_v2_policy(diagnostics=True, ingress=bool(receiver_fact), certificate=bool(certificate_fact), ingress_proof=ingress_proof, owner_launcher=os.environ.get('POSTA_SYSTEMD_OWNER_LAUNCHER_FIXTURE') == '1'), provision.V2_POLICY)
+        if OWNER_SES_MODE:
+            owner_ses_fact = _prepare_owner_ses(selected)
+        provision.write_manifest(provision.build_v2_policy(diagnostics=True, ingress=bool(receiver_fact), certificate=bool(certificate_fact), ingress_proof=ingress_proof, owner_launcher=os.environ.get('POSTA_SYSTEMD_OWNER_LAUNCHER_FIXTURE') == '1', owner_ses=bool(OWNER_SES_MODE)), provision.V2_POLICY)
         provision.write_manifest(provision.build_v2_manifest(diagnostics=True, ingress=bool(receiver_fact), certificate=bool(certificate_fact)), provision.V2_OUTPUT)
     ledger_directory = Path('/var/lib/posta-authority-v2-dispatch')
     ledger_directory.mkdir(mode=0o700, exist_ok=True)
@@ -724,6 +830,7 @@ def _prepare_and_init():
         "diagnostics": diagnostics_fact,
         "receiver": receiver_fact,
         "certificate": certificate_fact,
+        "ownerSes": owner_ses_fact,
         "supervisorManifest": json.loads(Path("/opt/posta-supervisor/lib/posta-supervisor-v2-integrity.json").read_text()),
         "install": install_fact,
         "interpreterAliasIntact": True,
@@ -1537,6 +1644,93 @@ print(json.dumps({**proof,'login':200,'loginRetrySameSession':True,'wrongPasswor
     return json.loads(value.stdout)
 
 
+def _owner_ses_marker_count(name):
+    journal = _docker(['exec', name, 'journalctl', '--no-pager', '-o', 'cat', '-u', 'posta-owner-ses.service'],
+                      check=False, capture_output=True, text=True, timeout=10)
+    return journal.stdout.count('{"ownerSes":"inert","send":false}')
+
+
+def _owner_ses_live_probe(name):
+    """Policy 11 (E1) positive: READY with the inert sender holding the supervisor's FD34.
+
+    The launcher may still be in the FD34 handshake when the roles settle;
+    wait (bounded) for the Node marker, then read the live states again.
+    """
+    deadline = time.monotonic() + 60
+    while _owner_ses_marker_count(name) < 1 and time.monotonic() < deadline:
+        time.sleep(1)
+    time.sleep(2)
+    sender = _unit_state(name, 'posta-owner-ses.service')
+    supervisor = _unit_state(name, POSTA_UNITS[0])
+    if sender.get('ActiveState') != 'active' or supervisor.get('ActiveState') != 'active':
+        raise RuntimeError('owner SES sender not supervised')
+    proof = _docker(['exec', name, '/usr/bin/python3', '-I', '-B', '/workspace/' + str(OWNER_SES_PROBE.relative_to(ROOT)),
+                     sender['MainPID'], supervisor['MainPID']], check=False, capture_output=True, text=True, timeout=30)
+    if proof.returncode != 0:
+        raise RuntimeError('owner SES probe unavailable: ' + proof.stderr[-2000:])
+    value = json.loads(proof.stdout)
+    value['markerCount'] = _owner_ses_marker_count(name)
+    return value
+
+
+def _owner_ses_inert_check(value, prepared):
+    """Validate the live probe (taken before the shutdown probe) against the pinned manifest."""
+    if value is None:
+        raise RuntimeError('owner SES inert proof missing')
+    pinned = prepared.get('supervisorManifest') or {}
+    value['policyVersion'] = pinned.get('policyVersion')
+    value['senderSourcesPinned'] = sorted(path for path in pinned.get('sources', {}) if 'owner_ses' in path or 'owner-ses' in path)
+    value['prepared'] = prepared.get('ownerSes')
+    if (value['policyVersion'] != 11 or value['markerCount'] != 1 or value['fd34PeerIsSupervisor'] is not True
+            or value['fd34Pending'] != 0 or value['fd34Descriptors'] != [34] or value['privateNetns'] is not True
+            or value['ipv4Routes'] != 0 or not set(value['ipv6RouteDevices']) <= {'lo'} or 'lo' not in value['interfaces']
+            or not set(value['interfaces']) <= OWNER_SES_NETNS_DEVICES
+            or value['inetRefused'] is not True or value['seccompFilter'] is not True
+            or value['node'] is not True or value['sesCredential'] is not False
+            or len(value['senderSourcesPinned']) != 4):
+        raise RuntimeError('owner SES inert proof missing: ' + json.dumps(value, sort_keys=True))
+    return value
+
+
+def _owner_ses_refusal_probe(name, states, mode):
+    """Policy 11 (E1) negatives: the supervisor fails closed and the Node sender never runs.
+
+    swapped-pin and unmeasured-release fail before READY, so the sender is
+    never started. duplicate-fd is detected by the FD34 broker after READY,
+    while the launcher waits for the pair; the wait below covers that window.
+    """
+    deadline = time.monotonic() + 60
+    while True:
+        supervisor = _unit_state(name, POSTA_UNITS[0])
+        sender = _unit_state(name, 'posta-owner-ses.service')
+        if (supervisor.get('ActiveState') != 'active' and sender.get('ActiveState') != 'active') or time.monotonic() >= deadline:
+            break
+        time.sleep(1)
+    journal = _docker(['exec', name, 'journalctl', '--no-pager', '-o', 'cat', '-u', POSTA_UNITS[0]],
+                      check=False, capture_output=True, text=True, timeout=10).stdout
+    value = {'ownerSesNegative': mode, 'supervisor': {k: supervisor.get(k) for k in ('ActiveState', 'Result', 'MainPID')},
+             'sender': {k: sender.get(k) for k in ('ActiveState', 'Result', 'MainPID')},
+             'failureStages': sorted(set(re.findall(r'supervisor observation failed stage=([a-z-]+)', journal))),
+             'startupRefused': 'supervisor observation failed' not in journal,
+             'markerCount': _owner_ses_marker_count(name), 'send': False,
+             'failureFrames': sorted({frame['function'] for line in journal.splitlines() if line.startswith('{"failureLocations"')
+                                      for location in json.loads(line)['failureLocations'] for frame in location['frames']})}
+    # Each negative must fail for its own reason, not merely fail.
+    expected = {
+        'swapped-pin': (True, [], 'capture_chain'),
+        'unmeasured-release': (True, [], '_capture_release'),
+        'duplicate-fd': (False, ['owner-ses-pair'], '_check'),
+    }.get(mode)
+    if (supervisor.get('ActiveState') == 'active' or sender.get('ActiveState') == 'active'
+            or sender.get('MainPID') not in ('0', None, '') or value['markerCount'] != 0
+            or expected is None or value['startupRefused'] is not expected[0]
+            or (expected[1] and value['failureStages'] != expected[1])
+            or expected[2] not in value['failureFrames']):
+        raise RuntimeError('owner SES negative was not refused for its own reason: ' + json.dumps(value, sort_keys=True))
+    value['failedClosed'] = True
+    return value
+
+
 def _invocation_link_probe(name, states):
     # The egress dialers resolve the observer identity from this link and its
     # cgroup.procs without spawning a process. Prove both are readable from
@@ -1575,13 +1769,15 @@ class MutantAuthorityReadSkipped(RuntimeError):
         self.reads, self.flag = reads, flag
 
 
-def _outer(domain=False, recovery=False, refuse_mutation=False, application=False, refuse_application=False, diagnostics=False, diagnostics_positive=False, diagnostics_loss=False, checkpoint_v3=False, checkpoint_refuse=False, checkpoint_v4=False, auth_only=False, owner_status=False, revision_read=False, ingress=False, certificate=False, certificate_tls=False, closed_application=False, projection_pin=None, native_closed_e2=False, service_closed_e2=False, node_closed_e2=False, live_pair_closed_e2=False, extra_fd=False, activated_pair=False, ingress_proof=False, witness_state='sealed', owner_launcher=False, production_peer=''):
+def _outer(domain=False, recovery=False, refuse_mutation=False, application=False, refuse_application=False, diagnostics=False, diagnostics_positive=False, diagnostics_loss=False, checkpoint_v3=False, checkpoint_refuse=False, checkpoint_v4=False, auth_only=False, owner_status=False, revision_read=False, ingress=False, certificate=False, certificate_tls=False, closed_application=False, projection_pin=None, native_closed_e2=False, service_closed_e2=False, node_closed_e2=False, live_pair_closed_e2=False, extra_fd=False, activated_pair=False, ingress_proof=False, witness_state='sealed', owner_launcher=False, production_peer='', owner_ses=''):
+    if owner_ses and (owner_ses not in OWNER_SES_MODES or not owner_launcher):
+        raise RuntimeError("operational V2 systemd composition unavailable")
     if sys.platform != "darwin" or os.geteuid() == 0:
         raise RuntimeError("operational V2 systemd composition unavailable")
     selected = _selected()
     architecture = selected._docker_architecture()
     name = "posta-v2-systemd-composition-" + uuid.uuid4().hex
-    extra_units = (('posta-application.service',) if application else ()) + (('posta-provider-diagnostics.service',) if diagnostics else ()) + (('posta-receiver.service',) if ingress else ()) + (('posta-sns-certificate.service',) if certificate else ())
+    extra_units = (('posta-application.service',) if application else ()) + (('posta-provider-diagnostics.service',) if diagnostics else ()) + (('posta-receiver.service',) if ingress else ()) + (('posta-sns-certificate.service',) if certificate else ()) + (('posta-owner-ses.service',) if owner_ses else ())
     with tempfile.TemporaryDirectory(prefix="posta-v2-systemd-composition-") as temporary:
         dependencies = Path(temporary)
         offline = closed_application or os.environ.get('POSTA_SYSTEMD_OFFLINE') == '1'
@@ -1653,6 +1849,7 @@ def _outer(domain=False, recovery=False, refuse_mutation=False, application=Fals
             "-e", "POSTA_SYSTEMD_CHECKPOINT_V3_FIXTURE=" + ("1" if checkpoint_v3 else "0"),
             "-e", "POSTA_SYSTEMD_INGRESS_PROOF_FIXTURE=" + ("1" if ingress_proof else "0"),
             "-e", "POSTA_SYSTEMD_OWNER_LAUNCHER_FIXTURE=" + ("1" if owner_launcher else "0"),
+            "-e", "POSTA_SYSTEMD_OWNER_SES_FIXTURE=" + owner_ses,
             "-e", "POSTA_SYSTEMD_INGRESS_WITNESS_STATE=" + witness_state,
             "-e", "POSTA_SYSTEMD_PRODUCTION_PEER_FIXTURE=" + production_peer,
             "-e", "POSTA_SYSTEMD_CHECKPOINT_REFUSE_AUTHORITY=" + ("1" if checkpoint_refuse else "0"),
@@ -1738,6 +1935,9 @@ def _outer(domain=False, recovery=False, refuse_mutation=False, application=Fals
                 print(json.dumps(result, sort_keys=True))
                 return
             states, dependencies = _observe_until_settled(name, extra_units=extra_units)
+            if owner_ses and owner_ses != 'sealed':
+                print(json.dumps(_owner_ses_refusal_probe(name, states, owner_ses), sort_keys=True))
+                return
             if ingress and (production_peer in ('bad-signature', 'bad-open-signature') or not (ingress_proof and witness_state == 'sealed')):
                 # The bootstrap refuses an ingress release without authenticated
                 # succession and a sealed witness (fail closed, before any claim).
@@ -1830,6 +2030,8 @@ print(json.dumps({'observedTimestamps':len(values),'maxObservedGapMicroseconds':
             if checkpoint_v4 and sustained:
                 _live_profile_proof(name, states, live_profile)
             dac = _coordinator_credential_dac_probe(name, states) if sustained else {"denied": False}
+            # Policy 11: probe the live sender before any shutdown probe stops the generation.
+            owner_ses_live = _owner_ses_live_probe(name) if owner_ses and sustained else None
             failed = sorted(
                 unit
                 for unit, state in {**states, **dependencies}.items()
@@ -1995,11 +2197,14 @@ print(json.dumps({'observedTimestamps':len(values),'maxObservedGapMicroseconds':
                     'posta_supervisor_owner_launcher.py', 'posta_supervisor_owner_revision.py',
                     'posta_supervisor_owner_binding.py', 'posta_supervisor_owner_dispatch.py',
                     'posta_owner_login_limiter.py')}
-                if (pinned.get('policyVersion') != 10 or pinned.get('ownerSessionProfile') != 'owner-session-v5'
+                if (pinned.get('policyVersion') != (11 if owner_ses else 10) or pinned.get('ownerSessionProfile') != 'owner-session-v5'
                         or not owner_sources <= set(pinned.get('sources', {}))):
                     raise RuntimeError('policy 10 owner launcher pins missing')
-                print(json.dumps({'ownerLauncherPolicy': 10, 'ownerSourcesPinned': len(owner_sources),
+                print(json.dumps({'ownerLauncherPolicy': pinned.get('policyVersion'), 'ownerSourcesPinned': len(owner_sources),
                                   'ownerLoginLimitPath': pinned.get('ownerLoginLimitPath')}, sort_keys=True))
+            if owner_ses:
+                inert = _owner_ses_inert_check(owner_ses_live, prepared)
+                print(json.dumps(inert, sort_keys=True))
             if not sustained or role_start.returncode != 0 or dac.get("denied") is not True or ((domain or application) and (
                 not result["dispatchDataPathExercised"] or not main_proof
                 or main_proof["consentAuditRows"] != 1 or main_proof["currentEpochRows"] != 1
@@ -2094,6 +2299,10 @@ def main():
         _outer(application=True, diagnostics=True, ingress=True, certificate=True, checkpoint_v3=True, ingress_proof=True)
     elif sys.argv[1:] == ["--owner-launcher-sealed"]:
         _outer(application=True, diagnostics=True, ingress=True, certificate=True, checkpoint_v3=True, ingress_proof=True, owner_launcher=True)
+    elif len(sys.argv) == 2 and sys.argv[1].startswith('--owner-ses-') and sys.argv[1][12:] in OWNER_SES_MODES:
+        # Policy 11 (lote E1, lab only): inert sender over the policy 10 composition.
+        _outer(application=True, diagnostics=True, ingress=True, certificate=True, checkpoint_v3=True,
+               ingress_proof=True, owner_launcher=True, owner_ses=sys.argv[1][12:])
     elif sys.argv[1:] == ["--ingress-proof-production-peer"]:
         _outer(application=True, diagnostics=True, ingress=True, certificate=True, checkpoint_v3=True, ingress_proof=True, production_peer='real')
     elif sys.argv[1:] == ["--ingress-proof-production-peer-open"]:

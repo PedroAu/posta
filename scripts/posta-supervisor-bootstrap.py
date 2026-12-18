@@ -1395,6 +1395,7 @@ def _supervise_allowlisted(stop, notify, *, interval=1, startup_timeout=20, prof
     scope_server = None
     ingress_server = None
     certificate_server = None
+    owner_ses_server = None
     succession = not recovery and getattr(profile, 'succession_adapter', None) is not None
     ingress_required = not recovery and _ingress_profile(profile)
     ingress_session = None
@@ -1490,6 +1491,14 @@ def _supervise_allowlisted(stop, notify, *, interval=1, startup_timeout=20, prof
                 identity=identity, inspect_allowlisted_generation=inspect_allowlisted_generation),
                 profile=profile, generation=generation, before=before, pin=pin, stop=stop)
             profile.certificate_pair = certificate_server
+        # Policy 11 only (E1): the inert sender's FD34 broker. Profiles 4-10
+        # carry no owner_ses_pair_class, so this branch never runs for them.
+        owner_ses_class = getattr(profile, 'owner_ses_pair_class', None)
+        if owner_ses_class is not None and not recovery:
+            owner_ses_server = owner_ses_class(bootstrap=sys.modules.get(__name__) or types.SimpleNamespace(
+                identity=identity, inspect_allowlisted_generation=inspect_allowlisted_generation),
+                profile=profile, generation=generation, before=before, pin=pin, stop=stop)
+            profile.owner_ses_pair = owner_ses_server
         scope_class = getattr(profile, 'operation_scope_server_class', None)
         if scope_class is not None:
             scope_server = scope_class(bootstrap=sys.modules.get(__name__) or types.SimpleNamespace(
@@ -1524,6 +1533,11 @@ def _supervise_allowlisted(stop, notify, *, interval=1, startup_timeout=20, prof
                     raise RuntimeError('supervisor unavailable')
             if certificate_server is not None:
                 certificate_server.poll(converged=converged)
+                if notify('WATCHDOG=1') is not True:
+                    raise RuntimeError('supervisor unavailable')
+            if owner_ses_server is not None:
+                stage = 'owner-ses-pair'
+                owner_ses_server.poll(converged=converged)
                 if notify('WATCHDOG=1') is not True:
                     raise RuntimeError('supervisor unavailable')
             stage = 'role-inspection'
@@ -1597,6 +1611,8 @@ def _supervise_allowlisted(stop, notify, *, interval=1, startup_timeout=20, prof
     finally:
         try:
             try:
+                if owner_ses_server is not None:
+                    owner_ses_server.close()
                 if certificate_server is not None:
                     certificate_server.close()
                 if ingress_server is not None:

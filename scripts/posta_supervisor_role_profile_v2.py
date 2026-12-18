@@ -29,6 +29,12 @@ INGRESS_POLICY_VERSION = 7
 CERTIFICATE_POLICY_VERSION = 8
 INGRESS_PROOF_POLICY_VERSION = 9
 OWNER_LAUNCHER_POLICY_VERSION = 10
+# Policy 11 (lote E1, lab only) = policy 10 + the owner SES sender unit and the
+# supervisor-created FD34 pair. The sender is INERT in E1: its sandbox has no
+# network (PrivateNetwork=yes, AF_UNIX only), the supervisor never writes to
+# FD34, and the veto until the first write and the SES transport (E2) are absent.
+OWNER_SES_POLICY_VERSION = 11
+OWNER_SES_UNIT = 'posta-owner-ses.service'
 OWNER_SESSION_PROFILE = 'owner-session-v5'
 OWNER_LOGIN_LIMIT_PATH = '/var/lib/posta-owner-login-limit/owner-login-limit.sqlite3'
 CERTIFICATE_UNIT = "posta-sns-certificate.service"
@@ -55,9 +61,19 @@ ROLE_IDENTITIES = {
     DIAGNOSTICS_UNIT: ('posta-provider-diagnostics', 'posta-provider-diagnostics'),
     RECEIVER_UNIT: ('posta-receiver', 'posta-receiver'),
     CERTIFICATE_UNIT: ('posta-sns-certificate', 'posta-sns-certificate'),
+    OWNER_SES_UNIT: ('posta-owner-ses', 'posta-owner-ses'),
 }
 
 SANDBOX = {
+    # E1 inertness is enforced here, not trusted from the release: any sender
+    # unit with a network namespace or an IP address family fails closed.
+    OWNER_SES_UNIT: {
+        'UMask': '0077', 'CapabilityBoundingSet': '', 'ReadWritePaths': '',
+        'InaccessiblePaths': '-/var/lib/posta-intake-coordinator -/var/lib/posta-coordinator -/opt/posta/data -/etc/posta/intake',
+        'PrivateTmp': 'yes', 'PrivateDevices': 'yes', 'ProtectControlGroups': 'yes',
+        'PrivateNetwork': 'yes', 'ProtectHome': 'yes', 'ProtectSystem': 'strict',
+        'NoNewPrivileges': 'yes', 'RestrictAddressFamilies': 'AF_UNIX',
+    },
     CERTIFICATE_UNIT: {
         "UMask": "0077", "CapabilityBoundingSet": "", "ReadWritePaths": "",
         "InaccessiblePaths": "-/var/lib/posta-intake-coordinator -/var/lib/posta-coordinator -/opt/posta/data -/etc/posta/intake",
@@ -273,6 +289,9 @@ class RoleProfileV2:
         self.owner_launcher = None
         self.owner_session_profile = None
         self.owner_limit_path = None
+        self.owner_ses_verifier = None
+        self.owner_ses_owner = None
+        self.owner_ses_pair = None
 
     def enable_application(self, verifier):
         _require(self.application_verifier is None and callable(getattr(verifier, 'verify_application_process', None)))
@@ -327,6 +346,23 @@ class RoleProfileV2:
         self.owner_launcher = launcher
         self.owner_session_profile = session_profile
         self.owner_limit_path = limit_path
+
+    def enable_owner_ses(self, verifier):
+        """Policy 11 (E1): select the inert owner SES sender over the policy 10 composition.
+
+        The verifier must measure the sender release; the FD34 pair is created
+        only by the supervisor broker. Nothing here enables a transport.
+        """
+        _require(getattr(self, 'owner_launcher', None) is not None and self.owner_ses_verifier is None
+                 and self.certificate_verifier is not None and self.receiver_verifier is not None
+                 and getattr(self, 'ingress_proof', None) is not None
+                 and callable(getattr(verifier, 'verify_sender_process', None))
+                 and getattr(verifier, 'channel_fd', None) == 34)
+        self.owner_ses_verifier = verifier
+        self.owner_ses_policy_version = OWNER_SES_POLICY_VERSION
+        self.allowed_generation_units = (*UNITS, APPLICATION_UNIT, DIAGNOSTICS_UNIT, RECEIVER_UNIT,
+                                         CERTIFICATE_UNIT, OWNER_SES_UNIT)
+        self.configured_generation_units = self.allowed_generation_units
 
     def owner_login_negotiation(self, anchor_bytes, selection, *, clock_sampler):
         """Derive the profile from the pinned anchor, then create the FD9 charged pair.
@@ -393,7 +429,9 @@ class RoleProfileV2:
             _require(self.certificate_verifier is not None and self.receiver_verifier is not None)
         if getattr(self, 'owner_launcher', None) is not None:
             _require(getattr(self, 'ingress_proof', None) is not None)
-        expected_version = OWNER_LAUNCHER_POLICY_VERSION if getattr(self, 'owner_launcher', None) is not None else INGRESS_PROOF_POLICY_VERSION if getattr(self, 'ingress_proof', None) is not None else CERTIFICATE_POLICY_VERSION if self.certificate_verifier is not None else INGRESS_POLICY_VERSION if self.receiver_verifier is not None else DIAGNOSTICS_POLICY_VERSION if self.diagnostics_verifier is not None else APPLICATION_POLICY_VERSION if self.application_verifier is not None else POLICY_VERSION
+        if getattr(self, 'owner_ses_verifier', None) is not None:
+            _require(getattr(self, 'owner_launcher', None) is not None)
+        expected_version = OWNER_SES_POLICY_VERSION if getattr(self, 'owner_ses_verifier', None) is not None else OWNER_LAUNCHER_POLICY_VERSION if getattr(self, 'owner_launcher', None) is not None else INGRESS_PROOF_POLICY_VERSION if getattr(self, 'ingress_proof', None) is not None else CERTIFICATE_POLICY_VERSION if self.certificate_verifier is not None else INGRESS_POLICY_VERSION if self.receiver_verifier is not None else DIAGNOSTICS_POLICY_VERSION if self.diagnostics_verifier is not None else APPLICATION_POLICY_VERSION if self.application_verifier is not None else POLICY_VERSION
         _require(payload["version"] == expected_version and payload["profile"] == PROFILE)
         units = payload["units"]
         _require(isinstance(units, dict) and set(units) == set(self.configured_generation_units))
@@ -455,7 +493,7 @@ class RoleProfileV2:
 
     @staticmethod
     def _properties(unit):
-        _require(unit in (*UNITS, APPLICATION_UNIT, DIAGNOSTICS_UNIT, RECEIVER_UNIT, CERTIFICATE_UNIT))
+        _require(unit in (*UNITS, APPLICATION_UNIT, DIAGNOSTICS_UNIT, RECEIVER_UNIT, CERTIFICATE_UNIT, OWNER_SES_UNIT))
         result = subprocess.run(
             ["/usr/bin/systemctl", "--system", "show", "--all",
              "--property=" + ",".join(SERVICE_PROPERTIES), unit],
@@ -606,6 +644,10 @@ class RoleProfileV2:
                      else 'node' if command[:1] == ["/proc/self/fd/19"] else 'transitional')
             print(f'activation unit={unit} phase={phase} processes={len(cgroup_processes)}',
                   file=sys.stderr, flush=True)
+        if unit == OWNER_SES_UNIT:
+            return self._inspect_owner_ses(unit, props, main_pid=main_pid, control_pid=control_pid,
+                                           cgroup_processes=cgroup_processes, allow_starting=allow_starting,
+                                           policy=policy, expected_cgroup=expected_cgroup)
         if unit in (APPLICATION_UNIT, DIAGNOSTICS_UNIT, RECEIVER_UNIT, CERTIFICATE_UNIT):
             verifier = self.certificate_verifier if unit == CERTIFICATE_UNIT else self.application_verifier if unit == APPLICATION_UNIT else self.receiver_verifier if unit == RECEIVER_UNIT else self.diagnostics_verifier
             _require(verifier is not None)
@@ -660,6 +702,34 @@ class RoleProfileV2:
             _require(cgroup_processes == frozenset((main_pid,)))
         _require(_proc_cgroup(main_pid).count("0::" + expected_cgroup) == 1)
         return (unit, main_pid, props["InvocationID"], expected_cgroup, frozenset(cgroup_processes))
+
+    def _inspect_owner_ses(self, unit, props, *, main_pid, control_pid, cgroup_processes,
+                           allow_starting, policy, expected_cgroup):
+        """Policy 11 sender: one process, measured release, FD34 from the broker only.
+
+        While the pinned Python launcher still runs (before Node exec) only the
+        launcher is checked and only before convergence. Once Node runs, the
+        complete release check applies and the supervisor's pair must already
+        be established; a sender holding any other FD34 is refused.
+        """
+        verifier = self.owner_ses_verifier
+        _require(verifier is not None and unit == OWNER_SES_UNIT)
+        _require(main_pid > 1 and control_pid == 0 and cgroup_processes == frozenset((main_pid,)))
+        _require(_proc_cgroup(main_pid).count('0::' + expected_cgroup) == 1)
+        starting = _proc_cmdline(main_pid) == list(policy['units'][unit]['ExecStart'][0][1])
+        _require(not starting or allow_starting)
+        if not starting:
+            _require(getattr(self.owner_ses_pair, 'established', False) is True)
+        _require(verifier.verify_sender_process(main_pid, starting=starting) is True)
+        if starting:
+            return None
+        pair = self.owner_ses_pair
+        _require(getattr(pair, 'data_identity', None) is not None
+                 and _proc_fd_identity(main_pid, 34) == pair.data_identity)
+        owner = (main_pid, _proc_starttime(main_pid), props['InvocationID'])
+        _require(self.owner_ses_owner is None or owner == self.owner_ses_owner)
+        self.owner_ses_owner = owner
+        return (unit, main_pid, props['InvocationID'], expected_cgroup, cgroup_processes)
 
     def _validate_coordinator_helpers(self, main_pid, processes, policy):
         helpers = policy.get("helpers") if isinstance(policy, dict) else None

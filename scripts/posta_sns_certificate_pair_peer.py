@@ -29,6 +29,57 @@ def _fail():
     raise RuntimeError('certificate descriptor unavailable')
 
 
+def _supervisor_identity():
+    """Supervisor identity from files only; this process must never spawn.
+
+    The supervisor requires exactly {MainPID} in the calling unit's cgroup, so a
+    systemctl child here is a role-inspection race (corrida-inspecao-cgroup-
+    20261218.md). The invocation link is read before and after, and the exact
+    cgroup, its invocation xattr and the process start time bind the identity.
+    """
+    unit = 'posta-coordinator-supervisor.service'
+    group = '/system.slice/' + unit
+
+    def invocation():
+        value = os.readlink('/run/systemd/units/invocation:' + unit)
+        if re.fullmatch('[a-f0-9]{32}', value) is None:
+            _fail()
+        return value
+
+    before = invocation()
+    directory = '/sys/fs/cgroup' + group
+    with open(directory + '/cgroup.procs', encoding='ascii') as stream:
+        members = stream.read().split()
+    if not members or any(re.fullmatch('[1-9][0-9]*', item) is None for item in members):
+        _fail()
+    if os.getxattr(directory, 'user.invocation_id').decode('ascii') != before:
+        _fail()
+    mains = []
+    for item in members:
+        # The supervisor reaps its own short-lived children while this runs. A
+        # member that vanished or moved between reads cannot be the main process,
+        # so skip it; the main process stays bound by SO_PEERCRED and the final
+        # start-time recheck.
+        try:
+            with open(f'/proc/{item}/stat', encoding='ascii') as stream:
+                fields = stream.read().rsplit(')', 1)[1].split()
+            with open(f'/proc/{item}/cgroup', encoding='ascii') as stream:
+                memberships = stream.read().splitlines()
+        except (FileNotFoundError, ProcessLookupError):
+            continue
+        if len(fields) < 20:
+            _fail()
+        if memberships.count('0::' + group) != 1:
+            if fields[1] == '1':
+                _fail()
+            continue
+        if fields[1] == '1':
+            mains.append((int(item), fields[19]))
+    if len(mains) != 1 or invocation() != before:
+        _fail()
+    return mains[0][0], before, mains[0][1], group
+
+
 def _canonical(value):
     return json.dumps(value, sort_keys=True, separators=(',', ':')).encode('ascii') + b'\n'
 
@@ -95,7 +146,7 @@ def acquire_certificate_descriptor(base, role, artifact_sha256):
         expected_group = grp.getgrnam('posta-sns-certificate-channel').gr_gid
         if not stat.S_ISSOCK(edge.st_mode) or (edge.st_uid, edge.st_gid, stat.S_IMODE(edge.st_mode)) != (0, expected_group, 0o660):
             _fail()
-        supervisor = base._scope_supervisor_identity()
+        supervisor = _supervisor_identity()
         pidfd = os.pidfd_open(supervisor[0], 0)
         channel = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM | socket.SOCK_CLOEXEC)
         channel.settimeout(20)
@@ -134,7 +185,7 @@ def acquire_certificate_descriptor(base, role, artifact_sha256):
         received = -1
         channel.sendall(_canonical(dict(protocol=PROTOCOL, op='installed', requestId=request_id, session=response['session'], fd=CHANNEL_FD)))
         ready, _ = _receive(channel, 0, deadline)
-        if ready != dict(response, op='ready') or base._scope_supervisor_identity() != supervisor or base._identity(edge) != base._identity(os.stat(NAME, dir_fd=directory, follow_symlinks=False)):
+        if ready != dict(response, op='ready') or _supervisor_identity() != supervisor or base._identity(edge) != base._identity(os.stat(NAME, dir_fd=directory, follow_symlinks=False)):
             _fail()
         actual = os.fstat(CHANNEL_FD)
         if (actual.st_dev, actual.st_ino) != (info.st_dev, info.st_ino):

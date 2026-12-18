@@ -67,7 +67,8 @@ spec=importlib.util.spec_from_file_location('peer',sys.argv[1]);m=importlib.util
 m.DIRECTORY=sys.argv[2];m.grp.getgrnam=lambda _:types.SimpleNamespace(gr_gid=0)
 pid=int(sys.argv[3]);inv='a'*32
 start=Path(f'/proc/{pid}/stat').read_text().rsplit(')',1)[1].split()[19]
-base=types.SimpleNamespace(_open_absolute_directory=lambda path,*_:os.open(path,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW),_scope_supervisor_identity=lambda:(pid,inv,start,'/fixture/supervisor'),_identity=lambda x:(x.st_dev,x.st_ino,x.st_mode,x.st_uid,x.st_gid))
+base=types.SimpleNamespace(_open_absolute_directory=lambda path,*_:os.open(path,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW),_identity=lambda x:(x.st_dev,x.st_ino,x.st_mode,x.st_uid,x.st_gid))
+m._supervisor_identity=lambda:(pid,inv,start,'/fixture/supervisor')
 role=sys.argv[4];os.environ['INVOCATION_ID']=('b' if role=='coordinator' else 'c')*32
 fd=m.acquire_ingress_descriptor(base,role,'d'*64)
 print('ready',flush=True)

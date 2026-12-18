@@ -959,7 +959,8 @@ class ProviderDiagnosticsReleaseVerifier(ApplicationReleaseVerifier):
 
 
 class OwnerSesReleaseVerifier(ApplicationReleaseVerifier):
-    """Check a selected sender process. No existing role profile selects it."""
+    """Check a selected sender process. This peer-to-peer form is selected by no
+    role profile; policy 11 (E1) selects SupervisedOwnerSesReleaseVerifier."""
 
     role_name = 'posta-owner-ses'
     launcher_name = 'posta-owner-ses-openat.py'
@@ -1090,3 +1091,34 @@ class OwnerSesReleaseVerifier(ApplicationReleaseVerifier):
             return True
         except (OSError, KeyError, AttributeError, ValueError, struct.error):
             _fail()
+
+
+class SupervisedOwnerSesReleaseVerifier(OwnerSesReleaseVerifier):
+    """Policy 11 (E1): the sender whose FD34 is created only by the supervisor.
+
+    Same release, selection, unit and process checks as the parent. Only the
+    launcher differs: it receives FD34 from the supervisor broker instead of
+    meeting the coordinator, so the pinned helper set is the base launcher,
+    this launcher and the broker peer. There is no coordinator peer in E1 and
+    the sender is inert; nothing here selects or enables a transport.
+    """
+
+    launcher_name = 'posta-owner-ses-supervised-openat.py'
+    helper_names = ('posta-intake-coordinator-openat.py', 'posta-owner-ses-supervised-openat.py',
+                    'posta_owner_ses_pair_peer.py')
+
+    def _load_helper_contracts(self):
+        pins = {}
+        for name in self.helper_names:
+            path = '/opt/posta/libexec/' + name
+            raw, identity = self._open_read(path, 1024 * 1024)
+            if (self.captured.get(path) != raw
+                    or self.manifest['sources'].get(path) != hashlib.sha256(raw).hexdigest()
+                    or stat.S_IMODE(identity[4]) != (0o555 if name.endswith('-openat.py') else 0o444)):
+                _fail()
+            pins[path] = identity
+        return pins
+
+    def verify_sender_peer(self, sender_pid, coordinator_pid):
+        # E1 has no coordinator end on FD34; refuse rather than half-check.
+        _fail()

@@ -37,6 +37,20 @@ V2_ROLES = {
     'posta-witness-egress-main.service': ('posta-witness-egress-main', 'posta-witness-egress-dialer.py'),
     'posta-witness-egress-dlq.service': ('posta-witness-egress-dlq', 'posta-witness-egress-dialer.py'),
 }
+# Policy 11 (E1): the sender unit fragment must be the inert form. The supervisor
+# enforces the network sandbox at runtime; SES credential material is refused here.
+OWNER_SES_UNIT = 'posta-owner-ses.service'
+OWNER_SES_INERT_REQUIRED = (b'PrivateNetwork=yes\n', b'RestrictAddressFamilies=AF_UNIX\n')
+OWNER_SES_INERT_FORBIDDEN = (b'posta-owner-ses-credentials', b'AF_INET', b'LoadCredentialEncrypted=',
+                             b'SetCredential', b'ImportCredential=')
+# Whitelist: exactly these LoadCredential lines, and no directive that joins another
+# network/IPC namespace (which would bypass PrivateNetwork=yes).
+OWNER_SES_CREDENTIAL_LINES = frozenset((
+    b'LoadCredential=posta-owner-ses-release-selection:/etc/posta/intake/posta-owner-ses-release-selection.json',
+    b'LoadCredential=posta-owner-ses-pair-peer-sha256:/etc/posta/intake/posta-owner-ses-pair-peer-sha256',
+    b'LoadCredential=posta-coordinator-launcher-sha256:/etc/posta/intake/posta-coordinator-launcher-sha256',
+))
+OWNER_SES_NAMESPACE_DIRECTIVES = (b'NetworkNamespacePath', b'IPCNamespacePath', b'JoinsNamespaceOf')
 _DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 _FILE_FLAGS = os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK
 _LIMIT = 16 * 1024 * 1024
@@ -130,9 +144,12 @@ def _load_v2_contract():
     return module, hashlib.sha256(raw).hexdigest()
 
 
-def build_v2_manifest(*, application=False, diagnostics=False, succession=False, ingress=False, certificate=False, ingress_witness=None, owner_launcher=False):
+def build_v2_manifest(*, application=False, diagnostics=False, succession=False, ingress=False, certificate=False, ingress_witness=None, owner_launcher=False, owner_ses=False):
     if certificate and not ingress:
         raise RuntimeError("integrity manifest unavailable")
+    # Policy 11 = policy 10 + inert owner SES sender and its supervisor FD34 pair.
+    if owner_ses and not owner_launcher:
+        raise RuntimeError('integrity manifest unavailable')
     # Policy 10 = policy 9 + V5 owner launcher; constants come from the entry.
     if owner_launcher and ingress_witness is None:
         raise RuntimeError('integrity manifest unavailable')
@@ -143,7 +160,9 @@ def build_v2_manifest(*, application=False, diagnostics=False, succession=False,
         raise RuntimeError('integrity manifest unavailable')
     contract, entry_digest = _load_v2_contract()
     interpreter = os.path.realpath(PYTHON)
-    version = 10 if owner_launcher else 9 if ingress_witness is not None else 8 if certificate else 7 if ingress else 6 if diagnostics else 5 if application else 4
+    version = 11 if owner_ses else 10 if owner_launcher else 9 if ingress_witness is not None else 8 if certificate else 7 if ingress else 6 if diagnostics else 5 if application else 4
+    if owner_ses:
+        _require_inert_owner_ses_unit()
     payload = {
         'version': 1, 'profile': 'RoleProfileV2', 'policyVersion': version,
         'interpreter': {'path': interpreter, 'sha256': _digest(interpreter)},
@@ -163,7 +182,30 @@ def build_v2_manifest(*, application=False, diagnostics=False, succession=False,
     return contract.validate_manifest(payload)
 
 
-def build_v2_policy(*, application=False, diagnostics=False, ingress=False, certificate=False, ingress_proof=False, owner_launcher=False):
+def _require_inert_owner_ses_unit():
+    """E1: refuse to measure a sender fragment that could hold SES material or IP sockets."""
+    fd = _open_protected('/etc/systemd/system/' + OWNER_SES_UNIT)
+    try:
+        raw = os.read(fd, 1024 * 1024 + 1)
+    finally:
+        os.close(fd)
+    if (not 0 < len(raw) <= 1024 * 1024 or
+            any(raw.count(item) != 1 for item in OWNER_SES_INERT_REQUIRED) or
+            any(item in raw for item in OWNER_SES_INERT_FORBIDDEN) or
+            not _owner_ses_inert_lines(raw)):
+        raise RuntimeError('integrity manifest unavailable')
+
+
+def _owner_ses_inert_lines(raw):
+    lines = [line.strip() for line in raw.split(b'\n')]
+    credentials = [line for line in lines if line.startswith(b'LoadCredential')]
+    return (set(credentials) == OWNER_SES_CREDENTIAL_LINES and len(credentials) == len(OWNER_SES_CREDENTIAL_LINES) and
+            sum(line.startswith(b'PrivateNetwork') for line in lines) == 1 and
+            sum(line.startswith(b'RestrictAddressFamilies') for line in lines) == 1 and
+            not any(line.startswith(OWNER_SES_NAMESPACE_DIRECTIVES) for line in lines))
+
+
+def build_v2_policy(*, application=False, diagnostics=False, ingress=False, certificate=False, ingress_proof=False, owner_launcher=False, owner_ses=False):
     """Measure fixed commands and identities; never learn an allowlist from /proc.
 
     Must run during administrative maintenance before the V2 manifest is
@@ -178,6 +220,8 @@ def build_v2_policy(*, application=False, diagnostics=False, ingress=False, cert
         raise RuntimeError('integrity manifest unavailable')
     if owner_launcher and not ingress_proof:
         raise RuntimeError('integrity manifest unavailable')
+    if owner_ses and not owner_launcher:
+        raise RuntimeError('integrity manifest unavailable')
     units, artifacts, identities = {}, {}, {}
     roles = dict(V2_ROLES)
     if application or diagnostics:
@@ -188,6 +232,9 @@ def build_v2_policy(*, application=False, diagnostics=False, ingress=False, cert
         roles['posta-receiver.service'] = ('posta-receiver', 'posta-operational-receiver-openat.py')
     if certificate:
         roles['posta-sns-certificate.service'] = ('posta-sns-certificate', 'posta-sns-certificate-service.py')
+    if owner_ses:
+        _require_inert_owner_ses_unit()
+        roles[OWNER_SES_UNIT] = ('posta-owner-ses', 'posta-owner-ses-supervised-openat.py')
     for unit, (user, script) in roles.items():
         uid, gid = pwd.getpwnam(user).pw_uid, grp.getgrnam(user).gr_gid
         if (type(uid) is not int or type(gid) is not int or uid <= 0 or gid <= 0 or
@@ -219,7 +266,7 @@ def build_v2_policy(*, application=False, diagnostics=False, ingress=False, cert
                  'posta-witness-egress-main.socket', 'posta-witness-egress-dlq.socket')
     if ingress:
         fragments += ('posta-receiver.socket',)
-    return {'version': 10 if owner_launcher else 9 if ingress_proof else 8 if certificate else 7 if ingress else 6 if diagnostics else 5 if application else 4, 'profile': 'RoleProfileV2', 'units': units, 'helpers': helpers,
+    return {'version': 11 if owner_ses else 10 if owner_launcher else 9 if ingress_proof else 8 if certificate else 7 if ingress else 6 if diagnostics else 5 if application else 4, 'profile': 'RoleProfileV2', 'units': units, 'helpers': helpers,
             'artifacts': artifacts,
             'fragments': {unit: _digest('/etc/systemd/system/' + unit) for unit in fragments}}
 
@@ -266,9 +313,13 @@ def write_manifest(payload, output=OUTPUT, *, owner=0):
 
 
 def main():
-    if sys.platform != 'linux' or os.geteuid() != 0 or sys.argv[1:] not in ([], ['--v2'], ['--v2-policy'], ['--v2-domain'], ['--v2-domain-policy'], ['--v2-diagnostics'], ['--v2-diagnostics-policy'], ['--v2-ingress'], ['--v2-ingress-policy'], ['--v2-certificate'], ['--v2-certificate-policy'], ['--v3-succession'], ['--v3-ingress-proof-policy'], ['--v3-owner-launcher-policy']) and not (len(sys.argv) == 3 and sys.argv[1] in ('--v3-ingress-proof', '--v3-owner-launcher')):
+    if sys.platform != 'linux' or os.geteuid() != 0 or sys.argv[1:] not in ([], ['--v2'], ['--v2-policy'], ['--v2-domain'], ['--v2-domain-policy'], ['--v2-diagnostics'], ['--v2-diagnostics-policy'], ['--v2-ingress'], ['--v2-ingress-policy'], ['--v2-certificate'], ['--v2-certificate-policy'], ['--v3-succession'], ['--v3-ingress-proof-policy'], ['--v3-owner-launcher-policy'], ['--v3-owner-ses-policy']) and not (len(sys.argv) == 3 and sys.argv[1] in ('--v3-ingress-proof', '--v3-owner-launcher', '--v3-owner-ses')):
         raise RuntimeError('integrity manifest unavailable')
-    if sys.argv[1:] == ['--v3-owner-launcher-policy']:
+    if sys.argv[1:] == ['--v3-owner-ses-policy']:
+        output, payload = V2_POLICY, build_v2_policy(diagnostics=True, ingress=True, certificate=True, ingress_proof=True, owner_launcher=True, owner_ses=True)
+    elif len(sys.argv) == 3 and sys.argv[1] == '--v3-owner-ses':
+        output, payload = V2_OUTPUT, build_v2_manifest(diagnostics=True, succession=True, ingress=True, certificate=True, ingress_witness=sys.argv[2], owner_launcher=True, owner_ses=True)
+    elif sys.argv[1:] == ['--v3-owner-launcher-policy']:
         output, payload = V2_POLICY, build_v2_policy(diagnostics=True, ingress=True, certificate=True, ingress_proof=True, owner_launcher=True)
     elif len(sys.argv) == 3 and sys.argv[1] == '--v3-owner-launcher':
         output, payload = V2_OUTPUT, build_v2_manifest(diagnostics=True, succession=True, ingress=True, certificate=True, ingress_witness=sys.argv[2], owner_launcher=True)
