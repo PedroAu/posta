@@ -350,17 +350,26 @@ class SupervisedExecutablesDoNotSpawnTest(unittest.TestCase):
 
     FORBIDDEN_MODULES = {
         "subprocess", "_posixsubprocess", "multiprocessing", "ctypes", "_ctypes",
-        "pty", "asyncio", "concurrent", "runpy", "code", "pdb",
+        "pty", "asyncio", "concurrent", "runpy", "code", "pdb", "posix",
     }
+    DENIED_REFERENCES = {
+        "exec", "eval", "compile", "__import__", "globals", "locals", "vars", "getattr",
+        "setattr", "delattr", "__builtins__", "builtins",
+    }
+    IMPORTLIB_ALLOWED = {"spec_from_loader", "module_from_spec"}
     FORBIDDEN_OS = {"fork", "forkpty", "system", "popen", "register_at_fork"}
 
     def forbidden_os(self, name):
         return name in self.FORBIDDEN_OS or name.startswith(("spawn", "posix_spawn", "exec"))
 
-    def spawning_calls(self, path, allow_exec=0):
+    def spawning_calls(self, path, allow_exec_in=None):
         tree = ast.parse(Path(path).read_text())
         found = []
         os_names = set()
+        sys_names = set()
+        builtins_names = set()
+        importlib_names = set()
+        util_names = set()
         module_names = {}
         for node in ast.walk(tree):
             if isinstance(node, ast.Import):
@@ -372,6 +381,19 @@ class SupervisedExecutablesDoNotSpawnTest(unittest.TestCase):
                         module_names[bound] = root
                     if root == "os":
                         os_names.add(bound)
+                    if root == "importlib":
+                        if not (allow_exec_in and alias.name == "importlib.util"):
+                            found.append(f"import {alias.name}")
+                        if alias.name == "importlib.util" and alias.asname:
+                            util_names.add(alias.asname)
+                        else:
+                            importlib_names.add(bound)
+                    if root == "builtins":
+                        found.append(f"import {alias.name}")
+                    if root == "sys":
+                        sys_names.add(bound)
+                    if root == "builtins":
+                        builtins_names.add(bound)
             elif isinstance(node, ast.ImportFrom):
                 root = (node.module or "").split(".")[0]
                 if root in self.FORBIDDEN_MODULES:
@@ -380,27 +402,141 @@ class SupervisedExecutablesDoNotSpawnTest(unittest.TestCase):
                     found += [f"from os import {a.name}" for a in node.names
                               if self.forbidden_os(a.name) or a.name == "*"]
                 elif root == "importlib":
-                    found += [f"from importlib import {a.name}" for a in node.names
-                              if a.name in {"import_module", "*"}]
-        exec_calls = 0
+                    found.append(f"from importlib import {', '.join(a.name for a in node.names)}")
+                elif root == "sys":
+                    found += [f"from sys import {a.name}" for a in node.names
+                              if a.name in {"modules", "*"}]
+                elif root == "builtins":
+                    found += [f"from builtins import {a.name}" for a in node.names
+                              if a.name in {"exec", "eval", "compile", "__import__", "*"}]
+        parents = {child: parent for parent in ast.walk(tree) for child in ast.iter_child_nodes(parent)}
+        dangerous_names = os_names | set(module_names)
+        exec_calls = []
         for node in ast.walk(tree):
             if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name):
-                if node.value.id in os_names and self.forbidden_os(node.attr):
+                base = node.value.id
+                if base in os_names and self.forbidden_os(node.attr):
                     found.append(f"os.{node.attr}")
-                if node.value.id == "importlib" and node.attr == "import_module":
-                    found.append("importlib.import_module")
+                if base in dangerous_names and node.attr == "__dict__":
+                    found.append("os.__dict__")
+                if base in builtins_names and node.attr in {"exec", "eval", "compile", "__import__"}:
+                    found.append(f"builtins.{node.attr}")
+                if base in sys_names and node.attr == "modules":
+                    found.append("sys.modules")
             elif isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
                 name = node.func.id
                 if name in {"__import__", "eval"}:
                     found.append(f"{name}()")
+                elif name == "vars":
+                    found.append("vars()")
                 elif name == "exec":
-                    exec_calls += 1
+                    exec_calls.append(node)
                 elif name == "getattr" and node.args and isinstance(node.args[0], ast.Name) \
-                        and node.args[0].id in os_names | set(module_names):
+                        and node.args[0].id in dangerous_names:
                     found.append("getattr(os-or-forbidden-module)")
-        if exec_calls > allow_exec:
-            found.append("exec()")
+        # importlib is limited to building an empty module for the pinned exec;
+        # nothing may load, execute or import through it, under any alias.
+        for _ in range(4):
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Assign) and len(node.targets) == 1 \
+                        and isinstance(node.targets[0], ast.Name):
+                    value, target = node.value, node.targets[0].id
+                    if isinstance(value, ast.Name) and value.id in importlib_names:
+                        importlib_names.add(target)
+                    elif isinstance(value, ast.Name) and value.id in util_names:
+                        util_names.add(target)
+                    elif isinstance(value, ast.Attribute) and isinstance(value.value, ast.Name) \
+                            and value.value.id in importlib_names and value.attr == "util":
+                        util_names.add(target)
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Attribute):
+                inner = node.value
+                is_util = (isinstance(inner, ast.Name) and inner.id in util_names) or (
+                    isinstance(inner, ast.Attribute) and isinstance(inner.value, ast.Name)
+                    and inner.value.id in importlib_names and inner.attr == "util")
+                if isinstance(inner, ast.Name) and inner.id in importlib_names and node.attr != "util":
+                    found.append(f"importlib.{node.attr}")
+                elif is_util and node.attr not in self.IMPORTLIB_ALLOWED:
+                    found.append(f"importlib.util.{node.attr}")
+                elif node.attr in {"exec_module", "load_module", "import_module"}:
+                    found.append(f"{node.attr}")
+                if isinstance(inner, ast.Name) and inner.id in importlib_names and node.attr == "util":
+                    parent = parents.get(node)
+                    if not (isinstance(parent, ast.Attribute) and parent.value is node) \
+                            and not (isinstance(parent, ast.Assign) and parent.value is node):
+                        found.append("importlib reference util")
+            elif isinstance(node, ast.Name) and node.id in importlib_names | util_names \
+                    and isinstance(node.ctx, ast.Load):
+                parent = parents.get(node)
+                if not (isinstance(parent, ast.Attribute) and parent.value is node) \
+                        and not (isinstance(parent, ast.Assign) and parent.value is node):
+                    found.append(f"importlib reference {node.id}")
+        # Deny by reference: no name that reaches exec/eval/compile/import machinery
+        # or the namespaces may appear outside the exact pinned call and the exact
+        # getattr(<name>, <name>) / getattr(socket, "<const>", -1) sites.
+        permitted = set()
+        for call in exec_calls:
+            if allow_exec_in and self.is_pinned_exec(call, parents, allow_exec_in):
+                permitted.add(call.func)
+                permitted.add(call.args[0].func)
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) \
+                    and node.func.id == "getattr" and self.is_plain_getattr(node, dangerous_names):
+                permitted.add(node.func)
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Name) and node.id in self.DENIED_REFERENCES and node not in permitted:
+                label = {"exec": "exec()", "eval": "eval()", "compile": "compile()",
+                         "__import__": "__import__()", "vars": "vars()"}.get(node.id)
+                found.append(label or f"reference {node.id}")
+        allowed = []
+        for call in exec_calls:
+            if allow_exec_in and self.is_pinned_exec(call, parents, allow_exec_in):
+                allowed.append(call)
+            else:
+                found.append("exec()")
+        if allow_exec_in and len(allowed) != 1:
+            found.append("pinned exec count")
+        allowed_compiles = {call.args[0] for call in allowed}
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) \
+                    and node.func.id == "compile" and node not in allowed_compiles:
+                found.append("compile()")
         return found
+
+    @staticmethod
+    def is_plain_getattr(call, dangerous_names):
+        args = call.args
+        if call.keywords or len(args) not in (2, 3) or not isinstance(args[0], ast.Name) \
+                or args[0].id in dangerous_names:
+            return False
+        if len(args) == 2:
+            return isinstance(args[1], ast.Name)
+        return (args[0].id == "socket" and isinstance(args[1], ast.Constant)
+                and isinstance(args[1].value, str) and isinstance(args[2], ast.UnaryOp)
+                and isinstance(args[2].op, ast.USub) and isinstance(args[2].operand, ast.Constant))
+
+    @staticmethod
+    def is_pinned_exec(call, parents, function_name):
+        """Exactly exec(compile(source, CORE_PATH, "exec"), <namespace>) in function_name."""
+        inner = call.args[0] if len(call.args) == 2 and not call.keywords else None
+        if not (isinstance(inner, ast.Call) and isinstance(inner.func, ast.Name)
+                and inner.func.id == "compile" and not inner.keywords and len(inner.args) == 3):
+            return False
+        source, path, mode = inner.args
+        if not (isinstance(source, ast.Name) and source.id == "source"
+                and isinstance(path, ast.Name) and path.id == "CORE_PATH"
+                and isinstance(mode, ast.Constant) and mode.value == "exec"):
+            return False
+        namespace = call.args[1]
+        if not (isinstance(namespace, ast.Attribute) and namespace.attr == "__dict__"
+                and isinstance(namespace.value, ast.Name) and namespace.value.id == "module"):
+            return False
+        node = call
+        while node in parents:
+            node = parents[node]
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                return node.name == function_name
+        return False
 
     def test_unit_executables_except_coordinator_launcher_do_not_spawn(self):
         units = ROOT / "infra/aws/candidates/paired"
@@ -417,16 +553,15 @@ class SupervisedExecutablesDoNotSpawnTest(unittest.TestCase):
         scripts = ROOT / "scripts"
         # The observer executes the pinned core from captured bytes (one exec);
         # that core runs in the same cgroup, so it is scanned as well.
-        self.assertIn("exec(compile(source, CORE_PATH", (scripts / "posta-witness-observe-service.py").read_text())
         targets = {
-            "posta-witness-observe-service.py": 1,
-            "posta-witness-observe-unix.py": 0,
-            "posta-witness-egress-dialer.py": 0,
-            "posta-authority-egress-dialer.py": 0,
+            "posta-witness-observe-service.py": "load_core",
+            "posta-witness-observe-unix.py": None,
+            "posta-witness-egress-dialer.py": None,
+            "posta-authority-egress-dialer.py": None,
         }
-        for name, allowed_exec in targets.items():
+        for name, allowed_function in targets.items():
             with self.subTest(name=name):
-                self.assertEqual(self.spawning_calls(scripts / name, allowed_exec), [])
+                self.assertEqual(self.spawning_calls(scripts / name, allowed_function), [])
 
     def test_guard_detects_spawn_variants(self):
         samples = {
@@ -445,6 +580,21 @@ class SupervisedExecutablesDoNotSpawnTest(unittest.TestCase):
             "__import__('subprocess')": "__import__()",
             "import importlib\nimportlib.import_module('subprocess')": "importlib.import_module",
             "exec('1')": "exec()",
+            "import posix\nposix.fork()": "import posix",
+            "from posix import fork": "from posix import",
+            "import sys\nsys.modules['subprocess']": "sys.modules",
+            "from sys import modules": "from sys import modules",
+            "import os\nvars(os)['fork']()": "vars()",
+            "import os\nos.__dict__['fork']()": "os.__dict__",
+            "import posix\nposix.__dict__": "os.__dict__",
+            "import builtins\nbuiltins.exec('1')": "builtins.exec",
+            "import builtins as b\nb.eval('1')": "builtins.eval",
+            "import importlib.util\nimportlib.util.spec_from_file_location('x', 'y')": "importlib.util.spec_from_file_location",
+            "import importlib\nm.exec_module(x)": "exec_module",
+            "import importlib.util\nm = importlib.util.module_from_spec(s)\nm.exec_module(m)": "exec_module",
+            "from importlib import util": "from importlib import util",
+            "import importlib\nimportlib.import_module('x')": "import importlib",
+            "x = compile('1', 'f', 'exec')": "compile()",
         }
         with tempfile.TemporaryDirectory() as directory:
             for source, expected in samples.items():
@@ -455,6 +605,95 @@ class SupervisedExecutablesDoNotSpawnTest(unittest.TestCase):
             sample = Path(directory) / "clean.py"
             sample.write_text("import os\nos.getpid()\n")
             self.assertEqual(self.spawning_calls(sample), [])
+
+    PINNED = (
+        "CORE_PATH = 'x'\n"
+        "def load_core():\n"
+        "    source = b''\n"
+        "    module = object()\n"
+        "    exec(compile(source, CORE_PATH, \"exec\"), module.__dict__)\n"
+    )
+
+    def scan(self, source, allowed="load_core"):
+        with tempfile.TemporaryDirectory() as directory:
+            sample = Path(directory) / "x.py"
+            sample.write_text(source)
+            return self.spawning_calls(sample, allowed)
+
+    def test_pinned_exec_is_accepted_only_as_exact_ast_call(self):
+        self.assertEqual(self.scan(self.PINNED), [])
+        # The real observer carries the same shape.
+        self.assertEqual(set(self.scan(self.PINNED, None)), {"exec()", "compile()"})
+
+    def test_comment_or_string_cannot_bypass_the_exec_guard(self):
+        for decoy in (
+            "# exec(compile(source, CORE_PATH, \"exec\")\nexec(\"import subprocess\")\n",
+            "'exec(compile(source, CORE_PATH, \"exec\")'\nexec('import subprocess')\n",
+        ):
+            with self.subTest(decoy=decoy):
+                self.assertIn("exec()", self.scan(decoy))
+                self.assertIn("pinned exec count", self.scan(decoy))
+        # A comment alongside the legitimate exec does not add an allowance.
+        self.assertIn("exec()", self.scan(
+            self.PINNED + "# exec(compile(source, CORE_PATH, \"exec\")\nexec('1')\n"))
+
+    def test_second_or_misplaced_or_altered_exec_is_refused(self):
+        self.assertIn("exec()", self.scan(self.PINNED + "def other():\n    exec('1')\n"))
+        self.assertIn("exec()", self.scan(
+            self.PINNED + "def other(source, module):\n"
+            "    exec(compile(source, CORE_PATH, \"exec\"), module.__dict__)\n"))
+        for altered in (
+            "exec(compile(other, CORE_PATH, \"exec\"), module.__dict__)",
+            "exec(compile(source, 'x', \"exec\"), module.__dict__)",
+            "exec(compile(source, CORE_PATH, \"eval\"), module.__dict__)",
+            "exec(compile(source, CORE_PATH, \"exec\"), globals())",
+            "exec(compile(source, CORE_PATH, \"exec\"))",
+        ):
+            with self.subTest(altered=altered):
+                source = self.PINNED.replace(
+                    "exec(compile(source, CORE_PATH, \"exec\"), module.__dict__)", altered)
+                self.assertTrue(self.scan(source))
+        self.assertIn("eval()", self.scan(self.PINNED + "eval('1')\n"))
+        self.assertIn("compile()", self.scan(self.PINNED + "compile('1', 'f', 'exec')\n"))
+
+    def test_reference_and_alias_bypasses_are_refused(self):
+        cases = {
+            "alias": "e = exec\ne('import os')\n",
+            "alias_in_function": "def f(s):\n    g = exec\n    g(s)\n",
+            "getattr_builtins": "import builtins\ngetattr(builtins,'exec')('1')\n",
+            "builtins_alias": "import builtins\nb=builtins\nb.exec('1')\n",
+            "dunder_subscript": "__builtins__['exec']('1')\n",
+            "dunder_attr": "__builtins__.exec('1')\n",
+            "globals_concat": "globals()['ev'+'al']('1')\n",
+            "locals_subscript": "locals()['exec']('1')\n",
+            "setattr": "import os\nsetattr(os, 'x', 1)\n",
+            "getattr_string": "x = getattr\nx(object, 'y')\n",
+            "getattr_constant": "getattr(object, 'exec')\n",
+            "eval_alias": "f = eval\nf('1')\n",
+            "import_alias": "f = __import__\nf('subprocess')\n",
+            "compile_alias": "c = compile\n",
+            "from_builtins": "from builtins import exec as e\ne('1')\n",
+            "util_alias_find_spec": "import importlib.util as u\nu.find_spec('subprocess')\n",
+            "util_alias_resolve": "import importlib.util as u\nu.resolve_name('x', None)\n",
+            "importlib_alias": "import importlib as i\ni.import_module('subprocess')\n",
+            "util_via_assign": "import importlib.util\nu = importlib.util\nu.find_spec('x')\n",
+            "importlib_via_assign": "import importlib\ni = importlib\ni.util.find_spec('x')\n",
+            "util_passed_out": "import importlib.util\nhelper(importlib.util)\n",
+        }
+        for name, extra in cases.items():
+            with self.subTest(name=name):
+                self.assertTrue(self.scan(self.PINNED + extra), name)
+        # Allowed use through an alias stays accepted for the pinned file only.
+        ok = self.PINNED.replace("CORE_PATH = 'x'", "import importlib.util as u\nCORE_PATH = 'x'") + \
+            "m = u.module_from_spec(u.spec_from_loader('n', loader=None))\n"
+        self.assertEqual(self.scan(ok), [])
+        self.assertTrue(self.scan(ok, None))
+
+    def test_real_observer_exec_is_the_single_pinned_call(self):
+        tree = ast.parse((ROOT / "scripts/posta-witness-observe-service.py").read_text())
+        calls = [n for n in ast.walk(tree) if isinstance(n, ast.Call)
+                 and isinstance(n.func, ast.Name) and n.func.id == "exec"]
+        self.assertEqual(len(calls), 1)
 
 
 if __name__ == "__main__":

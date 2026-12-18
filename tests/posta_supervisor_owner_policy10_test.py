@@ -231,6 +231,54 @@ class RoleProfilePolicy10Tests(TestCase):
         with self.assertRaises(RuntimeError):
             self.profile().owner_login_negotiation(V5_ANCHOR, selection_for(V5_ANCHOR), clock_sampler=Mock())
 
+    def test_unexpected_launcher_exception_is_normalized_before_any_pair(self):
+        value = self.enable(self.profile())
+
+        class Unexpected(Exception):
+            pass
+
+        for error in (Unexpected('secret detail'), KeyError('k'), OSError('o')):
+            with self.subTest(error=type(error).__name__), \
+                    patch.object(self.launcher, 'select_owner_profile_from_anchor', side_effect=error), \
+                    patch.object(R.socket, 'socketpair', side_effect=AssertionError('pair created')):
+                with self.assertRaises(RuntimeError) as caught:
+                    value.owner_login_negotiation(V5_ANCHOR, selection_for(V5_ANCHOR), clock_sampler=Mock())
+                self.assertNotIsInstance(caught.exception, Unexpected)
+                self.assertNotIn('secret', str(caught.exception))
+                self.assertIsNone(caught.exception.__cause__)
+
+    def test_profile_and_negotiation_use_the_selection_object_the_supervisor_passes(self):
+        # Structural: the only selection input is the supervisor-captured argument;
+        # no request payload parameter exists and the same object reaches both launcher calls.
+        import inspect
+        self.assertEqual(list(inspect.signature(R.RoleProfileV2.owner_login_negotiation).parameters),
+                         ['self', 'anchor_bytes', 'selection', 'clock_sampler'])
+        value = self.enable(self.profile())
+        pinned = selection_for(V5_ANCHOR)
+        request_supplied = dict(pinned, archive=dict(pinned['archive'], anchorSha256='0' * 64))
+        seen = []
+        real_profile = self.launcher.select_owner_profile_from_anchor
+        real_negotiation = self.launcher.select_owner_negotiation
+
+        def profile_spy(anchor, selection):
+            seen.append(selection)
+            return real_profile(anchor, selection)
+
+        def negotiation_spy(profile, selection, **kwargs):
+            seen.append(selection)
+            return real_negotiation(profile, selection, **kwargs)
+
+        with patch.object(self.launcher, 'select_owner_profile_from_anchor', side_effect=profile_spy), \
+                patch.object(self.launcher, 'select_owner_negotiation', side_effect=negotiation_spy):
+            owner, application = value.owner_login_negotiation(V5_ANCHOR, pinned, clock_sampler=Mock())
+            self.addCleanup(application.close)
+            self.addCleanup(owner._login_peer[0].close)
+            self.assertEqual(len(seen), 3)  # profile, then the pair's own re-derivation + negotiation
+            self.assertTrue(all(item is pinned for item in seen))
+            self.assertFalse(any(item is request_supplied for item in seen))
+            with self.assertRaises(RuntimeError):
+                value.owner_login_negotiation(V5_ANCHOR, request_supplied, clock_sampler=Mock())
+
     def test_enable_refuses_ingress_closed_v4_profile_or_other_limiter(self):
         closed = self.profile(ingress=False)
         with self.assertRaises(RuntimeError):

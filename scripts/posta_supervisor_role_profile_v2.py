@@ -340,7 +340,7 @@ class RoleProfileV2:
         _require(launcher is not None and not getattr(self.release_verifier, 'recovery_only', False))
         try:
             profile = launcher.select_owner_profile_from_anchor(anchor_bytes, selection)
-        except (RuntimeError, TypeError, ValueError):
+        except Exception:
             raise _unavailable() from None
         _require(profile == self.owner_session_profile == OWNER_SESSION_PROFILE)
         application, supervisor = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
