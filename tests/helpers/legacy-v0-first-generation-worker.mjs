@@ -15,7 +15,7 @@ import { sealClone, writePhase } from './legacy-v0-first-generation-local.mjs';
 
 const restoreLab = /^posta-v0-first-restore-[a-z0-9]{6}$/i.test(basename(process.cwd()));
 
-function init(reviews, witnessDirectory) {
+function init(reviews, witnessDirectory, externalDirectory) {
   requireProof(!readdirSync('.').length);
   const { publicKey, privateKey } = generateKeyPairSync('ed25519');
   const authority = publicId(publicKey);
@@ -29,16 +29,18 @@ function init(reviews, witnessDirectory) {
   } finally { db.close(); }
   const { dev, ino } = lstatSync('record.sqlite', { bigint: true });
   const revocation = restoreLab ? initRevocation(witnessDirectory, authority) : undefined;
-  save('pins', JSON.stringify({ reviews, authority, revocation, dev: String(dev), ino: String(ino) }));
+  const external = restoreLab ? initRevocation(externalDirectory, authority, 'external') : undefined;
+  save('pins', JSON.stringify({ reviews, authority, revocation, external, dev: String(dev), ino: String(ino) }));
   return { authority };
 }
 
 function registry(request) {
   const { action, input, nonce, crash } = request;
   const registryPins = JSON.parse(readFileSync('pins', 'utf8'));
-  const { revocation } = registryPins;
-  requireProof(restoreLab === (revocation !== undefined));
-  if (restoreLab) requireProof(revocation.authority === registryPins.authority);
+  const { revocation, external } = registryPins;
+  requireProof(restoreLab === (revocation !== undefined) && restoreLab === (external !== undefined));
+  if (restoreLab) requireProof(revocation.authority === registryPins.authority && external.authority === registryPins.authority &&
+    revocation.kind === 'local' && external.kind === 'external' && revocation.witness !== external.witness);
   const review = registryPins.reviews.find(p => p.observed === input?.request?.body);
   const pins = { ...review, authority: registryPins.authority };
   requireProof(action === 'observe' || review);
@@ -55,7 +57,8 @@ function registry(request) {
       if (!restoreLab) return;
       requireProof([0,1,2,3].includes(revision));
       const state = revision < 2 ? ['0','-','-','-'] : revision === 2 ? ['2',t,f,'-'] : ['3',t,input.f,f];
-      checkRevocation(revocation, state, signer);
+      // External first: it is the witness that survives local disk rollback.
+      for (const pin of [external, revocation]) checkRevocation(pin, state, signer);
     }
     check(prior);
     function commit(revision, body) {
@@ -170,7 +173,7 @@ try {
     result = await reopen(data);
   } else {
     requireProof(restoreLab || /^posta-v0-first-authority-[a-z0-9]{6}$/i.test(basename(root)));
-    result = data.action === 'init' ? init(data.pins, data.witnessDirectory) : registry(data);
+    result = data.action === 'init' ? init(data.pins, data.witnessDirectory, data.externalDirectory) : registry(data);
   }
   process.stdout.write(JSON.stringify(result));
 } catch {

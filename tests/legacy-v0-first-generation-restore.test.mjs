@@ -19,8 +19,9 @@ async function fixture(t) {
   const { pins, key, reviewer, evidence, sign } = await prepare(t, owner);
   const authority = directory(t, 'posta-v0-first-restore-');
   const witness = directory(t, 'posta-v0-first-revocation-');
+  const external = directory(t, 'posta-v0-first-revocation-');
   const clone = directory(t, 'posta-v0-first-clone-');
-  const { authority:id } = invoke(authority, { action:'init', pins:[pins], witnessDirectory:basename(witness) });
+  const { authority:id } = invoke(authority, { action:'init', pins:[pins], witnessDirectory:basename(witness), externalDirectory:basename(external) });
   const lab = openController({ pins, key, reviewer, evidence, initial:sign(id), authority, clone });
   t.after(lab.close);
   const intent = lab.load();
@@ -66,7 +67,7 @@ async function fixture(t) {
     try { return db.prepare('SELECT writer FROM effects').all().map(row => row.writer); }
     finally { db.close(); }
   }
-  return { lab, input, authority, clone, witness, id, authorize, call, old, database, effects };
+  return { lab, input, authority, clone, witness, external, id, authorize, call, old, database, effects };
 }
 
 test('AC4 restore: both original roles must authorize the exact successor, including inode and signer', async t => {
@@ -175,8 +176,8 @@ test('AC4 restore: interruption after retirement but before commit keeps both wr
   assert.deepEqual(effects(), []);
 });
 
-function witnessOf(authority) {
-  return JSON.parse(readFileSync(join(authority, 'pins'), 'utf8')).revocation;
+function witnessOf(authority, kind = 'revocation') {
+  return JSON.parse(readFileSync(join(authority, 'pins'), 'utf8'))[kind];
 }
 
 function refuseBoth({ call, old, effects, input, lab }, { change, probe }) {
@@ -260,4 +261,61 @@ test('AC4 revocation: loss after independent retirement and before the local mar
   verifyRevocation(pin, nonce, ['3', input.t, input.f, next.receipt], readRevocation(pin, nonce));
   refuseBoth(lab, next);
   assert.deepEqual(inventory(authority), before);
+});
+
+test('AC4 external witness: joint rollback of authority and local witness is refused when the external one is ahead', async t => {
+  const lab = await fixture(t);
+  const { input, authority, witness, external, effects } = lab;
+  const { call } = lab;
+  const next = lab.authorize();
+  const local = witnessOf(authority);
+  const remote = witnessOf(authority, 'external');
+  assert.notEqual(local.witness, remote.witness);
+  const bound = ['2', input.t, input.f, '-'];
+  const current = ['3', input.t, input.f, next.receipt];
+  const nonce = challenge();
+  // Each kind signs under its own domain: a reply cannot cross witnesses.
+  const stale = readRevocation(remote, nonce);
+  verifyRevocation(remote, nonce, bound, stale);
+  assert.throws(() => verifyRevocation({ ...remote, kind:'local' }, nonce, bound, stale));
+  const localPath = join(witness, 'revocation.sqlite');
+  const localBefore = readFileSync(localPath);
+  const localInode = lstatSync(localPath, { bigint:true }).ino;
+  const path = join(authority, 'record.sqlite');
+  const previous = readFileSync(path);
+  assert.equal(call({ action:'replace', change:next.change }).revision, 3);
+  assert.deepEqual(call(next.probe), { recorded:true });
+  const ahead = challenge();
+  verifyRevocation(remote, ahead, current, readRevocation(remote, ahead));
+  // Roll back everything on the authority side and the local witness, same inodes.
+  writeFileSync(path, previous, { flush:true });
+  unlinkSync(join(authority, 'retired'));
+  writeFileSync(localPath, localBefore, { flush:true });
+  assert.equal(lstatSync(localPath, { bigint:true }).ino, localInode);
+  const check = challenge();
+  verifyRevocation(local, check, bound, readRevocation(local, check));
+  const kept = inventory(external);
+  const rolled = inventory(authority);
+  // Control: without the external witness the rolled-back pair is self-consistent.
+  // With it, the old writer, the successor and a repeat handoff stay closed.
+  refuseBoth(lab, next);
+  assert.deepEqual(effects(), []);
+  assert.deepEqual(inventory(external), kept);
+  assert.deepEqual(inventory(authority), rolled);
+});
+
+test('AC4 external witness: loss of the external record blocks both bindings without recreating it', async t => {
+  const lab = await fixture(t);
+  const { authority, external, call } = lab;
+  const next = lab.authorize();
+  const pin = witnessOf(authority, 'external');
+  const path = join(external, 'revocation.sqlite');
+  const offline = path + '.offline';
+  renameSync(path, offline);
+  const before = inventory(external);
+  assert.throws(() => readRevocation(pin, challenge()));
+  refuseBoth(lab, next);
+  assert.deepEqual(inventory(external), before);
+  renameSync(offline, path);
+  assert.equal(call({ action:'replace', change:next.change }).revision, 3);
 });

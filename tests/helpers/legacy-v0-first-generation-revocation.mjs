@@ -1,5 +1,10 @@
 // Story 1.1.2, offline only. One dedicated process per request. This database
 // and its signing key are outside the simulated authority disk rollback.
+// Witness interface (same for both kinds): readRevocation(pin, nonce) returns a
+// state signed over a fresh nonce; checkRevocation(pin, expected, signer) reads
+// or advances it. Freshness, installation scope and a monotonic revision follow
+// the ingress-proof observation (nonce, installationId, witnessRevision). The
+// 'external' kind is a local stand-in for the future independent-account service.
 import { spawnSync } from 'node:child_process';
 import { createPrivateKey, createPublicKey, generateKeyPairSync, randomBytes } from 'node:crypto';
 import { lstatSync, readFileSync, readdirSync, realpathSync } from 'node:fs';
@@ -13,8 +18,12 @@ const hash = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
 const directory = /^posta-v0-first-revocation-[a-z0-9]{6}$/i;
 const file = 'revocation.sqlite';
 const empty = ['0', '-', '-', '-'];
+const kinds = ['local', 'external'];
+const tag = (pin, op) => `POSTA_TEST_V0_REVOCATION_${pin.kind.toUpperCase()}_${op}_V1`;
 
-function statement(domain, { authority, witness }, nonce, state) {
+function statement(op, { authority, witness, kind }, nonce, state) {
+  requireProof(kinds.includes(kind));
+  const domain = tag({ kind }, op);
   const [revision, attempt, original, successor] = state;
   requireProof(hash(nonce) && state.length === 4 && (canonical(state) === canonical(empty) ||
     (hash(attempt) && hash(original) && ((revision === '2' && successor === '-') ||
@@ -34,10 +43,11 @@ function invoke(name, request) {
   return JSON.parse(child.stdout);
 }
 
-export function initRevocation(name, authority) {
-  const { witness, dev, ino } = invoke(name, { action:'init', authority });
+export function initRevocation(name, authority, kind = 'local') {
+  requireProof(kinds.includes(kind));
+  const { witness, dev, ino } = invoke(name, { action:'init', authority, kind });
   requireProof(witness !== authority);
-  return { name, authority, witness, dev, ino };
+  return { name, authority, witness, dev, ino, kind };
 }
 
 export function readRevocation(pin, nonce) {
@@ -46,14 +56,14 @@ export function readRevocation(pin, nonce) {
 
 export function verifyRevocation(pin, nonce, expected, reply) {
   requireProof(canonical(reply.state) === canonical(expected));
-  authenticate(pin.witness, statement('POSTA_TEST_V0_REVOCATION_CURRENT_V1', pin, nonce, expected), reply.signature);
+  authenticate(pin.witness, statement('CURRENT', pin, nonce, expected), reply.signature);
 }
 
 export function checkRevocation(pin, expected, signer) {
   const nonce = randomBytes(32).toString('hex');
   const reply = signer ? invoke(pin.name, {
     action:'advance', pin, nonce, state:expected,
-    signature:signStatement(statement('POSTA_TEST_V0_REVOCATION_ADVANCE_V1', pin, nonce, expected), signer),
+    signature:signStatement(statement('ADVANCE', pin, nonce, expected), signer),
   }) : readRevocation(pin, nonce);
   verifyRevocation(pin, nonce, expected, reply);
 }
@@ -64,7 +74,7 @@ function identity() {
   return { dev:String(stat.dev), ino:String(stat.ino) };
 }
 
-function serve({ action, authority, pin, nonce, state, signature }) {
+function serve({ action, authority, kind, pin, nonce, state, signature }) {
   const root = process.cwd();
   requireProof(process.argv.length === 2 && dirname(root) === realpathSync(tmpdir()) &&
     directory.test(basename(root)) && (lstatSync(root).mode & 0o777) === 0o700);
@@ -73,8 +83,9 @@ function serve({ action, authority, pin, nonce, state, signature }) {
     const { privateKey, publicKey } = generateKeyPairSync('ed25519');
     const db = new DatabaseSync(file);
     try {
-      db.exec('PRAGMA synchronous=FULL; CREATE TABLE slot(id INTEGER PRIMARY KEY CHECK(id=1), authority TEXT, role BLOB, state TEXT)');
-      db.prepare('INSERT INTO slot VALUES(1,?,?,?)').run(authority,
+      db.exec('PRAGMA synchronous=FULL; CREATE TABLE slot(id INTEGER PRIMARY KEY CHECK(id=1), authority TEXT, kind TEXT, role BLOB, state TEXT)');
+      requireProof(kinds.includes(kind));
+      db.prepare('INSERT INTO slot VALUES(1,?,?,?,?)').run(authority, kind,
         privateKey.export({ type:'pkcs8', format:'der' }), canonical(empty));
       return { witness:publicId(publicKey), ...identity() };
     } finally { db.close(); }
@@ -86,11 +97,11 @@ function serve({ action, authority, pin, nonce, state, signature }) {
     db.exec('PRAGMA trusted_schema=OFF; PRAGMA synchronous=FULL');
     if (action === 'advance') db.exec('BEGIN IMMEDIATE');
     else requireProof(action === 'query');
-    const row = db.prepare('SELECT authority,role,state FROM slot WHERE id=1').get();
+    const row = db.prepare('SELECT authority,kind,role,state FROM slot WHERE id=1').get();
     const role = createPrivateKey({ key:row.role, type:'pkcs8', format:'der' });
-    requireProof(row.authority === pin.authority && publicId(createPublicKey(role)) === pin.witness);
+    requireProof(row.authority === pin.authority && row.kind === pin.kind && publicId(createPublicKey(role)) === pin.witness);
     if (action === 'advance') {
-      authenticate(pin.authority, statement('POSTA_TEST_V0_REVOCATION_ADVANCE_V1', pin, nonce, state), signature);
+      authenticate(pin.authority, statement('ADVANCE', pin, nonce, state), signature);
       requireProof(state[0] === '2' || state[0] === '3');
       const previous = state[0] === '2' ? empty : ['2', state[1], state[2], '-'];
       requireProof(db.prepare('UPDATE slot SET state=? WHERE id=1 AND state=?')
@@ -98,7 +109,7 @@ function serve({ action, authority, pin, nonce, state, signature }) {
       db.exec('COMMIT');
     }
     const current = JSON.parse(db.prepare('SELECT state FROM slot WHERE id=1').get().state);
-    const body = statement('POSTA_TEST_V0_REVOCATION_CURRENT_V1', pin, nonce, current);
+    const body = statement('CURRENT', pin, nonce, current);
     return { state:current, signature:signStatement(body, role) };
   } finally { db.close(); }
 }
