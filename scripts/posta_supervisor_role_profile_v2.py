@@ -26,6 +26,7 @@ APPLICATION_POLICY_VERSION = 5
 DIAGNOSTICS_POLICY_VERSION = 6
 INGRESS_POLICY_VERSION = 7
 CERTIFICATE_POLICY_VERSION = 8
+INGRESS_PROOF_POLICY_VERSION = 9
 CERTIFICATE_UNIT = "posta-sns-certificate.service"
 DIAGNOSTICS_UNIT = "posta-provider-diagnostics.service"
 APPLICATION_UNIT = 'posta-application.service'
@@ -339,7 +340,9 @@ class RoleProfileV2:
         _require(isinstance(payload, dict) and set(payload) == {
             "version", "profile", "units", "helpers", "artifacts", "fragments"
         })
-        expected_version = CERTIFICATE_POLICY_VERSION if self.certificate_verifier is not None else INGRESS_POLICY_VERSION if self.receiver_verifier is not None else DIAGNOSTICS_POLICY_VERSION if self.diagnostics_verifier is not None else APPLICATION_POLICY_VERSION if self.application_verifier is not None else POLICY_VERSION
+        if getattr(self, 'ingress_proof', None) is not None:
+            _require(self.certificate_verifier is not None and self.receiver_verifier is not None)
+        expected_version = INGRESS_PROOF_POLICY_VERSION if getattr(self, 'ingress_proof', None) is not None else CERTIFICATE_POLICY_VERSION if self.certificate_verifier is not None else INGRESS_POLICY_VERSION if self.receiver_verifier is not None else DIAGNOSTICS_POLICY_VERSION if self.diagnostics_verifier is not None else APPLICATION_POLICY_VERSION if self.application_verifier is not None else POLICY_VERSION
         _require(payload["version"] == expected_version and payload["profile"] == PROFILE)
         units = payload["units"]
         _require(isinstance(units, dict) and set(units) == set(self.configured_generation_units))

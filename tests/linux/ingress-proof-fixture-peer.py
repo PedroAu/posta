@@ -16,22 +16,29 @@ import time
 import types
 
 LIB = '/opt/posta-supervisor/lib/'
-MANIFEST = LIB + 'fixture-manifest.json'
+# Standalone runner: fixture manifest and modules under current/. Composition:
+# the real integrity manifest (its digest pins this script and the witness key)
+# and the modules installed beside it.
+if Path(LIB + 'fixture-manifest.json').exists():
+    MANIFEST, MODULES = LIB + 'fixture-manifest.json', LIB + 'current/'
+else:
+    MANIFEST, MODULES = LIB + 'posta-supervisor-v2-integrity.json', LIB
 WITNESS = '/run/posta-fixture-witness/witness.sock'
 FLAGS = Path('/run/posta-fixture')
-INSTALLATION = 'installation-fixture'
+_PINNED = Path('/etc/posta-fixture/installation')
+INSTALLATION = _PINNED.read_text(encoding='ascii').strip() if _PINNED.is_file() else 'installation-fixture'
 
 
 def module(name, relative):
-    path = LIB + relative
+    path = MODULES + relative
     value = types.ModuleType(name)
     value.__file__ = path
     exec(compile(Path(path).read_bytes(), path, 'exec'), value.__dict__)
     return value
 
 
-h = module('fixture_peer_preauthorization', 'current/posta_main_checkpoint_preauthorization.py')
-proof = module('fixture_peer_ingress_proof', 'current/posta_ingress_proof.py')
+h = module('fixture_peer_preauthorization', 'posta_main_checkpoint_preauthorization.py')
+proof = module('fixture_peer_ingress_proof', 'posta_ingress_proof.py')
 manifest = json.loads(Path(MANIFEST).read_text(encoding='ascii'))
 
 

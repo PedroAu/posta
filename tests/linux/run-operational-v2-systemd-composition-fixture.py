@@ -10,6 +10,7 @@ replaced by a closed test service.
 No host cgroup, host PID namespace, AWS resource or external network is used.
 """
 
+import base64
 import importlib.util
 import hashlib
 from datetime import datetime, timedelta, timezone
@@ -17,6 +18,7 @@ import json
 import os
 from pathlib import Path
 import select
+import shutil
 import stat
 import subprocess
 import sys
@@ -429,7 +431,51 @@ def _prepare_diagnostics_material(selected):
 
 
 
-def _prepare_checkpoint_succession(selected, provision):
+def _roles():
+    specification = importlib.util.spec_from_file_location('ingress_proof_roles_for_composition', ROOT / 'tests/linux/ingress-proof-roles.py')
+    module = importlib.util.module_from_spec(specification)
+    specification.loader.exec_module(module)
+    return module
+
+
+def _prepare_witness(selected):
+    """Fixture witness identity and key, created before any manifest that pins the key."""
+    roles = _roles()
+    _run(['useradd', '--system', '--no-create-home', '--user-group', '--shell', '/usr/sbin/nologin', roles.WITNESS_USER])
+    for path in (Path('/run/posta-fixture-witness'), Path('/var/lib/posta-fixture-witness')):
+        path.mkdir(mode=0o700 if 'lib' in path.parts else 0o755)
+        shutil.chown(path, roles.WITNESS_USER, roles.WITNESS_USER)
+    key = Path('/run/posta-fixture-witness/key.pem')
+    _run(['/usr/bin/openssl', 'genpkey', '-algorithm', 'ed25519', '-out', str(key)], capture_output=True, timeout=10)
+    key.chmod(0o600)
+    shutil.chown(key, roles.WITNESS_USER, roles.WITNESS_USER)
+    der = _run(['/usr/bin/openssl', 'pkey', '-in', str(key), '-pubout', '-outform', 'DER'], capture_output=True, timeout=10).stdout
+    public = base64.urlsafe_b64encode(der[-32:]).decode('ascii').rstrip('=')
+    Path('/opt/posta-fixture-witness').mkdir(mode=0o755)
+    selected._copy_owned(ROOT / 'tests/linux/ingress-proof-fixture-witness.py', Path('/opt/posta-fixture-witness/witness.py'), 0o444, 0, 0)
+    selected._copy_owned(ROOT / 'scripts/posta_ingress_proof.py', Path('/opt/posta-fixture-witness/posta_ingress_proof.py'), 0o444, 0, 0)
+    selected._write(Path('/etc/systemd/system') / roles.WITNESS, roles.WITNESS_UNIT.encode('ascii'), 0o644, 0, 0)
+    return public
+
+
+def _seed_ingress_witness(selected, state):
+    """Pin the anchor installation and seed the witness after the ledger tip is final."""
+    roles = _roles()
+    anchor = json.loads(Path('/var/lib/posta-main-checkpoint-migration/anchor.json').read_bytes())
+    ledger = selected._module('fixture_witness_ledger', ROOT / 'scripts/posta_generation_ledger.py')
+    proof = selected._module('fixture_witness_proof', ROOT / 'scripts/posta_ingress_proof.py')
+    Path('/etc/posta-fixture').mkdir(mode=0o755)
+    selected._write(Path('/etc/posta-fixture/installation'), (anchor['installationId'] + '\n').encode('ascii'), 0o644, 0, 0)
+    tip = roles.tip(ledger)
+    boot = Path('/proc/sys/kernel/random/boot_id').read_text(encoding='ascii').strip()
+    sealed = roles.seal(proof, anchor['installationId'], str(anchor['mainDev']), str(anchor['mainIno']), tip, boot=boot)
+    record = sealed if state == 'sealed' else roles.open_after(proof, sealed, tip)
+    roles.witness_state(state, record, 7)
+    return {'state': state, 'installationId': anchor['installationId'], 'ledgerTipSha256': tip,
+            'sealRecordSha256': proof.record_sha256(sealed), 'recordSha256': proof.record_sha256(record), 'revision': 7}
+
+
+def _prepare_checkpoint_succession(selected, provision, witness_key=None):
     """Fixture-only endpoint patch; installed Python/peer/worker logic is real."""
     base=Path('/var/lib/posta-main-checkpoint-admin-build')
     base.mkdir(mode=0o755);os.chown(base,selected.BUILDER_UID,selected.BUILDER_GID)
@@ -450,9 +496,14 @@ def _prepare_checkpoint_succession(selected, provision):
     selected._write(Path('/etc/posta/intake/posta-main-checkpoint-admin-candidate.sha256'),(candidate['candidateSha256']+'\n').encode(),0o400)
     result=_run(['/usr/bin/python3','-I','-B',str(ROOT/'scripts/install-main-checkpoint-admin.py'),'--install'],capture_output=True,text=True,timeout=30)
     for name in ('posta_main_checkpoint_preauthorization.py','posta-main-checkpoint-preauthorize.py'):
-        selected._copy_owned(ROOT/'scripts'/name,Path('/opt/posta-supervisor/lib')/name,0o555,0,0)
+        # Policy 9: the production peer only speaks V1, so the fixture stand-in takes its place
+        # before the manifest measures it; it verifies the witness with the manifest-pinned key.
+        source = ROOT/'tests/linux/ingress-proof-fixture-peer.py' if witness_key and name.endswith('preauthorize.py') else ROOT/'scripts'/name
+        selected._copy_owned(source,Path('/opt/posta-supervisor/lib')/name,0o555,0,0)
+    if witness_key:
+        selected._copy_owned(ROOT/'scripts/posta_ingress_proof.py',Path('/opt/posta-supervisor/lib/posta_ingress_proof.py'),0o444,0,0)
     selected._copy_owned(ROOT/'infra/aws/candidates/operational-v2/posta-main-checkpoint-preauthorize.service',Path('/etc/systemd/system/posta-main-checkpoint-preauthorize.service'),0o644,0,0)
-    provision.write_manifest(provision.build_v2_manifest(diagnostics=True,succession=True),provision.V2_OUTPUT)
+    provision.write_manifest(provision.build_v2_manifest(diagnostics=True,succession=True,**({'ingress':True,'certificate':True,'ingress_witness':witness_key} if witness_key else {})),provision.V2_OUTPUT)
     root=Path('/var/lib/posta-main-checkpoint-migration');anchor=json.loads((root/'anchor.json').read_bytes());link=json.loads((root/'link.json').read_bytes())
     sources={'preparedSelectionSha256':root/'prepared-selection.json','mainAnchorSha256':root/'anchor.json','migrationLinkSha256':root/'link.json','migrationSealSha256':root/'seal.json','sourceManifestSha256':root/'source-manifest.json','rebuildEvidenceSha256':root/'rebuild-evidence.json','finalizationEvidenceSha256':root/'finalization-evidence.json','releaseSelectionSha256':Path('/etc/posta/intake/posta-intake-coordinator-release-selection.json'),'supervisorManifestSha256':Path(provision.V2_OUTPUT),'coordinatorUnitSha256':Path('/etc/systemd/system/posta-intake-coordinator.service'),'rolePolicySha256':Path(provision.V2_POLICY)}
     value={'version':1,'protocol':'POSTA_MAIN_CHECKPOINT_ADMINISTRATIVE_SELECTION_V1','selectionId':str(uuid.uuid4()),**{name:hashlib.sha256(path.read_bytes()).hexdigest()for name,path in sources.items()},'handoverSha256':link['statement']['handoverSha256'],'target':{'path':'/var/lib/posta-intake-coordinator/main.sqlite','dev':anchor['mainDev'],'ino':anchor['mainIno']},'identity':{k:anchor[k]for k in ('installationId','storeId','generationId','epochId','policyVersion')},'head':anchor['genesis']}
@@ -494,6 +545,13 @@ def _prepare_and_init():
         selected._copy_owned(ROOT / ('infra/aws/candidates/certificate/posta-intake-coordinator.service' if os.environ.get('POSTA_SYSTEMD_CERTIFICATE_FIXTURE') == '1' else 'infra/aws/candidates/ingress/posta-intake-coordinator.service' if os.environ.get('POSTA_SYSTEMD_INGRESS_FIXTURE') == '1' else 'infra/aws/candidates/checkpoint-v4/posta-intake-coordinator.service' if os.environ.get('POSTA_SYSTEMD_CHECKPOINT_V4_FIXTURE') == '1' else 'infra/aws/candidates/checkpoint-v3/posta-intake-coordinator.service' if os.environ.get('POSTA_SYSTEMD_CHECKPOINT_V3_FIXTURE') == '1' else 'infra/aws/candidates/diagnostics/posta-intake-coordinator.service'),
             Path('/var/lib/posta-intake-release-build/inputs/posta-intake-coordinator.service'),
             0o644, selected.BUILDER_UID, selected.BUILDER_GID)
+        if os.environ.get('POSTA_SYSTEMD_INGRESS_PROOF_FIXTURE') == '1':
+            # The certificate candidate is chosen before checkpoint-v3 and lacks the succession
+            # wiring: policy 9 uses its own reviewed candidate (certificate plus succession).
+            unit = Path('/var/lib/posta-intake-release-build/inputs/posta-intake-coordinator.service')
+            unit.unlink()
+            selected._copy_owned(ROOT / 'infra/aws/candidates/ingress-proof/posta-intake-coordinator.service', unit,
+                0o644, selected.BUILDER_UID, selected.BUILDER_GID)
     if os.environ.get("POSTA_SYSTEMD_DOMAIN_FIXTURE") == "1":
         _prepare_domain_entry()
     if os.environ.get("POSTA_SYSTEMD_CLOSED_APPLICATION_FIXTURE") == "1":
@@ -512,6 +570,8 @@ def _prepare_and_init():
         sys.stderr.write((error.stderr or b"packager unavailable").decode("utf-8", errors="replace"))
         raise
     selected._prepare_install_roots()
+    if os.environ.get('POSTA_SYSTEMD_INGRESS_PROOF_FIXTURE') == '1':
+        selected._write(Path('/etc/posta-fixture-ingress-proof-unit'), b'policy 9 fixture unit\n', 0o444, 0, 0)
     interpreter_before = selected._interpreter_alias_snapshot()
     install_result = _run(
         [
@@ -587,11 +647,15 @@ def _prepare_and_init():
     sys.stderr.write("fixture-phase:materializer\n"); sys.stderr.flush()
     materializer_pid, materializer_ready = _start_materializer()
     certificate_fact = None
+    ingress_proof = os.environ.get('POSTA_SYSTEMD_INGRESS_PROOF_FIXTURE') == '1'
+    if ingress_proof and not (os.environ.get('POSTA_SYSTEMD_CHECKPOINT_V3_FIXTURE') == '1' and receiver_fact and
+                              os.environ.get('POSTA_SYSTEMD_CERTIFICATE_FIXTURE') == '1'):
+        raise RuntimeError('ingress proof composition requires succession, ingress and certificate')
     if diagnostics_fact:
         _prepare_diagnostics_material(selected)
         if os.environ.get('POSTA_SYSTEMD_CERTIFICATE_FIXTURE') == '1':
             certificate_fact = _prepare_certificate_material(selected)
-        provision.write_manifest(provision.build_v2_policy(diagnostics=True, ingress=bool(receiver_fact), certificate=bool(certificate_fact)), provision.V2_POLICY)
+        provision.write_manifest(provision.build_v2_policy(diagnostics=True, ingress=bool(receiver_fact), certificate=bool(certificate_fact), ingress_proof=ingress_proof), provision.V2_POLICY)
         provision.write_manifest(provision.build_v2_manifest(diagnostics=True, ingress=bool(receiver_fact), certificate=bool(certificate_fact)), provision.V2_OUTPUT)
     ledger_directory = Path('/var/lib/posta-authority-v2-dispatch')
     ledger_directory.mkdir(mode=0o700, exist_ok=True)
@@ -616,12 +680,18 @@ def _prepare_and_init():
         os.seteuid(previous_uid)
         os.setegid(previous_gid)
         key = b'\0' * len(key)
-    succession_fact = _prepare_checkpoint_succession(selected, provision) if os.environ.get('POSTA_SYSTEMD_CHECKPOINT_V3_FIXTURE') == '1' else None
+    # D1 order: witness key, then policy/manifest pinning it, then succession, then the seal seed.
+    witness_key = _prepare_witness(selected) if ingress_proof else None
+    succession_fact = _prepare_checkpoint_succession(selected, provision, witness_key) if os.environ.get('POSTA_SYSTEMD_CHECKPOINT_V3_FIXTURE') == '1' else None
+    witness_fact = _seed_ingress_witness(selected, os.environ.get('POSTA_SYSTEMD_INGRESS_WITNESS_STATE', 'sealed')) if ingress_proof else None
+    if witness_fact:
+        witness_fact['publicKeyEd25519'] = witness_key
     sys.stderr.write("fixture-phase:credential-preflight\n"); sys.stderr.flush()
     credentials = _preflight_unit_credentials()
     prepared = {
         "build": build_fact,
         "succession": succession_fact,
+        "ingressWitness": witness_fact,
         "application": application_fact,
         "diagnostics": diagnostics_fact,
         "receiver": receiver_fact,
@@ -778,40 +848,65 @@ def _coordinator_credential_dac_probe(name, states):
     }
     if 'posta-application.service' in states:
         identities['posta-application.service'] = (23106, 23106)
-    probes = {}
-    code = (
-        "import os,sys;"
-        f"p={target!r};"
-        "e=None;"
-        "\ntry:\n f=os.open(p,os.O_RDONLY|os.O_NOFOLLOW);os.close(f);print('OPENED')"
-        "\nexcept OSError as x:\n print(x.errno)"
-    )
-    for unit, (uid, gid) in identities.items():
+    # The supervisor host scan drops the generation as soon as a role-UID process outside the
+    # generation exists, so a per-probe nsenter races that drop. Every mount namespace is pinned
+    # by a descriptor first; the probes then run against the pinned namespaces whatever the
+    # supervisor does next. The scan is not weakened.
+    pids = {}
+    for unit in identities:
         pid = int(states[unit].get("MainPID", "0"))
-        if pid <= 1:
+        if pid > 1:
+            pids[unit] = pid
+    script = """
+import ctypes,json,os,sys
+spec=json.loads(sys.argv[1])
+libc=ctypes.CDLL(None,use_errno=True)
+held={}
+for unit,item in spec['units'].items():
+    try:held[unit]=os.open('/proc/%d/ns/mnt'%item['pid'],os.O_RDONLY)
+    except OSError:pass
+out={}
+for unit,item in spec['units'].items():
+    if unit not in held:
+        out[unit]={'exitCode':1,'observed':''};continue
+    read,write=os.pipe()
+    child=os.fork()
+    if child==0:
+        os.close(read)
+        try:
+            if libc.setns(held[unit],0x00020000)!=0:os._exit(2)
+            os.setgroups([]);os.setgid(item['gid']);os.setuid(item['uid'])
+            try:
+                f=os.open(spec['target'],os.O_RDONLY|os.O_NOFOLLOW);os.close(f);os.write(write,b'OPENED')
+            except OSError as x:
+                os.write(write,str(x.errno).encode())
+            os._exit(0)
+        except BaseException:
+            os._exit(3)
+    os.close(write)
+    data=os.read(read,64).decode();os.close(read)
+    _,status=os.waitpid(child,0)
+    out[unit]={'exitCode':os.waitstatus_to_exitcode(status),'observed':data}
+print(json.dumps(out))
+"""
+    spec = {"target": target, "units": {unit: {"pid": pid, "uid": identities[unit][0], "gid": identities[unit][1]} for unit, pid in pids.items()}}
+    ran = _docker(["exec", name, "/usr/bin/python3", "-I", "-B", "-c", script, json.dumps(spec)],
+        check=False, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=20)
+    results = json.loads(ran.stdout) if ran.returncode == 0 and ran.stdout.strip() else {}
+    probes = {}
+    for unit, (uid, gid) in identities.items():
+        item = results.get(unit)
+        if item is None:
             probes[unit] = {"denied": False, "uid": uid, "gid": gid, "errno": None}
             continue
-        result = _docker(
-            [
-                "exec", name, "/usr/bin/nsenter", "-t", str(pid), "-m", "--",
-                "/usr/bin/setpriv", f"--reuid={uid}", f"--regid={gid}",
-                "--clear-groups", "--bounding-set=-all", "--inh-caps=-all",
-                "--ambient-caps=-all", "/usr/bin/python3", "-I", "-B", "-c", code,
-            ],
-            check=False,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            timeout=5,
-        )
-        observed = result.stdout.strip()
+        observed = item["observed"].strip()
         probes[unit] = {
-            "denied": result.returncode == 0 and (observed in ("1", "13") or (unit in ("posta-witness-observe.service", "posta-application.service") and observed == "2")),
+            "denied": item["exitCode"] == 0 and (observed in ("1", "13") or (unit in ("posta-witness-observe.service", "posta-application.service") and observed == "2")),
             "mechanism": "namespace-mask" if observed == "2" else "dac" if observed in ("1", "13") else "unverified",
             "uid": uid,
             "gid": gid,
             "errno": int(observed) if observed.isdecimal() else None,
-            "exitCode": result.returncode,
+            "exitCode": item["exitCode"],
         }
     return {
         "denied": all(item["denied"] for item in probes.values()),
@@ -1085,7 +1180,58 @@ print(json.dumps(outcome))
     return json.loads(result.stdout)
 
 
-def _ingress_refusal_probe(name, states, extra_units):
+def _start_ingress_witness(name):
+    started = _docker(['exec', name, '/usr/bin/python3', '-I', '-B', '-c', """
+import importlib.util,json
+specification=importlib.util.spec_from_file_location('roles','/workspace/tests/linux/ingress-proof-roles.py')
+roles=importlib.util.module_from_spec(specification);specification.loader.exec_module(roles)
+prepared=json.load(open('/run/posta-systemd-composition-prepared.json'))
+if roles.start_witness()!=prepared['ingressWitness']['publicKeyEd25519']:raise RuntimeError('witness key differs from the pinned key')
+"""], check=True, capture_output=True, text=True, timeout=70)
+    return started
+
+
+def _witness_opened(name):
+    """Sealed witness -> real claim -> ``open`` at the witness and the local marker, pair socket live."""
+    value = _docker(['exec', name, '/usr/bin/python3', '-I', '-B', '-c', """
+import importlib.util,json,pathlib
+specification=importlib.util.spec_from_file_location('proof','/opt/posta-supervisor/lib/posta_ingress_proof.py')
+proof=importlib.util.module_from_spec(specification);specification.loader.exec_module(proof)
+prepared=json.load(open('/run/posta-systemd-composition-prepared.json'))['ingressWitness']
+state=json.load(open('/var/lib/posta-fixture-witness/state.json'))
+record=state['record']
+root=pathlib.Path('/var/lib/posta-supervisor')
+marker=root/('recovery-'+record['ledgerTipSha256']+'.ingress.json')
+print(json.dumps({'state':state['state'],'kind':record['kind'],'chainedAfterSeal':record['previousRecordSha256']==prepared['sealRecordSha256'],
+ 'tipAfterSeedTip':record['ledgerTipSha256']!=prepared['ledgerTipSha256'],
+ 'markerMatches':marker.is_file() and marker.read_bytes()==proof.canonical(record),
+ 'claims':len(list(root.glob('recovery-*.claim.json'))),'pairSocket':pathlib.Path('/run/posta-supervisor/ingress-pair.sock').exists()}))
+"""], check=True, capture_output=True, text=True, timeout=10)
+    observed = json.loads(value.stdout)
+    if (observed['state'] != 'open' or observed['kind'] != 'open' or not observed['chainedAfterSeal'] or
+            not observed['tipAfterSeedTip'] or not observed['markerMatches'] or observed['claims'] != 1 or not observed['pairSocket']):
+        raise RuntimeError('sealed witness open proof missing')
+    return observed
+
+
+def _witness_unchanged(name):
+    value = _docker(['exec', name, '/usr/bin/python3', '-I', '-B', '-c', """
+import importlib.util,json,hashlib,pathlib
+specification=importlib.util.spec_from_file_location('proof','/opt/posta-supervisor/lib/posta_ingress_proof.py')
+proof=importlib.util.module_from_spec(specification);specification.loader.exec_module(proof)
+prepared=json.load(open('/run/posta-systemd-composition-prepared.json'))['ingressWitness']
+state=json.load(open('/var/lib/posta-fixture-witness/state.json'))
+print(json.dumps({'state':state['state'],'revision':state['revision'],'recordSha256':prepared['recordSha256'],
+ 'currentRecordSha256':proof.record_sha256(state['record']),'seedRevision':prepared['revision'],
+ 'seedState':prepared['state'],'markers':sorted(p.name for p in pathlib.Path('/var/lib/posta-supervisor').glob('*.ingress.json'))}))
+"""], check=True, capture_output=True, text=True, timeout=10)
+    observed = json.loads(value.stdout)
+    if observed['state'] != observed['seedState'] or observed['revision'] != observed['seedRevision'] or observed['currentRecordSha256'] != observed['recordSha256'] or observed['markers']:
+        raise RuntimeError('witness state changed during a refused start')
+    return True
+
+
+def _ingress_refusal_probe(name, states, extra_units, expected_reason='succession-required'):
     supervisor = POSTA_UNITS[0]
     dependents = (*POSTA_UNITS[1:], *extra_units)
     if states[supervisor].get('ActiveState') != 'failed':
@@ -1107,7 +1253,7 @@ print(json.dumps({'claims':sorted(p.name for p in root.glob('*claim*')),
 """, supervisor], check=True, capture_output=True, text=True, timeout=20)
     proof = json.loads(value.stdout)
     if (proof['claims'] or proof['pairSocket'] or proof['readyStatus'] or proof['activeEnter'] not in ('0', '') or
-            proof['reasons'] != ['succession-required']):
+            proof['reasons'] != [expected_reason]):
         raise RuntimeError('ingress refusal proof incomplete')
     return {'ingressRefused': True, 'reason': proof['reasons'][0], 'supervisor': 'failed', 'claims': 0,
             'pairSocket': False, 'ready': False, 'dependentsStarted': False, 'publicSocketPresent': proof['publicSocket'],
@@ -1347,7 +1493,7 @@ print(json.dumps({**proof,'login':200,'loginRetrySameSession':True,'wrongPasswor
     return json.loads(value.stdout)
 
 
-def _outer(domain=False, recovery=False, refuse_mutation=False, application=False, refuse_application=False, diagnostics=False, diagnostics_positive=False, diagnostics_loss=False, checkpoint_v3=False, checkpoint_refuse=False, checkpoint_v4=False, auth_only=False, owner_status=False, revision_read=False, ingress=False, certificate=False, certificate_tls=False, closed_application=False, projection_pin=None, native_closed_e2=False, service_closed_e2=False, node_closed_e2=False, live_pair_closed_e2=False, extra_fd=False, activated_pair=False):
+def _outer(domain=False, recovery=False, refuse_mutation=False, application=False, refuse_application=False, diagnostics=False, diagnostics_positive=False, diagnostics_loss=False, checkpoint_v3=False, checkpoint_refuse=False, checkpoint_v4=False, auth_only=False, owner_status=False, revision_read=False, ingress=False, certificate=False, certificate_tls=False, closed_application=False, projection_pin=None, native_closed_e2=False, service_closed_e2=False, node_closed_e2=False, live_pair_closed_e2=False, extra_fd=False, activated_pair=False, ingress_proof=False, witness_state='sealed'):
     if sys.platform != "darwin" or os.geteuid() == 0:
         raise RuntimeError("operational V2 systemd composition unavailable")
     selected = _selected()
@@ -1423,6 +1569,8 @@ def _outer(domain=False, recovery=False, refuse_mutation=False, application=Fals
             "-e", "POSTA_SYSTEMD_OWNER_STATUS_FIXTURE=" + ("1" if owner_status else "0"),
             "-e", "POSTA_SYSTEMD_CHECKPOINT_V4_FIXTURE=" + ("1" if checkpoint_v4 else "0"),
             "-e", "POSTA_SYSTEMD_CHECKPOINT_V3_FIXTURE=" + ("1" if checkpoint_v3 else "0"),
+            "-e", "POSTA_SYSTEMD_INGRESS_PROOF_FIXTURE=" + ("1" if ingress_proof else "0"),
+            "-e", "POSTA_SYSTEMD_INGRESS_WITNESS_STATE=" + witness_state,
             "-e", "POSTA_SYSTEMD_CHECKPOINT_REFUSE_AUTHORITY=" + ("1" if checkpoint_refuse else "0"),
             "-e",
             "POSTA_SYSTEMD_DIAGNOSTICS_POSITIVE_FIXTURE=" + ("1" if diagnostics_positive else "0"),
@@ -1452,6 +1600,8 @@ def _outer(domain=False, recovery=False, refuse_mutation=False, application=Fals
             if not started.stdout.strip() or started.stderr:
                 raise RuntimeError("operational V2 systemd composition unavailable")
             system_state = _wait_systemd(name)
+            if ingress_proof:
+                _start_ingress_witness(name)
             if activated_pair:
                 proof = _docker(["exec", name, "/usr/bin/python3", "-I", "-B",
                                  "/workspace/tests/linux/probe-selected-revision.py" if activated_pair == "revision"
@@ -1504,13 +1654,15 @@ def _outer(domain=False, recovery=False, refuse_mutation=False, application=Fals
                 print(json.dumps(result, sort_keys=True))
                 return
             states, dependencies = _observe_until_settled(name, extra_units=extra_units)
-            if ingress:
+            if ingress and not (ingress_proof and witness_state == 'sealed'):
                 # The bootstrap refuses an ingress release without authenticated
                 # succession and a sealed witness (fail closed, before any claim).
-                # This composition has neither, so every ingress mode proves the
-                # refusal: supervisor failed, no claim, no pair socket, no READY,
-                # no dependent service started and no HTTP listener.
-                refusal = _ingress_refusal_probe(name, states, extra_units)
+                # Without a sealed witness every ingress mode proves the refusal:
+                # supervisor failed, no claim, no pair socket, no READY, no
+                # dependent service started and no HTTP listener.
+                refusal = _ingress_refusal_probe(name, states, extra_units, 'witness-open' if ingress_proof else 'succession-required')
+                if ingress_proof:
+                    refusal['witnessUnchanged'] = _witness_unchanged(name)
                 print(json.dumps(refusal, sort_keys=True))
                 return
             if closed_application:
@@ -1559,7 +1711,8 @@ def _outer(domain=False, recovery=False, refuse_mutation=False, application=Fals
                 if denied['claims']!=0 or not denied['dirtyPreserved'] or not denied['allGenerationPidsGone'] or denied['authority']['position']!='0' or denied['authority']['administrativeReads']['sts']<1 or denied['authority']['administrativeReads']['describe']!=0:raise RuntimeError('authority mismatch was not contained')
                 denied['authorityMismatchRefused']=True;print(json.dumps(denied,sort_keys=True));return
             application_proof = _application_probe(name) if application and _all_active(states, dependencies) else None
-            ingress_proof = _ingress_closed_probe(name, states, certificate=certificate, tls_positive=certificate_tls) if ingress and _all_active(states, dependencies) else None
+            witness_proof = _witness_opened(name) if ingress_proof and _all_active(states, dependencies) else None
+            ingress_proof_http = _ingress_closed_probe(name, states, certificate=certificate, tls_positive=certificate_tls) if ingress and _all_active(states, dependencies) else None
             diagnostics_credential_proof = None  # Separate isolation probe causes expected containment; never add peer processes to this active-generation proof.
             initial_pids = {unit: state.get("MainPID") for unit, state in states.items()}
             sustained = False
@@ -1681,10 +1834,12 @@ print(json.dumps({'observedTimestamps':len(values),'maxObservedGapMicroseconds':
                 succession_proof['administrativeReads']=authority_proof.get('administrativeReads') if authority_proof else None
                 succession_proof['helperState']=_unit_state(name,'posta-main-checkpoint-preauthorize.service')
             result = {
-                        "ingressProof": ingress_proof,
+                        "ingressProof": ingress_proof_http,
+                        "ingressWitnessProof": witness_proof,
                         "preparedReceiverRelease": prepared.get("receiver"),
                         "preparedCertificate": prepared.get("certificate"),
                         "successionProof": succession_proof,
+                        "authorityReadByPeer": False if ingress_proof else None,
                         "preparedSuccession": prepared.get('succession'),
                         "applicationShutdownProof": shutdown_proof,
                         "preparedApplicationRelease": prepared.get('application'),
@@ -1733,7 +1888,7 @@ print(json.dumps({'observedTimestamps':len(values),'maxObservedGapMicroseconds':
                 Path("/tmp/posta-operational-v2-systemd-composition-journal.log").write_text(
                     journal.stdout, encoding="utf-8"
                 )
-            if checkpoint_v3 and (not succession_proof['exactClaim'] or not succession_proof['dirtyPreserved'] or succession_proof['administrativeReads'] != {'sts':1,'describe':2,'get':1} or succession_proof['helperState'].get('Result')!='success' or succession_proof['helperState'].get('MainPID')!='0'):
+            if checkpoint_v3 and (not succession_proof['exactClaim'] or not succession_proof['dirtyPreserved'] or (succession_proof['administrativeReads'] != ({'sts':0,'describe':0,'get':0} if ingress_proof else {'sts':1,'describe':2,'get':1})) or succession_proof['helperState'].get('Result')!='success' or succession_proof['helperState'].get('MainPID')!='0'):
                 raise RuntimeError('authenticated succession proof missing')
             if diagnostics and not diagnostics_positive and not result['providerDiagnosticsUnavailableObserved']:
                 raise RuntimeError('diagnostic bytes-real unavailable proof missing')
@@ -1741,8 +1896,10 @@ print(json.dumps({'observedTimestamps':len(values),'maxObservedGapMicroseconds':
                     diagnostic_http_proof['operations'] != ['GetCallerIdentity', 'GetAccount', 'GetEmailIdentity',
                         'GetConfigurationSetEventDestinations', 'GetSubscriptionAttributes']):
                 raise RuntimeError('diagnostic synthetic HTTP positive proof missing')
-            if ingress and not ingress_proof:
+            if ingress and not ingress_proof_http:
                 raise RuntimeError("closed ingress proof missing")
+            if ingress_proof and not witness_proof:
+                raise RuntimeError('sealed witness open proof missing')
             if not sustained or role_start.returncode != 0 or dac.get("denied") is not True or ((domain or application) and (
                 not result["dispatchDataPathExercised"] or not main_proof
                 or main_proof["consentAuditRows"] != 1 or main_proof["currentEpochRows"] != 1
@@ -1827,6 +1984,10 @@ def main():
         _outer(application=True, diagnostics=True, ingress=True, certificate=True, certificate_tls=True)
     elif sys.argv[1:] == ["--certificate-closed"]:
         _outer(application=True, diagnostics=True, ingress=True, certificate=True)
+    elif sys.argv[1:] == ["--ingress-proof-sealed"]:
+        _outer(application=True, diagnostics=True, ingress=True, certificate=True, checkpoint_v3=True, ingress_proof=True)
+    elif sys.argv[1:] == ["--ingress-proof-open-refusal"]:
+        _outer(application=True, diagnostics=True, ingress=True, certificate=True, checkpoint_v3=True, ingress_proof=True, witness_state='open')
     elif sys.argv[1:] == ["--ingress-closed"]:
         _outer(application=True, diagnostics=True, ingress=True)
     elif sys.argv[1:] == ["--provider-diagnostics"]:

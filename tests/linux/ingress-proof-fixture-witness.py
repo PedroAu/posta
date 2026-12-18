@@ -18,7 +18,10 @@ import tempfile
 RUNTIME = Path('/run/posta-fixture-witness')
 STATE = Path('/var/lib/posta-fixture-witness/state.json')
 FLAGS = Path('/run/posta-fixture')
-INSTALLATION = 'installation-fixture'
+# The composition fixture pins the anchor installation here; the standalone
+# runner keeps the constant.
+_PINNED = Path('/etc/posta-fixture/installation')
+INSTALLATION = _PINNED.read_text(encoding='ascii').strip() if _PINNED.is_file() else 'installation-fixture'
 specification = importlib.util.spec_from_file_location('witness_ingress_proof', '/opt/posta-fixture-witness/posta_ingress_proof.py')
 proof = importlib.util.module_from_spec(specification)
 specification.loader.exec_module(proof)

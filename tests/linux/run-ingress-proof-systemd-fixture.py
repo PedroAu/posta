@@ -51,6 +51,17 @@ DUMMY_SOCKETS = ('posta-authority-v2-dispatch.socket', 'posta-witness-observe.so
                  'posta-witness-egress-main.socket', 'posta-witness-egress-dlq.socket')
 
 
+def _roles():
+    import importlib.util
+    specification = importlib.util.spec_from_file_location('ingress_proof_roles', Path(__file__).with_name('ingress-proof-roles.py'))
+    module = importlib.util.module_from_spec(specification)
+    specification.loader.exec_module(module)
+    return module
+
+
+roles = _roles()
+
+
 def sha(raw):
     return hashlib.sha256(raw).hexdigest()
 
@@ -96,11 +107,7 @@ def setup():
     shutil.copyfile('/workspace/infra/aws/candidates/operational-v2/' + PEER, units / PEER)
     os.chmod(units / PEER, 0o644)
     write(units / 'system-posta.slice', '[Unit]\nDescription=Fixture Posta generation slice\n', 0o644)
-    write(units / WITNESS, '[Unit]\nDescription=Fixture ingress witness, separate UID\n[Service]\nType=simple\n'
-          'User=posta-fixture-witness\nGroup=posta-fixture-witness\n'
-          'ExecStart=/usr/bin/python3 -I -B /opt/posta-fixture-witness/witness.py\nRestart=no\n'
-          'RuntimeDirectory=posta-fixture-witness\nRuntimeDirectoryMode=0755\nRuntimeDirectoryPreserve=yes\n'
-          'StateDirectory=posta-fixture-witness\nStateDirectoryMode=0700\n', 0o644)
+    write(units / WITNESS, roles.WITNESS_UNIT, 0o644)
     # Same listen path as the candidate socket, without BindsTo so a test can
     # leave the previous public socket active while the supervisor is down.
     write(units / RECEIVER_SOCKET, '[Unit]\nDescription=Fixture public intake socket\n[Socket]\n'
@@ -150,27 +157,17 @@ class Driver:
         return sorted(item.name for item in LEDGER_DIR.glob('recovery-*.claim.json'))
 
     def tip(self):
-        return self.ledger.inspect_succession_predecessor()['predecessorSha256']
+        return roles.tip(self.ledger)
 
     def witness_state(self, state, record, revision=7):
-        WITNESS_STATE.write_text(json.dumps({'state': state, 'record': record, 'revision': revision}, sort_keys=True))
-        shutil.chown(WITNESS_STATE, 'posta-fixture-witness', 'posta-fixture-witness')
+        roles.witness_state(state, record, revision, path=WITNESS_STATE)
 
     def witness_record(self):
         return json.loads(WITNESS_STATE.read_text())
 
     def seal(self, tip, *, previous=None, local=None, position='0'):
-        local = local or str(uuid.uuid4())
-        genesis = self.proof.genesis_digest(INSTALLATION, local)
-        record = {'protocol': self.proof.PROTOCOL, 'kind': 'seal', 'installationId': INSTALLATION,
-                  'generationId': 'gen-sealed', 'epochId': 'epoch-sealed', 'localGeneration': local, 'bootId': self.boot,
-                  'supervisorInvocationId': 'b' * 32, 'releaseSha256': 'b' * 64, 'coordinatorInvocationId': None,
-                  'ledgerTipSha256': tip, 'mainDev': MAIN_DEV, 'mainIno': MAIN_INO, 'spoolDev': None, 'spoolIno': None,
-                  'noticeTerminal': {'position': position, 'digest': genesis},
-                  'captureTerminal': {'position': position, 'digest': genesis},
-                  'coverage': 'complete', 'pending': False, 'receiverSocket': 'inactive',
-                  'previousRecordSha256': previous}
-        return self.proof.validate_record(record)
+        return roles.seal(self.proof, INSTALLATION, MAIN_DEV, MAIN_INO, tip, boot=self.boot,
+                          previous=previous, local=local, position=position)
 
     def recover(self):
         """Fixture operator recovery: a reconciled recovery claim, never a seal."""
@@ -194,19 +191,7 @@ class Driver:
         return self.systemctl('show', '--value', '--property=ActiveState', unit).stdout.strip()
 
     def start_witness(self):
-        import socket
-        self.systemctl('start', WITNESS)
-        for _ in range(200):
-            try:
-                with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as probe:
-                    probe.connect('/run/posta-fixture-witness/witness.sock')
-                    probe.sendall(b'{}\n')
-                    if b'error' in probe.recv(4096):
-                        return Path('/run/posta-fixture-witness/public.b64').read_text().strip()
-            except OSError:
-                pass
-            time.sleep(.05)
-        raise RuntimeError('witness unavailable')
+        return roles.start_witness()
 
     def run_supervisor(self, name, variant, *, expect):
         Path('/etc/posta-fixture/variant').write_text(variant + '\n')

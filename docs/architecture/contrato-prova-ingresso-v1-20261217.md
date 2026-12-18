@@ -122,3 +122,47 @@ Escopo: só recusa. Sem `seal` real, sem mudança no par FD32 (`POSTA_SUPERVISOR
    - Avisos e capturas ainda não têm arquivos. A identidade física deles fica para @data-engineer.
 
 **Decisão de Pedro (17/12, no chat):** a testemunha da prova de ingresso fica num serviço em conta AWS independente da conta do Posta (opção C). A criação dessa conta e qualquer acesso a ela continuam sujeitos a autorização específica.
+
+## Desenho do ensaio de composição com política 9 — 17/12
+
+Escopo: só infraestrutura de laboratório. Nada aqui decide custódia ou serviço externo. Alvo: provar `POST` 503 (ack/send falso) com receptor e coordenador reais sob o bootstrap novo, política 9 e witness de fixture selado.
+
+### Estado verificado em 6fd8eaa
+
+- `_prepare_checkpoint_succession` grava `build_v2_manifest(diagnostics=True,succession=True)` (política 6) e copia esse manifest para `normal-supervisor-manifest.json` (`tests/linux/run-operational-v2-systemd-composition-fixture.py`, linhas 432-470). O digest do manifest entra na seleção. Ele precisa ser final antes da sucessão.
+- A política 9 exige `succession and ingress and certificate` e uma chave Ed25519 (`scripts/prepare-supervisor-integrity.py`, linhas 133-154). A política de papéis usa `build_v2_policy(..., ingress_proof=True)` (mesmo arquivo, linhas 160 e 263-266).
+- O peer real (`scripts/posta-main-checkpoint-preauthorize.py`) não tem nenhuma referência a ingresso nem a `ingressWitness` (grep vazio). A biblioteca `scripts/posta_main_checkpoint_preauthorization.py` já traz o lado V2 (linhas 136-205).
+- O peer de fixture `tests/linux/ingress-proof-fixture-peer.py` lê a chave do manifest (`manifest['ingressWitness']['publicKeyEd25519']`, linha 56) e verifica a assinatura com OpenSSL.
+
+### Decisões
+
+**1. Provisão (D1).** Novo modo `--ingress-proof-sealed`, que chama `_outer(application=True, diagnostics=True, ingress=True, certificate=True, checkpoint_v3=True, ingress_proof=True)`. Dois efeitos:
+- A política de papéis (linha 594) passa a usar `ingress_proof=True`.
+- `_prepare_checkpoint_succession` ganha o parâmetro `witness_key`. Com ele, grava `build_v2_manifest(diagnostics=True,succession=True,ingress=True,certificate=True,ingress_witness=chave)`.
+
+Ordem obrigatória: witness inicia e gera a chave, manifest e política são gravados, a sucessão é preparada, e só então vem a semente do `seal`.
+
+**2. Semeadura do `seal` (D2).** O driver da composição reusa `Witness` de `tests/linux/ingress-proof-fixture-witness.py` e os papéis de `tests/linux/run-ingress-proof-systemd-fixture.py`: `start_witness` (linha 196), `seal` (162) e `witness_state` (155). Hoje esses valores são constantes (`INSTALLATION`, `MAIN_DEV`, `MAIN_INO`). Na composição vêm de `anchor.json`: `installationId`, `mainDev`, `mainIno`. A ponta é a do ledger após `record_generation` (última linha de `_prepare_checkpoint_succession`), lida pela função `tip()` do runner (linha 152). Extrair `seal`, `witness_state` e `tip` para um módulo auxiliar em `tests/linux/`, para evitar copiar código.
+
+**3. Peer de pré-autorização (D3).** O peer real não aceita a chave do witness, porque só fala a V1. Para o ensaio, instalar `ingress-proof-fixture-peer.py` no lugar do script do peer. Esse stand-in atesta o supervisor com a classe `Peer` real e relata MAIN como CONFIRMED de forma sintética. A fixação da chave é a do manifest (`ingressWitness.publicKeyEd25519`), coberta pelo digest do manifest. O peer não é código de produção. O resultado prova o supervisor, o ledger, o receptor e o coordenador reais. Não prova o peer de produção. Essa lacuna já está registrada acima ("Ed25519").
+
+**Pré-requisito `bytes-real`.** A exigência existe em HEAD (linha 1739): `diagnostics and not diagnostics_positive` exige `providerDiagnosticsUnavailableObserved`. `--ingress-closed` usa `diagnostics=True`. O novo modo também usa, portanto a regra vale para ele. Na fase READY o provedor segue fechado, então a observação deve acontecer. Na fase de recusa não há READY, e a checagem deve ser condicionada a "READY alcançado". Não executei o modo para confirmar. @dev confirma na primeira execução.
+
+### Plano ordenado para @dev
+
+1. Extrair para `tests/linux/ingress-proof-roles.py` as funções `seal`, `witness_state`, `tip` e `start_witness`, parametrizadas por instalação e MAIN. O runner de ingresso passa a importá-las. Teste de não regressão: o runner antigo continua passando.
+2. Em `run-operational-v2-systemd-composition-fixture.py`, adicionar o modo ao despacho (linha 1830) e o parâmetro `ingress_proof` a `_outer`, `_prepare_and_init` e à política (linha 594). Atenção ao seletor de unidade candidata (linha 494): a ordem atual escolhe `certificate` antes de `checkpoint-v3`. Verificar se a unidade escolhida carrega a fiação da sucessão. Se não, criar candidato próprio ou ajustar a precedência.
+3. Instalar witness e peer de fixture. Gerar o manifest de política 9 com a chave real do witness.
+4. Chamar `_prepare_checkpoint_succession(witness_key=...)`. Depois da sucessão, ler `anchor.json` e a ponta e gravar o estado do witness.
+5. Executar em quatro fases no mesmo estado:
+   - **Controle negativo A:** witness `open` (ou indisponível) recusa a partida. Sem READY, sem socket do receptor, sem POST.
+   - **Controle negativo B:** `seal` com ponta divergente recusa (`ledger-tip-mismatch`).
+   - **Positivo:** `sealed` correto leva a READY.
+   - **Positivo, POST:** 503 com `ack=false` e `send=false`, sem chamada ao provedor.
+6. Conferir, no negativo, que as asserções falham quando o witness é trocado de volta para `open` (prova de que o teste detecta a lacuna).
+
+### Tamanho estimado
+
+Cerca de 200-300 linhas: ~80 no módulo extraído, ~100-150 na composição, ~30 nas asserções. Risco principal: o seletor de unidade da linha 494. Tempo de execução em contêiner Linux: uma sessão, mais uma de depuração.
+
+A leitura de autoridade pelo peer V2 continua não provada: o peer de fixture responde CONFIRMED sem ler a autoridade (`authorityReadByPeer: false`, leituras administrativas exatas `{sts:0,describe:0,get:0}`).

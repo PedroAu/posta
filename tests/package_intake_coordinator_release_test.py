@@ -399,6 +399,21 @@ class IntakeReleaseTest(unittest.TestCase):
                 self.launcher.read_bytes() + b"malicious-launcher\n", self.unit.read_bytes()
             )
 
+    def test_policy_9_unit_digest_is_pinned_and_rejected_by_the_production_installer(self):
+        candidate = ROOT / "infra/aws/candidates/ingress-proof/posta-intake-coordinator.service"
+        self.assertEqual(INSTALLER.FIXTURE_ONLY_INGRESS_PROOF_UNIT_SHA256, self._hash(candidate))
+        self.assertFalse(hasattr(INSTALLER, "EXPECTED_INGRESS_PROOF_UNIT_SHA256"))
+        with self.assertRaisesRegex(RuntimeError, "unavailable"):
+            INSTALLER._assert_production_control_plane(self.launcher.read_bytes(), candidate.read_bytes())
+        with mock.patch.object(INSTALLER, "_ingress_proof_fixture_marker", return_value=False):
+            self.assertFalse(INSTALLER._ingress_proof_fixture_marker())
+        INSTALLER._assert_production_control_plane(self.launcher.read_bytes(), candidate.read_bytes(), True)
+        with self.assertRaisesRegex(RuntimeError, "unavailable"):
+            INSTALLER._assert_production_control_plane(self.launcher.read_bytes(), candidate.read_bytes() + b"x", True)
+        with self.assertRaisesRegex(RuntimeError, "unavailable"):
+            INSTALLER._assert_production_control_plane(self.launcher.read_bytes(), candidate.read_bytes(), "yes")
+        self.assertFalse(INSTALLER._ingress_proof_fixture_marker())
+
     def test_packager_crash_boundaries_are_recoverable(self):
         for boundary in ("artifacts-fsynced", "release-fsynced"):
             with self.subTest(boundary=boundary):

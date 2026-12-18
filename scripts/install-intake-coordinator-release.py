@@ -50,6 +50,9 @@ EXPECTED_CHECKPOINT_V4_UNIT_SHA256 = "2e2a8bb00c84fbd7cf72ea56bd37671f96433fe086
 EXPECTED_CHECKPOINT_V3_UNIT_SHA256 = "6e9fe762e1516234ff37baf6837c71d91668bce5c64e4eebfc7b17f684de75fe"
 EXPECTED_DIAGNOSTICS_UNIT_SHA256 = "590ab968e96a3e32f9ebe8d0ab125f884af0224583d4dca552c6f7039ab58de4"
 EXPECTED_CERTIFICATE_UNIT_SHA256 = "7020a914b5262f05654282df0f989c598a84c4914cbdae967da950dea8663ca8"
+# Policy 9 candidate unit: accepted only when the root-owned fixture marker below exists.
+INGRESS_PROOF_FIXTURE_MARKER = "/etc/posta-fixture-ingress-proof-unit"
+FIXTURE_ONLY_INGRESS_PROOF_UNIT_SHA256 = "b6fe36079de3ea9c184d4f66b157f6b0a7e1eaa99d9b89051169caf3d5a6cf6b"
 EXPECTED_INGRESS_UNIT_SHA256 = "6d4d2e501ec2db9024acc929aa15d21736ae84340c2f4c78848f59bf9f6fa38c"
 EXPECTED_LAUNCHER_SHA256 = "6e91ec9a85a8779ae2872de6643471eb7c323ebd80c0a7e7c5e14f928ad4f355"
 RENAME_NOREPLACE = 1
@@ -333,9 +336,17 @@ def _copy_release(source, destination, owner, fixture_only, identity, boundary):
         PACKAGER._remove_owned_temporary(temporary)
 
 
-def _assert_production_control_plane(launcher_bytes, unit_bytes):
+def _ingress_proof_fixture_marker():
+    try:
+        info = os.lstat(INGRESS_PROOF_FIXTURE_MARKER)
+    except OSError:
+        return False
+    return stat.S_ISREG(info.st_mode) and info.st_uid == 0 and not stat.S_IMODE(info.st_mode) & 0o022
+
+
+def _assert_production_control_plane(launcher_bytes, unit_bytes, ingress_proof_fixture=False):
     _require(
-        _sha256(unit_bytes) in (EXPECTED_UNIT_SHA256, EXPECTED_DIAGNOSTICS_UNIT_SHA256, EXPECTED_CHECKPOINT_V3_UNIT_SHA256, EXPECTED_CHECKPOINT_V4_UNIT_SHA256, EXPECTED_INGRESS_UNIT_SHA256, EXPECTED_CERTIFICATE_UNIT_SHA256)
+        _sha256(unit_bytes) in ((FIXTURE_ONLY_INGRESS_PROOF_UNIT_SHA256,) if ingress_proof_fixture is True else ()) + (EXPECTED_UNIT_SHA256, EXPECTED_DIAGNOSTICS_UNIT_SHA256, EXPECTED_CHECKPOINT_V3_UNIT_SHA256, EXPECTED_CHECKPOINT_V4_UNIT_SHA256, EXPECTED_INGRESS_UNIT_SHA256, EXPECTED_CERTIFICATE_UNIT_SHA256)
         and _sha256(launcher_bytes) == EXPECTED_LAUNCHER_SHA256
     )
 
@@ -491,7 +502,7 @@ def _install_with_python(candidate, launcher_source, unit_source, layout, owner,
     unit_bytes = PACKAGER._read_regular(unit_source, 1024 * 1024, (Path(unit_source).lstat().st_uid,), (0o644,))
     python_bytes = _python_bytes(layout, owner, fixture_only, python_capture)
     if not fixture_only:
-        _assert_production_control_plane(launcher_bytes, unit_bytes)
+        _assert_production_control_plane(launcher_bytes, unit_bytes, _ingress_proof_fixture_marker())
     destination = layout["releases_root"] / candidate.name
     if layout["selection"].exists():
         expected_selection = _selection(destination, launcher_bytes, python_bytes, unit_bytes, fixture_only)

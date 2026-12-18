@@ -608,6 +608,28 @@ class RoleProfileV2Test(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             profile.load_policy()
 
+    def test_policy_9_payload_requires_the_attached_ingress_proof_module(self):
+        raw = policy_fixture()
+        raw["version"] = 9
+        profile, _encoded = self.make_profile(raw)
+        with self.assertRaises(RuntimeError):
+            profile.load_policy()
+        profile.ingress_proof = object()
+        with self.assertRaises(RuntimeError):
+            profile.load_policy()
+        profile.receiver_verifier = object()
+        with self.assertRaises(RuntimeError):
+            profile.load_policy()
+        profile.receiver_verifier = None
+        profile.certificate_verifier = object()
+        with self.assertRaises(RuntimeError):
+            profile.load_policy()
+        legacy = policy_fixture()
+        profile, _encoded = self.make_profile(legacy)
+        profile.ingress_proof = object()
+        with self.assertRaises(RuntimeError):
+            profile.load_policy()
+
     def test_rejects_unknown_role_or_helper(self):
         raw = policy_fixture()
         raw["units"]["posta-legacy.service"] = raw["units"].pop(MODULE.UNITS[0])
