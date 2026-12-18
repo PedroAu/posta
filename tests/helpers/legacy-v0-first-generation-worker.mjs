@@ -58,7 +58,12 @@ function registry(request) {
       requireProof([0,1,2,3].includes(revision));
       const state = revision < 2 ? ['0','-','-','-'] : revision === 2 ? ['2',t,f,'-'] : ['3',t,input.f,f];
       // External first: it is the witness that survives local disk rollback.
-      for (const pin of [external, revocation]) checkRevocation(pin, state, signer);
+      // Test-only mutation control: 'local-only' drops the external witness.
+      for (const pin of request.mutation === 'local-only' ? [revocation] : [external, revocation]) {
+        checkRevocation(pin, state, signer);
+        // Test-only crash after the external advance and before the local one.
+        if (crash === 'between-witnesses' && signer && pin === external && state[0] === '3') process.exit(42);
+      }
     }
     check(prior);
     function commit(revision, body) {

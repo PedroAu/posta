@@ -319,3 +319,45 @@ test('AC4 external witness: loss of the external record blocks both bindings wit
   renameSync(offline, path);
   assert.equal(call({ action:'replace', change:next.change }).revision, 3);
 });
+
+test('AC4 external witness: crash between the external and the local advance keeps both writers closed without retry', async t => {
+  const lab = await fixture(t);
+  const { authority, witness, external, input, call, effects } = lab;
+  const next = lab.authorize();
+  const current = ['3', input.t, input.f, next.receipt];
+  const bound = ['2', input.t, input.f, '-'];
+  const localBefore = inventory(witness);
+  const authorityBefore = inventory(authority);
+  call({ action:'replace', change:next.change, crash:'between-witnesses' });
+  const remote = witnessOf(authority, 'external');
+  const local = witnessOf(authority);
+  const one = challenge();
+  verifyRevocation(remote, one, current, readRevocation(remote, one));
+  const two = challenge();
+  verifyRevocation(local, two, bound, readRevocation(local, two));
+  const kept = inventory(external);
+  refuseBoth(lab, next);
+  assert.equal(call({ action:'replace', change:next.change }), null);
+  assert.deepEqual(inventory(external), kept);
+  assert.deepEqual(inventory(witness), localBefore);
+  assert.deepEqual(inventory(authority), authorityBefore);
+  assert.deepEqual(effects(), []);
+});
+
+test('AC4 external witness: mutation control consulting only the local witness accepts the rolled-back pair', async t => {
+  const lab = await fixture(t);
+  const { authority, witness, call } = lab;
+  const next = lab.authorize();
+  const localPath = join(witness, 'revocation.sqlite');
+  const localBefore = readFileSync(localPath);
+  const path = join(authority, 'record.sqlite');
+  const previous = readFileSync(path);
+  assert.equal(call({ action:'replace', change:next.change }).revision, 3);
+  writeFileSync(path, previous, { flush:true });
+  unlinkSync(join(authority, 'retired'));
+  writeFileSync(localPath, localBefore, { flush:true });
+  assert.equal(call({ action:'observe' }), null);
+  assert.equal(call({ action:'observe', mutation:'local-only' }).revision, 2);
+  assert.equal(call({ action:'observe' }), null);
+  assert.equal(call(lab.old), null);
+});
