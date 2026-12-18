@@ -22,6 +22,10 @@ LAUNCHER_PATH = ROOT / "scripts" / "posta_intake_coordinator_openat.py"
 SPEC = importlib.util.spec_from_file_location("posta_intake_launcher_schema", LAUNCHER_PATH)
 LAUNCHER = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(LAUNCHER)
+# Lote E7: the source commit rides inside the measured bootstrap artifact.
+STAMP_SPEC = importlib.util.spec_from_file_location("posta_source_stamp", ROOT / "scripts" / "posta_source_stamp.py")
+SOURCE_STAMP = importlib.util.module_from_spec(STAMP_SPEC)
+STAMP_SPEC.loader.exec_module(SOURCE_STAMP)
 
 BUILD_ROOT = Path("/var/lib/posta-intake-release-build")
 SOURCE_NODE = BUILD_ROOT / "inputs/node"
@@ -726,7 +730,11 @@ def build_candidate():
         bundle_bytes, loader_bytes = _bundle_entry(bundle, identity["uid"], workspace)
     finally:
         shutil.rmtree(workspace)
-    bootstrap_bytes = _bootstrap_source()
+    # Production releases are always stamped; a dirty or non-git tree refuses.
+    try:
+        bootstrap_bytes = SOURCE_STAMP.stamp_bootstrap(_bootstrap_source(), SOURCE_STAMP.source_state(ROOT))
+    except SOURCE_STAMP.StampError as error:
+        raise _unavailable() from error
     values = {
         "bin/node": node_bytes,
         "app/intake-bootstrap.mjs": bootstrap_bytes,
@@ -765,7 +773,7 @@ def build_candidate():
         _remove_owned_temporary(temporary)
 
 
-def build_candidate_test_fixture(output_root, node, bundle, trust_path, expected_uid, boundary=lambda _name: None):
+def build_candidate_test_fixture(output_root, node, bundle, trust_path, expected_uid, boundary=lambda _name: None, source_stamp=None):
     _require(os.environ.get("NODE_ENV") == "test" and os.environ.get("POSTA_TEST_SLICE") == "1")
     identity = {"uid": os.geteuid(), "gid": os.getegid()}
     trust = _strict_trust(_read_regular(trust_path, 65_536, (expected_uid,), (0o444,)))
@@ -777,6 +785,8 @@ def build_candidate_test_fixture(output_root, node, bundle, trust_path, expected
     finally:
         shutil.rmtree(workspace)
     bootstrap_bytes = _bootstrap_source()
+    if source_stamp is not None:
+        bootstrap_bytes = SOURCE_STAMP.stamp_bootstrap(bootstrap_bytes, source_stamp)
     return _materialize_fixture_candidate(
         output_root,
         {
