@@ -261,3 +261,12 @@ Pendências: o QA apontou um P2 latente. O supervisor ainda não distingue o log
 - **AJ (`5496030`)**: com testemunha selada de fixture, receiver e coordenador reais chegam a `READY` e o POST recebe 503, com ACK e envio fechados. O ensaio passou 3 vezes seguidas.
 
 Estado: CI remoto ainda parado pela cobrança do GitHub. Para produção faltam a conta AWS independente da testemunha, o peer V2 de produção, o lançador e a autoridade real do V5, a migração da Frente 2 e as autorizações de Pedro para cópia, janela, deploy e o envio único.
+
+### 17/12 · Lotes AK e AL, Frente 2 e pausa por ritmo
+
+- **Frente 2 (`8bea8c6`, `da8f3ab`)**: a testemunha de revogação externa (substituta de laboratório da conta independente) detecta o recuo conjunto da autoridade e da testemunha local; uma queda entre os dois avanços deixa tudo fechado, com reconciliação manual.
+- **AK (`1cdb573`)**: seletor do lançador; o perfil V5 só existe no par cobrado e com `v5_only`.
+- **Desenho do lançador V5 (`ec3daed`)**: lançador no escopo do supervisor, numa política 10; entrega das chaves V5 por `LoadCredential`, sem reaproveitar chaves.
+- **AL (`dc18219`)**: o perfil é derivado da âncora fixada, com codificação canônica conferida entre Node e Python.
+
+Próximos passos de laboratório: runtime empacotado V5 com as chaves por `LoadCredential`; política 10 do lançador; peer V2 de produção. Dependem de Pedro: cobrança do GitHub para o CI, plano e criação da conta AWS independente da testemunha, geração e custódia das chaves reais, autoridade real, janela V4→V5, cópia, deploy e o envio único.
