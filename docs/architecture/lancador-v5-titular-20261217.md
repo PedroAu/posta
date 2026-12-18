@@ -65,3 +65,41 @@ Aceite:
 - **Janela V4 para V5**: não há conversão implícita (`docs/architecture/owner-logout-history-20261216.md`, §V5). A troca exige nova âncora, nova gênese com tabelas de autenticação vazias e perda das sessões V4. Data e janela são decisão dele.
 
 Nada acima exige autorização para o patch de laboratório do item 3.
+
+## Runtime empacotado V5 — entrega de chaves (17/12)
+
+Autora: Aria (@architect). Decisão de desenho; nenhuma ativação, nenhuma chave real gerada.
+
+### Fato
+
+`server/intake/owner-revision-runtime.mjs` (`snapshot`) aceita só `active, target, source, selection, provenance, finalizationBytes, authFingerprintKey`; os três pontos de entrada (`runOwnerLoginRuntime`, `runOwnerReviewRuntime`, `runOwnerInspectionRuntime`) não têm perfil V5. O perfil exige `openOwnerSessionProfile({anchorBytes, selection, issueKey, lookupKey})` (`server/intake/owner-session-profile.mjs`): chaves de 32 bytes, cujo sha256 deve igualar `issueKeySha256` e `lookupKeySha256` da âncora, distintas entre si e da chave de integridade. `loginPinnedOwnerSession` e `logoutPinnedOwnerSession` (`server/intake/owner-revision-pinned.mjs`) recebem esse perfil do lançador, nunca do pedido. No teste, o helper (`tests/helpers/owner-revision-supervisor.mjs`, `run`) entrega `target.anchorBytes` e `sessionKeys` só ao par cobrado.
+
+### Decisão
+
+1. **Âncora**: já chega em `target.anchorBytes` (fd do arquivo da âncora, até 16384 bytes, fixada pelo lançador). Não há entrada nova; o perfil V5 é derivado dela, conforme o item 1 do patch do §3. Sem nome de perfil vindo do chamador.
+2. **Chaves de emissão e de consulta: credenciais systemd, não FD.** Padrão existente: `LoadCredential=posta-intake-main-integrity-key:/etc/posta/intake/...` em `infra/aws/candidates/certificate/posta-intake-coordinator.service`, lido sob `CREDENTIALS_DIRECTORY=/run/credentials/posta-intake-coordinator.service` (exigido por `production()` no runtime). Nomes novos: `posta-owner-session-issue-key` e `posta-owner-session-lookup-key`, 32 bytes brutos cada. Motivo contra FD: o runtime já reserva 6, 7, 23, 24, 25, 34 e o FD9 do limitador; uma chave viva num FD herdável amplia a superfície, e o padrão de credencial mantém conferência por digest e dono root.
+3. **Leitura**: o lançador (não o coordenador) lê as duas credenciais com o leitor endurecido do `scripts/provision-intake-auth-key.py` (diretórios root sem escrita de grupo/outros, `O_NOFOLLOW`, `nlink==1`, regular), confere sha256 contra a âncora e só então chama `snapshot`, que copia e zera os buffers (`bytes.fill(0)` no `finally`). Acrescentar `issueKey` e `lookupKey` a `exact(...)` no `snapshot`, só para o ponto de entrada de login e de revisão V5; a inspeção segue sem chaves.
+4. **Permissões**: arquivos em `/etc/posta/intake` root:root, `0400`, dentro de diretório root sem escrita de terceiros; `ReadOnlyPaths` como as demais. A unit não tem rota para ler a credencial fora do `LoadCredential`.
+5. **Quem gera**: um provisionador novo, irmão de `scripts/provision-intake-auth-key.py` (cria ou reaproveita uma chave sob contenção de manutenção). Gera as duas chaves com `secrets.token_bytes(32)`, calcula os digests e os entrega ao gerador da nova âncora. Chaves e âncora nascem juntas.
+6. **Rotação**: não há rotação in-place. Os digests estão na âncora e a âncora está no digest da seleção; trocar chave é nova âncora, nova gênese, e perda das sessões. Registrar isso como aceito.
+7. **Credenciais novas**: a meta é senha nova, login novo e chave operacional nova, sem tokens legados. Portanto: chaves novas (nenhuma reutilização de `posta-intake-auth-key` nem da chave de integridade, pois o perfil recusa digests iguais), e tabelas de autenticação vazias na gênese. O runtime recusa token legado porque `v5_only` só aceita `auth.login.v5`.
+
+### Patch mínimo de laboratório (@dev)
+
+- `owner-revision-runtime.mjs`: novos campos opcionais na V5 em `snapshot`, abertura via `openOwnerSessionProfile`, fechamento via `closeOwnerSessionProfile` no `finally`; V4 inalterado.
+- `tests/linux/run-owner-revision-runtime.py`: `prepare_credentials` cria as duas credenciais sintéticas (`0400`, dono root, dentro do diretório do serviço) e `start_node` mapeia o FD9 do limitador; padrão `^packaged owner runtime V5`. Root dirige; Node roda como UID 1001; `docker run --network none`.
+
+Aceite:
+- Login V5 empacotado emite sessão; token legado e `auth.login` recusados.
+- Credencial ausente, com 31 ou 33 bytes, digest divergente, ou emissão igual à consulta: recusa 503 sem diagnóstico.
+- Buffers zerados após a saída (teste do `finally`).
+- Credencial legível por 1001 fora do diretório do serviço, ou com `nlink>1`: recusada.
+- Regressão V4: digests de seleção e selos idênticos.
+
+### Exige autorização do Pedro
+
+- Gerar e custodiar as chaves reais de emissão e consulta, e criar a nova âncora.
+- Escrever em `/etc/posta/intake` e editar a unit de produção.
+- A janela V4 para V5 e a perda das sessões.
+
+O patch de laboratório, com chaves sintéticas, não exige autorização.
