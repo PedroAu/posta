@@ -308,13 +308,19 @@ class OwnerRevisionWriteNegotiation(OwnerRevisionLiveNegotiation):
         self._last_ns = 0
         self._login_peer = None
         self._login_admitted = False
+        self._v5_only = False
 
     @classmethod
-    def for_http_login(cls, selection, *, clock_sampler, channel, limit_path):
-        """The launcher pins this pair before the handoff. FD6 cannot opt in."""
+    def for_http_login(cls, selection, *, clock_sampler, channel, limit_path, v5_only=False):
+        """The launcher pins this pair before the handoff. FD6 cannot opt in.
+
+        With v5_only the launcher also pins the generation as V5: the charged
+        pair then grants auth.login.v5 only, never the V4 auth.login.
+        """
         owner = cls(selection, mode='normal', clock_sampler=clock_sampler)
-        _require(channel is not None and limit_path is not None)
+        _require(channel is not None and limit_path is not None and type(v5_only) is bool)
         owner._login_peer = (channel, limit_path)
+        owner._v5_only = v5_only
         return owner
 
     def charge_http_login(self, identity, selection):
@@ -368,7 +374,8 @@ class OwnerRevisionWriteNegotiation(OwnerRevisionLiveNegotiation):
         kind, action = request['operationKind'], request['action']
         _require(self._active is None)
         if self._login_peer is not None:
-            _require(self._login_admitted and kind == 'auth-session' and action in _LOGIN_ACTIONS)
+            _require(self._login_admitted and kind == 'auth-session'
+                     and action in ((_V5_LOGIN,) if self._v5_only else _LOGIN_ACTIONS))
             self._login_admitted = False
         else:
             # Never grant a V5 login on an ordinary or recovery pair: its

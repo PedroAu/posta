@@ -306,3 +306,43 @@ class LoginScopeTests(TestCase):
             owner.charge_http_login(self.identity, self.live)
         self.denied(owner, self.login)
         self.assertFalse(self.path.exists())
+
+    def test_launcher_selects_v5_only_on_the_charged_pair_and_grants_only_v5(self):
+        from unittest.mock import Mock
+        from scripts.posta_supervisor_owner_launcher import V4, V5, select_owner_negotiation
+        from tests.posta_supervisor_owner_revision_write_test import LAUNCH, RUNTIME, end, sample
+        clock = Mock()
+        clock.sample.return_value = sample()
+        other, server = socket.socketpair()
+        self.addCleanup(other.close)
+        self.addCleanup(server.close)
+        # V5 on any other negotiation, or without the pinned pair, is refused.
+        for args in (dict(profile=V5), dict(profile=V5, channel=server), dict(profile=V5, limit_path=self.path),
+                     dict(profile=V4, channel=server, limit_path=self.path), dict(profile='owner-session-v6'),
+                     dict(profile=V5, channel=object(), limit_path=self.path),
+                     dict(profile=V5, channel=server, limit_path='')):
+            with self.assertRaises(RuntimeError):
+                select_owner_negotiation(selection=self.live, clock_sampler=clock, **args)
+        owner = select_owner_negotiation(V4, self.live, clock_sampler=clock)
+        owner.respond(LAUNCH, self.identity, self.live)
+        owner.respond(RUNTIME, self.identity, self.live)
+        self.denied(owner, self.v5)
+        # The V5 pair grants V5 after a charge, never the V4 login, and no send.
+        client, peer = socket.socketpair()
+        self.addCleanup(client.close)
+        self.addCleanup(peer.close)
+        for action, ok in (('auth.login', False), ('auth.login.v5', True)):
+            owner = select_owner_negotiation(V5, self.live, clock_sampler=clock, channel=peer, limit_path=self.path)
+            owner.respond(LAUNCH, self.identity, self.live)
+            owner.respond(RUNTIME, self.identity, self.live)
+            client.sendall(request())
+            self.assertTrue(owner.charge_http_login(self.identity, self.live))
+            response(client)
+            begin = dict(self.login, action=action)
+            if not ok:
+                self.denied(owner, begin)
+                continue
+            grant = owner.respond(begin, self.identity, self.live)
+            self.assertTrue(grant['grant'])
+            self.assertFalse(grant['send'])
+            owner.respond(end(grant), self.identity, self.live)

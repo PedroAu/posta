@@ -124,8 +124,13 @@ def main():
         owner = OwnerRevisionWriteNegotiation(selection, mode='recovery', recovery=operation,
                                               recovery_request_sha256=stamp)
     elif login_http and not ordinary:
-        owner = OwnerRevisionWriteNegotiation.for_http_login(
-            selection, clock_sampler=clock, channel=limiter, limit_path=limit_path)
+        if charged:
+            # The V5 profiles go through the launcher: V5 grant only.
+            from scripts.posta_supervisor_owner_launcher import V5, select_owner_negotiation
+            owner = select_owner_negotiation(V5, selection, clock_sampler=clock, channel=limiter, limit_path=limit_path)
+        else:
+            owner = OwnerRevisionWriteNegotiation.for_http_login(
+                selection, clock_sampler=clock, channel=limiter, limit_path=limit_path)
     elif write:
         owner = OwnerRevisionWriteNegotiation(selection, mode='normal', clock_sampler=clock)
     else:
