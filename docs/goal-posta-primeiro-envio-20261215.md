@@ -270,3 +270,15 @@ Estado: CI remoto ainda parado pela cobrança do GitHub. Para produção faltam 
 - **AL (`dc18219`)**: o perfil é derivado da âncora fixada, com codificação canônica conferida entre Node e Python.
 
 Próximos passos de laboratório: runtime empacotado V5 com as chaves por `LoadCredential`; política 10 do lançador; peer V2 de produção. Dependem de Pedro: cobrança do GitHub para o CI, plano e criação da conta AWS independente da testemunha, geração e custódia das chaves reais, autoridade real, janela V4→V5, cópia, deploy e o envio único.
+
+### 18/12 · Lotes AM–AQ e risco de corrida na inspeção
+
+- **AM (`1ac37af`)**: o runtime empacotado atende o login V5 com chaves novas geradas no teste; recusa 12 casos de chave inválida.
+- **AN (`02aa7f9`)**: leitor de produção das chaves de sessão V5 (dono, modo, vínculo, tamanho, symlink, digest contra a âncora; troca do diretório detectada). Ainda não ligado a nenhuma unit.
+- **AO (`4a64aef`)**: política 10 (política 9 + lançador V5 no escopo do supervisor). Falta o repasse do FD9 e das chaves ao processo do titular, que mexe em units.
+- **Corrida na inspeção (`555ee27`, `ade28e9`)**: os dialers de egresso rodavam `systemctl` a cada conexão; o processo filho caía no cgroup vigiado e o supervisor matava a geração com SIGKILL. **A política 6 de produção está exposta.** A correção lê a identidade por arquivos (caminho exato do cgroup, `user.invocation_id` igual ao link de invocação), sem criar processo, e mantém a checagem do supervisor estrita. Composição da política 9: de cerca de 50% de falha para 25 de 26 rodadas aprovadas.
+- **AQ (`62d5666`)**: a guarda estática contra criação de processos nega por referência; limites declarados na story.
+
+**Bloqueio do envio:** se o primeiro envio passar pelo egress da testemunha, a correção da corrida precisa estar implantada antes, senão um SIGKILL no meio do envio deixa o estado no SES ambíguo.
+
+Decisões pendentes de Pedro, além das já listadas: se o primeiro envio usa o egress da testemunha; aceitar a retirada da checagem redundante de ActiveState; autorizar a leitura do journal de produção por SSM (somente leitura) para confirmar a política 6 e procurar `stage=role-inspection`; dono e UID do diretório de credenciais V5.
