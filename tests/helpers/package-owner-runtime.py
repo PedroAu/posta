@@ -1,4 +1,4 @@
-"""Bundle the three explicit owner profiles in the disposable Linux lab."""
+"""Bundle the four explicit owner profiles in the disposable Linux lab."""
 import json
 import os
 from pathlib import Path
@@ -15,7 +15,7 @@ def main():
         raise RuntimeError('expected disposable service workspace')
     entry = workspace / 'entry.mjs'
     module = ROOT / 'server/intake/owner-revision-runtime.mjs'
-    names = 'runOwnerLoginRuntime,runOwnerReviewRuntime,runOwnerInspectionRuntime'
+    names = 'runOwnerLoginRuntime,runOwnerReviewRuntime,runOwnerInspectionRuntime,runOwnerLogoutRuntime'
     with entry.open('x') as stream:
         stream.write('export {' + names + '} from ' + json.dumps(str(module)) + ';\n')
     entry.chmod(0o444)

@@ -40,17 +40,19 @@ function authLimiter(options) {
     message:{error:'Muitas tentativas. Tente novamente mais tarde.'}});
 }
 
-function authRoute(operation, {appUrl, requestDomain, queueDepth, ownerLogin = false}) {
+function authRoute(operation, {appUrl, requestDomain, queueDepth, ownerLogin = false, ownerLogout = false}) {
   return async (req, res) => {
     if (queueDepth() >= 32) return res.status(503).json({error:'Autenticação indisponível.'});
     const supplied = req.headers['x-posta-operation-id'];
-    const operationId = supplied === undefined && !ownerLogin ? randomUUID() : supplied;
+    // The owner entries replay by the caller's UUID; never invent one there.
+    const operationId = supplied === undefined && !ownerLogin && !ownerLogout ? randomUUID() : supplied;
     if (!validAuthOperationId(operationId)) return res.status(400).json({error:'Operação inválida.'});
     if (ownerLogin && req.headers.cookie !== undefined) return res.status(400).json({error:'Sessão inválida.'});
     let session;
     try { session = sessionCookie(req); }
     catch { return res.status(400).json({error:'Sessão inválida.'}); }
     if (Buffer.byteLength(session) > 4096) return res.status(400).json({error:'Sessão inválida.'});
+    if (ownerLogout && !/^[a-f0-9]{64}$/.test(session)) return res.status(401).json({error:'Sessão indisponível.'});
     const payload = req.body ?? {};
     const fields = operation === 'auth.login' ? ['email','password'] : [];
     if (!payload || typeof payload !== 'object' || Array.isArray(payload) ||
@@ -149,6 +151,19 @@ export function createOwnerLoginApplication(options) {
     (_error,_req,res,_next) => res.status(503).json({error:'Autenticação indisponível.'}),
     context.checkOrigin, revisionJson(8192),
     authRoute('auth.login', {...context, ownerLogin:true}));
+  });
+}
+
+// V5 owner logout entry. FD7 owns the per-operation grant and the revocation;
+// the cookie is cleared only after the coordinator confirms it.
+export function createOwnerLogoutApplication(options) {
+  return selectedApplication(options, (app, context) => {
+    app.post('/api/auth/logout', (req, res, next) => {
+      const operationId = req.headers['x-posta-operation-id'];
+      if (validAuthOperationId(operationId)) res.set('X-Posta-Operation-Id', operationId);
+      next();
+    }, authLimiter(), context.checkOrigin, revisionJson(1024),
+    authRoute('auth.logout', {...context, ownerLogout:true}));
   });
 }
 

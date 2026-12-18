@@ -390,6 +390,65 @@ test('packaged owner runtime V5 refuses a V4 anchor even with fresh credential k
   await assert.rejects(launch(directory),/owner-revision-restart\.py/);
 });
 
+// Lot E3: the packaged V5 runtime serves review, approval and logout on
+// per-operation normal grants. Every launch follows a rebuilt authority, a
+// fresh supervisor and a fresh coordinator process with NODE_ENV=production
+// and no POSTA_TEST_SLICE. The keys come from the credential directory only.
+test('packaged owner runtime V5 reviews, approves and logs out once across authority restarts',
+  packagedOnly,async t => {
+    const {sessionKeys,launch,writes,common,restart,pair,revisionHandlers,revisionCalls,logoutHandlers,profile} =
+      await packagedV5(t);
+    const keys = () => keyDirectory(t,sessionKeys.issueKey,sessionKeys.lookupKey);
+    const issued = await launch(keys());
+    assert.equal(issued.http.status,200);
+    const {token} = issued.http.cookie;
+    const cycle = ['reserve','observe','confirm','observe'];
+    assert.deepEqual(writes,cycle);
+    // Handlers are built after the reboot: they bind the rebuilt authority.
+    async function send(role,request,handlers) {
+      await restart.reboot();
+      const result = await run(role,{...common,request,http:true,v5:{directory:keys()}},handlers());
+      assert.equal(result.zeroed,4);
+      return result.http;
+    }
+    const write = payload => ({operation:'campaign.revision.write',operationId:randomUUID(),session:token,
+      payload:{campaign:pair.selection.archive.campaign,request:payload}});
+    const revise = request => send('revision',request,() => revisionHandlers(request));
+    const review = write({action:'review',purpose:'Cursos',windowStart:new Date(Date.now()-30000).toISOString(),
+      windowEnd:new Date(Date.now()+1800000).toISOString()});
+    const created = await revise(review);
+    assert.equal(created.status,201);
+    assert.deepEqual(await revise(review),created);
+    const approve = write({action:'approve',revision:created.body.id});
+    const approved = await revise(approve);
+    assert.equal(approved.status,200);
+    assert.equal(approved.body.revision,created.body.id);
+    assert.deepEqual(await revise(approve),approved);
+    const conflict = write({action:'approve',revision:'other:1'});
+    conflict.operationId = approve.operationId;
+    assert.equal((await revise(conflict)).status,409);
+    assert.deepEqual(revisionCalls,[...cycle,...cycle]);
+
+    const logout = {operation:'auth.logout',operationId:randomUUID(),session:token,payload:{}};
+    assert.equal((await send('logout',logout,() => logoutHandlers(logout))).status,200);
+    assert.equal((await send('logout',logout,() => logoutHandlers(logout))).status,200);
+    assert.deepEqual(writes,[...cycle,...cycle]);
+    // The revoked cookie can no longer open a write: the runtime fails closed.
+    await assert.rejects(revise(write({action:'approve',revision:created.body.id})),/isolated revision failed at runtime/);
+    assert.deepEqual(revisionCalls,[...cycle,...cycle]);
+    const reference = ownerSessionReference(profile,token);
+    const db = new DatabaseSync(common.path,{readOnly:true});
+    try {
+      assert.equal(db.prepare('SELECT COUNT(*) n FROM sessions').get().n,0);
+      assert.equal(db.prepare("SELECT COUNT(*) n FROM login_operations WHERE state='revoked' AND session_token IS NULL").get().n,1);
+      assert.equal(db.prepare('SELECT COUNT(*) n FROM logout_operations WHERE request_fingerprint=?').get(reference).n,1);
+      assert.equal(db.prepare('SELECT COUNT(*) n FROM campaign_revision_receipts').get().n,2);
+      assert.equal(db.prepare('SELECT COUNT(*) n FROM campaign_approvals').get().n,1);
+      assert.deepEqual(db.prepare('SELECT operation_type FROM posta_freshness_log ORDER BY position').all()
+        .map(row => row.operation_type),['auth-session','campaign-revision','campaign-revision','auth-session']);
+    } finally { db.close(); }
+  });
+
 function preparePackage(t,{directory,pin}) {
   const workspace = mkdtempSync('/fixture/owner-');
   t.after(() => rmSync(workspace,{recursive:true,force:true}));

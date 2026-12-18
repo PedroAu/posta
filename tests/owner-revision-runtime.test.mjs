@@ -64,6 +64,8 @@ async function exercise(scenario) {
   await assert.rejects(run(handoff,materials,{}),unavailable);
   const other = scenario === 'runtime-inspection' ? runtime.runOwnerLoginRuntime : runtime.runOwnerInspectionRuntime;
   await assert.rejects(other(handoff,materials),unavailable);
+  // Logout is V5 only: V4 materials are refused before FD6 is claimed.
+  await assert.rejects(runtime.runOwnerLogoutRuntime(handoff,materials),unavailable);
   assert.equal(fstatSync(6).ino,scope.ino);
   assert.deepEqual(signals(),initial);
 
@@ -84,10 +86,11 @@ if (Object.hasOwn(profiles,scenario)) {
   process.stdout.write('closed\n');
 } else {
   test('owner runtimes only expose explicit entrypoints and reject unsupervised callers',async () => {
-    assert.deepEqual(Object.keys(runtime),['runOwnerInspectionRuntime','runOwnerLoginRuntime','runOwnerReviewRuntime']);
+    assert.deepEqual(Object.keys(runtime),['runOwnerInspectionRuntime','runOwnerLoginRuntime','runOwnerLogoutRuntime','runOwnerReviewRuntime']);
     let touched = false;
     const poison = {get selection(){ touched = true; throw new Error('private'); }};
-    for (const run of Object.values(profiles)) await assert.rejects(run(poison,poison),unavailable);
+    for (const run of [...Object.values(profiles),runtime.runOwnerLogoutRuntime]) await assert.rejects(run(poison,poison),unavailable);
+    await assert.rejects(runtime.runOwnerLogoutRuntime(poison,poison,{}),unavailable);
     assert.equal(touched,false);
   });
 

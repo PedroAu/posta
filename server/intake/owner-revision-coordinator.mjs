@@ -9,7 +9,10 @@ import {consentDomainFailure} from './operational-consent-domain.mjs';
 import {closeOperationalDomainChannel,runGuardedOperationalDomainRequestLoop,runGuardedOperationalDomainRequestOnce} from './operational-domain-channel.mjs';
 import {abortOwnerRevisionWrite,assertClosedOwnerRevisionLiveSelection} from './operational-owner-revision-scope.mjs';
 import {captureOwnerRevisionLiveSelection} from './owner-revision-selection.mjs';
-import {inspectPinnedOwnerRevision,loginPinnedOwnerRevision,loginPinnedOwnerSession,verifyPinnedOwnerRevisionLive,writePinnedOwnerRevision} from './owner-revision-pinned.mjs';
+import {
+  inspectPinnedOwnerRevision,loginPinnedOwnerRevision,loginPinnedOwnerSession,logoutPinnedOwnerSession,
+  verifyPinnedOwnerRevisionLive,writePinnedOwnerRevision,writePinnedOwnerSessionRevision,
+} from './owner-revision-pinned.mjs';
 import {assertOwnerSessionSelection} from './owner-session-snapshot.mjs';
 
 export function runPinnedOwnerRevisionRequests(channel,session,client,input) {
@@ -90,6 +93,33 @@ export async function runPinnedOwnerSessionLogin(channel,session,client,input,pr
         return pending.then(({cookie}) => Object.freeze({ok:true,
           cookie:Object.freeze({token:cookie.token,expiresAt:cookie.expiresAt})}));
       },
+      selection => assertOwnerSessionSelection(profile,selection));
+  } catch {
+    abortOwnerRevisionWrite(session);
+    throw consentDomainFailure(503);
+  }
+}
+
+// V5 review or approval on a normal per-operation FD6 grant. The launcher
+// supplies the profile derived from the pinned anchor and credential keys.
+// One FD7 request per connection: a lost reply needs a fresh process.
+export function runPinnedOwnerSessionRevisionWriteOnce(channel,session,client,input,profile) {
+  return runMutation(channel,session,client,input,runGuardedOperationalDomainRequestOnce,
+    campaignRevisionWriteOperation,
+    (pinned,dispatch,pair,request) => writePinnedOwnerSessionRevision(pinned,dispatch,pair,profile,request),
+    selection => assertOwnerSessionSelection(profile,selection));
+}
+
+// V5 logout on a normal per-operation FD6 grant. The reply carries no session
+// data: the HTTP entry only clears the cookie after the confirmed revocation.
+export async function runPinnedOwnerSessionLogoutOnce(channel,session,client,input,profile) {
+  try {
+    await runMutation(channel,session,client,input,runGuardedOperationalDomainRequestOnce,'auth.logout',
+      (pinned,dispatch,pair,request) => logoutPinnedOwnerSession(pinned,dispatch,pair,profile,request)
+        .then(result => {
+          if (!result || typeof result.replayed !== 'boolean') throw consentDomainFailure(503);
+          return Object.freeze({ok:true});
+        }),
       selection => assertOwnerSessionSelection(profile,selection));
   } catch {
     abortOwnerRevisionWrite(session);

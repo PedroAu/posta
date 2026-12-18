@@ -5,9 +5,9 @@ import { randomBytes } from 'node:crypto';
 import { once } from 'node:events';
 import { constants, fstatSync, readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
-import { loginOwnerSession, run } from '../../scripts/campaign-approval-cli.mjs';
+import { loginOwnerSession, logoutOwnerSession, run } from '../../scripts/campaign-approval-cli.mjs';
 import { campaignRevisionWriteOperation, captureCampaignRevisionWritePayload } from '../../server/campaign-revision-write-contract.mjs';
-import { createRevisionInspectionApplication, createOwnerLoginApplication, createOwnerRevisionWriteApplication } from '../../server/operational-application.mjs';
+import { createRevisionInspectionApplication, createOwnerLoginApplication, createOwnerLogoutApplication, createOwnerRevisionWriteApplication } from '../../server/operational-application.mjs';
 import { capturePlainData } from '../../server/plain-data.mjs';
 import {
   closeOperationalDomainChannel,
@@ -25,7 +25,8 @@ assert.ok(flags && (Number.parseInt(flags[1], 8) & constants.O_NONBLOCK));
 // The launch harness chooses an entry before accepting any HTTP data.
 const login = process.argv[2] === 'login';
 const inspect = process.argv[2] === 'inspection';
-assert.ok(login || inspect || process.argv[2] === 'revision');
+const logout = process.argv[2] === 'logout';
+assert.ok(login || inspect || logout || process.argv[2] === 'revision');
 process.argv.splice(1);
 process.env.POSTA_INTAKE_ROLE = 'application';
 process.env.SYSTEMD_EXEC_PID = String(process.pid);
@@ -72,6 +73,30 @@ async function loginViaCli(origin, input) {
     assert.match(retryAfter,/^[1-9][0-9]{0,2}$/);
     assert.ok(Number(retryAfter) <= 900);
     return {status,retryAfter:Number(retryAfter)};
+  }
+}
+
+// V5 logout through the CLI helper: one POST with the caller's UUID.
+async function logoutViaCli(origin, input) {
+  const {request} = exact(input,['request']);
+  const {operation,operationId,session,payload} = exact(request,['operation','operationId','session','payload']);
+  assert.equal(operation,'auth.logout');
+  assert.deepEqual(payload,{});
+  let status;
+  try {
+    const result = await logoutOwnerSession(origin,session,operationId,async (target,options) => {
+      assert.equal(status,undefined);
+      assert.equal(new URL(target).href,origin+'/api/auth/logout');
+      const response = await fetch(target,options);
+      assert.equal(response.headers.get('cache-control'),'no-store');
+      status = response.status;
+      return response;
+    });
+    assert.deepEqual(result,{revoked:true});
+    return {status};
+  } catch {
+    assert.ok(status !== 200);
+    return {status};
   }
 }
 
@@ -129,10 +154,11 @@ try {
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   const origin = 'http://127.0.0.1:' + server.address().port;
-  const application = login ? createOwnerLoginApplication : inspect ? createRevisionInspectionApplication : createOwnerRevisionWriteApplication;
+  const application = login ? createOwnerLoginApplication : inspect ? createRevisionInspectionApplication :
+    logout ? createOwnerLogoutApplication : createOwnerRevisionWriteApplication;
   server.on('request', application({channel, appUrl:origin}));
   const [input] = await incoming;
-  const result = await (login ? loginViaCli : inspect ? inspectViaCli : writeViaCli)(origin, input);
+  const result = await (login ? loginViaCli : inspect ? inspectViaCli : logout ? logoutViaCli : writeViaCli)(origin, input);
   await new Promise((resolve, reject) => process.send(result, error => error ? reject(error) : resolve()));
 } finally {
   server.close();

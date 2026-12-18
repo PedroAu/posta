@@ -12,6 +12,8 @@ const profiles = new Map([
   ['packaged-v5-writer',['login','runOwnerLoginRuntime']],
   ['packaged-v5-refused-writer',['login','runOwnerLoginRuntime']],
   ['packaged-revision',['revision','runOwnerReviewRuntime']],
+  ['packaged-v5-revision',['revision','runOwnerReviewRuntime']],
+  ['packaged-v5-logout',['logout','runOwnerLogoutRuntime']],
   ['packaged-revoke-read',['revoke','runOwnerInspectionRuntime']],
   ['packaged-coordinator',['inspection','runOwnerInspectionRuntime']],
 ]);

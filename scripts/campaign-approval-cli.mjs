@@ -141,6 +141,37 @@ export async function loginOwnerSession(base, input, operationId, fetcher = fetc
   }
 }
 
+// Internal composition only, like loginOwnerSession. One POST with the
+// caller's UUID; a lost reply is retried by the caller with the same UUID.
+export async function logoutOwnerSession(base, session, operationId, fetcher = fetch) {
+  let response;
+  try {
+    const origin = apiOrigin(base);
+    if (!campaignRevisionOperationIdValid(operationId) || typeof session !== 'string' ||
+        !/^[a-f0-9]{64}$/.test(session)) throw new Error();
+    const endpoint = new URL('/api/auth/logout', origin).href;
+    response = await fetcher(new URL(endpoint), {
+      method: 'POST', redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(40000),
+      headers: {origin: origin.origin, cookie: `posta_session=${session}`,
+        'content-type': 'application/json', 'x-posta-operation-id': operationId},
+      body: '{}',
+    });
+    if (response.status !== 200 || response.redirected || (response.url && response.url !== endpoint) ||
+        response.headers.get('x-posta-operation-id') !== operationId ||
+        response.headers.get('cache-control')?.toLowerCase() !== 'no-store') throw new Error();
+    const result = await readJson(response, 4096);
+    if (result?.ok !== true || Object.keys(result).length !== 1) throw new Error();
+    // The server must clear the cookie it issued, never set a new one.
+    const cleared = (response.headers.getSetCookie?.() ?? []).filter(cookie => cookie.startsWith('posta_session='));
+    if (cleared.length !== 1 || !/^posta_session=;/.test(cleared[0])) throw new Error();
+    return Object.freeze({revoked: true});
+  } catch {
+    throw new Error('Encerramento recusado ou indisponível. Repita com a mesma operação.');
+  } finally {
+    if (response && !response.bodyUsed) await response.body?.cancel().catch(() => {});
+  }
+}
+
 // Deliberately separate from review/approve retries, login and logout.
 // A missing result never authorizes sending the message again.
 async function testStatus(argv, input, fetcher) {

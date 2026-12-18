@@ -23,7 +23,7 @@ PIN_TIMEOUT = 90
 TEST_TIMEOUT = 180
 # One stage per fixture: the pin and the service credentials are single use.
 STAGES = ('^packaged owner runtime authenticates', '^packaged owner runtime V5 login',
-          '^packaged owner runtime V5 refuses')
+          '^packaged owner runtime V5 refuses', '^packaged owner runtime V5 reviews')
 SESSION_NAMES = ('posta-owner-session-issue-key', 'posta-owner-session-lookup-key')
 
 

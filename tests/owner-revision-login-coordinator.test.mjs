@@ -12,7 +12,9 @@ import {
   requestOperationalDomainOperation,
 } from '../server/intake/operational-domain-channel.mjs';
 import {negotiateOwnerRevisionWrite} from '../server/intake/operational-owner-revision-scope.mjs';
-import {runPinnedOwnerLogin,runPinnedOwnerSessionLogin} from '../server/intake/owner-revision-coordinator.mjs';
+import {
+  runPinnedOwnerLogin,runPinnedOwnerSessionLogin,runPinnedOwnerSessionLogoutOnce,runPinnedOwnerSessionRevisionWriteOnce,
+} from '../server/intake/owner-revision-coordinator.mjs';
 import {selection as archive} from './helpers/owner-revision-snapshots.mjs';
 
 const selection = {archive, activeMainDev:'0', activeMainIno:'8'};
@@ -48,6 +50,20 @@ async function exercise(scenario) {
     await assert.rejects(runPinnedOwnerSessionLogin(channel,session,{},pair,{}), unavailable);
     assert.equal(reads,0);
     assert.equal(closed,1);
+  } else if (scenario === 'session-write') {
+    // Lot E3: the V5 review and logout entries refuse a profile that does not
+    // match the selection before reading FD7. Logout also revokes FD6.
+    let reads = 0, closed = 0;
+    process.env.NODE_ENV = 'test';
+    const open = () => fixture({read:() => { reads++; }, write:assert.fail, close:() => { closed++; }});
+    const review = open(), logout = open();
+    process.env.NODE_ENV = 'production';
+    await assert.rejects(runPinnedOwnerSessionRevisionWriteOnce(review,session,{},pair,{}));
+    assert.equal(closed,1);
+    session.check();
+    await assert.rejects(runPinnedOwnerSessionLogoutOnce(logout,session,{},pair,{}), unavailable);
+    assert.equal(reads,0);
+    assert.equal(closed,2);
   } else if (scenario === 'socket') {
     process.argv.splice(1);
     process.env.POSTA_INTAKE_ROLE = 'coordinator';
@@ -173,7 +189,7 @@ if (mode?.startsWith('grant-login-')) {
   }
 
   const launcher = fileURLToPath(new URL('./helpers/owner-revision-restart.py',import.meta.url));
-  for (const scenario of ['login','wrong-operation','frozen','socket','session-profile']) {
+  for (const scenario of ['login','wrong-operation','frozen','socket','session-profile','session-write']) {
     test('normal V3 login coordinator closes without leaking credentials: '+scenario,
       {skip:process.platform !== 'linux' || process.getuid() === 0}, () => {
         const child = spawnSync('python3', ['-I','-B',launcher,process.execPath,'--no-warnings',

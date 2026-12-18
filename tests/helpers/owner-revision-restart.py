@@ -69,6 +69,10 @@ def main():
     ordinary = scenario == 'ordinary-http-writer'
     if uncharged or ordinary:
         scenario = sys.argv[-1] = 'http-writer'
+    # Packaged V5 review, approval and logout: the same normal per-operation
+    # pair as the V4 packaged review. The ledger is reopened, never provisioned.
+    if scenario in ('packaged-v5-revision', 'packaged-v5-logout'):
+        scenario = 'packaged-revision'
     # Packaged V5 login: the charged V5 pair. A refused launcher or runtime
     # never speaks on FD6, so its supervisor sees only the EOF.
     v5 = scenario in ('packaged-v5-writer', 'packaged-v5-refused-writer')

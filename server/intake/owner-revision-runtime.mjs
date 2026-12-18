@@ -16,7 +16,7 @@ import {
 } from './operational-v2-dispatch-client.mjs';
 import {
   runPinnedOwnerLogin, runPinnedOwnerRevisionInspectionOnce, runPinnedOwnerRevisionWriteOnce,
-  runPinnedOwnerSessionLogin,
+  runPinnedOwnerSessionLogin, runPinnedOwnerSessionLogoutOnce, runPinnedOwnerSessionRevisionWriteOnce,
 } from './owner-revision-coordinator.mjs';
 import {captureOwnerRevisionLiveSelection} from './owner-revision-selection.mjs';
 import {closeOwnerSessionProfile, openOwnerSessionProfile} from './owner-session-profile.mjs';
@@ -127,6 +127,8 @@ async function run(handoff,materials,negotiate,serve,serveV5) {
     const identity = capturePlainData(launcher.identity);
     const selection = captureOwnerRevisionLiveSelection(launcher.selection);
     const {pair:data,v5,issueKey,lookupKey} = snapshot(materials,selection,buffers,!!serveV5);
+    // A V5-only entry (logout) has no V4 writer: refuse before FD6 is claimed.
+    if (!v5 && !serve) fail();
     // The profile is derived from the pinned anchor and the credential keys,
     // never from the caller. It checks both key digests against the anchor.
     if (v5) profile = openOwnerSessionProfile({anchorBytes:data.target.anchorBytes,selection,issueKey,lookupKey});
@@ -177,9 +179,18 @@ export async function runOwnerLoginRuntime(handoff,materials,...unexpected) {
   await run(handoff,materials,negotiateOwnerRevisionWrite,runPinnedOwnerLogin,runPinnedOwnerSessionLogin);
 }
 
+// V4 or V5 review/approval. V5 is chosen only by credential keys whose digests
+// match the pinned anchor, never by the handoff or the FD7 request.
 export async function runOwnerReviewRuntime(handoff,materials,...unexpected) {
   if (unexpected.length) fail();
-  await run(handoff,materials,negotiateOwnerRevisionWrite,runPinnedOwnerRevisionWriteOnce);
+  await run(handoff,materials,negotiateOwnerRevisionWrite,runPinnedOwnerRevisionWriteOnce,
+    runPinnedOwnerSessionRevisionWriteOnce);
+}
+
+// V5 only: a V4 anchor or V4 materials are refused before FD6 is claimed.
+export async function runOwnerLogoutRuntime(handoff,materials,...unexpected) {
+  if (unexpected.length) fail();
+  await run(handoff,materials,negotiateOwnerRevisionWrite,null,runPinnedOwnerSessionLogoutOnce);
 }
 
 export async function runOwnerInspectionRuntime(handoff,materials,...unexpected) {
