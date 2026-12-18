@@ -476,6 +476,9 @@ def _seed_ingress_witness(selected, state):
             'sealRecordSha256': proof.record_sha256(sealed), 'recordSha256': proof.record_sha256(record), 'revision': 7}
 
 
+PRODUCTION_PEER = os.environ.get('POSTA_SYSTEMD_PRODUCTION_PEER_FIXTURE', '')
+
+
 def _prepare_checkpoint_succession(selected, provision, witness_key=None):
     """Fixture-only endpoint patch; installed Python/peer/worker logic is real."""
     base=Path('/var/lib/posta-main-checkpoint-admin-build')
@@ -499,7 +502,20 @@ def _prepare_checkpoint_succession(selected, provision, witness_key=None):
     for name in ('posta_main_checkpoint_preauthorization.py','posta-main-checkpoint-preauthorize.py'):
         # Policy 9: the production peer only speaks V1, so the fixture stand-in takes its place
         # before the manifest measures it; it verifies the witness with the manifest-pinned key.
-        source = ROOT/'tests/linux/ingress-proof-fixture-peer.py' if witness_key and name.endswith('preauthorize.py') else ROOT/'scripts'/name
+        source = ROOT/'tests/linux/ingress-proof-fixture-peer.py' if witness_key and name.endswith('preauthorize.py') and not PRODUCTION_PEER else ROOT/'scripts'/name
+        if PRODUCTION_PEER in ('skip-read', 'bad-signature', 'bad-open-signature') and name.endswith('preauthorize.py'):
+            # Negative controls: mutants of the REAL peer, installed before the manifest measures it.
+            text = source.read_text()
+            decoded = "base64.urlsafe_b64decode(proof._signature(value['signature'])+'==')"
+            tamper = "bytes([" + decoded + "[0]^1])+" + decoded + "[1:]"
+            old, new = {'skip-read': ("observed=host.worker('observe-current')", "observed={'remoteState':'CONFIRMED','head':request['head'],'handoverSha256':request['handoverSha256'],'admission':False,'send':False}"),
+                        'bad-signature': (decoded, tamper),
+                        # Only the open confirmation (after the claim) is tampered.
+                        'bad-open-signature': ("signature=" + decoded, "signature=" + tamper + " if value['payload'].get('state')=='open' else " + decoded)}[PRODUCTION_PEER]
+            if text.count(old) != 1:
+                raise RuntimeError('peer mutant unavailable')
+            source = Path('/tmp/posta-peer-mutant.py')
+            source.write_text(text.replace(old, new))
         selected._copy_owned(source,Path('/opt/posta-supervisor/lib')/name,0o555,0,0)
     if witness_key:
         selected._copy_owned(ROOT/'scripts/posta_ingress_proof.py',Path('/opt/posta-supervisor/lib/posta_ingress_proof.py'),0o444,0,0)
@@ -1226,7 +1242,7 @@ print(json.dumps({'state':state['state'],'kind':record['kind'],'chainedAfterSeal
     return observed
 
 
-def _witness_unchanged(name):
+def _witness_unchanged(name, opened=False):
     value = _docker(['exec', name, '/usr/bin/python3', '-I', '-B', '-c', """
 import importlib.util,json,hashlib,pathlib
 specification=importlib.util.spec_from_file_location('proof','/opt/posta-supervisor/lib/posta_ingress_proof.py')
@@ -1238,12 +1254,18 @@ print(json.dumps({'state':state['state'],'revision':state['revision'],'recordSha
  'seedState':prepared['state'],'markers':sorted(p.name for p in pathlib.Path('/var/lib/posta-supervisor').glob('*.ingress.json'))}))
 """], check=True, capture_output=True, text=True, timeout=10)
     observed = json.loads(value.stdout)
+    if opened:
+        # Tampered open confirmation: the witness did record the open (sealed -> open, one revision),
+        # the peer refused its answer and the start stopped before READY.
+        if observed['state'] != 'open' or observed['revision'] != observed['seedRevision'] + 1:
+            raise RuntimeError('witness did not record exactly one open')
+        return True
     if observed['state'] != observed['seedState'] or observed['revision'] != observed['seedRevision'] or observed['currentRecordSha256'] != observed['recordSha256'] or observed['markers']:
         raise RuntimeError('witness state changed during a refused start')
     return True
 
 
-def _ingress_refusal_probe(name, states, extra_units, expected_reason='succession-required'):
+def _ingress_refusal_probe(name, states, extra_units, expected_reason='succession-required', mutant=''):
     supervisor = POSTA_UNITS[0]
     dependents = (*POSTA_UNITS[1:], *extra_units)
     if states[supervisor].get('ActiveState') != 'failed':
@@ -1261,13 +1283,23 @@ print(json.dumps({'claims':sorted(p.name for p in root.glob('*claim*')),
  'publicSocket':pathlib.Path('/run/posta-public-intake/http.sock').exists(),
  'activeEnter':show,
  'readyStatus':'authority and application admission remain closed' in journal,
- 'reasons':sorted({line.split('reason=',1)[1].strip() for line in journal.splitlines() if 'ingress proof refused reason=' in line})}))
+ 'reasons':sorted({line.split('reason=',1)[1].strip() for line in journal.splitlines() if 'ingress proof refused reason=' in line}),
+ 'peerFailures':[json.loads(line[line.index('{"preauthorizationFailure"'):])['preauthorizationFailure'] for line in subprocess.run(['journalctl','--no-pager','-u','posta-main-checkpoint-preauthorize.service'],capture_output=True,text=True,check=True).stdout.splitlines() if '{"preauthorizationFailure"' in line]}))
 """, supervisor], check=True, capture_output=True, text=True, timeout=20)
     proof = json.loads(value.stdout)
-    if (proof['claims'] or proof['pairSocket'] or proof['readyStatus'] or proof['activeEnter'] not in ('0', '') or
-            proof['reasons'] != [expected_reason]):
+    cause = None
+    if mutant:
+        # The cause comes from the peer's own failure record: its last frame must be the signature check.
+        failures = proof['peerFailures']
+        if len(failures) != 1 or failures[0]['errorType'] != 'RuntimeError' or not failures[0]['frames'] or failures[0]['frames'][-1]['function'] != 'fail' or \
+                'witness_verify' not in [frame['function'] for frame in failures[0]['frames']]:
+            raise RuntimeError('peer failure cause is not the witness signature check: ' + repr(failures))
+        cause = 'witness-signature-rejected'
+    if ((proof['claims'] and mutant != 'bad-open-signature') or (mutant == 'bad-open-signature' and not proof['claims']) or
+            proof['pairSocket'] or proof['readyStatus'] or proof['activeEnter'] not in ('0', '') or
+            proof['reasons'] != ([] if mutant else [expected_reason])):
         raise RuntimeError('ingress refusal proof incomplete')
-    return {'ingressRefused': True, 'reason': proof['reasons'][0], 'supervisor': 'failed', 'claims': 0,
+    return {'ingressRefused': True, 'reason': proof['reasons'][0] if proof['reasons'] else cause, 'claims': 0 if not proof['claims'] else len(proof['claims']), 'supervisor': 'failed',
             'pairSocket': False, 'ready': False, 'dependentsStarted': False, 'publicSocketPresent': proof['publicSocket'],
             'ack': False, 'send': False, 'awsUsed': False, 'productionReady': False}
 
@@ -1537,7 +1569,13 @@ def _invocation_link_probe(name, states):
     return proof
 
 
-def _outer(domain=False, recovery=False, refuse_mutation=False, application=False, refuse_application=False, diagnostics=False, diagnostics_positive=False, diagnostics_loss=False, checkpoint_v3=False, checkpoint_refuse=False, checkpoint_v4=False, auth_only=False, owner_status=False, revision_read=False, ingress=False, certificate=False, certificate_tls=False, closed_application=False, projection_pin=None, native_closed_e2=False, service_closed_e2=False, node_closed_e2=False, live_pair_closed_e2=False, extra_fd=False, activated_pair=False, ingress_proof=False, witness_state='sealed', owner_launcher=False):
+class MutantAuthorityReadSkipped(RuntimeError):
+    def __init__(self, reads, flag):
+        super().__init__('peer mutant skipped the authority read')
+        self.reads, self.flag = reads, flag
+
+
+def _outer(domain=False, recovery=False, refuse_mutation=False, application=False, refuse_application=False, diagnostics=False, diagnostics_positive=False, diagnostics_loss=False, checkpoint_v3=False, checkpoint_refuse=False, checkpoint_v4=False, auth_only=False, owner_status=False, revision_read=False, ingress=False, certificate=False, certificate_tls=False, closed_application=False, projection_pin=None, native_closed_e2=False, service_closed_e2=False, node_closed_e2=False, live_pair_closed_e2=False, extra_fd=False, activated_pair=False, ingress_proof=False, witness_state='sealed', owner_launcher=False, production_peer=''):
     if sys.platform != "darwin" or os.geteuid() == 0:
         raise RuntimeError("operational V2 systemd composition unavailable")
     selected = _selected()
@@ -1616,6 +1654,7 @@ def _outer(domain=False, recovery=False, refuse_mutation=False, application=Fals
             "-e", "POSTA_SYSTEMD_INGRESS_PROOF_FIXTURE=" + ("1" if ingress_proof else "0"),
             "-e", "POSTA_SYSTEMD_OWNER_LAUNCHER_FIXTURE=" + ("1" if owner_launcher else "0"),
             "-e", "POSTA_SYSTEMD_INGRESS_WITNESS_STATE=" + witness_state,
+            "-e", "POSTA_SYSTEMD_PRODUCTION_PEER_FIXTURE=" + production_peer,
             "-e", "POSTA_SYSTEMD_CHECKPOINT_REFUSE_AUTHORITY=" + ("1" if checkpoint_refuse else "0"),
             "-e",
             "POSTA_SYSTEMD_DIAGNOSTICS_POSITIVE_FIXTURE=" + ("1" if diagnostics_positive else "0"),
@@ -1699,15 +1738,15 @@ def _outer(domain=False, recovery=False, refuse_mutation=False, application=Fals
                 print(json.dumps(result, sort_keys=True))
                 return
             states, dependencies = _observe_until_settled(name, extra_units=extra_units)
-            if ingress and not (ingress_proof and witness_state == 'sealed'):
+            if ingress and (production_peer in ('bad-signature', 'bad-open-signature') or not (ingress_proof and witness_state == 'sealed')):
                 # The bootstrap refuses an ingress release without authenticated
                 # succession and a sealed witness (fail closed, before any claim).
                 # Without a sealed witness every ingress mode proves the refusal:
                 # supervisor failed, no claim, no pair socket, no READY, no
                 # dependent service started and no HTTP listener.
-                refusal = _ingress_refusal_probe(name, states, extra_units, 'witness-open' if ingress_proof else 'succession-required')
+                refusal = _ingress_refusal_probe(name, states, extra_units, 'witness-open' if ingress_proof else 'succession-required', production_peer if production_peer in ('bad-signature', 'bad-open-signature') else '')
                 if ingress_proof:
-                    refusal['witnessUnchanged'] = _witness_unchanged(name)
+                    refusal['witnessUnchanged' if production_peer != 'bad-open-signature' else 'witnessOpenedOnce'] = _witness_unchanged(name, production_peer == 'bad-open-signature')
                 print(json.dumps(refusal, sort_keys=True))
                 return
             if closed_application:
@@ -1886,7 +1925,7 @@ print(json.dumps({'observedTimestamps':len(values),'maxObservedGapMicroseconds':
                         "preparedReceiverRelease": prepared.get("receiver"),
                         "preparedCertificate": prepared.get("certificate"),
                         "successionProof": succession_proof,
-                        "authorityReadByPeer": False if ingress_proof else None,
+                        "authorityReadByPeer": (production_peer != '' and succession_proof['administrativeReads'] == {'sts':1,'describe':2,'get':1}) if ingress_proof else None,
                         "preparedSuccession": prepared.get('succession'),
                         "applicationShutdownProof": shutdown_proof,
                         "preparedApplicationRelease": prepared.get('application'),
@@ -1935,7 +1974,10 @@ print(json.dumps({'observedTimestamps':len(values),'maxObservedGapMicroseconds':
                 Path("/tmp/posta-operational-v2-systemd-composition-journal.log").write_text(
                     journal.stdout, encoding="utf-8"
                 )
-            if checkpoint_v3 and (not succession_proof['exactClaim'] or not succession_proof['dirtyPreserved'] or (succession_proof['administrativeReads'] != ({'sts':0,'describe':0,'get':0} if ingress_proof else {'sts':1,'describe':2,'get':1})) or succession_proof['helperState'].get('Result')!='success' or succession_proof['helperState'].get('MainPID')!='0'):
+            if production_peer == 'skip-read':
+                reads = succession_proof['administrativeReads']
+                raise MutantAuthorityReadSkipped(reads, result['authorityReadByPeer'])
+            if checkpoint_v3 and (not succession_proof['exactClaim'] or not succession_proof['dirtyPreserved'] or (succession_proof['administrativeReads'] != ({'sts':0,'describe':0,'get':0} if ingress_proof and not production_peer else {'sts':1,'describe':2,'get':1})) or succession_proof['helperState'].get('Result')!='success' or succession_proof['helperState'].get('MainPID')!='0'):
                 raise RuntimeError('authenticated succession proof missing')
             if diagnostics and not diagnostics_positive and not result['providerDiagnosticsUnavailableObserved']:
                 raise RuntimeError('diagnostic bytes-real unavailable proof missing')
@@ -2052,6 +2094,23 @@ def main():
         _outer(application=True, diagnostics=True, ingress=True, certificate=True, checkpoint_v3=True, ingress_proof=True)
     elif sys.argv[1:] == ["--owner-launcher-sealed"]:
         _outer(application=True, diagnostics=True, ingress=True, certificate=True, checkpoint_v3=True, ingress_proof=True, owner_launcher=True)
+    elif sys.argv[1:] == ["--ingress-proof-production-peer"]:
+        _outer(application=True, diagnostics=True, ingress=True, certificate=True, checkpoint_v3=True, ingress_proof=True, production_peer='real')
+    elif sys.argv[1:] == ["--ingress-proof-production-peer-open"]:
+        _outer(application=True, diagnostics=True, ingress=True, certificate=True, checkpoint_v3=True, ingress_proof=True, witness_state='open', production_peer='real')
+    elif sys.argv[1:] == ["--ingress-proof-production-peer-bad-signature"]:
+        _outer(application=True, diagnostics=True, ingress=True, certificate=True, checkpoint_v3=True, ingress_proof=True, production_peer='bad-signature')
+    elif sys.argv[1:] == ["--ingress-proof-production-peer-bad-open"]:
+        _outer(application=True, diagnostics=True, ingress=True, certificate=True, checkpoint_v3=True, ingress_proof=True, production_peer='bad-open-signature')
+    elif sys.argv[1:] == ["--ingress-proof-production-peer-skip-read"]:
+        try:
+            _outer(application=True, diagnostics=True, ingress=True, certificate=True, checkpoint_v3=True, ingress_proof=True, production_peer='skip-read')
+        except MutantAuthorityReadSkipped as error:
+            if error.reads != {'sts': 0, 'describe': 0, 'get': 0} or error.flag is not False:
+                raise RuntimeError('peer mutant read authority or was reported as reading: ' + repr(error.reads))
+            print(json.dumps({'mutantRejected': True, 'administrativeReads': error.reads, 'authorityReadByPeer': error.flag}, sort_keys=True))
+        else:
+            raise RuntimeError('peer mutant without authority read was accepted')
     elif sys.argv[1:] == ["--ingress-proof-open-refusal"]:
         _outer(application=True, diagnostics=True, ingress=True, certificate=True, checkpoint_v3=True, ingress_proof=True, witness_state='open')
     elif sys.argv[1:] == ["--ingress-closed"]:

@@ -3,8 +3,9 @@
 This module never grants admission, ACK or sending. It only decides whether a
 fresh witness observation, already signature-checked by the pinned peer,
 binds the predecessor generation tightly enough to allow a new ingress start.
-Ed25519 is deliberately not verified here: the supervisor trusts the pinned
-peer for that, exactly as for the MAIN remote state.
+The supervisor does not verify the signature: the pinned peer does, with
+``ed25519_verify`` from this same measured module, exactly as for the MAIN
+remote state.
 """
 import base64
 import binascii
@@ -261,6 +262,77 @@ def signed_message(payload):
     return domain('observation/ed25519') + canonical(payload)
 
 
+# RFC 8032 Ed25519 verification, standard library only. It lives in this
+# manifest-measured module, so the verifier is pinned exactly like the
+# supervisor sources (no external binary or library decides acceptance).
+_P = 2**255 - 19
+_Q = 2**252 + 27742317777372353535851937790883648493
+_D = -121665 * pow(121666, -1, _P) % _P
+_I = pow(2, (_P - 1) // 4, _P)
+
+
+def _point_add(a, b):
+    # extended twisted Edwards addition (a = -1)
+    x1, y1, z1, t1 = a
+    x2, y2, z2, t2 = b
+    pa = (y1 - x1) * (y2 - x2) % _P
+    pb = (y1 + x1) * (y2 + x2) % _P
+    pc = 2 * t1 * t2 * _D % _P
+    pd = 2 * z1 * z2 % _P
+    e, f, g, h = pb - pa, pd - pc, pd + pc, pb + pa
+    return (e * f % _P, g * h % _P, f * g % _P, e * h % _P)
+
+
+def _scalar_mul(point, scalar):
+    result = (0, 1, 1, 0)
+    while scalar:
+        if scalar & 1:
+            result = _point_add(result, point)
+        point = _point_add(point, point)
+        scalar >>= 1
+    return result
+
+
+def _encode_point(point):
+    zinv = pow(point[2], -1, _P)
+    x, y = point[0] * zinv % _P, point[1] * zinv % _P
+    return (y | ((x & 1) << 255)).to_bytes(32, 'little')
+
+
+def _decode_point(raw):
+    value = int.from_bytes(raw, 'little')
+    sign, y = value >> 255, value & ((1 << 255) - 1)
+    if y >= _P:
+        return None
+    x2 = (y * y - 1) * pow(_D * y * y + 1, -1, _P) % _P
+    x = pow(x2, (_P + 3) // 8, _P)
+    if (x * x - x2) % _P:
+        x = x * _I % _P
+    if (x * x - x2) % _P or (x == 0 and sign):
+        return None
+    if x & 1 != sign:
+        x = _P - x
+    return (x, y, 1, x * y % _P)
+
+
+_BY = 4 * pow(5, -1, _P) % _P
+_BASE = _decode_point(_BY.to_bytes(32, 'little'))
+
+
+def ed25519_verify(public_key, message, signature):
+    """True only for a canonical, valid RFC 8032 signature (strict S < L)."""
+    if type(public_key) is not bytes or len(public_key) != 32 or type(signature) is not bytes or len(signature) != 64:
+        return False
+    a_point, r_point = _decode_point(public_key), _decode_point(signature[:32])
+    s_value = int.from_bytes(signature[32:], 'little')
+    if a_point is None or r_point is None or s_value >= _Q:
+        return False
+    k = int.from_bytes(hashlib.sha512(signature[:32] + public_key + message).digest(), 'little') % _Q
+    left = _scalar_mul(_BASE, s_value)
+    right = _point_add(r_point, _scalar_mul(a_point, k))
+    return _encode_point(left) == _encode_point(right)
+
+
 def _signature(value):
     if type(value) is not str or len(value) != 86 or _B64URL.fullmatch(value) is None:
         _refuse('signature')
@@ -284,6 +356,10 @@ def validate_witness_config(value):
     except (binascii.Error, ValueError):
         _refuse('witness-unconfigured')
     if len(raw) != 32 or base64.urlsafe_b64encode(raw).decode('ascii').rstrip('=') != key:
+        _refuse('witness-unconfigured')
+    point = _decode_point(raw)
+    # Reject non-decodable keys and any key of small order ([8]A == identity, incl. all-zero).
+    if point is None or _encode_point(_scalar_mul(point, 8)) == _encode_point((0, 1, 1, 0)):
         _refuse('witness-unconfigured')
     return value
 
