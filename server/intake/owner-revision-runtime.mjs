@@ -16,8 +16,10 @@ import {
 } from './operational-v2-dispatch-client.mjs';
 import {
   runPinnedOwnerLogin, runPinnedOwnerRevisionInspectionOnce, runPinnedOwnerRevisionWriteOnce,
+  runPinnedOwnerSessionLogin,
 } from './owner-revision-coordinator.mjs';
 import {captureOwnerRevisionLiveSelection} from './owner-revision-selection.mjs';
+import {closeOwnerSessionProfile, openOwnerSessionProfile} from './owner-session-profile.mjs';
 
 let claimed = false;
 const fail = () => { throw consentDomainFailure(503); };
@@ -50,14 +52,21 @@ function exact(value,fields) {
 
 // Snapshot all mutable launcher material before the first await. The existing
 // pinned verifier authenticates the bytes and rechecks each descriptor/path.
-function snapshot(input,selection,buffers) {
-  const data = exact(input,['active','target','source','selection','provenance','finalizationBytes','authFingerprintKey']);
+// V5 carries the two session keys the launcher read from its credentials and
+// has no authFingerprintKey. The keys never enter the pinned verifier input.
+// Only an entry with a V5 handler accepts them; the anchor must still match.
+function snapshot(input,selection,buffers,keyed) {
+  const base = ['active','target','source','selection','provenance','finalizationBytes'];
+  const v5 = keyed && Object.hasOwn(capturePlainData(input),'issueKey');
+  const data = exact(input,v5 ? [...base,'issueKey','lookupKey'] : [...base,'authFingerprintKey']);
   if (!isDeepStrictEqual(selection,captureOwnerRevisionLiveSelection(data.selection))) fail();
   const provenance = exact(data.provenance,['link','seal']);
   const descriptors = new Set([6,7,23,24,25,34]);
   function copy(value,minimum = 32,maximum = minimum) {
     if (types.isProxy(value) || !Buffer.isBuffer(value) || value.length < minimum || value.length > maximum) fail();
-    const bytes = Buffer.from(value);
+    // Never place a key on the shared Node allocation pool.
+    const bytes = Buffer.alloc(value.length);
+    bytes.set(value);
     buffers.push(bytes);
     return bytes;
   }
@@ -70,17 +79,19 @@ function snapshot(input,selection,buffers) {
     if (!archive) return item;
     return Object.freeze({...item, anchorBytes:copy(item.anchorBytes,1,16384), integrityKey:copy(item.integrityKey)});
   }
-  return {
+  const pair = {
     selection, active:file(data.active), target:file(data.target,true), source:file(data.source,true),
     provenance:Object.freeze({link:file(provenance.link), seal:file(provenance.seal)}),
-    finalizationBytes:copy(data.finalizationBytes,1,65536), authFingerprintKey:copy(data.authFingerprintKey),
+    finalizationBytes:copy(data.finalizationBytes,1,65536),
   };
+  if (!v5) return {pair:{...pair, authFingerprintKey:copy(data.authFingerprintKey)}};
+  return {pair, v5, issueKey:copy(data.issueKey), lookupKey:copy(data.lookupKey)};
 }
 
-async function run(handoff,materials,negotiate,serve) {
+async function run(handoff,materials,negotiate,serve,serveV5) {
   const write = negotiate === negotiateOwnerRevisionWrite;
   const buffers = [];
-  let watch, scope, session, witness, transport, client, domain, closing;
+  let watch, scope, session, witness, transport, client, domain, closing, profile;
   let failed = true;
   function assertFence() {
     if (closing) fail();
@@ -115,7 +126,10 @@ async function run(handoff,materials,negotiate,serve) {
     if (write && (launcher.mode !== 'normal' || launcher.recoveryRequestSha256 !== null)) fail();
     const identity = capturePlainData(launcher.identity);
     const selection = captureOwnerRevisionLiveSelection(launcher.selection);
-    const data = snapshot(materials,selection,buffers);
+    const {pair:data,v5,issueKey,lookupKey} = snapshot(materials,selection,buffers,!!serveV5);
+    // The profile is derived from the pinned anchor and the credential keys,
+    // never from the caller. It checks both key digests against the anchor.
+    if (v5) profile = openOwnerSessionProfile({anchorBytes:data.target.anchorBytes,selection,issueKey,lookupKey});
     const fd = socket(6);
     if (identity.scopeInode !== Number(fd.ino) || identity.coordinatorInvocationId !== process.env.INVOCATION_ID ||
         identity.bootId !== readFileSync('/proc/sys/kernel/random/boot_id','ascii').trim()) fail();
@@ -141,7 +155,7 @@ async function run(handoff,materials,negotiate,serve) {
     assertFence();
     socket(7);
     domain = loadOperationalDomainCoordinatorChannel();
-    await serve(domain,session,client,Object.freeze({...data,assertFence,verifiedHandover}));
+    await (v5 ? serveV5 : serve)(domain,session,client,Object.freeze({...data,assertFence,verifiedHandover}),profile);
     assertFence();
     failed = false;
   } catch {
@@ -151,6 +165,7 @@ async function run(handoff,materials,negotiate,serve) {
     const results = await stop();
     process.off('SIGTERM',stop);
     process.off('SIGINT',stop);
+    if (profile) closeOwnerSessionProfile(profile);
     for (const bytes of buffers) bytes.fill(0);
     if (results.some(item => item.status === 'rejected')) failed = true;
   }
@@ -159,7 +174,7 @@ async function run(handoff,materials,negotiate,serve) {
 
 export async function runOwnerLoginRuntime(handoff,materials,...unexpected) {
   if (unexpected.length) fail();
-  await run(handoff,materials,negotiateOwnerRevisionWrite,runPinnedOwnerLogin);
+  await run(handoff,materials,negotiateOwnerRevisionWrite,runPinnedOwnerLogin,runPinnedOwnerSessionLogin);
 }
 
 export async function runOwnerReviewRuntime(handoff,materials,...unexpected) {

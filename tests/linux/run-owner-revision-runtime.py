@@ -5,7 +5,9 @@ import fcntl
 import os
 from pathlib import Path
 import re
+import secrets
 import select
+import shutil
 import socket
 import sys
 from time import monotonic, sleep
@@ -19,6 +21,10 @@ PIN = CREDENTIALS / 'owner-pin.sha256'
 PIN_FRAME_SIZE = 65
 PIN_TIMEOUT = 90
 TEST_TIMEOUT = 180
+# One stage per fixture: the pin and the service credentials are single use.
+STAGES = ('^packaged owner runtime authenticates', '^packaged owner runtime V5 login',
+          '^packaged owner runtime V5 refuses')
+SESSION_NAMES = ('posta-owner-session-issue-key', 'posta-owner-session-lookup-key')
 
 
 def require_isolation():
@@ -45,14 +51,38 @@ def require_isolation():
         raise RuntimeError('/run and /fixture require separate tmpfs mounts')
 
 
+def reclaim(path):
+    # Only CAP_CHOWN is available: take each entry before removing the tree.
+    os.lchown(path, 0, 0)
+    if path.is_symlink() or not path.is_dir():
+        return
+    path.chmod(0o700)
+    for child in list(path.iterdir()):
+        reclaim(child)
+
+
+def reset_credentials():
+    if CREDENTIALS.exists():
+        reclaim(CREDENTIALS)
+        shutil.rmtree(CREDENTIALS)
+
+
 def prepare_credentials():
     CREDENTIALS.mkdir(mode=0o755)
     directory = CREDENTIALS / 'posta-intake-coordinator.service'
     directory.mkdir(mode=0o700)
     os.chown(directory, SERVICE_ID, SERVICE_ID)
+    # A decoy owned by root: the service user may read it, yet it is not the
+    # service's own credential. Synthetic bytes, never a usable key.
+    decoy = CREDENTIALS / 'posta-owner-session-root'
+    decoy.mkdir(mode=0o755)
+    for name in SESSION_NAMES:
+        path = decoy / name
+        path.write_bytes(secrets.token_bytes(32))
+        path.chmod(0o444)
 
 
-def start_node():
+def start_node(pattern):
     scope, supervisor = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
     peer, sender = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
     pin_reader, pin_writer = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -76,7 +106,7 @@ def start_node():
                 os.dup2(source, target, inheritable=True)
                 os.close(source)
             os.chdir(REPOSITORY)
-            os.execve(NODE, (NODE, '--test-name-pattern=^packaged owner runtime ',
+            os.execve(NODE, (NODE, '--test-name-pattern=' + pattern,
                              'tests/owner-revision-restart.test.mjs', '--local-fd6', '--packaged-owner'),
                       {'PATH': '/usr/local/bin:/usr/bin:/bin', 'HOME': '/tmp', 'TMPDIR': '/fixture',
                        'NODE_ENV': 'test', 'INVOCATION_ID': '5' * 32})
@@ -142,10 +172,15 @@ def wait_for_test(pid, channel):
 def main():
     require_isolation()
     os.umask(0o022)
-    prepare_credentials()
-    pid, channel = start_node()
-    with channel:
-        return wait_for_test(pid, channel)
+    for pattern in STAGES:
+        reset_credentials()
+        prepare_credentials()
+        pid, channel = start_node(pattern)
+        with channel:
+            code = wait_for_test(pid, channel)
+        if code != 0:
+            return code
+    return 0
 
 
 if __name__ == '__main__':

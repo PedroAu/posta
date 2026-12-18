@@ -4,12 +4,13 @@ import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {randomBytes,randomUUID} from 'node:crypto';
 import {join} from 'node:path';
-import {chmodSync,closeSync,copyFileSync,mkdtempSync,readdirSync,readSync,rmSync,writeSync,fstatSync,readFileSync,statSync,unlinkSync} from 'node:fs';
+import {chmodSync,closeSync,copyFileSync,linkSync,mkdtempSync,readdirSync,readSync,rmSync,symlinkSync,writeFileSync,writeSync,fstatSync,readFileSync,statSync,unlinkSync} from 'node:fs';
 import {DatabaseSync} from 'node:sqlite';
 import test from 'node:test';
 import {assertRevisionInspection,holdReader,inspectRequest,isolateOwnerRevision,setup} from './helpers/owner-revision-live.mjs';
 import {run,wire} from './helpers/owner-revision-supervisor.mjs';
 import {bindOwnerRevisionRequest} from '../server/intake/owner-revision-operation.mjs';
+import {closeOwnerSessionProfile,openOwnerSessionProfile,ownerSessionMarker,ownerSessionReference} from '../server/intake/owner-session-profile.mjs';
 
 test('closed restart with Python FD6 verifies the committed WAL login over HTTP and FD7 and stops on scope loss',
   {skip:process.platform !== 'linux' || process.getuid() === 0}, async t => {
@@ -304,6 +305,90 @@ test('packaged owner runtime authenticates, inspects and approves once across re
     assert.equal(process.argv[2],'--local-fd6');
     await approvalFlow(t,true);
   });
+
+const packagedOnly = {skip:process.argv[3] !== '--packaged-owner' || process.platform !== 'linux' || process.getuid() !== 1001};
+const issueName = 'posta-owner-session-issue-key', lookupName = 'posta-owner-session-lookup-key';
+// Credential keys the lab launcher reads. They are fresh per test, never a stored key.
+function keyDirectory(t,issue,lookup,mode = 0o400) {
+  const directory = mkdtempSync('/fixture/owner-keys-');
+  t.after(() => rmSync(directory,{recursive:true,force:true}));
+  if (issue) writeFileSync(join(directory,issueName),issue,{mode});
+  if (lookup) writeFileSync(join(directory,lookupName),lookup,{mode});
+  for (const name of [issueName,lookupName]) if (readdirSync(directory).includes(name)) chmodSync(join(directory,name),mode);
+  return directory;
+}
+
+async function packagedV5(t,v4 = false) {
+  assert.equal(process.argv[2],'--local-fd6');
+  const restart = {}, sessionKeys = v4 ? undefined : {issueKey:randomBytes(32),lookupKey:randomBytes(32)};
+  const {pair,session,password,dispatch} = await setup(t,{revision:true,restart,sessionKeys});
+  const profile = sessionKeys && openOwnerSessionProfile({selection:pair.selection,anchorBytes:pair.target.anchorBytes,...sessionKeys});
+  t.after(() => {
+    if (profile) closeOwnerSessionProfile(profile);
+    for (const key of Object.values(sessionKeys ?? {})) key.fill(0);
+  });
+  const fixture = wire(pair,session,password,dispatch,restart,undefined,profile);
+  const {common,login,handlers,writes} = fixture;
+  common.packaged = preparePackage(t,common.credentials);
+  delete common.credentials;
+  const launch = (directory,options = {}) => restart.reboot().then(() =>
+    run('writer',{...common,login,http:true,v5:{directory,...options}},handlers));
+  return {...fixture,pair,profile,sessionKeys,launch,writes,restart};
+}
+
+test('packaged owner runtime V5 login issues a session from credential keys and refuses every bad key',
+  packagedOnly,async t => {
+    const {profile,sessionKeys,launch,writes,common} = await packagedV5(t);
+    const {issueKey,lookupKey} = sessionKeys;
+    const good = () => keyDirectory(t,issueKey,lookupKey);
+    const refused = async (directory,stage,options) => {
+      const result = await launch(directory,{refuse:true,...options});
+      assert.deepEqual([result.refused,result.stage],[true,stage]);
+    };
+    // Missing key, mode, ownership, link count, symlink, size and digest controls.
+    await refused(keyDirectory(t,issueKey,undefined),'launcher');
+    await refused(keyDirectory(t,issueKey,lookupKey,0o440),'launcher');
+    await refused(keyDirectory(t,issueKey,lookupKey,0o644),'launcher');
+    await refused('/run/credentials/posta-owner-session-root','launcher');
+    const linked = good();
+    linkSync(join(linked,lookupName),join(linked,'other-link'));
+    await refused(linked,'launcher');
+    const symbolic = keyDirectory(t,issueKey,undefined);
+    writeFileSync(join(symbolic,'target'),lookupKey,{mode:0o400});
+    symlinkSync(join(symbolic,'target'),join(symbolic,lookupName));
+    await refused(symbolic,'launcher');
+    await refused(keyDirectory(t,issueKey,lookupKey.subarray(0,31)),'launcher');
+    await refused(keyDirectory(t,issueKey,Buffer.concat([lookupKey,Buffer.alloc(1)])),'launcher');
+    await refused(keyDirectory(t,issueKey,randomBytes(32)),'launcher');
+    // The runtime refuses on its own when the launcher check is skipped.
+    await refused(keyDirectory(t,issueKey,randomBytes(32)),'runtime',{launcherDigest:false});
+    await refused(keyDirectory(t,issueKey,issueKey),'launcher');
+    await refused(keyDirectory(t,lookupKey,issueKey),'runtime',{launcherDigest:false});
+    assert.deepEqual(writes,[]);
+
+    const issued = await launch(good());
+    assert.equal(issued.http.status,200);
+    assert.match(issued.http.cookie.token,/^[0-9a-f]{64}$/);
+    // Runtime snapshot and profile each zeroed both keys on the way out.
+    assert.equal(issued.zeroed,4);
+    assert.deepEqual(writes,['reserve','observe','confirm','observe']);
+    const db = new DatabaseSync(common.path,{readOnly:true});
+    try {
+      const stored = db.prepare('SELECT token FROM sessions').get();
+      assert.equal(stored.token,ownerSessionMarker(ownerSessionReference(profile,issued.http.cookie.token)));
+      assert.ok(!stored.token.includes(issued.http.cookie.token));
+      assert.equal(db.prepare('SELECT COUNT(*) n FROM sessions').get().n,1);
+      assert.deepEqual(db.prepare('SELECT operation_type FROM posta_freshness_log ORDER BY position').all()
+        .map(row => row.operation_type),['auth-session']);
+    } finally { db.close(); }
+  });
+
+test('packaged owner runtime V5 refuses a V4 anchor even with fresh credential keys',packagedOnly,async t => {
+  const {launch} = await packagedV5(t,true);
+  const directory = keyDirectory(t,randomBytes(32),randomBytes(32));
+  // The launcher selects the profile from the pinned anchor: V4 never opens FD6.
+  await assert.rejects(launch(directory),/owner-revision-restart\.py/);
+});
 
 function preparePackage(t,{directory,pin}) {
   const workspace = mkdtempSync('/fixture/owner-');

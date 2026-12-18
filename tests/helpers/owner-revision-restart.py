@@ -69,6 +69,12 @@ def main():
     ordinary = scenario == 'ordinary-http-writer'
     if uncharged or ordinary:
         scenario = sys.argv[-1] = 'http-writer'
+    # Packaged V5 login: the charged V5 pair. A refused launcher or runtime
+    # never speaks on FD6, so its supervisor sees only the EOF.
+    v5 = scenario in ('packaged-v5-writer', 'packaged-v5-refused-writer')
+    refuse_v5 = scenario == 'packaged-v5-refused-writer'
+    if v5:
+        scenario = 'packaged-writer'
     login_http = charged or scenario in ('http-writer', 'packaged-writer')
     packaged = scenario.startswith('packaged-')
     if packaged:
@@ -124,7 +130,7 @@ def main():
         owner = OwnerRevisionWriteNegotiation(selection, mode='recovery', recovery=operation,
                                               recovery_request_sha256=stamp)
     elif login_http and not ordinary:
-        if charged:
+        if charged or v5:
             # The V5 profiles go through the launcher: V5 grant only.
             from scripts.posta_supervisor_owner_launcher import (
                 V5, select_owner_negotiation, select_owner_profile_from_anchor)
@@ -312,7 +318,12 @@ def main():
                     if os.stat(f'/proc/{worker.pid}/fd/{fd}').st_ino != identity[key]:
                         raise RuntimeError('worker descriptor drift')
             check_pair()
-            respond()
+            if refuse_v5:
+                if supervisor.recv(4097) != b'':
+                    raise RuntimeError('a refused V5 launch must not use FD6')
+                refused = True
+            else:
+                respond()
             watched = [monitor, supervisor, sender] + ([bridge] if bridge else [])
             if limiter:
                 watched.append(limiter)

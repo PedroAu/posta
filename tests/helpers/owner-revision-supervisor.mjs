@@ -49,12 +49,14 @@ export async function run(role, data, handlers) {
   const charged = role === 'writer' && !!data.sessionKeys && !data.http;
   // The charged pair also receives the pinned anchor bytes: the launcher
   // derives the profile from them and never from the caller.
+  // A packaged V5 login (data.v5) also pins the anchor for the charged pair.
+  // Its keys never travel on IPC: the launcher reads them from credentials.
   const selection = role === 'writer' && (data.http || charged) ?
-    [data.selection,handlers.limitFile(),...(charged ? [data.target.anchorBytes.toString('ascii')] : [])] : data.selection;
+    [data.selection,handlers.limitFile(),...(charged || data.v5 ? [data.target.anchorBytes.toString('ascii')] : [])] : data.selection;
   const packaged = !!data.packaged;
   const direct = packaged || role === 'coordinator' || (role === 'writer' && data.http);
   const writer = charged ? 'charged-writer' : role;
-  const scenario = data.past ? 'past-'+writer : data.expiring ? 'expiring-'+writer : handlers.logoutRecovery ? 'logout-'+role : packaged ? 'packaged-'+role : direct && role === 'writer' ? (data.uncharged ? 'uncharged-http-writer' : data.ordinary ? 'ordinary-http-writer' : 'http-writer') : writer;
+  const scenario = data.past ? 'past-'+writer : data.expiring ? 'expiring-'+writer : handlers.logoutRecovery ? 'logout-'+role : packaged ? 'packaged-'+(data.v5 ? (data.v5.refuse ? 'v5-refused-' : 'v5-') : '')+role : direct && role === 'writer' ? (data.uncharged ? 'uncharged-http-writer' : data.ordinary ? 'ordinary-http-writer' : 'http-writer') : writer;
   const child = spawn('python3',['-I','-B',launcher,process.execPath,'--no-warnings',packaged ? runtimeChild : worker,scenario],{
     env:{PATH:process.env.PATH,NODE_ENV:'test',POSTA_TEST_SLICE:'1',INVOCATION_ID:randomBytes(16).toString('hex')},
     stdio:['ignore','pipe','pipe','ipc','pipe','pipe',...(direct ? ['pipe','pipe'] : [])],serialization:'advanced',detached:true,
@@ -145,7 +147,11 @@ export async function run(role, data, handlers) {
   if (failure) throw failure;
   assert.deepEqual(status,[0,null],role+' supervisor '+trace.join(' '));
   assert.equal(output,false);
-  if (direct) {
+  if (data.v5?.refuse) {
+    // A refused V5 launch never reaches FD6, the authority or a witness.
+    assert.equal(queries,0);
+    assert.equal(witnessKinds.size,0);
+  } else if (direct) {
     if (role === 'revoke-read') assert.equal(queries,1);
     // A login refused by the FD9 charge never reaches FD7 or the authority.
     else if (data.chargeRefused) assert.equal(queries,0);
