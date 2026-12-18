@@ -47,7 +47,10 @@ export async function run(role, data, handlers) {
   // The supervisor grants a V5 login only on its charged pair. A direct
   // V5 worker sends the FD9 charge itself, in place of the HTTP application.
   const charged = role === 'writer' && !!data.sessionKeys && !data.http;
-  const selection = role === 'writer' && (data.http || charged) ? [data.selection,handlers.limitFile()] : data.selection;
+  // The charged pair also receives the pinned anchor bytes: the launcher
+  // derives the profile from them and never from the caller.
+  const selection = role === 'writer' && (data.http || charged) ?
+    [data.selection,handlers.limitFile(),...(charged ? [data.target.anchorBytes.toString('ascii')] : [])] : data.selection;
   const packaged = !!data.packaged;
   const direct = packaged || role === 'coordinator' || (role === 'writer' && data.http);
   const writer = charged ? 'charged-writer' : role;

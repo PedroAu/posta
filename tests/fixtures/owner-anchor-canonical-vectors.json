@@ -1,0 +1,79 @@
+{
+  "v4": {
+    "anchor": {
+      "protocol": "POSTA_INTAKE_MAIN_ANCHOR_V4",
+      "installationId": "installation-vector",
+      "tenantId": "tenant-vector",
+      "storeId": "main",
+      "generationId": "generation-vector",
+      "epochId": "epoch-vector",
+      "policyVersion": "policy-vector",
+      "mainPath": "/var/lib/posta-intake-coordinator/main.sqlite",
+      "mainDev": "64769",
+      "mainIno": "18446744073709551615",
+      "integrityKeySha256": "78587c41ed99a3375022dc28be882f72b1a608a0dac7aa900c61f48b2bb37be6",
+      "genesis": {
+        "position": "0",
+        "version": "0",
+        "commitment": "6a19f0fb4be54511524bcd5b0c98b38da1ee049a39735c39311e10336024436f",
+        "snapshot": "16a0eeb0791b6c92451fd284dd9f599e0a7dbe7f6ebea6e2d2d06c7f74aec112"
+      },
+      "maxRows": 10,
+      "maxBytes": 1024,
+      "maxJournalEntries": 20,
+      "ownerEmail": "owner@example.invalid",
+      "checkpoint": {
+        "protocol": "POSTA_MAIN_MERKLE_V2",
+        "genesisRoot": "16a0eeb0791b6c92451fd284dd9f599e0a7dbe7f6ebea6e2d2d06c7f74aec112",
+        "schemaHash": "df0ad6e43880f09c90ebf95f19110178aba6890df0010ebda7485029e2b543b4",
+        "indexCatalogHash": "1bc04b5291c26a46d918139138b992d2de976d6851d0893b0476b85bfbdfc6e6",
+        "migrationSealSha256": "f0f668bf610e5cf9f11d2aa50f924ada10797100e8f05de085842ddb6370a867",
+        "migrationLinkSha256": "b1b1bdb480c61d075300d9bff7d9cb69cf31695ea048e478facadf426e8d0fb0"
+      },
+      "authFingerprintKeyId": "auth-vector",
+      "authFingerprintKeySha256": "bdf49c3c3882102fc017ffb661108c63a836d065888a4093994398cc55c2ea2f"
+    },
+    "canonical": "{\"protocol\":\"POSTA_INTAKE_MAIN_ANCHOR_V4\",\"installationId\":\"installation-vector\",\"tenantId\":\"tenant-vector\",\"storeId\":\"main\",\"generationId\":\"generation-vector\",\"epochId\":\"epoch-vector\",\"policyVersion\":\"policy-vector\",\"mainPath\":\"/var/lib/posta-intake-coordinator/main.sqlite\",\"mainDev\":\"64769\",\"mainIno\":\"18446744073709551615\",\"integrityKeySha256\":\"78587c41ed99a3375022dc28be882f72b1a608a0dac7aa900c61f48b2bb37be6\",\"genesis\":{\"position\":\"0\",\"version\":\"0\",\"commitment\":\"6a19f0fb4be54511524bcd5b0c98b38da1ee049a39735c39311e10336024436f\",\"snapshot\":\"16a0eeb0791b6c92451fd284dd9f599e0a7dbe7f6ebea6e2d2d06c7f74aec112\"},\"maxRows\":10,\"maxBytes\":1024,\"maxJournalEntries\":20,\"ownerEmail\":\"owner@example.invalid\",\"checkpoint\":{\"protocol\":\"POSTA_MAIN_MERKLE_V2\",\"genesisRoot\":\"16a0eeb0791b6c92451fd284dd9f599e0a7dbe7f6ebea6e2d2d06c7f74aec112\",\"schemaHash\":\"df0ad6e43880f09c90ebf95f19110178aba6890df0010ebda7485029e2b543b4\",\"indexCatalogHash\":\"1bc04b5291c26a46d918139138b992d2de976d6851d0893b0476b85bfbdfc6e6\",\"migrationSealSha256\":\"f0f668bf610e5cf9f11d2aa50f924ada10797100e8f05de085842ddb6370a867\",\"migrationLinkSha256\":\"b1b1bdb480c61d075300d9bff7d9cb69cf31695ea048e478facadf426e8d0fb0\"},\"authFingerprintKeyId\":\"auth-vector\",\"authFingerprintKeySha256\":\"bdf49c3c3882102fc017ffb661108c63a836d065888a4093994398cc55c2ea2f\"}\n",
+    "sha256": "fce950fabdf032ad8e801c3bf74e40c5e6b2f0de0ef57b507f09cefa79476666"
+  },
+  "v5": {
+    "anchor": {
+      "protocol": "POSTA_INTAKE_MAIN_ANCHOR_V5",
+      "installationId": "installation-vector",
+      "tenantId": "tenant-vector",
+      "storeId": "main",
+      "generationId": "generation-vector",
+      "epochId": "epoch-vector",
+      "policyVersion": "policy-vector",
+      "mainPath": "/var/lib/posta-intake-coordinator/main.sqlite",
+      "mainDev": "64769",
+      "mainIno": "18446744073709551615",
+      "integrityKeySha256": "78587c41ed99a3375022dc28be882f72b1a608a0dac7aa900c61f48b2bb37be6",
+      "genesis": {
+        "position": "0",
+        "version": "0",
+        "commitment": "6a19f0fb4be54511524bcd5b0c98b38da1ee049a39735c39311e10336024436f",
+        "snapshot": "16a0eeb0791b6c92451fd284dd9f599e0a7dbe7f6ebea6e2d2d06c7f74aec112"
+      },
+      "maxRows": 10,
+      "maxBytes": 1024,
+      "maxJournalEntries": 20,
+      "ownerEmail": "owner@example.invalid",
+      "checkpoint": {
+        "protocol": "POSTA_MAIN_MERKLE_V2",
+        "genesisRoot": "16a0eeb0791b6c92451fd284dd9f599e0a7dbe7f6ebea6e2d2d06c7f74aec112",
+        "schemaHash": "df0ad6e43880f09c90ebf95f19110178aba6890df0010ebda7485029e2b543b4",
+        "indexCatalogHash": "1bc04b5291c26a46d918139138b992d2de976d6851d0893b0476b85bfbdfc6e6",
+        "migrationSealSha256": "f0f668bf610e5cf9f11d2aa50f924ada10797100e8f05de085842ddb6370a867",
+        "migrationLinkSha256": "b1b1bdb480c61d075300d9bff7d9cb69cf31695ea048e478facadf426e8d0fb0"
+      },
+      "sessionProfile": "owner-ref-v1",
+      "issueKeyId": "issue-vector",
+      "issueKeySha256": "4a502846d070e2088b7025abe80629830bf03d7ab5624d5e91f332bc9d049d3f",
+      "lookupKeyId": "lookup-vector",
+      "lookupKeySha256": "29a1af58c138274076260b2d9c83b8378cc951a68d9b4de13794b853d695e431"
+    },
+    "canonical": "{\"protocol\":\"POSTA_INTAKE_MAIN_ANCHOR_V5\",\"installationId\":\"installation-vector\",\"tenantId\":\"tenant-vector\",\"storeId\":\"main\",\"generationId\":\"generation-vector\",\"epochId\":\"epoch-vector\",\"policyVersion\":\"policy-vector\",\"mainPath\":\"/var/lib/posta-intake-coordinator/main.sqlite\",\"mainDev\":\"64769\",\"mainIno\":\"18446744073709551615\",\"integrityKeySha256\":\"78587c41ed99a3375022dc28be882f72b1a608a0dac7aa900c61f48b2bb37be6\",\"genesis\":{\"position\":\"0\",\"version\":\"0\",\"commitment\":\"6a19f0fb4be54511524bcd5b0c98b38da1ee049a39735c39311e10336024436f\",\"snapshot\":\"16a0eeb0791b6c92451fd284dd9f599e0a7dbe7f6ebea6e2d2d06c7f74aec112\"},\"maxRows\":10,\"maxBytes\":1024,\"maxJournalEntries\":20,\"ownerEmail\":\"owner@example.invalid\",\"checkpoint\":{\"protocol\":\"POSTA_MAIN_MERKLE_V2\",\"genesisRoot\":\"16a0eeb0791b6c92451fd284dd9f599e0a7dbe7f6ebea6e2d2d06c7f74aec112\",\"schemaHash\":\"df0ad6e43880f09c90ebf95f19110178aba6890df0010ebda7485029e2b543b4\",\"indexCatalogHash\":\"1bc04b5291c26a46d918139138b992d2de976d6851d0893b0476b85bfbdfc6e6\",\"migrationSealSha256\":\"f0f668bf610e5cf9f11d2aa50f924ada10797100e8f05de085842ddb6370a867\",\"migrationLinkSha256\":\"b1b1bdb480c61d075300d9bff7d9cb69cf31695ea048e478facadf426e8d0fb0\"},\"sessionProfile\":\"owner-ref-v1\",\"issueKeyId\":\"issue-vector\",\"issueKeySha256\":\"4a502846d070e2088b7025abe80629830bf03d7ab5624d5e91f332bc9d049d3f\",\"lookupKeyId\":\"lookup-vector\",\"lookupKeySha256\":\"29a1af58c138274076260b2d9c83b8378cc951a68d9b4de13794b853d695e431\"}\n",
+    "sha256": "3d4c5c7fa67f16934cd31f33c6e7e0183da425ebb2e033c9a45045ca6e66f7e4"
+  }
+}

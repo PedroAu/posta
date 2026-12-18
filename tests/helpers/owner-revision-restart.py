@@ -94,13 +94,13 @@ def main():
         channels += (25,)
     grant_test = scenario.startswith('grant-')
     with os.fdopen(0 if grant_test else 4, 'rb') as pins:
-        selection = json.loads(pins.read(4097))
+        selection = json.loads(pins.read(16385))
     digest = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
     if packaged:
         selection, digest = selection
     limiter = None
     if login_http:
-        selection, limit_path = selection
+        selection, limit_path, *anchor = selection
         application_limit, limiter = pair(socket.SOCK_STREAM)
         application_limit.setblocking(False)
         os.dup2(application_limit.fileno(), 37)
@@ -126,8 +126,14 @@ def main():
     elif login_http and not ordinary:
         if charged:
             # The V5 profiles go through the launcher: V5 grant only.
-            from scripts.posta_supervisor_owner_launcher import V5, select_owner_negotiation
-            owner = select_owner_negotiation(V5, selection, clock_sampler=clock, channel=limiter, limit_path=limit_path)
+            from scripts.posta_supervisor_owner_launcher import (
+                V5, select_owner_negotiation, select_owner_profile_from_anchor)
+            anchor_bytes = anchor[0].encode('ascii')
+            profile = select_owner_profile_from_anchor(anchor_bytes, selection)
+            if profile != V5:
+                raise RuntimeError('the pinned anchor is not V5')
+            owner = select_owner_negotiation(profile, selection, clock_sampler=clock, channel=limiter,
+                                             limit_path=limit_path, anchor_bytes=anchor_bytes)
         else:
             owner = OwnerRevisionWriteNegotiation.for_http_login(
                 selection, clock_sampler=clock, channel=limiter, limit_path=limit_path)
