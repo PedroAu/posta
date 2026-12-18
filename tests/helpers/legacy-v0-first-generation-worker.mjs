@@ -46,7 +46,8 @@ function registry(request) {
   requireProof(action === 'observe' || review);
   const stat = lstatSync('record.sqlite', { bigint: true });
   requireProof(stat.isFile() && stat.nlink === 1n && String(stat.dev) === registryPins.dev && String(stat.ino) === registryPins.ino);
-  const db = new DatabaseSync('record.sqlite');
+  // Wait for a competing authority process; BUSY must not make both lose.
+  const db = new DatabaseSync('record.sqlite', { timeout: 10_000 });
   try {
     db.exec('PRAGMA synchronous=FULL; BEGIN IMMEDIATE');
     const key = canonical(scope);
