@@ -4,8 +4,8 @@ import assert from 'node:assert/strict';
 import {fork} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {once} from 'node:events';
-import {closeSync,constants,fstatSync,lstatSync,openSync,readFileSync,readSync} from 'node:fs';
-import {join} from 'node:path';
+import {closeSync,constants,fstatSync,openSync,readFileSync,readSync} from 'node:fs';
+import {readOwnerSessionCredentials,__testOnlyReadKeyFilesWithoutDigest} from '../../server/intake/owner-session-credentials.mjs';
 
 const profiles = new Map([
   ['packaged-writer',['login','runOwnerLoginRuntime']],
@@ -26,37 +26,14 @@ function open(path,writable = false) {
   files.push(fd);
   return {path,fd};
 }
-// Lab stand-in for the launcher's credential reader. The worker runs as the
-// service user, so each LoadCredential-style file is owned by that user, mode
-// 0400, 32 bytes, in a directory nobody else can write, and has one link.
-// Any failure yields empty keys, which the runtime entry then refuses.
+// Lab launcher credential read: the production reader, with the service uid.
+// Any refusal yields empty keys, which the runtime entry then refuses.
 function readSessionKeys(options,anchorBytes) {
-  const names = ['posta-owner-session-issue-key','posta-owner-session-lookup-key'];
-  const keys = [];
-  const read = name => {
-    let fd;
-    try {
-      const directory = lstatSync(options.directory);
-      if (!directory.isDirectory() || ![0,process.getuid()].includes(directory.uid) || directory.mode & 0o022) return;
-      fd = openSync(join(options.directory,name),constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-      const info = fstatSync(fd);
-      if (!info.isFile() || info.uid !== process.getuid() || (info.mode & 0o7777) !== 0o400 ||
-          info.nlink !== 1 || info.size !== 32) return;
-      const bytes = Buffer.alloc(33), key = Buffer.alloc(32);
-      const size = readSync(fd,bytes,0,33,0);
-      if (size === 32) bytes.copy(key,0,0,32);
-      bytes.fill(0);
-      return size === 32 ? key : undefined;
-    } catch { return; } finally { if (fd !== undefined) closeSync(fd); }
-  };
-  for (const name of names) keys.push(read(name));
-  const anchor = JSON.parse(anchorBytes);
-  const sha = bytes => createHash('sha256').update(bytes).digest('hex');
-  const valid = keys.every(Buffer.isBuffer) && !keys[0].equals(keys[1]) &&
-    (options.launcherDigest === false || (sha(keys[0]) === anchor.issueKeySha256 && sha(keys[1]) === anchor.lookupKeySha256));
-  if (valid) return {issueKey:keys[0],lookupKey:keys[1],launcher:true};
-  for (const key of keys) key?.fill(0);
-  return {issueKey:Buffer.alloc(0),lookupKey:Buffer.alloc(0),launcher:false};
+  const input = {directory:options.directory,expectedUid:process.getuid()};
+  try {
+    const keys = options.launcherDigest === false ? __testOnlyReadKeyFilesWithoutDigest(input) : readOwnerSessionCredentials({...input,anchorBytes});
+    return {...keys,launcher:true};
+  } catch { return {issueKey:Buffer.alloc(0),lookupKey:Buffer.alloc(0),launcher:false}; }
 }
 function send(message) {
   return new Promise((resolve,reject) => process.send(message,error => error ? reject(error) : resolve()));
