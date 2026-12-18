@@ -166,3 +166,27 @@ Ordem obrigatória: witness inicia e gera a chave, manifest e política são gra
 Cerca de 200-300 linhas: ~80 no módulo extraído, ~100-150 na composição, ~30 nas asserções. Risco principal: o seletor de unidade da linha 494. Tempo de execução em contêiner Linux: uma sessão, mais uma de depuração.
 
 A leitura de autoridade pelo peer V2 continua não provada: o peer de fixture responde CONFIRMED sem ler a autoridade (`authorityReadByPeer: false`, leituras administrativas exatas `{sts:0,describe:0,get:0}`).
+
+## Leitura da autoridade pelo peer V2 de produção (18/12)
+
+**O que precisa ser provado.** O peer real, hoje só V1, lê a autoridade de MAIN antes de responder: `host.worker('observe-current')` e exige `remoteState=='CONFIRMED'`, `head`, `handoverSha256`, `admission is False` e `send is False` (`scripts/posta-main-checkpoint-preauthorize.py:70-72`). Na composição sem ingresso isso aparece como leituras administrativas `{sts:1,describe:2,get:1}` (`tests/linux/run-operational-v2-systemd-composition-fixture.py:1938`). Com a política 9, a fixture troca o peer por um stand-in que devolve CONFIRMED sintético sem ler (`...fixture.py:500-502`; contrato linha 147), e o ensaio afirma `{sts:0,describe:0,get:0}` e `authorityReadByPeer:false` (`...fixture.py:1889, 1938`). A obrigação provada por um peer V2 de produção é: o mesmo peer pinado, com a ramificação V2 (contrato linha 75), executa a leitura de autoridade V1 e só então relaya o `observe`/`open` da testemunha e verifica a assinatura Ed25519 (contrato linha 112). Ou seja, ele não pode apenas "atestar". A story registra a lacuna em `docs/stories/0.2.1.story.md:738`.
+
+**É necessário para o primeiro envio?** Depende do perfil. O plano lista "peer V2 de produção" entre o que falta para produção (`docs/goal-posta-primeiro-envio-20261215.md:263`) e como próximo passo de laboratório (`:272`). O critério do goal, porém, é o envio único após validar versão, saúde, elegibilidade e supressões (`:13-15`), e não nomeia a política 9. A política 6 de produção segue em uso (`:279`). Conclusão: **é exigido se, e somente se, o primeiro envio rodar sob a política 9 ou 10** (política 9 recusa em produção enquanto o peer só fala V1, contrato linha 112). Se Pedro aceitar o primeiro envio sob a política 6, não é requisito; vira requisito do corte V2. Essa escolha não está registrada nos documentos e precisa de decisão de Pedro.
+
+**Patch mínimo de laboratório.**
+1. No peer real, ramificação V2 só para manifest com `ingressWitness`: depois de `observe-current` (linha 70) e antes de responder (linha 74), verificar a observação da testemunha e relayar o `open` em `finish_claim`. V1 intacta.
+2. Novo modo `--ingress-proof-sealed-production-peer`: igual a `--ingress-proof-sealed`, mas sem a substituição das linhas 500-502, com o administrative release e o backend HTTPS de autoridade da fixture ativos e a testemunha de fixture por socket.
+
+**Aceitação.**
+- READY e 503 como no lote AJ.
+- `administrativeReads == {sts:1,describe:2,get:1}` e `authorityReadByPeer:true` (ajustar as linhas 1889 e 1938).
+- `open` confirmado e encadeado ao `seal`.
+
+**Controles negativos.**
+- Divergência de autoridade sob ingresso: zero claims, sujo preservado, `sts>=1`, `describe==0` (padrão da linha 1756).
+- Mutante do peer que devolve CONFIRMED sem ler: o ensaio precisa falhar por leituras zero.
+- Assinatura da testemunha adulterada ou chave diferente da pinada: recusa.
+- Testemunha `open`: `witness-open`, sem READY.
+- Peer V1 sob manifest de ingresso: recusa.
+
+**Depende de Pedro/AWS.** Autoridade real (tabela DynamoDB e STS de MAIN) e a release administrativa de produção, a conta AWS independente da testemunha (opção C) com a chave pública pinada, e a autorização de qualquer leitura real. O laboratório só prova o protocolo com autoridade sintética.
