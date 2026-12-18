@@ -32,6 +32,27 @@ INGRESS_PROOF = '/opt/posta-supervisor/lib/posta_ingress_proof.py'
 # Policy 9 = policy 8 composition plus the ingress proof module and a pinned
 # witness public key. It is valid only for authenticated succession manifests.
 INGRESS_PROOF_POLICY = 9
+# Policy 10 = policy 9 plus the V5 owner launcher in supervisor scope. The
+# launcher, the owner modules and the limiter are pinned by digest; the profile
+# name and the limiter path are fixed manifest constants, never caller input.
+OWNER_LAUNCHER_POLICY = 10
+OWNER_LAUNCHER = '/opt/posta-supervisor/lib/posta_supervisor_owner_launcher.py'
+OWNER_REVISION = '/opt/posta-supervisor/lib/posta_supervisor_owner_revision.py'
+OWNER_BINDING = '/opt/posta-supervisor/lib/posta_supervisor_owner_binding.py'
+OWNER_DISPATCH = '/opt/posta-supervisor/lib/posta_supervisor_owner_dispatch.py'
+OWNER_LIMITER = '/opt/posta-supervisor/lib/posta_owner_login_limiter.py'
+OWNER_SOURCES = (OWNER_LAUNCHER, OWNER_REVISION, OWNER_BINDING, OWNER_DISPATCH, OWNER_LIMITER)
+# The owner modules import each other as scripts.*; the entry binds those names
+# to the captured bytes only, in dependency order, under an empty package path.
+OWNER_MODULES = (
+    ('scripts.posta_supervisor_owner_revision', OWNER_REVISION),
+    ('scripts.posta_owner_login_limiter', OWNER_LIMITER),
+    ('scripts.posta_supervisor_owner_dispatch', OWNER_DISPATCH),
+    ('scripts.posta_supervisor_owner_binding', OWNER_BINDING),
+    ('scripts.posta_supervisor_owner_launcher', OWNER_LAUNCHER),
+)
+OWNER_SESSION_PROFILE = 'owner-session-v5'
+OWNER_LOGIN_LIMIT_PATH = '/var/lib/posta-owner-login-limit/owner-login-limit.sqlite3'
 LAUNCHER = '/opt/posta/libexec/posta-intake-coordinator-openat.py'
 APPLICATION_LAUNCHER = '/opt/posta/libexec/posta-operational-application-openat.py'
 LEDGER = '/opt/posta-supervisor/lib/posta_generation_ledger.py'
@@ -101,12 +122,16 @@ CERTIFICATE_FRAGMENTS = ('/etc/systemd/system/posta-sns-certificate.service',)
 
 
 def sources_for_policy(version, *, succession=False):
+    if version == OWNER_LAUNCHER_POLICY:
+        return sources_for_policy(INGRESS_PROOF_POLICY, succession=succession) + OWNER_SOURCES
     if version == INGRESS_PROOF_POLICY:
         return sources_for_policy(8, succession=succession) + (INGRESS_PROOF,)
     return SOURCES + (DIAGNOSTIC_SOURCES if version in (6, 7, 8) else ()) + (INGRESS_SOURCES if version in (7, 8) else ()) + (CERTIFICATE_SOURCES if version == 8 else ()) + ((PREAUTHORIZATION, PREAUTHORIZATION_ENTRY, ADMINISTRATIVE_RELEASE) if succession else ())
 
 
 def fragments_for_policy(version, *, succession=False):
+    if version == OWNER_LAUNCHER_POLICY:
+        return fragments_for_policy(INGRESS_PROOF_POLICY, succession=succession)
     if version == INGRESS_PROOF_POLICY:
         return fragments_for_policy(8, succession=succession)
     return FRAGMENTS + (DIAGNOSTIC_FRAGMENTS if version in (6, 7, 8) else ()) + (INGRESS_FRAGMENTS if version in (7, 8) else ()) + (CERTIFICATE_FRAGMENTS if version == 8 else ()) + ((PREAUTHORIZATION_FRAGMENT,) if succession else ())
@@ -273,18 +298,24 @@ def validate_manifest(payload):
     succession = isinstance(payload, dict) and payload.get('protocol') in (SUCCESSION_PROTOCOL, RECOVERY_V3_PROTOCOL)
     if succession:
         fields |= {'protocol'}
-        if payload.get('policyVersion') not in (6, 7, 8, INGRESS_PROOF_POLICY):
+        if payload.get('policyVersion') not in (6, 7, 8, INGRESS_PROOF_POLICY, OWNER_LAUNCHER_POLICY):
             _fail()
-    if isinstance(payload, dict) and payload.get('policyVersion') == INGRESS_PROOF_POLICY:
+    if isinstance(payload, dict) and payload.get('policyVersion') in (INGRESS_PROOF_POLICY, OWNER_LAUNCHER_POLICY):
         if not succession:
             _fail()
         fields |= {'ingressWitness'}
         _witness_key(payload.get('ingressWitness'))
+    if isinstance(payload, dict) and payload.get('policyVersion') == OWNER_LAUNCHER_POLICY:
+        # V5 only: no V4 profile name and no caller-chosen limiter path.
+        fields |= {'ownerSessionProfile', 'ownerLoginLimitPath'}
+        if (payload.get('ownerSessionProfile') != OWNER_SESSION_PROFILE or
+                payload.get('ownerLoginLimitPath') != OWNER_LOGIN_LIMIT_PATH):
+            _fail()
     if (not isinstance(payload, dict) or set(payload) !=
             fields or
             type(payload['version']) is not int or payload['version'] != 1 or
             payload['profile'] != 'RoleProfileV2' or type(payload['policyVersion']) is not int or
-            payload['policyVersion'] not in (4, 5, 6, 7, 8, INGRESS_PROOF_POLICY)):
+            payload['policyVersion'] not in (4, 5, 6, 7, 8, INGRESS_PROOF_POLICY, OWNER_LAUNCHER_POLICY)):
         _fail()
     for name in ('interpreter', 'rolePolicy'):
         value = payload[name]
@@ -377,6 +408,32 @@ def _module(name, path, raw):
     return module
 
 
+def load_owner_launcher(captured):
+    """Execute the captured owner modules; no loader may reach a pathname."""
+    if 'scripts' in sys.modules or any(name in sys.modules for name, _path in OWNER_MODULES):
+        _fail()
+    package = types.ModuleType('scripts')
+    package.__path__ = []
+    sys.modules['scripts'] = package
+    loaded = []
+    try:
+        for name, path in OWNER_MODULES:
+            raw = captured.get(path)
+            if not isinstance(raw, bytes):
+                _fail()
+            module = types.ModuleType(name)
+            module.__file__ = path
+            sys.modules[name] = module
+            loaded.append(name)
+            exec(compile(raw, path, 'exec'), module.__dict__)
+            setattr(package, name.split('.', 1)[1], module)
+    except BaseException:
+        for name in ('scripts', *loaded):
+            sys.modules.pop(name, None)
+        raise
+    return sys.modules['scripts.posta_supervisor_owner_launcher']
+
+
 def load_runtime():
     manifest, captured = capture_chain()
     recovery_pins = {}
@@ -411,31 +468,34 @@ def load_runtime():
             chain_verifier=bound_chain, ledger=ledger, release_verifier=release_verifier)
         profile.operation_scope_server_class = scope_module.OperationScopeServer
         profile.clock_sampler_class = clock_module.KernelClock
-        if manifest['policyVersion'] in (5, 6, 7, 8, INGRESS_PROOF_POLICY):
+        if manifest['policyVersion'] in (5, 6, 7, 8, INGRESS_PROOF_POLICY, OWNER_LAUNCHER_POLICY):
             application = release_module.ApplicationReleaseVerifier(
                 read_protected=read_protected, manifest=manifest, captured=captured)
             profile.enable_application(application)
-        if manifest['policyVersion'] in (6, 7, 8, INGRESS_PROOF_POLICY):
+        if manifest['policyVersion'] in (6, 7, 8, INGRESS_PROOF_POLICY, OWNER_LAUNCHER_POLICY):
             diagnostics = release_module.ProviderDiagnosticsReleaseVerifier(
                 read_protected=read_protected, manifest=manifest, captured=captured)
             profile.enable_diagnostics(diagnostics)
-        if manifest['policyVersion'] in (7, 8, INGRESS_PROOF_POLICY):
+        if manifest['policyVersion'] in (7, 8, INGRESS_PROOF_POLICY, OWNER_LAUNCHER_POLICY):
             receiver_module = _module('posta_supervisor_receiver_release', RECEIVER_RELEASE, captured[RECEIVER_RELEASE])
             receiver = receiver_module.ReceiverReleaseVerifier(read_protected=read_protected,
                 manifest=manifest, captured=captured, base_release_module=release_module)
             profile.enable_ingress(receiver)
             ingress_module = _module('posta_supervisor_ingress_pair', INGRESS_PAIR, captured[INGRESS_PAIR])
             profile.ingress_pair_class = ingress_module.SupervisorIngressPair
-        if manifest['policyVersion'] in (8, INGRESS_PROOF_POLICY):
+        if manifest['policyVersion'] in (8, INGRESS_PROOF_POLICY, OWNER_LAUNCHER_POLICY):
             certificate_module = _module('posta_supervisor_certificate_release', CERTIFICATE_RELEASE, captured[CERTIFICATE_RELEASE])
             certificate = certificate_module.CertificateReleaseVerifier(read_protected=read_protected,
                 manifest=manifest, captured=captured, base_release_module=release_module)
             profile.enable_certificate(certificate)
             pair_module = _module('posta_supervisor_sns_certificate_pair', CERTIFICATE_PAIR, captured[CERTIFICATE_PAIR])
             profile.certificate_pair_class = pair_module.SupervisorCertificatePair
-        if manifest['policyVersion'] == INGRESS_PROOF_POLICY:
+        if manifest['policyVersion'] in (INGRESS_PROOF_POLICY, OWNER_LAUNCHER_POLICY):
             profile.ingress_proof = _module('posta_ingress_proof', INGRESS_PROOF, captured[INGRESS_PROOF])
             profile.ingress_witness = dict(manifest['ingressWitness'])
+        if manifest['policyVersion'] == OWNER_LAUNCHER_POLICY:
+            profile.enable_owner_launcher(load_owner_launcher(captured),
+                session_profile=manifest['ownerSessionProfile'], limit_path=manifest['ownerLoginLimitPath'])
         if manifest.get('protocol') == SUCCESSION_PROTOCOL:
             profile.succession_adapter = _module('posta_main_checkpoint_preauthorization', PREAUTHORIZATION, captured[PREAUTHORIZATION])
             profile.succession_manifest = manifest
@@ -509,7 +569,7 @@ if __name__ == '__main__':
             frames = [
                 {"file": os.path.basename(frame.filename), "function": frame.name, "line": frame.lineno}
                 for frame in traceback.extract_tb(current.__traceback__)
-                if frame.filename in SOURCES
+                if frame.filename in SOURCES or frame.filename in OWNER_SOURCES
             ]
             locations.append({"errorType": type(current).__name__, "frames": frames})
             current = current.__cause__ or current.__context__

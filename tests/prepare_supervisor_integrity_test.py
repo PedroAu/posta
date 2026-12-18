@@ -140,6 +140,42 @@ class PrepareSupervisorIntegrityTest(unittest.TestCase):
         self.assertEqual((eight['version'], nine['version']), (8, 9))
         self.assertEqual({**nine, 'version': 8}, eight)
 
+    def test_policy_10_manifest_adds_only_owner_sources_and_fixed_v5_constants(self):
+        contract = self._contract()
+        key = 'A' * 42 + 'A'
+        base = dict(diagnostics=True, succession=True, ingress=True, certificate=True, ingress_witness=key)
+        nine = self._manifest(contract, **base)
+        ten = self._manifest(contract, owner_launcher=True, **base)
+        self.assertEqual((nine['policyVersion'], ten['policyVersion']), (9, 10))
+        self.assertEqual(set(ten['sources']), set(nine['sources']) | set(contract.OWNER_SOURCES))
+        self.assertEqual(ten['fragments'], nine['fragments'])
+        self.assertEqual((ten['ownerSessionProfile'], ten['ownerLoginLimitPath']),
+                         ('owner-session-v5', contract.OWNER_LOGIN_LIMIT_PATH))
+        extra = {'ownerSessionProfile', 'ownerLoginLimitPath'}
+        self.assertEqual({k: v for k, v in ten.items() if k not in extra | {'sources', 'policyVersion'}},
+                         {k: v for k, v in nine.items() if k not in {'sources', 'policyVersion'}})
+        self.assertFalse(extra & set(nine))
+        # Policy 10 needs the full policy 9 composition (ingress proof included).
+        for options in (dict(diagnostics=True, succession=True, ingress=True, certificate=True),
+                        dict(diagnostics=True, ingress=True, certificate=True)):
+            with self.assertRaises(RuntimeError):
+                self._manifest(contract, owner_launcher=True, **options)
+
+    def test_policy_10_role_policy_matches_policy_9_except_version(self):
+        identities = {role[0]: 22000 + index for index, role in enumerate({**integrity.V2_ROLES,
+            'a': ('posta-application', 0), 'd': ('posta-provider-diagnostics', 0),
+            'r': ('posta-receiver', 0), 'c': ('posta-sns-certificate', 0)}.values())}
+        with patch.object(integrity.pwd, 'getpwnam', side_effect=lambda name: SimpleNamespace(pw_uid=identities[name])), \
+                patch.object(integrity.grp, 'getgrnam', side_effect=lambda name: SimpleNamespace(gr_gid=identities[name])), \
+                patch.object(integrity, '_digest', return_value='a' * 64):
+            base = dict(diagnostics=True, ingress=True, certificate=True, ingress_proof=True)
+            nine = integrity.build_v2_policy(**base)
+            ten = integrity.build_v2_policy(owner_launcher=True, **base)
+            with self.assertRaises(RuntimeError):
+                integrity.build_v2_policy(diagnostics=True, ingress=True, certificate=True, owner_launcher=True)
+        self.assertEqual((nine['version'], ten['version']), (9, 10))
+        self.assertEqual({**ten, 'version': 9}, nine)
+
 
 if __name__ == '__main__':
     unittest.main()

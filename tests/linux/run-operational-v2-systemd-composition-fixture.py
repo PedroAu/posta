@@ -502,8 +502,17 @@ def _prepare_checkpoint_succession(selected, provision, witness_key=None):
         selected._copy_owned(source,Path('/opt/posta-supervisor/lib')/name,0o555,0,0)
     if witness_key:
         selected._copy_owned(ROOT/'scripts/posta_ingress_proof.py',Path('/opt/posta-supervisor/lib/posta_ingress_proof.py'),0o444,0,0)
+    owner_launcher = os.environ.get('POSTA_SYSTEMD_OWNER_LAUNCHER_FIXTURE') == '1'
+    if owner_launcher:
+        # Policy 10: the V5 owner launcher, its modules and the limiter are measured by the manifest.
+        if not witness_key:
+            raise RuntimeError('owner launcher composition requires the ingress proof')
+        for name in ('posta_supervisor_owner_launcher.py', 'posta_supervisor_owner_revision.py',
+                     'posta_supervisor_owner_binding.py', 'posta_supervisor_owner_dispatch.py',
+                     'posta_owner_login_limiter.py'):
+            selected._copy_owned(ROOT/'scripts'/name,Path('/opt/posta-supervisor/lib')/name,0o444,0,0)
     selected._copy_owned(ROOT/'infra/aws/candidates/operational-v2/posta-main-checkpoint-preauthorize.service',Path('/etc/systemd/system/posta-main-checkpoint-preauthorize.service'),0o644,0,0)
-    provision.write_manifest(provision.build_v2_manifest(diagnostics=True,succession=True,**({'ingress':True,'certificate':True,'ingress_witness':witness_key} if witness_key else {})),provision.V2_OUTPUT)
+    provision.write_manifest(provision.build_v2_manifest(diagnostics=True,succession=True,**({'ingress':True,'certificate':True,'ingress_witness':witness_key} if witness_key else {}),**({'owner_launcher':True} if owner_launcher else {})),provision.V2_OUTPUT)
     root=Path('/var/lib/posta-main-checkpoint-migration');anchor=json.loads((root/'anchor.json').read_bytes());link=json.loads((root/'link.json').read_bytes())
     sources={'preparedSelectionSha256':root/'prepared-selection.json','mainAnchorSha256':root/'anchor.json','migrationLinkSha256':root/'link.json','migrationSealSha256':root/'seal.json','sourceManifestSha256':root/'source-manifest.json','rebuildEvidenceSha256':root/'rebuild-evidence.json','finalizationEvidenceSha256':root/'finalization-evidence.json','releaseSelectionSha256':Path('/etc/posta/intake/posta-intake-coordinator-release-selection.json'),'supervisorManifestSha256':Path(provision.V2_OUTPUT),'coordinatorUnitSha256':Path('/etc/systemd/system/posta-intake-coordinator.service'),'rolePolicySha256':Path(provision.V2_POLICY)}
     value={'version':1,'protocol':'POSTA_MAIN_CHECKPOINT_ADMINISTRATIVE_SELECTION_V1','selectionId':str(uuid.uuid4()),**{name:hashlib.sha256(path.read_bytes()).hexdigest()for name,path in sources.items()},'handoverSha256':link['statement']['handoverSha256'],'target':{'path':'/var/lib/posta-intake-coordinator/main.sqlite','dev':anchor['mainDev'],'ino':anchor['mainIno']},'identity':{k:anchor[k]for k in ('installationId','storeId','generationId','epochId','policyVersion')},'head':anchor['genesis']}
@@ -648,6 +657,8 @@ def _prepare_and_init():
     materializer_pid, materializer_ready = _start_materializer()
     certificate_fact = None
     ingress_proof = os.environ.get('POSTA_SYSTEMD_INGRESS_PROOF_FIXTURE') == '1'
+    if os.environ.get('POSTA_SYSTEMD_OWNER_LAUNCHER_FIXTURE') == '1' and not ingress_proof:
+        raise RuntimeError('owner launcher composition requires the ingress proof')
     if ingress_proof and not (os.environ.get('POSTA_SYSTEMD_CHECKPOINT_V3_FIXTURE') == '1' and receiver_fact and
                               os.environ.get('POSTA_SYSTEMD_CERTIFICATE_FIXTURE') == '1'):
         raise RuntimeError('ingress proof composition requires succession, ingress and certificate')
@@ -655,7 +666,7 @@ def _prepare_and_init():
         _prepare_diagnostics_material(selected)
         if os.environ.get('POSTA_SYSTEMD_CERTIFICATE_FIXTURE') == '1':
             certificate_fact = _prepare_certificate_material(selected)
-        provision.write_manifest(provision.build_v2_policy(diagnostics=True, ingress=bool(receiver_fact), certificate=bool(certificate_fact), ingress_proof=ingress_proof), provision.V2_POLICY)
+        provision.write_manifest(provision.build_v2_policy(diagnostics=True, ingress=bool(receiver_fact), certificate=bool(certificate_fact), ingress_proof=ingress_proof, owner_launcher=os.environ.get('POSTA_SYSTEMD_OWNER_LAUNCHER_FIXTURE') == '1'), provision.V2_POLICY)
         provision.write_manifest(provision.build_v2_manifest(diagnostics=True, ingress=bool(receiver_fact), certificate=bool(certificate_fact)), provision.V2_OUTPUT)
     ledger_directory = Path('/var/lib/posta-authority-v2-dispatch')
     ledger_directory.mkdir(mode=0o700, exist_ok=True)
@@ -1493,7 +1504,7 @@ print(json.dumps({**proof,'login':200,'loginRetrySameSession':True,'wrongPasswor
     return json.loads(value.stdout)
 
 
-def _outer(domain=False, recovery=False, refuse_mutation=False, application=False, refuse_application=False, diagnostics=False, diagnostics_positive=False, diagnostics_loss=False, checkpoint_v3=False, checkpoint_refuse=False, checkpoint_v4=False, auth_only=False, owner_status=False, revision_read=False, ingress=False, certificate=False, certificate_tls=False, closed_application=False, projection_pin=None, native_closed_e2=False, service_closed_e2=False, node_closed_e2=False, live_pair_closed_e2=False, extra_fd=False, activated_pair=False, ingress_proof=False, witness_state='sealed'):
+def _outer(domain=False, recovery=False, refuse_mutation=False, application=False, refuse_application=False, diagnostics=False, diagnostics_positive=False, diagnostics_loss=False, checkpoint_v3=False, checkpoint_refuse=False, checkpoint_v4=False, auth_only=False, owner_status=False, revision_read=False, ingress=False, certificate=False, certificate_tls=False, closed_application=False, projection_pin=None, native_closed_e2=False, service_closed_e2=False, node_closed_e2=False, live_pair_closed_e2=False, extra_fd=False, activated_pair=False, ingress_proof=False, witness_state='sealed', owner_launcher=False):
     if sys.platform != "darwin" or os.geteuid() == 0:
         raise RuntimeError("operational V2 systemd composition unavailable")
     selected = _selected()
@@ -1570,6 +1581,7 @@ def _outer(domain=False, recovery=False, refuse_mutation=False, application=Fals
             "-e", "POSTA_SYSTEMD_CHECKPOINT_V4_FIXTURE=" + ("1" if checkpoint_v4 else "0"),
             "-e", "POSTA_SYSTEMD_CHECKPOINT_V3_FIXTURE=" + ("1" if checkpoint_v3 else "0"),
             "-e", "POSTA_SYSTEMD_INGRESS_PROOF_FIXTURE=" + ("1" if ingress_proof else "0"),
+            "-e", "POSTA_SYSTEMD_OWNER_LAUNCHER_FIXTURE=" + ("1" if owner_launcher else "0"),
             "-e", "POSTA_SYSTEMD_INGRESS_WITNESS_STATE=" + witness_state,
             "-e", "POSTA_SYSTEMD_CHECKPOINT_REFUSE_AUTHORITY=" + ("1" if checkpoint_refuse else "0"),
             "-e",
@@ -1900,6 +1912,17 @@ print(json.dumps({'observedTimestamps':len(values),'maxObservedGapMicroseconds':
                 raise RuntimeError("closed ingress proof missing")
             if ingress_proof and not witness_proof:
                 raise RuntimeError('sealed witness open proof missing')
+            if owner_launcher:
+                pinned = prepared.get('supervisorManifest') or {}
+                owner_sources = {'/opt/posta-supervisor/lib/' + name for name in (
+                    'posta_supervisor_owner_launcher.py', 'posta_supervisor_owner_revision.py',
+                    'posta_supervisor_owner_binding.py', 'posta_supervisor_owner_dispatch.py',
+                    'posta_owner_login_limiter.py')}
+                if (pinned.get('policyVersion') != 10 or pinned.get('ownerSessionProfile') != 'owner-session-v5'
+                        or not owner_sources <= set(pinned.get('sources', {}))):
+                    raise RuntimeError('policy 10 owner launcher pins missing')
+                print(json.dumps({'ownerLauncherPolicy': 10, 'ownerSourcesPinned': len(owner_sources),
+                                  'ownerLoginLimitPath': pinned.get('ownerLoginLimitPath')}, sort_keys=True))
             if not sustained or role_start.returncode != 0 or dac.get("denied") is not True or ((domain or application) and (
                 not result["dispatchDataPathExercised"] or not main_proof
                 or main_proof["consentAuditRows"] != 1 or main_proof["currentEpochRows"] != 1
@@ -1986,6 +2009,8 @@ def main():
         _outer(application=True, diagnostics=True, ingress=True, certificate=True)
     elif sys.argv[1:] == ["--ingress-proof-sealed"]:
         _outer(application=True, diagnostics=True, ingress=True, certificate=True, checkpoint_v3=True, ingress_proof=True)
+    elif sys.argv[1:] == ["--owner-launcher-sealed"]:
+        _outer(application=True, diagnostics=True, ingress=True, certificate=True, checkpoint_v3=True, ingress_proof=True, owner_launcher=True)
     elif sys.argv[1:] == ["--ingress-proof-open-refusal"]:
         _outer(application=True, diagnostics=True, ingress=True, certificate=True, checkpoint_v3=True, ingress_proof=True, witness_state='open')
     elif sys.argv[1:] == ["--ingress-closed"]:

@@ -630,6 +630,29 @@ class RoleProfileV2Test(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             profile.load_policy()
 
+    def test_policy_10_payload_requires_the_owner_launcher_over_policy_9(self):
+        raw = policy_fixture()
+        raw["version"] = 10
+        profile, _encoded = self.make_profile(raw)
+        profile.receiver_verifier = object()
+        profile.certificate_verifier = object()
+        profile.ingress_proof = object()
+        with self.assertRaises(RuntimeError):
+            profile.load_policy()
+        profile.owner_launcher = object()
+        profile.ingress_proof = None
+        with self.assertRaises(RuntimeError):
+            profile.load_policy()
+        nine = policy_fixture()
+        nine["version"] = 9
+        profile, _encoded = self.make_profile(nine)
+        profile.receiver_verifier = object()
+        profile.certificate_verifier = object()
+        profile.ingress_proof = object()
+        profile.owner_launcher = object()
+        with self.assertRaises(RuntimeError):
+            profile.load_policy()
+
     def test_rejects_unknown_role_or_helper(self):
         raw = policy_fixture()
         raw["units"]["posta-legacy.service"] = raw["units"].pop(MODULE.UNITS[0])

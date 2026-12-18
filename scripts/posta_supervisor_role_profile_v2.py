@@ -13,6 +13,7 @@ import grp
 import os
 import pwd
 import re
+import socket
 import stat
 import subprocess
 import sys
@@ -27,6 +28,9 @@ DIAGNOSTICS_POLICY_VERSION = 6
 INGRESS_POLICY_VERSION = 7
 CERTIFICATE_POLICY_VERSION = 8
 INGRESS_PROOF_POLICY_VERSION = 9
+OWNER_LAUNCHER_POLICY_VERSION = 10
+OWNER_SESSION_PROFILE = 'owner-session-v5'
+OWNER_LOGIN_LIMIT_PATH = '/var/lib/posta-owner-login-limit/owner-login-limit.sqlite3'
 CERTIFICATE_UNIT = "posta-sns-certificate.service"
 DIAGNOSTICS_UNIT = "posta-provider-diagnostics.service"
 APPLICATION_UNIT = 'posta-application.service'
@@ -266,6 +270,9 @@ class RoleProfileV2:
         self.certificate_verifier = None
         self.certificate_owner = None
         self.certificate_pair = None
+        self.owner_launcher = None
+        self.owner_session_profile = None
+        self.owner_limit_path = None
 
     def enable_application(self, verifier):
         _require(self.application_verifier is None and callable(getattr(verifier, 'verify_application_process', None)))
@@ -305,6 +312,48 @@ class RoleProfileV2:
         self.configured_generation_units = self.allowed_generation_units
         self.release_verifier.certificate_enabled = True
 
+    def enable_owner_launcher(self, launcher, *, session_profile, limit_path):
+        """Policy 10: attach the pinned V5 owner launcher to the policy 9 composition.
+
+        The profile name and limiter path are the manifest constants; V4 is not
+        a valid value here, and no request or unit can supply either one.
+        """
+        _require(self.owner_launcher is None and getattr(self, 'ingress_proof', None) is not None
+                 and self.receiver_verifier is not None and self.certificate_verifier is not None)
+        _require(getattr(launcher, 'V5', None) == OWNER_SESSION_PROFILE == session_profile
+                 and limit_path == OWNER_LOGIN_LIMIT_PATH
+                 and callable(getattr(launcher, 'select_owner_profile_from_anchor', None))
+                 and callable(getattr(launcher, 'select_owner_negotiation', None)))
+        self.owner_launcher = launcher
+        self.owner_session_profile = session_profile
+        self.owner_limit_path = limit_path
+
+    def owner_login_negotiation(self, anchor_bytes, selection, *, clock_sampler):
+        """Derive the profile from the pinned anchor, then create the FD9 charged pair.
+
+        Returns the V5-only negotiation (holding the supervisor end) and the
+        application end the handoff maps to FD9. A V4 anchor, a recovery-only
+        generation or a profile other than the manifest constant is refused
+        before any socket exists.
+        """
+        launcher = self.owner_launcher
+        _require(launcher is not None and not getattr(self.release_verifier, 'recovery_only', False))
+        try:
+            profile = launcher.select_owner_profile_from_anchor(anchor_bytes, selection)
+        except (RuntimeError, TypeError, ValueError):
+            raise _unavailable() from None
+        _require(profile == self.owner_session_profile == OWNER_SESSION_PROFILE)
+        application, supervisor = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
+        try:
+            negotiation = launcher.select_owner_negotiation(
+                profile, selection, clock_sampler=clock_sampler, channel=supervisor,
+                limit_path=self.owner_limit_path, anchor_bytes=anchor_bytes)
+        except BaseException:
+            application.close()
+            supervisor.close()
+            raise _unavailable() from None
+        return negotiation, application
+
     def verify_chain(self):
         """Run the already-pinned V2 source/manifest verifier."""
         result = self._verify_chain()
@@ -342,7 +391,9 @@ class RoleProfileV2:
         })
         if getattr(self, 'ingress_proof', None) is not None:
             _require(self.certificate_verifier is not None and self.receiver_verifier is not None)
-        expected_version = INGRESS_PROOF_POLICY_VERSION if getattr(self, 'ingress_proof', None) is not None else CERTIFICATE_POLICY_VERSION if self.certificate_verifier is not None else INGRESS_POLICY_VERSION if self.receiver_verifier is not None else DIAGNOSTICS_POLICY_VERSION if self.diagnostics_verifier is not None else APPLICATION_POLICY_VERSION if self.application_verifier is not None else POLICY_VERSION
+        if getattr(self, 'owner_launcher', None) is not None:
+            _require(getattr(self, 'ingress_proof', None) is not None)
+        expected_version = OWNER_LAUNCHER_POLICY_VERSION if getattr(self, 'owner_launcher', None) is not None else INGRESS_PROOF_POLICY_VERSION if getattr(self, 'ingress_proof', None) is not None else CERTIFICATE_POLICY_VERSION if self.certificate_verifier is not None else INGRESS_POLICY_VERSION if self.receiver_verifier is not None else DIAGNOSTICS_POLICY_VERSION if self.diagnostics_verifier is not None else APPLICATION_POLICY_VERSION if self.application_verifier is not None else POLICY_VERSION
         _require(payload["version"] == expected_version and payload["profile"] == PROFILE)
         units = payload["units"]
         _require(isinstance(units, dict) and set(units) == set(self.configured_generation_units))
