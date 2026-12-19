@@ -52,6 +52,15 @@ class OwnerLauncherTest(unittest.TestCase):
             'posta-coordinator-launcher-sha256',
         })
 
+    def test_sender_pin_accepts_the_shared_installer_call_shape_without_widening(self):
+        unit, launcher = UNIT.read_bytes(), LAUNCHER.read_bytes()
+        for flag in (False, True):
+            INSTALL._assert_production_control_plane(launcher, unit, flag)
+        fixture = INSTALL.FIXTURE_ONLY_INGRESS_PROOF_UNIT_SHA256
+        with patch.object(INSTALL, '_sha256', side_effect=lambda data: fixture if data == unit else hashlib.sha256(data).hexdigest()):
+            with self.assertRaises(RuntimeError):
+                INSTALL._assert_production_control_plane(launcher, unit, True)
+
     def test_rejects_inherited_test_or_wrong_service_before_opening_credentials(self):
         env = dict(NODE_ENV='production', POSTA_INTAKE_ROLE='owner-ses',
                    CREDENTIALS_DIRECTORY=SENDER.CREDENTIALS, INVOCATION_ID='a' * 32)

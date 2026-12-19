@@ -33,7 +33,9 @@ INSTALL.EXPECTED_LAUNCHER_SHA256 = '0d7785d1dd4df05ed33d0dd2cf2f6bd53bd96e04a3ad
 INSTALL.EXPECTED_UNIT_SHA256 = 'e9744a134a8db013f93a340bbb7867149a50dac671e14912ea7e9a7d282b4557'
 
 
-def _assert_sender_control_plane(launcher, unit):
+def _assert_sender_control_plane(launcher, unit, ingress_proof_fixture=False):
+    # The shared installer passes its ingress-proof fixture flag as a third
+    # argument; the sender never widens its pins, so the flag is ignored.
     INSTALL._require(INSTALL._sha256(launcher) == INSTALL.EXPECTED_LAUNCHER_SHA256
                      and INSTALL._sha256(unit) == INSTALL.EXPECTED_UNIT_SHA256)
 

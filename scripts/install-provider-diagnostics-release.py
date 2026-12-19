@@ -33,6 +33,16 @@ INSTALL.EXPECTED_LAUNCHER_SHA256 = '24d6737e466e25b6131ca7a161ee22d4fe5b488e8847
 INSTALL.EXPECTED_UNIT_SHA256 = '942f47e424e2b553733646bf672aa5364d15a6fcd4332a6e0d2be34c21cf28dd'
 
 
+def _assert_own_control_plane(launcher, unit, ingress_proof_fixture=False):
+    # Accept only this service's own pins: never the shared installer's
+    # coordinator unit variants, nor its marker-gated fixture digest.
+    INSTALL._require(INSTALL._sha256(launcher) == INSTALL.EXPECTED_LAUNCHER_SHA256
+                     and INSTALL._sha256(unit) == INSTALL.EXPECTED_UNIT_SHA256)
+
+
+INSTALL._assert_production_control_plane = _assert_own_control_plane
+
+
 if __name__ == '__main__':
     try:
         print(json.dumps(INSTALL.install(), sort_keys=True, separators=(',', ':')))

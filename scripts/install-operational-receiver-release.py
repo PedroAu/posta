@@ -39,6 +39,16 @@ SOCKET_UNIT = Path('/etc/systemd/system/posta-receiver.socket')
 SOCKET_PIN = Path('/etc/posta/intake/posta-receiver-socket-sha256')
 
 
+def _assert_own_control_plane(launcher, unit, ingress_proof_fixture=False):
+    # Accept only this service's own pins: never the shared installer's
+    # coordinator unit variants, nor its marker-gated fixture digest.
+    INSTALL._require(INSTALL._sha256(launcher) == INSTALL.EXPECTED_LAUNCHER_SHA256
+                     and INSTALL._sha256(unit) == INSTALL.EXPECTED_UNIT_SHA256)
+
+
+INSTALL._assert_production_control_plane = _assert_own_control_plane
+
+
 def install():
     INSTALL._require(INSTALL._root_linux_context() and len(sys.argv) == 1)
     _, identity = RECEIVER.BUILD._read_fixed_root_owned(
