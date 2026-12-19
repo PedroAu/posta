@@ -45,6 +45,42 @@ export function createOwnerSesLocalFirstWrite({ controlFd, outputFd, key, head, 
   return fixture;
 }
 
+// 0.2.1 lote E2, lab only. The SDK side never owns the TLS transport: it
+// hands one serialized request to the separate writer process, which holds
+// the arbitration lock, the TLS session and the only outbound socket. The
+// veto is decided there, immediately before its single sendmsg.
+export function createOwnerSesWriterHandoff({ handoffFd, assertFence }) {
+  if (!inFixture() || typeof assertFence !== 'function') throw unavailable();
+  const handoff = pinnedSocket(handoffFd);
+  const fixture = Object.freeze(Object.create(null));
+  fixtures.set(fixture, { kind: 'writer', handoffFd, handoff, assertFence });
+  return fixture;
+}
+
+function closeHandoff(state) {
+  try { if (socketIdentity(state.handoffFd) === state.handoff) closeSync(state.handoffFd); } catch { /* Already lost. */ }
+}
+
+function handOff(state, request, options, region, assertHandoff) {
+  let bytes, wire;
+  try {
+    options?.abortSignal?.throwIfAborted();
+    if (!inFixture() || state.assertFence() !== true || socketIdentity(state.handoffFd) !== state.handoff) throw unavailable();
+    const identity = assertHandoff();
+    bytes = serializeRequest(request, region);
+    const header = JSON.stringify({ protocol: 'POSTA_OWNER_SES_WRITER_HANDOFF_V1', ...identity, requestSha256: digest(bytes) });
+    wire = Buffer.concat([Buffer.from(header + '\n', 'utf8'), bytes]);
+    // One frame, once. The writer refuses any second frame before its lock.
+    if (writeSync(state.handoffFd, wire) !== wire.length) throw unavailable();
+  } finally {
+    bytes?.fill(0);
+    wire?.fill(0);
+    closeHandoff(state);
+  }
+  // A handoff is not a write, and a write is never an SES receipt.
+  throw unavailable();
+}
+
 function serializeRequest(request, region) {
   const host = 'email.' + region + '.amazonaws.com';
   const path = '/v2/email/outbound-emails';
@@ -105,6 +141,7 @@ export function createOwnerSesFirstWriteHandler(region, assertHandoff, fixture) 
     async handle(request, options) {
       if (used || !state) throw unavailable();
       used = true;
+      if (state.kind === 'writer') return handOff(state, request, options, region, assertHandoff);
       let bytes;
       try {
         function check() {
@@ -147,7 +184,8 @@ export function createOwnerSesFirstWriteHandler(region, assertHandoff, fixture) 
     destroy() {
       if (state && !used) {
         used = true;
-        closeFixture(state);
+        if (state.kind === 'writer') closeHandoff(state);
+        else closeFixture(state);
       }
     },
   });
