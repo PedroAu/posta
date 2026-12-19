@@ -15,9 +15,10 @@ export const executor = fileURLToPath(new URL('../../scripts/legacy-v0-migration
 const child = fileURLToPath(new URL('./legacy-v0-executor-child.mjs', import.meta.url));
 export const sha = bytes => createHash('sha256').update(bytes).digest('hex');
 export const OLD_PASSWORD = 'prior-synthetic-password';
-export const OLD_SESSION = 'active-synthetic-session';
+// 64-hex like V0 issues; shorter legacy secrets are refused by classifyV0.
+export const OLD_SESSION = 'cd'.repeat(32);
 export const OLD_KEY = 'ab'.repeat(32);
-export const OLD_JOB_TOKEN = 'token-fixture';
+export const OLD_JOB_TOKEN = 'ef'.repeat(32);
 
 export function privateRoot(t, prefix = 'posta-v0-exec-') {
   const root = realpathSync(mkdtempSync(join(tmpdir(), prefix)));
@@ -51,6 +52,7 @@ export function createV0Source(root, mutate) {
     db.prepare('UPDATE users SET password=?').run(hashPasswordCredential(OLD_PASSWORD));
     db.prepare('UPDATE meta SET value=?').run(OLD_KEY);
     db.prepare("UPDATE sessions SET token=?,expires=?").run(OLD_SESSION, Date.parse('2026-12-16T12:00:00Z'));
+    db.prepare('UPDATE jobs SET token=?').run(OLD_JOB_TOKEN);
     mutate?.(db);
   } finally { db.close(); }
   chmodSync(path, 0o400);

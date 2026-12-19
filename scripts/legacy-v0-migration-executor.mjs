@@ -73,6 +73,8 @@ export const DEFAULT_POPULATION_POLICY = Object.freeze({
 });
 const POLICY_VERSION = 'v0-exec-1';
 export const MIN_EMBEDDED_SECRET = 8;
+export const MIN_LEGACY_SECRET = 32;
+const LEGACY_SECRET_COLUMNS = Object.freeze([['sessions', 'token'], ['jobs', 'token'], ['meta', 'value'], ['users', 'password']]);
 const ARTIFACTS = Object.freeze({
   clone: 'v0-clone.sqlite', convert: 'main-0018-converted.sqlite', genesis: 'main-0018-v2.sqlite', project: 'main-0019.sqlite',
 });
@@ -383,6 +385,14 @@ export function classifyV0(db, policy = DEFAULT_POPULATION_POLICY) {
     }
   }
   if (reasons.length) return [...new Set(reasons)];
+  // V0 issues 64-hex tokens and keys and scrypt hashes. A shorter legacy
+  // secret is outside the known shape and would escape the substring check.
+  for (const [table, column] of LEGACY_SECRET_COLUMNS) {
+    if (db.prepare(`SELECT 1 FROM ${quote(table)} WHERE length(${quote(column)}) < ? LIMIT 1`).get(MIN_LEGACY_SECRET)) {
+      reasons.push('legacy_secret_too_short');
+      break;
+    }
+  }
   const count = table => db.prepare(`SELECT count(*) n FROM ${quote(table)}`).get().n;
   if (count('tenants') !== 1) reasons.push('tenant_population_pending');
   if (count('users') !== 1) reasons.push('user_population_pending');
@@ -433,7 +443,7 @@ function typedBags(db, projection) {
 
 function legacySecrets(db) {
   const values = new Set();
-  for (const [table, column] of [['sessions', 'token'], ['jobs', 'token'], ['meta', 'value'], ['users', 'password']]) {
+  for (const [table, column] of LEGACY_SECRET_COLUMNS) {
     for (const row of db.prepare(`SELECT ${quote(column)} v FROM ${quote(table)}`).iterate()) values.add(String(row.v));
   }
   return values;
@@ -1012,6 +1022,7 @@ export async function registerActiveCopy({ work, rollbackDir, active }) {
     const intentRecord = readRecord(work, 'intent.json');
     const complete = readRecord(work, 'complete.json');
     ensure(intentRecord && complete, 'candidate_incomplete');
+    ensure(!exists(rolledBackMarker(rollbackDir, intentRecord.value.attempt)), 'attempt_rolled_back');
     const pin = pinFile(active, 'active_divergent');
     ensure(pin.sha256 === complete.value.candidate.sha256, 'active_divergent');
     const name = `${intentRecord.value.attempt}.active.json`;
@@ -1110,8 +1121,21 @@ const ROLLBACK_FLAGS = { work: 'work', 'rollback-dir': 'rollbackDir', 'restore-t
   'allow-clone-fallback': 'allowCloneFallback' };
 const REGISTER_FLAGS = { work: 'work', 'rollback-dir': 'rollbackDir', active: 'active' };
 
+export const USAGE = `Uso (Story 1.1.2, laboratório):
+  run --source ABS --source-sha256 HEX --work ABS --rollback-dir ABS --installation-id ID
+      [--credentials-fd N] [--attempt UUID] [--applied-at ISO] [--population-policy ABS --population-policy-sha256 HEX]
+      Sem --credentials-fd, a cerimônia usa o terminal (cada valor digitado duas vezes, sem eco).
+  register-active --work ABS --rollback-dir ABS --active ABS
+      A instalação (E7) deve registrar a cópia ativa ANTES de instalá-la.
+  rollback --work ABS --rollback-dir ABS --restore-to ABS --active ABS|none [--allow-clone-fallback yes]
+      --active none é apenas uma declaração do operador de que nada foi instalado; sem register-active
+      ela não é verificada. Com uma cópia registrada, none é recusado.
+Credenciais nunca em argumentos ou ambiente. Use ulimit -c 0.
+`;
+
 export function parseArguments(argv) {
   const [command, ...rest] = argv;
+  if ((command === 'help' || command === '--help') && rest.length === 0) return { command: 'help' };
   const flags = { run: RUN_FLAGS, rollback: ROLLBACK_FLAGS, 'register-active': REGISTER_FLAGS }[command] ?? null;
   ensure(flags && rest.length % 2 === 0, 'usage');
   const out = { command };
@@ -1130,6 +1154,10 @@ async function main() {
   let output;
   try {
     const args = parseArguments(process.argv.slice(2));
+    if (args.command === 'help') {
+      process.stdout.write(USAGE);
+      return;
+    }
     if (args.command === 'rollback') {
       output = await rollbackExecutor(args);
     } else if (args.command === 'register-active') {

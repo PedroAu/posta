@@ -12,7 +12,7 @@ import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
-  DEFAULT_POPULATION_POLICY, INSERTION_ORDER, PHASES, parseArguments, parseCredentialBytes, REPLACED, runExecutor, V0_CATALOGUE_SHA256,
+  DEFAULT_POPULATION_POLICY, INSERTION_ORDER, PHASES, parseArguments, parseCredentialBytes, REPLACED, runExecutor, USAGE, V0_CATALOGUE_SHA256,
   v0CatalogueSha256,
 } from '../scripts/legacy-v0-migration-executor.mjs';
 import {
@@ -352,6 +352,9 @@ test('E6 rollback reference restores the pre-migration image only before a new e
   const repeated = await runChild({ command: 'rollback', options: { work: second.work, rollbackDir: second.rollbackDir, restoreTo: restored, active: live } });
   assert.deepEqual([repeated.result, repeated.repeated], ['rolled_back', true]);
   assert.deepEqual(await runChild({ options: runOptions(source, second), credentials }), { result: 'refused', reason: 'attempt_rolled_back' });
+  // A retired attempt cannot register a new active copy.
+  assert.deepEqual(await runChild({ command: 'register-active', options: { work: second.work, rollbackDir: second.rollbackDir, active: live } }),
+    { result: 'refused', reason: 'attempt_rolled_back' });
   const restoredDb = readOnly(restored);
   try {
     // Pre-migration state: V0 catalogue, the old session and the old key.
@@ -398,14 +401,14 @@ test('E6 jobs.token: possibly delivered jobs are refused and an embedded legacy 
   const root = privateRoot(t);
   const credentials = newCredentials();
   // QA probe: an SES job keeps /u/<token> in recipients' mailboxes.
-  const delivered = createV0Source(root, db => db.exec("UPDATE jobs SET mode='ses', html='<a href=\"https://x.invalid/u/token-fixture\">sair</a>'"));
+  const delivered = createV0Source(root, db => db.prepare("UPDATE jobs SET mode='ses', html=?").run(`<a href="https://x.invalid/u/${OLD_JOB_TOKEN}">sair</a>`));
   const paths = layout(root, 'delivered');
   assert.deepEqual(await runChild({ options: runOptions(delivered, paths), credentials }),
     { result: 'refused', reason: 'population_refused:delivered_job_token_decision_pending' });
   assert.ok(!existsSync(join(paths.work, 'intent.json')) || !existsSync(join(paths.work, 'main-0018-converted.sqlite')));
   // A local job whose html embeds its legacy token: substring check refuses.
   const root2 = privateRoot(t);
-  const embedded = createV0Source(root2, db => db.exec("UPDATE jobs SET html='<p>fixture <a href=\"/u/token-fixture\">x</a></p>'"));
+  const embedded = createV0Source(root2, db => db.prepare('UPDATE jobs SET html=?').run(`<p>fixture <a href="/u/${OLD_JOB_TOKEN}">x</a></p>`));
   const paths2 = layout(root2, 'embedded');
   assert.deepEqual(await runChild({ options: runOptions(embedded, paths2), credentials }), { result: 'refused', reason: 'legacy_token_survives' });
   assert.ok(!existsSync(join(paths2.work, 'main-0018-converted.sqlite')));
@@ -449,4 +452,28 @@ test('E6 interactive ceremony through a pseudo-terminal: pasted lines, re-entry,
   const hangup = ceremony(argsFor('tty-hup'), [`${c.password}\r`], true);
   assert.notEqual(hangup.status, 0);
   assert.ok(!existsSync(join(root, 'tty-hup-work', 'intent.json')));
+});
+
+test('E6 legacy secrets shorter than 32 characters close the route', async t => {
+  const credentials = newCredentials();
+  for (const [name, sql] of [
+    ['session', "UPDATE sessions SET token='short-session-token'"],
+    ['job', "UPDATE jobs SET token='token-fixture'"],
+    ['meta', "UPDATE meta SET value='fixture-not-a-secret'"],
+    ['password', "UPDATE users SET password='!'"],
+  ]) {
+    const root = privateRoot(t);
+    const source = createV0Source(root, db => db.exec(sql));
+    const paths = layout(root, name);
+    assert.deepEqual(await runChild({ options: runOptions(source, paths), credentials }),
+      { result: 'refused', reason: 'population_refused:legacy_secret_too_short' }, name);
+    assert.ok(!existsSync(join(paths.work, 'main-0018-converted.sqlite')), name);
+  }
+});
+
+test('E6 CLI help states that --active none is an unverified operator declaration', async () => {
+  assert.match(USAGE, /--active none é apenas uma declaração do operador/);
+  assert.match(USAGE, /register-active.*\n.*ANTES de instalá-la/);
+  const handle = spawnSync(process.execPath, ['--no-warnings', executor, 'help'], { encoding: 'utf8', env: { PATH: process.env.PATH } });
+  assert.deepEqual([handle.status, handle.stdout, handle.stderr], [0, USAGE, '']);
 });
