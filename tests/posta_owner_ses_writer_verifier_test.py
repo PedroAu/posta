@@ -26,12 +26,14 @@ def load(name, path):
 VERIFIER = load('posta_owner_ses_writer_verifier_under_test', 'scripts/posta_owner_ses_writer_verifier.py')
 PAIR = load('posta_owner_ses_handoff_pair_under_test', 'scripts/posta_owner_ses_handoff_pair.py')
 WRITER = load('posta_owner_ses_tls_writer_verifier_peer', 'scripts/posta_owner_ses_tls_writer.py')
+LAUNCHER_MODULE = load('posta_owner_ses_writer_launcher_verifier_peer', 'scripts/posta-owner-ses-writer-openat.py')
 UNIT = ROOT / 'infra/aws/candidates/owner-ses-writer/posta-owner-ses-writer.service'
 PYTHON_SHA = hashlib.sha256(Path(os.path.realpath(sys.executable)).read_bytes()).hexdigest()
 
 
 def files(source=b'writer source', unit=b'[Service]\n'):
-    return {VERIFIER.SOURCE: (source, 0o100444), VERIFIER.UNIT: (unit, 0o100644)}
+    return {VERIFIER.SOURCE: (source, 0o100444), VERIFIER.LAUNCHER: (b'writer launcher', 0o100444),
+            VERIFIER.UNIT: (unit, 0o100644)}
 
 
 def build(cls=VERIFIER.OwnerSesWriterReleaseVerifier, table=None, captured=None, manifest=None,
@@ -39,7 +41,8 @@ def build(cls=VERIFIER.OwnerSesWriterReleaseVerifier, table=None, captured=None,
     table = files() if table is None else table
     captured = {path: raw for path, (raw, _mode) in files().items()} if captured is None else captured
     manifest = manifest if manifest is not None else {
-        'sources': {VERIFIER.SOURCE: hashlib.sha256(files()[VERIFIER.SOURCE][0]).hexdigest()},
+        'sources': {VERIFIER.SOURCE: hashlib.sha256(files()[VERIFIER.SOURCE][0]).hexdigest(),
+                    VERIFIER.LAUNCHER: hashlib.sha256(files()[VERIFIER.LAUNCHER][0]).hexdigest()},
         'fragments': {VERIFIER.UNIT: hashlib.sha256(files()[VERIFIER.UNIT][0]).hexdigest()}}
 
     def read_protected(path, limit):
@@ -49,11 +52,15 @@ def build(cls=VERIFIER.OwnerSesWriterReleaseVerifier, table=None, captured=None,
 
 
 class PinTest(unittest.TestCase):
-    def test_pins_source_and_unit_bytes_hash_mode_and_owner(self):
+    def test_pins_source_launcher_and_unit_bytes_hash_mode_and_owner(self):
         verifier = build()
-        self.assertEqual(set(verifier._pins), {VERIFIER.SOURCE, VERIFIER.UNIT})
+        self.assertEqual(set(verifier._pins), {VERIFIER.SOURCE, VERIFIER.LAUNCHER, VERIFIER.UNIT})
         bad = {
             'swapped-source': dict(table={**files(), VERIFIER.SOURCE: (b'swapped', 0o100444)}),
+            'swapped-launcher': dict(table={**files(), VERIFIER.LAUNCHER: (b'swapped', 0o100444)}),
+            'writable-launcher': dict(table={**files(), VERIFIER.LAUNCHER: (b'writer launcher', 0o100666)}),
+            'unmeasured-launcher': dict(manifest={'sources': {VERIFIER.SOURCE: hashlib.sha256(b'writer source').hexdigest()},
+                                                  'fragments': {VERIFIER.UNIT: hashlib.sha256(b'[Service]\n').hexdigest()}}),
             'swapped-unit': dict(table={**files(), VERIFIER.UNIT: (b'[Service]\nRestart=always\n', 0o100644)}),
             'writable-source': dict(table={**files(), VERIFIER.SOURCE: (b'writer source', 0o100666)}),
             'unmeasured': dict(manifest={'sources': {}, 'fragments': {}}),
@@ -71,8 +78,13 @@ class PinTest(unittest.TestCase):
         self.assertEqual(VERIFIER.STARTING_FDS, WRITER.INHERITED)
         self.assertEqual((VERIFIER.HANDOFF_FD, VERIFIER.CONTROL_FD, VERIFIER.ARBITRATION_FD, VERIFIER.ATTEMPT_FD),
                          (WRITER.HANDOFF_FD, WRITER.CONTROL_FD, WRITER.ARBITRATION_FD, WRITER.ATTEMPT_FD))
-        self.assertIn('ExecStart=' + ' '.join(VERIFIER.OwnerSesWriterReleaseVerifier.argv) + '\n', UNIT.read_text())
+        # systemd starts the launcher; the launcher execs exactly the writer argv.
+        self.assertIn('ExecStart=' + ' '.join(VERIFIER.OwnerSesWriterReleaseVerifier.launcher_argv) + '\n', UNIT.read_text())
+        self.assertNotIn('ExecStart=' + ' '.join(VERIFIER.OwnerSesWriterReleaseVerifier.argv) + '\n', UNIT.read_text())
         self.assertEqual(VERIFIER.SOURCE.rsplit('/', 1)[1], 'posta_owner_ses_tls_writer.py')
+        self.assertEqual(VERIFIER.LAUNCHER.rsplit('/', 1)[1], 'posta-owner-ses-writer-openat.py')
+        self.assertEqual(VERIFIER.SOURCE, LAUNCHER_MODULE.WRITER)
+        self.assertEqual(VERIFIER.OwnerSesWriterReleaseVerifier.argv, (LAUNCHER_MODULE.PYTHON, '-I', '-B', LAUNCHER_MODULE.WRITER))
 
     def test_not_yet_measured_by_any_supervisor_policy(self):
         # Lot S4 adds the writer and its verifier to sources_for_policy.
@@ -135,6 +147,48 @@ class ProcessLogicTest(unittest.TestCase):
             with self.subTest(table=table), self.assertRaises(RuntimeError):
                 self.verifier(table, tcp=tcp).verify_writer_process(4321)
 
+    def launcher_verifier(self, table, *, cmdline=None, unix=frozenset({900}), start=(777, 777, 777, 777)):
+        verifier = build()
+        starts = iter(start)
+        patches = [
+            mock.patch.object(verifier, '_starttime', side_effect=lambda _pid: next(starts)),
+            mock.patch.object(verifier, '_accounts', return_value=((991, 991), (990, 990))),
+            mock.patch.object(verifier, '_ids', return_value=(991, 991)),
+            mock.patch.object(verifier, '_cmdline',
+                              return_value=cmdline or VERIFIER.OwnerSesWriterReleaseVerifier.launcher_argv),
+            mock.patch.object(verifier, '_verify_executable', return_value=None),
+            mock.patch.object(verifier, '_fd_table', return_value=tuple(sorted(table))),
+            mock.patch.object(verifier, '_socket', side_effect=lambda _pid, _fd: mock.Mock(st_ino=900)),
+            mock.patch.object(verifier, '_unix_inodes', return_value=set(unix)),
+        ]
+        for item in patches:
+            item.start()
+            self.addCleanup(item.stop)
+        return verifier
+
+    def test_launcher_phase_is_argv_launcher_and_only_the_broker_socket(self):
+        self.assertTrue(self.launcher_verifier((0, 1, 2, 3)).verify_writer_process(4321, launcher=True))
+        self.assertTrue(self.launcher_verifier((0, 1, 2, 7)).verify_writer_process(4321, launcher=True))
+        for name, kwargs in {
+                'no-socket': dict(table=(0, 1, 2)),
+                'two-sockets': dict(table=(0, 1, 2, 3, 4)),
+                'writer-descriptors': dict(table=VERIFIER.STARTING_FDS),
+                'not-a-unix-socket': dict(table=(0, 1, 2, 3), unix=frozenset({1})),
+                'writer-argv': dict(table=(0, 1, 2, 3), cmdline=VERIFIER.OwnerSesWriterReleaseVerifier.argv),
+                'start-moved': dict(table=(0, 1, 2, 3), start=(777, 778))}.items():
+            with self.subTest(name=name), self.assertRaises(RuntimeError):
+                self.launcher_verifier(**kwargs).verify_writer_process(4321, launcher=True)
+        with self.assertRaises(RuntimeError):
+            self.launcher_verifier((0, 1, 2, 3)).verify_writer_process(4321, launcher=True, starting=True)
+        with self.assertRaises(RuntimeError):  # The launcher argv is not the writer's.
+            self.launcher_verifier((0, 1, 2, 35, 36, 37, 38)).verify_writer_process(4321, starting=True)
+
+    def test_launcher_and_writer_phases_share_one_pid_pin(self):
+        verifier = self.launcher_verifier((0, 1, 2, 3), start=(777,) * 6)
+        verifier.verify_writer_process(4321, launcher=True)
+        with self.assertRaises(RuntimeError):
+            verifier.verify_writer_process(4322, launcher=True)
+
     def test_identity_cmdline_start_time_and_pid_pin(self):
         for kwargs in ({'ids': (990, 990)}, {'cmdline': ('/usr/bin/python3', '-B', VERIFIER.SOURCE)},
                        {'start': (777, 778)}):
@@ -154,7 +208,7 @@ class UnitCandidateTest(unittest.TestCase):
         raw = UNIT.read_text()
         lines = [line for line in raw.splitlines() if line and not line.startswith('#')]
         for expected in ('User=posta-owner-ses-writer', 'Group=posta-owner-ses-writer',
-                         'RestrictAddressFamilies=AF_INET', 'ProtectProc=invisible', 'ProcSubset=pid',
+                         'RestrictAddressFamilies=AF_UNIX AF_INET', 'ProtectProc=invisible', 'ProcSubset=pid',
                          'IPAddressDeny=any',
                          'IPAddressAllow=@POSTA_OWNER_SES_PINNED_ADDRESSES@', 'ProtectSystem=strict',
                          'NoNewPrivileges=yes', 'Restart=no', 'CapabilityBoundingSet=', 'TasksMax=1',
@@ -169,8 +223,14 @@ class UnitCandidateTest(unittest.TestCase):
             'LoadCredential=posta-owner-ses-writer-ca.pem:/etc/posta/intake/posta-owner-ses-writer-ca.pem'])
         self.assertEqual([line.split('=', 1)[1].split(':', 1)[0] for line in credentials],
                          [WRITER.CONFIG_NAME, WRITER.CA_NAME])
-        # AF_UNIX arrives only with the S4b-3 launcher ExecStart.
-        for forbidden in ('posta-owner-ses-credentials', 'PrivateNetwork', 'AF_INET6', 'AF_UNIX', 'DynamicUser',
+        # AF_UNIX is allowed only together with the launcher ExecStart (which connects to the
+        # supervisor writer broker); AF_INET6 stays forbidden.
+        execs = [line for line in lines if line.startswith('ExecStart=')]
+        self.assertEqual(execs, ['ExecStart=/usr/bin/python3 -I -B /opt/posta/libexec/posta-owner-ses-writer-openat.py'])
+        families = [line for line in lines if line.startswith('RestrictAddressFamilies=')]
+        self.assertEqual(families, ['RestrictAddressFamilies=AF_UNIX AF_INET'])
+        self.assertIn('ReadOnlyPaths=/opt/posta/libexec/posta-owner-ses-writer-openat.py', lines)
+        for forbidden in ('posta-owner-ses-credentials', 'PrivateNetwork', 'AF_INET6', 'DynamicUser',
                           'Restart=on', 'Restart=always', 'SupplementaryGroups', 'AmbientCapabilities=CAP'):
             self.assertNotIn(forbidden, '\n'.join(lines))
         unset = next(line for line in lines if line.startswith('UnsetEnvironment=')).split('=', 1)[1].split()

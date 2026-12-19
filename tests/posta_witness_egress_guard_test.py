@@ -765,5 +765,76 @@ class SupervisedExecutablesDoNotSpawnTest(unittest.TestCase):
         self.assertEqual(len(calls), 1)
 
 
+class OwnerSesCustodyDoesNotSpawnTest(unittest.TestCase):
+    """Lot S4b-3a: the fd 35-38 custody pieces never spawn, never run systemctl and open only the documented sockets."""
+
+    ANALYSIS = SupervisedExecutablesDoNotSpawnTest("spawning_calls")
+    SCRIPTS = ROOT / "scripts"
+
+    def test_the_writer_launcher_only_replaces_itself_with_the_writer(self):
+        launcher = self.SCRIPTS / "posta-owner-ses-writer-openat.py"
+        self.assertEqual(self.ANALYSIS.spawning_calls(launcher), ["os.execve"])
+        self.assertEqual(self.ANALYSIS.reachable_spawns(launcher.read_text(), "run"), ["run: .execve"])
+        self.assertEqual(self.ANALYSIS.identity_references(launcher.read_text()), [])
+        self.assertEqual(launcher.read_text().count("os.execve("), 1)
+
+    def test_the_v11_sender_launcher_has_the_inert_launchers_spawn_surface_and_no_more(self):
+        inert = self.ANALYSIS.spawning_calls(self.SCRIPTS / "posta-owner-ses-supervised-openat.py")
+        v11 = self.SCRIPTS / "posta-owner-ses-v11-supervised-openat.py"
+        self.assertEqual(sorted(self.ANALYSIS.spawning_calls(v11)), sorted(inert))
+        self.assertLessEqual(set(self.ANALYSIS.spawning_calls(v11)), {"os.execve", "exec()", "compile()"})
+        self.assertEqual(self.ANALYSIS.reachable_spawns(v11.read_text(), "main"), ["_run: .execve"])
+        self.assertEqual(self.ANALYSIS.identity_references(v11.read_text()), [])
+
+    def test_handoff_pair_receiver_and_broker_never_spawn(self):
+        self.assertEqual(self.ANALYSIS.spawning_calls(self.SCRIPTS / "posta_owner_ses_handoff_pair.py"), [])
+        self.assertEqual(self.ANALYSIS.spawning_calls(self.SCRIPTS / "posta_supervisor_owner_ses_handoff.py"), [])
+        # The veto module predates S4b-3a and already carries one getattr; nothing spawn-capable.
+        self.assertLessEqual(set(self.ANALYSIS.spawning_calls(self.SCRIPTS / "posta_supervisor_owner_ses_veto.py")),
+                             {"reference getattr"})
+
+    def test_no_systemctl_and_no_subprocess_in_the_custody_modules(self):
+        for name in ("posta-owner-ses-writer-openat.py", "posta-owner-ses-v11-supervised-openat.py",
+                     "posta_owner_ses_handoff_pair.py", "posta_supervisor_owner_ses_handoff.py",
+                     "posta_supervisor_owner_ses_veto.py"):
+            tree = ast.parse((self.SCRIPTS / name).read_text())
+            code = ast.unparse(ast.Module(body=tree.body[1:], type_ignores=[]))
+            for word in ("systemctl", "subprocess", "busctl", "Popen"):
+                self.assertNotIn(word, code, (name, word))
+
+    def test_only_the_documented_sockets_are_touched(self):
+        # Every connect/bind target is a named constant or the caller-supplied path of the same module.
+        allowed = {
+            "posta-owner-ses-writer-openat.py": {"broker"},
+            "posta_owner_ses_handoff_pair.py": {"path"},
+            "posta_supervisor_owner_ses_handoff.py": {"path"},
+            "posta_supervisor_owner_ses_veto.py": {"path"},
+        }
+        for name, targets in allowed.items():
+            tree = ast.parse((self.SCRIPTS / name).read_text())
+            seen = 0
+            for node in ast.walk(tree):
+                if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                        and node.func.attr in ("connect", "bind", "sendto", "create_connection", "connect_ex")):
+                    seen += 1
+                    self.assertIn(ast.unparse(node.args[0]), targets, (name, ast.unparse(node)))
+            self.assertGreaterEqual(seen, 1, name)
+        # INET names appear only in the sender launcher's refusal probe.
+        for name in ("posta-owner-ses-writer-openat.py", "posta_owner_ses_handoff_pair.py",
+                     "posta_supervisor_owner_ses_handoff.py", "posta_supervisor_owner_ses_veto.py"):
+            self.assertNotRegex((self.SCRIPTS / name).read_text(), r"AF_INET")
+        tree = ast.parse((self.SCRIPTS / "posta-owner-ses-v11-supervised-openat.py").read_text())
+        code = ast.unparse(ast.Module(body=tree.body[1:], type_ignores=[]))
+        self.assertEqual(code.count("AF_INET"), 2)
+        self.assertEqual(code.count("for family in (socket.AF_INET, socket.AF_INET6):"), 1)
+
+    def test_the_guard_notices_a_spawn_added_to_a_custody_module(self):
+        for module in ("posta-owner-ses-writer-openat.py", "posta_owner_ses_handoff_pair.py"):
+            with tempfile.TemporaryDirectory() as directory:
+                sample = Path(directory) / module
+                sample.write_text((self.SCRIPTS / module).read_text() + "\nimport subprocess\nsubprocess.run(['x'])\n")
+                self.assertIn("import subprocess", self.ANALYSIS.spawning_calls(sample))
+
+
 if __name__ == "__main__":
     unittest.main()

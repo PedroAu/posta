@@ -23,16 +23,31 @@ to the writer process is the supervisor's check
 
 Not wired: the inert policy 11 launcher (posta-owner-ses-supervised-openat.py)
 stays byte-identical; lot S4 composes these primitives.
+
+Lot S4b-3a adds the sender's side of broker protocol V2 (`send_writer_end`): the
+launcher sends the writer end to the supervisor handoff receiver
+(scripts/posta_supervisor_owner_ses_handoff.py) with one SCM_RIGHTS, closes its
+own copy, attests it with `closed`, and returns only after `ready`. The receiver
+checks the creator, the pid start time and that the writer end is gone from the
+sender; the sender never proceeds without `ready`.
 """
+import array
 import fcntl
+import json
 import os
 from pathlib import Path
+import re
 import socket
+import stat
 import struct
 import sys
 
 NODE_FD = 35
 PEERCRED = struct.Struct('3i')
+HANDOFF_PROTOCOL = 'POSTA_SUPERVISOR_OWNER_SES_PAIR_V2'
+HANDOFF_SOCKET = '/run/posta-supervisor/owner-ses-handoff.sock'
+HANDOFF_LIMIT = 4096
+HANDOFF_TIMEOUT = 20.0
 
 
 def _fail():
@@ -121,3 +136,59 @@ def verify_handoff_peer(sock, *, pid, uid, gid, start, proc='/proc'):
     except (OSError, struct.error):
         _fail()
     return True
+
+
+def _canonical(value):
+    return json.dumps(value, sort_keys=True, separators=(',', ':'), ensure_ascii=True).encode('ascii')
+
+
+def handoff_frames(node_inode, writer_inode):
+    """The two V2 messages the sender emits, in order."""
+    return (_canonical({'fd': NODE_FD, 'nodeInode': node_inode, 'op': 'handoff', 'protocol': HANDOFF_PROTOCOL,
+                        'role': 'sender', 'writerInode': writer_inode}),
+            _canonical({'op': 'closed', 'protocol': HANDOFF_PROTOCOL, 'role': 'sender'}))
+
+
+def send_writer_end(writer, *, node_fd=NODE_FD, path=HANDOFF_SOCKET, supervisor_uid=0, timeout=HANDOFF_TIMEOUT):
+    """Hand the writer end to the supervisor and drop the sender's copy.
+
+    Order: connect, `handoff` with the end, close the local copy, `closed`, wait
+    for `ready`. `writer` is always closed here, success or not. Returns the
+    session token of the `ready` frame."""
+    channel = None
+    try:
+        if not isinstance(writer, socket.socket) or sys.platform != 'linux':
+            _fail()
+        node_info, writer_info = os.fstat(node_fd), os.fstat(writer.fileno())
+        if not (stat.S_ISSOCK(node_info.st_mode) and stat.S_ISSOCK(writer_info.st_mode)
+                and node_info.st_ino != writer_info.st_ino):
+            _fail()
+        edge = os.lstat(path)
+        if not stat.S_ISSOCK(edge.st_mode) or edge.st_uid != supervisor_uid:
+            _fail()
+        channel = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET | socket.SOCK_CLOEXEC)
+        channel.settimeout(timeout)
+        channel.connect(path)
+        if peer_identity(channel)[1] != supervisor_uid:
+            _fail()
+        handoff, closed = handoff_frames(node_info.st_ino, writer_info.st_ino)
+        channel.sendmsg([handoff], [(socket.SOL_SOCKET, socket.SCM_RIGHTS, array.array('i', [writer.fileno()]))])
+        writer.close()  # The sender keeps no copy of the writer end.
+        channel.send(closed)
+        body = channel.recv(HANDOFF_LIMIT + 1)
+        try:
+            ready = json.loads(body.decode('ascii'))
+        except (ValueError, UnicodeError):
+            _fail()
+        if (type(ready) is not dict or _canonical(ready) != body or set(ready) != {'op', 'protocol', 'role', 'session'}
+                or ready['op'] != 'ready' or ready['protocol'] != HANDOFF_PROTOCOL or ready['role'] != 'sender'
+                or not isinstance(ready['session'], str) or re.fullmatch('[a-f0-9]{64}', ready['session']) is None):
+            _fail()
+        return ready['session']
+    except (OSError, ValueError, struct.error):
+        _fail()
+    finally:
+        if isinstance(writer, socket.socket):
+            writer.close()
+        if channel is not None:
+            channel.close()

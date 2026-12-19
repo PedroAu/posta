@@ -8,6 +8,12 @@ pidfd_getfd that are never read or written.
 Available and tested only. It is NOT in sources_for_policy and no role profile
 selects it: lot S4 wires it next to the veto owner. Nothing here enables the
 writer or selects a transport.
+
+Lot S4b-3a adds the launcher phase: between the unit start and the exec of the
+writer, the process is the writer launcher (argv = the launcher, descriptors
+exactly 0, 1, 2 and the one broker connection). The launcher bytes are pinned in
+`manifest['sources']` next to the writer. The (pid, start time) pin is shared by
+both phases: the launcher execs in place, so the pid and start time do not change.
 """
 import ctypes
 import hashlib
@@ -24,6 +30,7 @@ ROLE = 'posta-owner-ses-writer'
 SENDER_ROLE = 'posta-owner-ses'
 COORDINATOR_ROLE = 'posta-intake-coordinator'
 SOURCE = '/opt/posta/libexec/posta_owner_ses_tls_writer.py'
+LAUNCHER = '/opt/posta/libexec/posta-owner-ses-writer-openat.py'
 UNIT = '/etc/systemd/system/posta-owner-ses-writer.service'
 HANDOFF_FD, CONTROL_FD, ARBITRATION_FD, ATTEMPT_FD = 35, 36, 37, 38
 STARTING_FDS = (0, 1, 2, HANDOFF_FD, CONTROL_FD, ARBITRATION_FD, ATTEMPT_FD)
@@ -48,8 +55,10 @@ class OwnerSesWriterReleaseVerifier:
     sender_role = SENDER_ROLE
     coordinator_role = COORDINATOR_ROLE
     source_path = SOURCE
+    launcher_path = LAUNCHER
     unit_path = UNIT
     argv = ('/usr/bin/python3', '-I', '-B', SOURCE)
+    launcher_argv = ('/usr/bin/python3', '-I', '-B', LAUNCHER)
     proc_root = '/proc'
 
     def __init__(self, *, read_protected, manifest, captured, python_sha256):
@@ -81,7 +90,8 @@ class OwnerSesWriterReleaseVerifier:
 
     def _load_pins(self):
         pins = {}
-        for path, table, mode in ((self.source_path, 'sources', 0o444), (self.unit_path, 'fragments', 0o644)):
+        for path, table, mode in ((self.source_path, 'sources', 0o444), (self.launcher_path, 'sources', 0o444),
+                                  (self.unit_path, 'fragments', 0o644)):
             raw, identity = self._open_read(path, 1024 * 1024)
             measured = self.manifest.get(table)
             if (not isinstance(measured, dict) or self.captured.get(path) != raw
@@ -176,6 +186,14 @@ class OwnerSesWriterReleaseVerifier:
             _fail()
         return int(found[0], 8)
 
+    def _unix_inodes(self, pid):
+        inodes = set()
+        for line in self._proc_bytes(pid, 'net/unix', 1 << 22).decode('ascii').splitlines()[1:]:
+            fields = line.split()
+            if len(fields) >= 7 and fields[6].isdigit():
+                inodes.add(int(fields[6]))
+        return inodes
+
     def _tcp_inodes(self, pid):
         inodes = set()
         for table in ('tcp', 'tcp6'):
@@ -225,20 +243,36 @@ class OwnerSesWriterReleaseVerifier:
         return info
 
     # ---------------------------------------------------------------- process
-    def verify_writer_process(self, pid, *, starting=False):
-        """`starting`: before the writer used anything, the inherited set exactly.
+    def verify_writer_process(self, pid, *, starting=False, launcher=False):
+        """`launcher`: the unit's first phase, before the exec. argv is the
+        launcher and the descriptors are exactly 0, 1, 2 and one AF_UNIX socket
+        (the broker connection), and nothing else.
+        `starting`: before the writer used anything, the inherited set exactly.
         Later: 0-2, control and arbitration; the handoff and attempt material
         until they are closed; at most one TCP socket (the single outbound one)."""
         pid = _pid(pid)
-        if type(starting) is not bool:
+        if type(starting) is not bool or type(launcher) is not bool or (starting and launcher):
             _fail()
         self._refresh()
         start = self._starttime(pid)
         writer, _sender = self._accounts()
-        if self._ids(pid) != writer or self._cmdline(pid) != tuple(self.argv):
+        if self._ids(pid) != writer or self._cmdline(pid) != tuple(self.launcher_argv if launcher else self.argv):
             _fail()
         self._verify_executable(pid)
         table = self._fd_table(pid)
+        if launcher:
+            broker = [fd for fd in table if fd > 2]
+            if (table[:3] != (0, 1, 2) or len(broker) != 1
+                    or self._socket(pid, broker[0]).st_ino not in self._unix_inodes(pid)):
+                _fail()
+            if self._starttime(pid) != start or self._ids(pid) != writer:
+                _fail()
+            current = (pid, start)
+            if getattr(self, '_writer_pin', current) != current:
+                _fail()
+            self._writer_pin = current
+            self._refresh()
+            return True
         if starting:
             if table != STARTING_FDS:
                 _fail()

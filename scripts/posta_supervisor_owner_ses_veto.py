@@ -29,9 +29,15 @@ Invariants (design: lot S4b, sections 2.1 to 2.5)
 - `reconcile()` runs before the owner arms or serves anything (READY in S4b-4),
   only appends records and never re-arms or resends.
 
+Lot S4b-3a adds WriterBroker (design 2.3 step 2): the one-shot custody of the
+writer's fds 35, 36 and 38 (see its docstring). It binds one SOCK_SEQPACKET path,
+never opens a path itself and starts no process; the caller's `start` callback
+stages custody with `stage()` and starts the unit.
+
 The wire is the one of tls_writer.HmacChallengeVeto (E2 challenge/answer/report
 plus POSTA_OWNER_SES_WRITER_RESULT_V1), all compared in constant time.
 """
+import array
 import contextlib
 import errno
 import fcntl
@@ -75,6 +81,13 @@ _NOTICE_NAME = re.compile(r'notice-([0-9a-f]{64})\.veto')
 PIN_NAME = 'owner.installation'
 F_ADD_SEALS = getattr(fcntl, 'F_ADD_SEALS', 1033)
 SEALS = 0x1 | 0x2 | 0x4 | 0x8  # SEAL, SHRINK, GROW, WRITE
+# Lot S4b-3a: the writer broker (fds 35, 36, 38 custody, design 2.3 step 2).
+BROKER_PROTOCOL = 'POSTA_OWNER_SES_WRITER_BROKER_V1'
+BROKER_SOCKET = '/run/posta-supervisor/owner-ses-writer.sock'
+BROKER_FDS = (35, 36, 38)
+BROKER_LIMIT = 512
+BROKER_RECV_BUDGET = 1.0
+PEERCRED = struct.Struct('3i')
 
 
 class VetoUnavailable(RuntimeError):
@@ -494,6 +507,21 @@ class VetoOwner:
         self._pending_notices = set()
         self._active = None
         self.reconciled = self.revoked = self.spent = False
+
+    # --------------------------------------------------- writer broker support
+    def dispatched_attempt(self):
+        """The attempt a writer may acquire descriptors for: DISPATCHED, live, not revoked."""
+        attempt = self._active
+        if attempt is None or attempt.phase != 'dispatched' or self.revoked or self.spent:
+            return None
+        return attempt
+
+    def revoke(self, reason):
+        """Fail the generation closed: no more arming, and an attempt in flight
+        can only end `uncertain` (`forced`) because a byte may have left."""
+        self.revoked = True
+        if self._active is not None and self._active.forced is None:
+            self._active.forced = reason
 
     # ------------------------------------------------------------ reconcile
     def reconcile(self):
@@ -960,6 +988,232 @@ class VetoOwner:
         except RecordExists:
             return 'known'
         return 'unknown-order'
+
+
+# ------------------------------------------------------------- writer broker
+def _so_peercred(sock):
+    return PEERCRED.unpack(sock.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, PEERCRED.size))
+
+
+class WriterBroker:
+    """Hands the writer its fds 35, 36 and 38 once, then holds none of them.
+
+    The writer unit's launcher connects to a root-owned SOCK_SEQPACKET socket.
+    The broker answers only when SO_PEERCRED names the pinned writer MainPID
+    (same pid as the attempt's dispatched writer, writer uid/gid, unchanged
+    start time), the owner has an attempt in DISPATCHED and no acquisition
+    happened before in this generation. It sends [writer end of the handoff
+    pair, control end of the veto channel, attempt material] with ONE
+    SCM_RIGHTS, closes its own copies of all three, and only then replies
+    `ready`. A second connection, a connection in any other state, a wrong peer
+    or a malformed request revokes the generation and never sends a descriptor.
+
+    Injected environment facts (all required, no permissive default):
+    `writer_main()` -> (pid, start) of the unit's MainPID; `process_start(pid)`;
+    `writer_ids` -> (uid, gid); `handoff()` -> the writer end socket the
+    handoff receiver gives up (`HandoffReceiver.take_writer_end`).
+
+    Custody is bound to the staged attempt: if the dispatch that staged it
+    failed, or the dispatched attempt is no longer the staged one, the three
+    descriptors are closed and the generation is revoked. A caller that starts
+    the writer through `WriterBroker.dispatch` gets this immediately when the
+    dispatch fails; a caller that calls `VetoOwner.dispatch` directly gets it
+    at the next `poll`, or at `close()` if nothing polls again.
+
+    Carry-forwards to S4b-4 (documented, not implemented here): (1) the broker
+    checks pid, uid, gid and start time but not the unit InvocationID, and does
+    not call `verify_writer_process(launcher=True)` between the second `_pinned`
+    and the `sendmsg`; (2) the wiring must connect a `HandoffReceiver`
+    revocation to `VetoOwner`/`WriterBroker` and decide where the handoff
+    socket is served."""
+
+    def __init__(self, owner, *, path=BROKER_SOCKET, group_id=None, writer_main, process_start, writer_ids,
+                 handoff, trace=None, listener=None, peercred=None):
+        """`listener` and `peercred` are host-test seams (an already listening
+        socket; a SO_PEERCRED stand-in): the production path binds `path`."""
+        _require(isinstance(owner, VetoOwner) and callable(writer_main) and callable(process_start)
+                 and callable(handoff) and isinstance(path, str) and os.path.isabs(path) and '\0' not in path
+                 and isinstance(writer_ids, tuple) and len(writer_ids) == 2
+                 and all(type(value) is int and value > 0 for value in writer_ids))
+        self.owner, self.path = owner, path
+        self._writer_main, self._process_start = writer_main, process_start
+        self._writer_ids, self._handoff = writer_ids, handoff
+        self._trace = trace or (lambda *_args: None)
+        self._held = None  # [handoff end socket, control fd, material fd] until transferred
+        self._staged = None  # the attempt `_held` was taken for
+        self.connections = 0
+        self.acquired = False
+        self.revoked = False
+        self.closed = False
+        self._peercred = peercred or _so_peercred
+        if listener is not None:
+            self._identity, self.listener = None, listener
+            return
+        listener = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET | socket.SOCK_CLOEXEC)
+        try:
+            # A residual socket from an earlier generation is never removed here.
+            listener.bind(path)
+            if group_id is not None:
+                os.chown(path, 0, group_id)
+            os.chmod(path, 0o660)
+            info = os.lstat(path)
+            self._identity = (info.st_dev, info.st_ino)
+            listener.listen(1)
+            listener.setblocking(False)
+            self.listener = listener
+        except BaseException:
+            listener.close()
+            raise
+
+    # ---------------------------------------------------------------- custody
+    @property
+    def held(self):
+        """Descriptor numbers the supervisor still holds for the writer (none after transfer)."""
+        if self._held is None:
+            return ()
+        return (self._held[0].fileno(), self._held[1], self._held[2])
+
+    def stage(self, attempt):
+        """Take custody of the three fds. Call from the `start` callback of
+        `VetoOwner.dispatch`, before it closes the owner's own copies."""
+        _require(not self.closed and not self.revoked and self._held is None and not self.acquired
+                 and attempt is self.owner.dispatched_attempt()
+                 and attempt.writer_end is not None and attempt.material_fd is not None)
+        end = self._handoff()
+        control = material = -1
+        try:
+            _require(isinstance(end, socket.socket) and end.fileno() >= 0)
+            control = os.dup(attempt.writer_end.fileno())
+            material = os.dup(attempt.material_fd)
+        except BaseException:
+            for descriptor in (control, material):
+                if descriptor >= 0:
+                    os.close(descriptor)
+            if isinstance(end, socket.socket):
+                end.close()
+            raise
+        self._held = [end, control, material]
+        self._staged = attempt
+        self._trace('staged')
+
+    def _release(self):
+        held, self._held, self._staged = self._held, None, None
+        if held is not None:
+            held[0].close()
+            os.close(held[1])
+            os.close(held[2])
+
+    def _stale(self):
+        """Custody is held for an attempt that is no longer the dispatched one."""
+        return self._held is not None and self.owner.dispatched_attempt() is not self._staged
+
+    def dispatch(self, attempt, start, section=ATTEMPT_SECTION):
+        """`VetoOwner.dispatch`, plus: when it fails after `stage()` took custody, the
+        stale descriptors are closed and the generation revoked before the error
+        propagates, not at the next `poll`."""
+        try:
+            return self.owner.dispatch(attempt, start, section)
+        except BaseException:
+            if self._stale():
+                self._violation('stale-attempt')
+            raise
+
+    def _violation(self, reason):
+        self.revoked = True
+        self._release()
+        self.owner.revoke('writer-broker-' + reason)
+        self._trace('violation', reason)
+
+    # ------------------------------------------------------------------- poll
+    def poll(self):
+        """Serve at most one connection without blocking. Returns the event."""
+        if self.closed or self.listener is None:
+            return 'closed'
+        if self._stale():
+            # The dispatch that staged these descriptors failed or moved on: nothing may be acquired.
+            self._violation('stale-attempt')
+            return 'violation'
+        try:
+            peer_channel, _ = self.listener.accept()
+        except BlockingIOError:
+            return 'idle'
+        with peer_channel:
+            self.connections += 1
+            try:
+                return self._serve(peer_channel)
+            except Exception:  # noqa: BLE001 - any failure revokes; no descriptor is sent after it
+                if not self.revoked:
+                    self._violation('error')
+                return 'violation'
+
+    def _pinned(self, peer):
+        main = self._writer_main()
+        attempt = self.owner.dispatched_attempt()
+        return (attempt is not None and isinstance(main, tuple) and len(main) == 2
+                and peer[0] == main[0] == attempt.writer_pid and (peer[1], peer[2]) == self._writer_ids
+                and self._process_start(peer[0]) == main[1])
+
+    def _serve(self, peer_channel):
+        if self.connections > 1 or self.acquired:
+            self._violation('second-connection')
+            return 'violation'
+        if self._held is None or self.owner.dispatched_attempt() is None:
+            self._violation('not-dispatched')
+            return 'violation'
+        if self.owner.dispatched_attempt() is not self._staged:
+            self._violation('stale-attempt')
+            return 'violation'
+        peer = self._peercred(peer_channel)
+        if not self._pinned(peer):
+            self._violation('peer')
+            return 'violation'
+        peer_channel.settimeout(BROKER_RECV_BUDGET)
+        try:
+            wire = peer_channel.recv(BROKER_LIMIT + 1)
+        except OSError:
+            wire = b''
+        if wire != canonical({'op': 'acquire', 'protocol': BROKER_PROTOCOL, 'role': 'writer'}):
+            self._violation('request')
+            return 'violation'
+        if not self._pinned(peer):  # Unchanged around the read: a recycled pid is refused.
+            self._violation('peer')
+            return 'violation'
+        # One acquisition per generation, latched before any descriptor leaves.
+        self.acquired = True
+        held, self._held = self._held, None
+        numbers = [held[0].fileno(), held[1], held[2]]
+        try:
+            frame = canonical({'fds': list(BROKER_FDS), 'op': 'descriptors', 'protocol': BROKER_PROTOCOL})
+            sent = peer_channel.sendmsg([frame], [(socket.SOL_SOCKET, socket.SCM_RIGHTS, array.array('i', numbers))])
+            self._trace('sent')
+        finally:
+            # Zero copies stay here, whether or not the send worked.
+            held[0].close()
+            os.close(held[1])
+            os.close(held[2])
+        self._trace('closed')
+        if sent != len(frame):
+            self._violation('transfer')
+            return 'violation'
+        self._trace('ready')
+        peer_channel.send(canonical({'op': 'ready', 'protocol': BROKER_PROTOCOL}))
+        return 'acquired'
+
+    def close(self):
+        if self.closed:
+            return
+        self.closed = True
+        self._release()
+        if self.listener is not None:
+            self.listener.close()
+            self.listener = None
+            if self._identity is not None:
+                try:
+                    info = os.lstat(self.path)
+                    if (info.st_dev, info.st_ino) == self._identity:
+                        os.unlink(self.path)
+                except FileNotFoundError:
+                    pass
 
 
 def _require(ok):

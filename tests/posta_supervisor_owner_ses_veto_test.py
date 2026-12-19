@@ -37,6 +37,12 @@ def load(name, path):
 
 
 VETO = load('posta_supervisor_owner_ses_veto_under_test', MODULE)
+
+
+def _read_guard():
+    return load('owner_ses_read_guard_under_test', ROOT / 'tests/owner_ses_read_guard.py')
+
+
 WRITER = load('posta_owner_ses_tls_writer_s4b1_under_test', WRITER_PATH)
 IDENTITY = {'installationId': 'fixture', 'generationId': 'generation', 'epochId': 'epoch',
             'attemptId': '22222222-2222-4222-8222-222222222222', 'jobId': '11111111-1111-4111-8111-111111111111'}
@@ -1209,8 +1215,9 @@ class GuardTest(unittest.TestCase):
                 imports |= {alias.name.split('.')[0] for alias in node.names}
             elif isinstance(node, ast.ImportFrom):
                 imports.add((node.module or '').split('.')[0])
-        self.assertEqual(imports - {'contextlib', 'errno', 'fcntl', 'hashlib', 'hmac', 'json', 'os', 're', 'secrets',
-                                    'socket', 'stat', 'struct', 'sys', 'threading', 'time'}, set())
+        # 'array' (S4b-3a): the writer broker sends three descriptors in one SCM_RIGHTS.
+        self.assertEqual(imports - {'array', 'contextlib', 'errno', 'fcntl', 'hashlib', 'hmac', 'json', 'os', 're',
+                                    'secrets', 'socket', 'stat', 'struct', 'sys', 'threading', 'time'}, set())
         for owner, call in self.calls():
             self.assertNotIn(self.name(call.func), ('open', 'io.open', 'os.fdopen', 'os.system', 'os.popen', 'os.fork',
                                                     'os.execv', 'os.execve', 'os.spawnv', 'eval', 'exec', '__import__'))
@@ -1243,10 +1250,22 @@ class GuardTest(unittest.TestCase):
         self.assertEqual(found, [('AttemptLedger.lock_owner', 'fcntl.flock(self.fd, fcntl.LOCK_EX | fcntl.LOCK_NB)')])
 
     def test_the_veto_owner_never_reads_the_handoff_end(self):
-        for _owner, call in self.calls():
-            if isinstance(call.func, ast.Attribute) and call.func.attr in ('recv', 'recvmsg', 'recv_into', 'recv_fds'):
-                self.assertNotIn('writer_end', ast.unparse(call.func.value))
-                self.assertIn('control', ast.unparse(call.func.value))
+        # S4b-3a: an allow-list of exact (function, receiver, attribute) read sites, not a name filter; the
+        # writer broker reads only its own accepted `peer_channel`, bound only by `self.listener.accept()`.
+        guard = _read_guard()
+        self.assertEqual(guard.violations(self.SOURCE, 'veto'), [])
+        for name, old, new in (
+                ('os-read', "        self._held = [end, control, material]\n",
+                 "        self._held = [end, control, material]\n        os.read(end.fileno(), 1)\n"),
+                ('alias', "        self._held = [end, control, material]\n",
+                 "        self._held = [end, control, material]\n        peer_channel = end\n        peer_channel.recv(1)\n"),
+                ('fileno', "        self._held = [end, control, material]\n",
+                 "        self._held = [end, control, material]\n        socket.socket(fileno=control).recv(1)\n"),
+                ('recv_fds', "        self._held = [end, control, material]\n",
+                 "        self._held = [end, control, material]\n        socket.recv_fds(end, 1, 1)\n")):
+            with self.subTest(mutant=name):
+                self.assertEqual(self.SOURCE.count(old), 1)
+                self.assertNotEqual(guard.violations(self.SOURCE.replace(old, new), 'veto'), [])
 
     def test_comparisons_of_secrets_are_constant_time(self):
         self.assertIn('hmac.compare_digest', self.SOURCE)

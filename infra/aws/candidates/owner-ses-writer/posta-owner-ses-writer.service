@@ -4,8 +4,10 @@ BindsTo=posta-coordinator-supervisor.service posta-intake-coordinator.service
 After=posta-coordinator-supervisor.service
 
 # Not enabled anywhere. The writer refuses unless it inherits exactly fds
-# 35-38 from the supervisor broker (lot S4b-3); in production fd 36 is answered
-# by the supervisor veto owner (SupervisorChallengeVeto).
+# 35-38. systemd starts only the launcher (lot S4b-3a), which receives 35, 36 and
+# 38 from the supervisor writer broker, opens 37 itself and execs the writer;
+# in production fd 36 is answered by the supervisor veto owner
+# (SupervisorChallengeVeto).
 [Service]
 Type=simple
 Slice=system-posta.slice
@@ -18,7 +20,7 @@ UnsetEnvironment=AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_P
 # SES credential: the writer never holds one (lot S6 owns any credential).
 LoadCredential=posta-owner-ses-writer-config:/etc/posta/intake/posta-owner-ses-writer-config.json
 LoadCredential=posta-owner-ses-writer-ca.pem:/etc/posta/intake/posta-owner-ses-writer-ca.pem
-ExecStart=/usr/bin/python3 -I -B /opt/posta/libexec/posta_owner_ses_tls_writer.py
+ExecStart=/usr/bin/python3 -I -B /opt/posta/libexec/posta-owner-ses-writer-openat.py
 UMask=0077
 NoNewPrivileges=yes
 LimitCORE=0
@@ -30,10 +32,23 @@ PrivateTmp=yes
 PrivateDevices=yes
 PrivateIPC=yes
 # IPv4 sockets for the pinned SES addresses (no AF_INET6: the writer accepts
-# only an IPv4 literal and never resolves a name). The inherited AF_UNIX
-# descriptors 35 and 36 are not affected by this filter; AF_UNIX is added only
-# in S4b-3, together with the launcher ExecStart that needs it.
-RestrictAddressFamilies=AF_INET
+# only an IPv4 literal and never resolves a name). AF_UNIX is allowed ONLY for
+# the launcher ExecStart above: it connects once to the supervisor writer broker
+# socket. The inherited descriptors 35 and 36 are not affected by this filter.
+# RESIDUAL (risk 6, to close in S4b-4): the filter is per unit, not per phase, so
+# after the exec the writer KEEPS AF_UNIX in the HOST network namespace: it can
+# still connect to filesystem sockets it can reach under /run and to abstract
+# namespace sockets (InaccessiblePaths does not cover the abstract namespace).
+# What bounds it today: the broker answers one acquisition per generation to a
+# peer pinned by pid and start time; the writer code itself creates only AF_INET
+# sockets and adopts the inherited 35 and 36 (its start scan refuses any other
+# inherited descriptor); NoNewPrivileges, empty capabilities, a non-root uid and
+# the socket file modes. This bounds the code we ship, not a compromised writer.
+# PrivateNetwork/RestrictNamespaces-like options do not apply because of the
+# AF_INET egress. S4b-4 must narrow this (candidates: InaccessiblePaths=/run/dbus,
+# TemporaryFileSystem=/run with only the broker socket bound, or splitting the
+# launcher phase from the writer phase) and decide on the abstract sockets.
+RestrictAddressFamilies=AF_UNIX AF_INET
 IPAddressDeny=any
 # PLACEHOLDER: the installer replaces this token with one IPAddressAllow=<ip>/32
 # line per pinned SES address (the same set as pinnedAddresses in the writer
@@ -41,6 +56,7 @@ IPAddressDeny=any
 # every peer: fail closed.
 IPAddressAllow=@POSTA_OWNER_SES_PINNED_ADDRESSES@
 ReadOnlyPaths=/opt/posta/libexec/posta_owner_ses_tls_writer.py
+ReadOnlyPaths=/opt/posta/libexec/posta-owner-ses-writer-openat.py
 ReadOnlyPaths=/etc/systemd/system/posta-owner-ses-writer.service
 InaccessiblePaths=-/var/lib/posta-intake-coordinator -/var/lib/posta-coordinator -/opt/posta/data -/etc/posta/intake -/opt/posta/releases
 # The writer reads only /proc/self/{task,fd}: other processes are invisible and
