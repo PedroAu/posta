@@ -1,0 +1,63 @@
+[Unit]
+Description=Posta owner SES TLS writer, policy 11 S3 candidate (no credentials, pinned SES addresses only, inert until S4)
+BindsTo=posta-coordinator-supervisor.service posta-intake-coordinator.service
+After=posta-coordinator-supervisor.service
+
+# Not enabled anywhere. The writer refuses unless it inherits exactly fds
+# 35-38 from the supervisor broker (lot S4), and in production it refuses
+# while the supervisor veto owner (lot S4) is absent.
+[Service]
+Type=simple
+Slice=system-posta.slice
+User=posta-owner-ses-writer
+Group=posta-owner-ses-writer
+Environment=NODE_ENV=production
+Environment=POSTA_INTAKE_ROLE=owner-ses-writer
+UnsetEnvironment=AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_PROFILE AWS_DEFAULT_PROFILE AWS_CONFIG_FILE AWS_SHARED_CREDENTIALS_FILE AWS_CONTAINER_CREDENTIALS_RELATIVE_URI AWS_CONTAINER_CREDENTIALS_FULL_URI AWS_WEB_IDENTITY_TOKEN_FILE AWS_ROLE_ARN AWS_ENDPOINT_URL AWS_ENDPOINT_URL_SES AWS_ENDPOINT_URL_SNS AWS_ENDPOINT_URL_STS HTTP_PROXY HTTPS_PROXY ALL_PROXY NO_PROXY SSLKEYLOGFILE OPENSSL_CONF OPENSSL_MODULES SSL_CERT_FILE SSL_CERT_DIR NODE_OPTIONS NODE_PATH LD_PRELOAD LD_LIBRARY_PATH LD_AUDIT PYTHONPATH PYTHONHOME PYTHONINSPECT HOME USER LOGNAME SHELL BASH_ENV ENV
+# Writer configuration and the CA that verifies the SES endpoint. Neither is an
+# SES credential: the writer never holds one (lot S6 owns any credential).
+LoadCredential=posta-owner-ses-writer-config:/etc/posta/intake/posta-owner-ses-writer-config.json
+LoadCredential=posta-owner-ses-writer-ca.pem:/etc/posta/intake/posta-owner-ses-writer-ca.pem
+ExecStart=/usr/bin/python3 -I -B /opt/posta/libexec/posta_owner_ses_tls_writer.py
+UMask=0077
+NoNewPrivileges=yes
+LimitCORE=0
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateIPC=yes
+# IPv4/IPv6 sockets only; the writer itself accepts only an IPv4 literal from
+# the pinned set and never resolves a name.
+RestrictAddressFamilies=AF_INET AF_INET6
+IPAddressDeny=any
+# PLACEHOLDER: the installer replaces this token with one IPAddressAllow=<ip>/32
+# line per pinned SES address (the same set as pinnedAddresses in the writer
+# config). Left as is, systemd rejects the token and IPAddressDeny=any blocks
+# every peer: fail closed.
+IPAddressAllow=@POSTA_OWNER_SES_PINNED_ADDRESSES@
+ReadOnlyPaths=/opt/posta/libexec/posta_owner_ses_tls_writer.py
+ReadOnlyPaths=/etc/systemd/system/posta-owner-ses-writer.service
+InaccessiblePaths=-/var/lib/posta-intake-coordinator -/var/lib/posta-coordinator -/opt/posta/data -/etc/posta/intake -/opt/posta/releases
+ProtectControlGroups=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources @mount @swap @reboot @raw-io @clock @cpu-emulation @debug @module @obsolete @keyring @setuid @pkey
+# One task: the writer refuses with a second thread and never forks.
+TasksMax=1
+KillMode=control-group
+Restart=no
+TimeoutStartSec=30s
+TimeoutStopSec=15s

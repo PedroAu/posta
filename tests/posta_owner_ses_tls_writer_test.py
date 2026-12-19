@@ -32,12 +32,14 @@ def frame(request=None, **override):
 
 
 class OwnerSesTlsWriterTest(unittest.TestCase):
-    def test_has_no_runnable_entry(self):
+    def test_entry_refuses_without_the_writer_role(self):
+        # S3 made the entry reachable; without its role it still refuses before any I/O.
         run = subprocess.run([sys.executable, '-I', '-B', str(SCRIPT)], capture_output=True, text=True,
                              env={'NODE_ENV': 'test', 'POSTA_TEST_SLICE': '1'}, timeout=10)
         self.assertEqual(run.returncode, 1)
         self.assertEqual(run.stdout, '')
-        self.assertEqual(run.stderr, '{"ownerSesTlsWriter":"unavailable"}\n')
+        reason = 'role' if sys.platform == 'linux' else 'platform'
+        self.assertEqual(run.stderr, '{"ownerSesTlsWriter":"refused","reason":"%s"}\n' % reason)
 
     def test_refuses_outside_the_lab_fixture(self):
         for environment in ({}, {'NODE_ENV': 'production', 'POSTA_TEST_SLICE': '1'},
@@ -93,7 +95,8 @@ class OwnerSesTlsWriterTest(unittest.TestCase):
                 self.assertTrue(gate.intact())
                 left, right = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
                 with left, right, mock.patch.dict(os.environ, {'NODE_ENV': 'test', 'POSTA_TEST_SLICE': '1'}, clear=True):
-                    for endpoint in (('localhost', 443), ('::1', 443), ('127.0.0.1', 0)):
+                    for endpoint in (('localhost', 443), ('::1', 443), ('127.0.0.1', 0), ('52.94.0.10', 443),
+                                     ('10.0.0.1', 443)):
                         with self.subTest(endpoint=endpoint), self.assertRaises(WRITER.Unavailable):
                             WRITER.first_write(gate=gate, control=left, handoff=right, endpoint=endpoint,
                                                server_name=NAME, ca_file='/dev/null', key=b'\0' * 32, head='7' * 64)
