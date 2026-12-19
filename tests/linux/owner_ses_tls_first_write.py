@@ -216,8 +216,13 @@ class Observer:
                 conn.sendall(self.outgoing.read())
             if done:
                 break
-            data = conn.recv(32768)
-            assert data and self.incoming.write(data) == len(data)
+            # One whole TLS record at a time: a bulk recv could also take the
+            # client's first application record, which arrives right behind
+            # its Finished, and leave it inside the TLS layer instead of on
+            # the wire for `record()`.
+            header = self.exact(5)
+            data = header + self.exact(int.from_bytes(header[3:5], 'big'))
+            assert self.incoming.write(data) == len(data)
         assert self.stream.version() == 'TLSv1.3' and not self.incoming.pending
 
     def quiet(self):
