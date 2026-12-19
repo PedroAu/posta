@@ -224,7 +224,9 @@ class RecipientPolicyTest(unittest.TestCase):
                     control, coordinator = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
                     with handoff, peer, control, coordinator, \
                             mock.patch.object(WRITER, 'MemoryTLS', side_effect=Reached) as tls, \
-                            mock.patch.object(gate, 'acquire_read') as lock:
+                            mock.patch.object(gate, 'acquire_read') as lock, \
+                            mock.patch.object(WRITER, '_single_threaded', return_value=True):
+                        # The suite may hold threads from other tests; the check is covered below.
                         peer.send(frame(signed_request(body)))
                         peer.close()
                         kwargs = dict(veto=veto, gate=gate, control=control, handoff=handoff,
@@ -244,6 +246,27 @@ class RecipientPolicyTest(unittest.TestCase):
                         with self.assertRaises(BlockingIOError):  # No challenge reached the coordinator.
                             coordinator.recv(1, socket.MSG_DONTWAIT)
 
+
+class SingleThreadTest(unittest.TestCase):
+    def test_deliver_is_unavailable_when_the_process_has_other_threads(self):
+        with mock.patch.object(WRITER, '_single_threaded', return_value=False), \
+                mock.patch.object(WRITER, 'in_fixture', return_value=True), \
+                mock.patch.object(WRITER, 'MemoryTLS') as tls:
+            gate = object.__new__(WRITER.ArbitrationGate)
+            veto = object.__new__(WRITER.HmacChallengeVeto)
+            with self.assertRaises(WRITER.Unavailable):
+                WRITER.deliver(veto=veto, gate=gate, control=None, handoff=None,
+                               endpoint=('127.0.0.1', 4443), pinned=frozenset({'127.0.0.1'}),
+                               server_name=NAME, ca_data='', budget=1.0, response_budget=1.0,
+                               descriptors=(), owner=OWNER, from_address=FROM)
+            tls.assert_not_called()
+
+    def test_single_threaded_counts_the_tasks_of_this_process(self):
+        with mock.patch.object(WRITER.os, 'listdir', return_value=['1']) as listing:
+            self.assertTrue(WRITER._single_threaded())
+        listing.assert_called_once_with('/proc/self/task')
+        with mock.patch.object(WRITER.os, 'listdir', return_value=['1', '2']):
+            self.assertFalse(WRITER._single_threaded())
 
 class ConfigTest(unittest.TestCase):
     def test_production_config(self):

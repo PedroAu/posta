@@ -124,6 +124,11 @@ def _require(ok):
         raise Unavailable('owner SES TLS writer unavailable')
 
 
+def _single_threaded():
+    # The writer process must have exactly one thread when it acts.
+    return len(os.listdir('/proc/self/task')) == 1
+
+
 class Refused(Unavailable):
     """Fail-closed refusal before any byte could leave. `reason` is a log token."""
 
@@ -395,7 +400,7 @@ def first_write(*, gate, control, handoff, endpoint, server_name, ca_file, key, 
     """
     _require(in_fixture() and isinstance(gate, ArbitrationGate)
              and isinstance(key, bytes) and len(key) == 32 and _hex64(head))
-    _require(len(os.listdir('/proc/self/task')) == 1)
+    _require(_single_threaded())
     _seqpacket(control)
     _seqpacket(handoff)
     stage = barrier or (lambda _stage: None)
@@ -857,7 +862,7 @@ def _final_checks(deadline, gate, control, expected, output, peer):
     try:
         return (time.monotonic() < deadline and gate.intact() and _no_control_input(control)
                 and open_descriptors() == expected and output.getpeername() == peer
-                and len(os.listdir('/proc/self/task')) == 1)
+                and _single_threaded())
     except OSError:
         return False
 
@@ -877,7 +882,7 @@ def deliver(*, veto, gate, control, handoff, endpoint, pinned, server_name, ca_d
     # Lab only (the veto is the lab test double): a pinned loopback literal.
     _require(isinstance(host, str) and host in pinned and _pinnable(host, 'test')
              and type(port) is int and 0 < port < 65536)
-    _require(isinstance(gate, ArbitrationGate) and len(os.listdir('/proc/self/task')) == 1)
+    _require(isinstance(gate, ArbitrationGate) and _single_threaded())
     _seqpacket(control)
     _seqpacket(handoff)
     try:
