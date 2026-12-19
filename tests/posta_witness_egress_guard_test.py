@@ -828,6 +828,41 @@ class OwnerSesCustodyDoesNotSpawnTest(unittest.TestCase):
         self.assertEqual(code.count("AF_INET"), 2)
         self.assertEqual(code.count("for family in (socket.AF_INET, socket.AF_INET6):"), 1)
 
+    @staticmethod
+    def v11_verifier_source(extra=""):
+        text = (ROOT / "scripts/posta_supervisor_release_v2.py").read_text()
+        tree = ast.parse(text)
+        node = next(item for item in tree.body
+                    if isinstance(item, ast.ClassDef) and item.name == "SupervisedOwnerSesV11ReleaseVerifier")
+        return "import os\nimport re\nimport stat\nimport hashlib\n" + ast.get_source_segment(text, node) + extra
+
+    def test_the_v11_release_verifier_never_spawns_and_never_runs_systemctl(self):
+        with tempfile.TemporaryDirectory() as directory:
+            sample = Path(directory) / "verifier.py"
+            sample.write_text(self.v11_verifier_source())
+            self.assertEqual(self.ANALYSIS.spawning_calls(sample), [])
+            self.assertEqual(self.ANALYSIS.identity_references(sample.read_text()), [])
+            for word in ("systemctl", "subprocess", "busctl", "Popen", "os.system", "socket.socket", "connect("):
+                self.assertNotIn(word, sample.read_text(), word)
+            sample.write_text(self.v11_verifier_source("\nimport subprocess\nsubprocess.run(['systemctl'])\n"))
+            self.assertIn("import subprocess", self.ANALYSIS.spawning_calls(sample))
+
+    def test_the_v11_sender_unit_runs_only_the_launcher_and_names_no_spawn_or_network_family(self):
+        unit = ROOT / "infra/aws/candidates/owner-ses-v11/posta-owner-ses.service"
+        lines = [line for line in unit.read_text().splitlines() if line and not line.startswith("#")]
+        executables = [line for line in lines if line.startswith(("ExecStart", "ExecStop", "ExecReload", "ExecCondition"))]
+        self.assertEqual(executables,
+                         ["ExecStart=/usr/bin/python3 -I -B /opt/posta/libexec/posta-owner-ses-v11-supervised-openat.py"])
+        launcher = executables[0].rsplit("/", 1)[1]
+        self.assertEqual(launcher, "posta-owner-ses-v11-supervised-openat.py")
+        self.assertEqual(self.ANALYSIS.reachable_spawns((self.SCRIPTS / launcher).read_text(), "main"), ["_run: .execve"])
+        code = "\n".join(lines)
+        for word in ("systemctl", "AF_INET", "IPAddressAllow", "Restart=on", "Restart=always"):
+            self.assertNotIn(word, code, word)
+        self.assertIn("PrivateNetwork=yes", lines)
+        self.assertIn("RestrictAddressFamilies=AF_UNIX", lines)
+        self.assertIn("Restart=no", lines)
+
     def test_the_guard_notices_a_spawn_added_to_a_custody_module(self):
         for module in ("posta-owner-ses-writer-openat.py", "posta_owner_ses_handoff_pair.py"):
             with tempfile.TemporaryDirectory() as directory:

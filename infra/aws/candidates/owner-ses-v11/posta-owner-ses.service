@@ -1,0 +1,80 @@
+[Unit]
+Description=Posta owner SES sender, policy 11 S4b-3b candidate (private network, FD34 and FD35 via the supervised launcher, inert until S4b-4)
+BindsTo=posta-coordinator-supervisor.service posta-intake-coordinator.service
+After=posta-coordinator-supervisor.service
+
+# Not enabled, packaged or selected anywhere (S4b-4 wires it). The inert unit
+# in ../owner-ses-inert stays as is. This sender has no IP network: it reaches
+# the SES writer only through the fd 35 handoff pair, whose writer end the
+# launcher hands to the supervisor. Residual: AF_UNIX can still reach host
+# sockets by path or in the abstract namespace; the D-Bus and resolved sockets
+# are made inaccessible below, and S4b-4 narrows the rest. Provisional parts are marked PLACEHOLDER below.
+[Service]
+Type=simple
+Slice=system-posta.slice
+User=posta-owner-ses
+Group=posta-owner-ses
+# Group of the supervisor broker sockets (FD34 pair and fd 35 handoff). The socket
+# group is still open for S4b-4; the inert group name is kept until then.
+SupplementaryGroups=posta-owner-ses-channel
+Environment=NODE_ENV=production
+Environment=POSTA_INTAKE_ROLE=owner-ses
+UnsetEnvironment=AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_PROFILE AWS_DEFAULT_PROFILE AWS_CONFIG_FILE AWS_SHARED_CREDENTIALS_FILE AWS_CONTAINER_CREDENTIALS_RELATIVE_URI AWS_CONTAINER_CREDENTIALS_FULL_URI AWS_WEB_IDENTITY_TOKEN_FILE AWS_ROLE_ARN AWS_ENDPOINT_URL AWS_ENDPOINT_URL_SES AWS_ENDPOINT_URL_SNS AWS_ENDPOINT_URL_STS HTTP_PROXY HTTPS_PROXY ALL_PROXY NO_PROXY SSLKEYLOGFILE OPENSSL_CONF OPENSSL_MODULES SSL_CERT_FILE SSL_CERT_DIR NODE_OPTIONS NODE_PATH LD_PRELOAD LD_LIBRARY_PATH LD_AUDIT PYTHONPATH PYTHONHOME PYTHONINSPECT HOME USER LOGNAME SHELL BASH_ENV ENV
+LoadCredential=posta-owner-ses-release-selection:/etc/posta/intake/posta-owner-ses-release-selection.json
+LoadCredential=posta-owner-ses-config:/etc/posta/intake/posta-owner-ses-config.json
+LoadCredential=posta-owner-ses-config-sha256:/etc/posta/intake/posta-owner-ses-config-sha256
+# PLACEHOLDER (E4, credential owner and UID): the installer replaces this path
+# with the provisioned SES credential file. The placeholder is an absolute path
+# that never exists, so left as is the unit fails at the credentials step
+# (243/CREDENTIALS). A bare token would not: systemd would look it up as a
+# credential name and start the unit without it. The installer must also refuse
+# any @...@ token left in an installed unit (S4b-4).
+LoadCredential=posta-owner-ses-credentials:/etc/posta/intake/@POSTA_OWNER_SES_CREDENTIAL_SOURCE@
+LoadCredential=posta-owner-ses-pair-peer-sha256:/etc/posta/intake/posta-owner-ses-pair-peer-sha256
+LoadCredential=posta-owner-ses-handoff-pair-sha256:/etc/posta/intake/posta-owner-ses-handoff-pair-sha256
+LoadCredential=posta-coordinator-launcher-sha256:/etc/posta/intake/posta-coordinator-launcher-sha256
+ExecStart=/usr/bin/python3 -I -B /opt/posta/libexec/posta-owner-ses-v11-supervised-openat.py
+UMask=0077
+NoNewPrivileges=yes
+LimitCORE=0
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateIPC=yes
+# A private network namespace with no interface but loopback, AF_UNIX only. The
+# launcher itself refuses to run if it can create an AF_INET or AF_INET6 socket.
+# IPAddressDeny is only belt and braces (it needs cgroup BPF).
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+IPAddressDeny=any
+ReadOnlyPaths=/opt/posta/releases/operational-owner-ses
+ReadOnlyPaths=/opt/posta/libexec/posta-owner-ses-v11-supervised-openat.py
+ReadOnlyPaths=/opt/posta/libexec/posta_owner_ses_pair_peer.py
+ReadOnlyPaths=/opt/posta/libexec/posta_owner_ses_handoff_pair.py
+ReadOnlyPaths=/opt/posta/libexec/posta-intake-coordinator-openat.py
+ReadOnlyPaths=/etc/systemd/system/posta-owner-ses.service
+InaccessiblePaths=-/var/lib/posta-intake-coordinator -/var/lib/posta-coordinator -/opt/posta/data -/etc/posta/intake
+# No D-Bus and no systemd-resolved (a DNS lookup would be a way out over AF_UNIX).
+InaccessiblePaths=-/run/dbus -/run/systemd/resolve
+# Other processes are invisible. ProcSubset=pid is NOT set on purpose: the Node
+# entry reads /proc/net/unix and /proc/self/net under --permission (handoff port
+# and the no-network check), and /proc/net is outside the pid subset.
+ProtectProc=invisible
+ProtectControlGroups=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+KillMode=control-group
+Restart=no
+TimeoutStartSec=30s
+TimeoutStopSec=15s

@@ -1122,3 +1122,109 @@ class SupervisedOwnerSesReleaseVerifier(OwnerSesReleaseVerifier):
     def verify_sender_peer(self, sender_pid, coordinator_pid):
         # E1 has no coordinator end on FD34; refuse rather than half-check.
         _fail()
+
+
+class SupervisedOwnerSesV11ReleaseVerifier(SupervisedOwnerSesReleaseVerifier):
+    """Policy 11 lot S4b-3b: the v11 sender (FD34 plus the fd 35 writer handoff).
+
+    Lab only and referenced by no role profile, catalog or manifest yet (S4b-4
+    wires it). Compared with the parent it pins, by digest, the v11 sender
+    launcher, the handoff-pair client, the writer launcher, the writer and the
+    two supervisor modules that custody the writer end (veto owner and handoff
+    receiver), and it also measures fd 35 of the live sender. The helper set is
+    exact: every path is measured by the manifest, captured, a regular root-owned
+    single-link file with exactly the listed mode (a symlink or any other type is
+    refused). Nothing here selects a transport or enables the writer.
+    """
+
+    launcher_name = 'posta-owner-ses-v11-supervised-openat.py'
+    handoff_fd = 35
+    channel_read_flags = ('--allow-fs-read=/proc/self/fdinfo/34', '--allow-fs-read=/proc/self/fdinfo/35',
+                          '--allow-fs-read=/proc/net/unix', '--allow-fs-read=/proc/self/net',
+                          '--allow-fs-read=/sys/class/net')
+    # (path, exact mode). The two writer files keep the modes the separate
+    # writer process verifier already requires of the same files.
+    helper_pins = (
+        ('/opt/posta/libexec/posta-intake-coordinator-openat.py', 0o555),
+        ('/opt/posta/libexec/posta-owner-ses-v11-supervised-openat.py', 0o555),
+        ('/opt/posta/libexec/posta_owner_ses_pair_peer.py', 0o444),
+        ('/opt/posta/libexec/posta_owner_ses_handoff_pair.py', 0o444),
+        ('/opt/posta/libexec/posta-owner-ses-writer-openat.py', 0o444),
+        ('/opt/posta/libexec/posta_owner_ses_tls_writer.py', 0o444),
+        ('/opt/posta-supervisor/lib/posta_supervisor_owner_ses_veto.py', 0o444),
+        ('/opt/posta-supervisor/lib/posta_supervisor_owner_ses_handoff.py', 0o444),
+    )
+    helper_names = tuple(path.rsplit('/', 1)[1] for path, _ in helper_pins if path.startswith('/opt/posta/libexec/'))
+
+    def _load_helper_contracts(self):
+        sources = self.manifest.get('sources')
+        if not isinstance(sources, dict):
+            _fail()
+        pins = {}
+        for path, mode in self.helper_pins:
+            raw, identity = self._open_read(path, 1024 * 1024)
+            if (path in pins or not isinstance(identity, tuple) or len(identity) < 6
+                    or self.captured.get(path) != raw or sources.get(path) != hashlib.sha256(raw).hexdigest()
+                    or stat.S_IFMT(identity[4]) != stat.S_IFREG or stat.S_IMODE(identity[4]) != mode
+                    or identity[2:4] != (0, 0) or identity[5] != 1):
+                _fail()
+            pins[path] = identity
+        if len(pins) != len(self.helper_pins):
+            _fail()
+        return pins
+
+    def _handoff_socket(self, pid):
+        """fd 35 is one connected nonblocking SEQPACKET of the sender's netns, held only as fd 35."""
+        number = self.handoff_fd
+        try:
+            info = os.stat(self._proc_path(pid, f'fd/{number}'))
+            raw = self._proc_bytes(pid, f'fdinfo/{number}', 4096)
+            listing = self._proc_bytes(pid, 'net/unix', 4 * 1024 * 1024).decode('ascii').split('\n')
+            names = os.listdir(self._proc_path(pid, 'fd'))
+            holders = []
+            for name in names:
+                if not name.isdecimal():
+                    _fail()
+                try:
+                    other = os.stat(self._proc_path(pid, 'fd/' + name))
+                except FileNotFoundError:
+                    continue
+                if stat.S_ISSOCK(other.st_mode) and (other.st_dev, other.st_ino) == (info.st_dev, info.st_ino):
+                    holders.append(int(name))
+        except (OSError, UnicodeError):
+            _fail()
+        flags = re.findall(rb'^flags:\s+([0-7]+)$', raw, re.MULTILINE)
+        inodes = re.findall(rb'^ino:\s+([0-9]+)$', raw, re.MULTILINE)
+        listed = set()
+        if not listing or not listing[0].startswith('Num '):
+            _fail()
+        for line in listing[1:]:
+            fields = line.split()
+            if len(fields) >= 7 and fields[4] == '0005' and fields[5] == '03' and fields[6].isdigit():
+                listed.add(int(fields[6]))
+        if (not stat.S_ISSOCK(info.st_mode) or len(flags) != 1 or not int(flags[0], 8) & os.O_NONBLOCK
+                or inodes != [str(info.st_ino).encode('ascii')] or info.st_ino not in listed
+                or holders != [number]):
+            _fail()
+        return info.st_dev, info.st_ino
+
+    def verify_sender_process(self, pid, *, starting=False):
+        pid = _pid(pid)
+        if type(starting) is not bool:
+            _fail()
+        if starting:
+            return super().verify_sender_process(pid, starting=True)
+        start = self._proc_stat(pid)[1]
+        handoff = self._handoff_socket(pid)
+        super().verify_sender_process(pid)
+        if self._handoff_socket(pid) != handoff or self._proc_stat(pid)[1] != start:
+            _fail()
+        current = (pid, start, handoff)
+        try:
+            pinned = self._handoff_pin
+        except AttributeError:
+            pinned = current
+        if pinned != current:
+            _fail()
+        self._handoff_pin = current
+        return True

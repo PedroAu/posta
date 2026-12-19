@@ -1280,7 +1280,16 @@ class GuardTest(unittest.TestCase):
             for path in (ROOT / base).rglob('*'):
                 if (path.is_file() and path != MODULE and '__pycache__' not in path.parts
                         and path.suffix in ('.py', '.mjs', '.js', '.sh', '.service', '.yaml', '.yml', '.json')):
-                    if 'posta_supervisor_owner_ses_veto' in path.read_text(errors='ignore'):
+                    text = path.read_text(errors='ignore')
+                    if path.name == 'posta_supervisor_release_v2.py':
+                        # S4b-3b: the unselected v11 sender verifier pins the module's bytes by path
+                        # and nothing else in the file may name it.
+                        tree = ast.parse(text)
+                        kept = [node for node in tree.body if not (
+                            isinstance(node, ast.ClassDef) and node.name == 'SupervisedOwnerSesV11ReleaseVerifier')]
+                        self.assertEqual(len(kept), len(tree.body) - 1)
+                        text = ast.unparse(ast.Module(body=kept, type_ignores=[]))
+                    if 'posta_supervisor_owner_ses_veto' in text:
                         offenders.append(str(path.relative_to(ROOT)))
         self.assertEqual(offenders, [])
 

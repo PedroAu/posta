@@ -1037,8 +1037,15 @@ class BytesUnchangedTest(unittest.TestCase):
         for name in ('posta-supervisor-operational-v2.py', 'posta_supervisor_role_profile_v2.py',
                      'posta-supervisor-bootstrap.py', 'prepare-supervisor-integrity.py', 'posta_supervisor_release_v2.py'):
             text = (ROOT / 'scripts' / name).read_text()
+            if name == 'posta_supervisor_release_v2.py':
+                # S4b-3b: only the unselected v11 verifier class may name the v11 pieces.
+                tree = ast.parse(text)
+                kept = [node for node in tree.body
+                        if not (isinstance(node, ast.ClassDef) and node.name == 'SupervisedOwnerSesV11ReleaseVerifier')]
+                self.assertEqual(len(kept), len(tree.body) - 1)
+                text = ast.unparse(ast.Module(body=kept, type_ignores=[]))
             for word in ('owner_ses_handoff', 'posta-owner-ses-writer-openat', 'posta-owner-ses-v11-supervised',
-                         'WriterBroker', 'HandoffReceiver', 'send_writer_end'):
+                         'WriterBroker', 'HandoffReceiver', 'send_writer_end', 'SupervisedOwnerSesV11'):
                 self.assertNotIn(word, text, (name, word))
 
 
