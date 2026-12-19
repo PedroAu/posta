@@ -348,13 +348,23 @@ class ProcessLinuxTest(unittest.TestCase):
         return {35: handoff.fileno(), 36: control.fileno(), 37: arbitration, 38: attempt}
 
     def wait_started(self, child):
-        for _ in range(500):
+        # Interpreter start-up opens and closes files (imports), so a single
+        # sample of exactly seven descriptors can still be mid-import. Wait for
+        # the interpreter to be asleep with the same seven descriptors across
+        # ten consecutive samples before any verifier looks at it.
+        stable = 0
+        for _ in range(1000):
             try:
-                if Path(f'/proc/{child.pid}/cmdline').read_bytes().split(b'\0')[1:2] == [b'-I']:
-                    if len(os.listdir(f'/proc/{child.pid}/fd')) == 7:
+                if (Path(f'/proc/{child.pid}/cmdline').read_bytes().split(b'\0')[1:2] == [b'-I']
+                        and sorted(map(int, os.listdir(f'/proc/{child.pid}/fd'))) == [0, 1, 2, 35, 36, 37, 38]
+                        and Path(f'/proc/{child.pid}/stat').read_text().rsplit(')', 1)[1].split()[0] == 'S'):
+                    stable += 1
+                    if stable == 10:
                         return
+                else:
+                    stable = 0
             except OSError:
-                pass
+                stable = 0
             time.sleep(0.01)
         self.fail('fake writer did not start')
 

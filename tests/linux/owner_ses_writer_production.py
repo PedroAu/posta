@@ -37,6 +37,7 @@ HEAD = '7' * 64
 MESSAGE_ID = '0100018c3f5e2b7a-1c2d3e4f-5a6b-7c8d-9e0f-a1b2c3d4e5f6-000000'
 ATTEMPT_ID = '22222222-2222-4222-8222-222222222222'
 JOB_ID = '11111111-1111-4111-8111-111111111111'
+TOKEN = 'ab' * 32
 NODE_USER = 1000
 OWNER, FROM = 'owner@example.invalid', 'sender@example.invalid'
 PRODUCTION_ARBITRATION = Path('/run/posta-owner-ses-arbitration/sender.lock')
@@ -140,7 +141,7 @@ def node_body(destination=None, sender=FROM):
                       'Content': {'Simple': {'Subject': {'Data': 'Teste', 'Charset': 'UTF-8'},
                                              'Body': {'Html': {'Data': '<p>Teste</p>', 'Charset': 'UTF-8'}},
                                              'Headers': [{'Name': 'List-Unsubscribe',
-                                                          'Value': '<https://posta.example.invalid/u/t/one-click>'},
+                                                          'Value': '<https://posta.example.invalid/u/' + TOKEN + '/one-click>'},
                                                          {'Name': 'List-Unsubscribe-Post',
                                                           'Value': 'List-Unsubscribe=One-Click'}]}}})
 
@@ -254,7 +255,8 @@ def run(scenario, node):
               'port': 443 if production else listener.getsockname()[1], 'endpoint': endpoint,
               'pinnedAddresses': ['52.94.0.10'] if production else ['127.0.0.1'],
               'arbitrationPath': str(gate_path), 'sender': {'uid': sender_ids[0], 'gid': sender_ids[1]},
-              'ownerAddress': OWNER, 'fromAddress': FROM,
+              'ownerAddress': OWNER, 'fromAddress': FROM, 'appUrl': 'https://posta.example.invalid',
+              'configurationSetName': 'owner-test',
               'budgetMs': 1000 if scenario == 'expired' else 2500, 'responseBudgetMs': 5000}
     (credentials / 'posta-owner-ses-writer-config').write_bytes(canonical(config))
     (credentials / 'posta-owner-ses-writer-ca.pem').write_bytes(Path('observer.crt').read_bytes())

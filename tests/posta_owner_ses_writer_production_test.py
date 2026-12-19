@@ -27,6 +27,10 @@ SPEC.loader.exec_module(WRITER)
 NAME = 'email.us-east-2.amazonaws.com'
 LINUX = sys.platform == 'linux'
 OWNER, FROM = 'owner@example.invalid', 'sender@example.invalid'
+APP_URL, CONFIGURATION_SET = 'https://posta.example.invalid', 'owner-test'
+JOB_ID, ATTEMPT_ID = '11111111-1111-4111-8111-111111111111', '22222222-2222-4222-8222-222222222222'
+TOKEN = 'ab' * 32  # randomBytes(32).toString('hex'), as every Node producer makes it
+POLICY = (APP_URL, CONFIGURATION_SET, {'jobId': JOB_ID, 'attemptId': ATTEMPT_ID})
 SIGNER = ROOT / 'server/intake/owner-ses-signed-request.mjs'
 # Pinned body produced by the real S2 signer (buildOwnerSesSendEmailRequest in
 # server/intake/owner-ses-signed-request.mjs) for the fixture job: owner,
@@ -37,16 +41,16 @@ NODE_BODY = ('{"FromEmailAddress":"sender@example.invalid","Destination":{"ToAdd
              '{"Name":"posta_attempt","Value":"22222222-2222-4222-8222-222222222222"}],'
              '"Content":{"Simple":{"Subject":{"Data":"Teste","Charset":"UTF-8"},'
              '"Body":{"Html":{"Data":"<p>Ol\u00e1</p>","Charset":"UTF-8"}},'
-             '"Headers":[{"Name":"List-Unsubscribe","Value":"<https://posta.example.invalid/u/tok/one-click>"},'
+             '"Headers":[{"Name":"List-Unsubscribe","Value":"<https://posta.example.invalid/u/' + TOKEN + '/one-click>"},'
              '{"Name":"List-Unsubscribe-Post","Value":"List-Unsubscribe=One-Click"}]}}}').encode('utf-8')
 NODE_SIGN = r"""
-const [url, owner, sender] = process.argv.slice(1);
+const [url, owner, sender, token] = process.argv.slice(1);
 const { buildOwnerSesSendEmailRequest } = await import(url);
 const bytes = buildOwnerSesSendEmailRequest({
   region: 'us-east-2',
   credentials: { accessKeyId: 'ASIA' + 'A'.repeat(16), secretAccessKey: 'A'.repeat(40), sessionToken: 'syntheticOnly' },
   owner, sender, configurationSet: 'owner-test', appUrl: 'https://posta.example.invalid',
-  job: { mode: 'ses-test', email: owner, id: '11111111-1111-4111-8111-111111111111', token: 'tok',
+  job: { mode: 'ses-test', email: owner, id: '11111111-1111-4111-8111-111111111111', token,
          subject: 'Teste', html: '<p>Olá</p>', sender: JSON.stringify({ name: 'Empresa', address: sender }),
          reply_to: sender },
   attemptId: '22222222-2222-4222-8222-222222222222', now: new Date('2026-12-19T00:00:00Z'),
@@ -75,7 +79,7 @@ def signed_request(body=NODE_BODY, extra=b''):
 def frame(request=None, **override):
     request = signed_request() if request is None else request
     header = {'protocol': WRITER.HANDOFF, 'installationId': 'fixture', 'generationId': 'generation',
-              'epochId': 'epoch', 'attemptId': 'attempt', 'jobId': 'job',
+              'epochId': 'epoch', 'attemptId': ATTEMPT_ID, 'jobId': JOB_ID,
               'requestSha256': hashlib.sha256(request).hexdigest()}
     header.update(override)
     return json.dumps(header, separators=(',', ':')).encode() + b'\n' + request
@@ -85,7 +89,8 @@ def config(**override):
     value = {'protocol': WRITER.CONFIG_PROTOCOL, 'serverName': NAME, 'port': 443,
              'endpoint': '52.94.0.10', 'pinnedAddresses': ['52.94.0.10', '52.94.0.11'],
              'arbitrationPath': WRITER.PRODUCTION_ARBITRATION, 'sender': {'uid': 990, 'gid': 990},
-             'ownerAddress': OWNER, 'fromAddress': FROM, 'budgetMs': 3000, 'responseBudgetMs': 10000}
+             'ownerAddress': OWNER, 'fromAddress': FROM, 'appUrl': APP_URL,
+             'configurationSetName': CONFIGURATION_SET, 'budgetMs': 3000, 'responseBudgetMs': 10000}
     value.update(override)
     return json.dumps(value, separators=(',', ':')).encode()
 
@@ -99,8 +104,8 @@ def response(status=200, body=b'{"MessageId":"0100018c-aaaa-bbbb-cccc-0000000000
 
 class ProductionHandoffTest(unittest.TestCase):
     def test_accepts_the_s2_signed_request_shape(self):
-        identity, request = WRITER.parse_production_handoff(frame(), NAME, OWNER, FROM)
-        self.assertEqual(identity['attemptId'], 'attempt')
+        identity, request = WRITER.parse_production_handoff(frame(), NAME, OWNER, FROM, *POLICY[:2])
+        self.assertEqual(identity['attemptId'], ATTEMPT_ID)
         self.assertIn(b'x-amz-content-sha256', request)
 
     def test_refuses_header_injection_and_unbound_payload_hash(self):
@@ -119,23 +124,23 @@ class ProductionHandoffTest(unittest.TestCase):
         }
         for name, value in cases.items():
             with self.subTest(name=name), self.assertRaises((WRITER.Unavailable, ValueError)):
-                WRITER.parse_production_handoff(frame(value), NAME, OWNER, FROM)
+                WRITER.parse_production_handoff(frame(value), NAME, OWNER, FROM, *POLICY[:2])
 
     def test_the_genuine_node_signer_body_is_accepted(self):
         if not shutil.which('node'):
             self.skipTest('node not installed: the pinned NODE_BODY fixture still covers the shape')
         run = subprocess.run([shutil.which('node'), '--input-type=module', '-e', NODE_SIGN, SIGNER.as_uri(),
-                              OWNER, FROM], capture_output=True, text=True, timeout=30,
+                              OWNER, FROM, TOKEN], capture_output=True, text=True, timeout=30,
                              env={'PATH': '/usr/bin:/bin'})
         self.assertEqual(run.returncode, 0, run.stderr)
         request = base64.b64decode(run.stdout)
         self.assertEqual(request.partition(b'\r\n\r\n')[2], NODE_BODY)  # The pinned fixture is current.
-        identity, parsed = WRITER.parse_production_handoff(frame(request), NAME, OWNER, FROM)
+        identity, parsed = WRITER.parse_production_handoff(frame(request), NAME, OWNER, FROM, *POLICY[:2])
         self.assertEqual(parsed, request)
         for owner, sender in (('Owner@example.invalid', FROM), (OWNER, 'Sender@example.invalid'),
                               ('other@example.invalid', FROM)):
             with self.subTest(owner=owner, sender=sender), self.assertRaises(WRITER.Refused) as caught:
-                WRITER.parse_production_handoff(frame(request), NAME, owner, sender)
+                WRITER.parse_production_handoff(frame(request), NAME, owner, sender, *POLICY[:2])
             self.assertEqual(caught.exception.reason, 'recipient')
 
     def test_crlf_injection_is_refused_by_the_shared_e2_parser_too(self):
@@ -194,14 +199,116 @@ REFUSED_BODIES = {
 
 class RecipientPolicyTest(unittest.TestCase):
     def test_the_pinned_node_body_is_accepted(self):
-        WRITER.check_body(NODE_BODY, OWNER, FROM)
+        WRITER.check_body(NODE_BODY, OWNER, FROM, *POLICY)
         # The optional keys may be absent, as JSON.stringify drops undefined values.
-        WRITER.check_body(body_with(lambda v: (v.pop('ReplyToAddresses'), v.pop('ConfigurationSetName'))), OWNER, FROM)
+        WRITER.check_body(body_with(lambda v: (v.pop('ReplyToAddresses'), v.pop('ConfigurationSetName'))),
+                          OWNER, FROM, APP_URL, None, POLICY[2])
+
+    def test_configuration_set_is_present_exactly_when_configured_with_the_configured_value(self):
+        identity = POLICY[2]
+        no_set = body_with(without('ConfigurationSetName'))
+        cases = {
+            'present-when-unconfigured': (NODE_BODY, None),
+            'different-value': (body_with(setter(('ConfigurationSetName',), 'other-set')), CONFIGURATION_SET),
+            'case-differs': (body_with(setter(('ConfigurationSetName',), 'Owner-Test')), CONFIGURATION_SET),
+            'missing-when-configured': (no_set, CONFIGURATION_SET),
+            'empty-when-unconfigured': (body_with(setter(('ConfigurationSetName',), '')), None),
+            'non-string': (body_with(setter(('ConfigurationSetName',), None)), None),
+        }
+        for name, (body, configured) in cases.items():
+            with self.subTest(name=name), self.assertRaises(WRITER.Refused) as caught:
+                WRITER.check_body(body, OWNER, FROM, APP_URL, configured, identity)
+            self.assertEqual(caught.exception.reason, 'recipient')
+        WRITER.check_body(no_set, OWNER, FROM, APP_URL, None, identity)
+
+    def test_tags_must_equal_the_handoff_job_and_attempt(self):
+        for name, identity in {'job': {'jobId': 'other', 'attemptId': ATTEMPT_ID},
+                               'attempt': {'jobId': JOB_ID, 'attemptId': 'other'},
+                               'swapped': {'jobId': ATTEMPT_ID, 'attemptId': JOB_ID}}.items():
+            with self.subTest(name=name), self.assertRaises(WRITER.Refused) as caught:
+                WRITER.parse_production_handoff(frame(**identity), NAME, OWNER, FROM, *POLICY[:2])
+            self.assertEqual(caught.exception.reason, 'recipient')
+
+    def test_header_bound_strings_refuse_control_characters_but_the_html_is_free_text(self):
+        controls = {'cr': '\r', 'lf': '\n', 'crlf': '\r\n', 'nul': '\x00', 'tab': '\t', 'del': '\x7f',
+                    'c1': '\x85', 'u2028': '\u2028', 'u2029': '\u2029', 'rlo': '\u202e',
+                    'zwsp': '\u200b', 'bom': '\ufeff', 'lrm': '\u200e'}
+        for label, char in controls.items():
+            for where, path in {'subject': ('Content', 'Simple', 'Subject', 'Data'),
+                                'subject-charset': ('Content', 'Simple', 'Subject', 'Charset'),
+                                'reply-to': ('ReplyToAddresses',)}.items():
+                def change(value, path=path, char=char):
+                    node = value
+                    for key in path[:-1]:
+                        node = node[key]
+                    if path[-1] == 'ReplyToAddresses':
+                        node[path[-1]] = [FROM + char]
+                    else:
+                        node[path[-1]] += char
+                with self.subTest(label=label, where=where), self.assertRaises(WRITER.Refused) as caught:
+                    WRITER.check_body(body_with(change), OWNER, FROM, *POLICY)
+                self.assertEqual(caught.exception.reason, 'recipient')
+        for label, char in controls.items():
+            for index in (0, 1):
+                with self.subTest(label=label, header=index), self.assertRaises(WRITER.Refused):
+                    WRITER.check_body(body_with(lambda v: v['Content']['Simple']['Headers'][index].__setitem__(
+                        'Value', v['Content']['Simple']['Headers'][index]['Value'] + char)), OWNER, FROM, *POLICY)
+            for tag in (0, 1):
+                bad = {'jobId': JOB_ID + char, 'attemptId': ATTEMPT_ID + char}
+                with self.subTest(label=label, tag=tag), self.assertRaises(WRITER.Refused):
+                    WRITER.check_body(body_with(lambda v: v['EmailTags'][tag].__setitem__(
+                        'Value', v['EmailTags'][tag]['Value'] + char)), OWNER, FROM, APP_URL,
+                        CONFIGURATION_SET, bad)
+        # A lone surrogate arrives as a JSON escape (JSON.stringify never emits raw surrogates).
+        for escape in (b'\\ud800', b'\\udfff', b'\\ud83d'):
+            body = body_with(lambda v: v['Content']['Simple']['Subject'].__setitem__(
+                'Data', v['Content']['Simple']['Subject']['Data'] + 'ZZSURR')).replace(b'ZZSURR', escape)
+            with self.subTest(surrogate=escape), self.assertRaises(WRITER.Refused) as caught:
+                WRITER.check_body(body, OWNER, FROM, *POLICY)
+            self.assertEqual(caught.exception.reason, 'recipient')
+        # A paired surrogate escape (an emoji) is an ordinary character.
+        WRITER.check_body(body_with(lambda v: v['Content']['Simple']['Subject'].__setitem__(
+            'Data', v['Content']['Simple']['Subject']['Data'] + 'ZZSURR')).replace(b'ZZSURR', b'\\ud83d\\ude00'),
+            OWNER, FROM, *POLICY)
+        # Multi-line Html is legitimate.
+        WRITER.check_body(body_with(lambda v: v['Content']['Simple']['Body']['Html'].__setitem__(
+            'Data', '<p>a</p>\r\n<p>b\u2028</p>\x00')), OWNER, FROM, *POLICY)
+
+    def test_unsubscribe_headers_are_exactly_the_one_click_url_of_the_configured_app(self):
+        unsubscribe = lambda text: body_with(lambda v: v['Content']['Simple']['Headers'][0].__setitem__('Value', text))
+        post = lambda text: body_with(lambda v: v['Content']['Simple']['Headers'][1].__setitem__('Value', text))
+        good = '<' + APP_URL + '/u/' + TOKEN + '/one-click>'
+        bodies = {
+            'mailto': unsubscribe('<mailto:unsubscribe@example.invalid>'),
+            'other-origin': unsubscribe(good.replace('posta.example.invalid', 'evil.example.invalid')),
+            'subdomain-prefix': unsubscribe(good.replace('https://', 'https://x.')),
+            'http': unsubscribe(good.replace('https', 'http')),
+            'extra-path': unsubscribe('<' + APP_URL + '/x/u/' + TOKEN + '/one-click>'),
+            'trailing-path': unsubscribe('<' + APP_URL + '/u/' + TOKEN + '/one-click/x>'),
+            'missing-one-click': unsubscribe('<' + APP_URL + '/u/' + TOKEN + '>'),
+            'query': unsubscribe('<' + APP_URL + '/u/' + TOKEN + '/one-click?x=1>'),
+            'no-brackets': unsubscribe(good[1:-1]),
+            'two-urls': unsubscribe(good + ', <mailto:unsubscribe@example.invalid>'),
+            'short-token': unsubscribe('<' + APP_URL + '/u/abc/one-click>'),
+            'upper-token': unsubscribe('<' + APP_URL + '/u/' + TOKEN.upper() + '/one-click>'),
+            'long-token': unsubscribe('<' + APP_URL + '/u/' + TOKEN + 'a/one-click>'),
+            'slash-token': unsubscribe('<' + APP_URL + '/u/' + TOKEN[:32] + '/' + TOKEN[33:] + '/one-click>'),
+            'post-other': post('List-Unsubscribe=One-click'),
+            'post-spaced': post('List-Unsubscribe=One-Click '),
+            'post-empty': post(''),
+        }
+        for name, body in bodies.items():
+            with self.subTest(name=name), self.assertRaises(WRITER.Refused) as caught:
+                WRITER.check_body(body, OWNER, FROM, *POLICY)
+            self.assertEqual(caught.exception.reason, 'recipient')
+        # The configured origin is what counts: a body for another app refuses.
+        with self.assertRaises(WRITER.Refused):
+            WRITER.check_body(NODE_BODY, OWNER, FROM, 'https://other.example.invalid', CONFIGURATION_SET, POLICY[2])
 
     def test_anything_but_the_owner_as_single_recipient_refuses(self):
         for name, body in REFUSED_BODIES.items():
             with self.subTest(name=name), self.assertRaises(WRITER.Refused) as caught:
-                WRITER.parse_production_handoff(frame(signed_request(body)), NAME, OWNER, FROM)
+                WRITER.parse_production_handoff(frame(signed_request(body)), NAME, OWNER, FROM, *POLICY[:2])
             self.assertEqual(caught.exception.reason, 'recipient')
 
     @unittest.skipUnless(LINUX, 'Linux SEQPACKET handoff and process locks')
@@ -232,7 +339,8 @@ class RecipientPolicyTest(unittest.TestCase):
                         kwargs = dict(veto=veto, gate=gate, control=control, handoff=handoff,
                                       endpoint=('127.0.0.1', 4443), pinned=frozenset({'127.0.0.1'}),
                                       server_name=NAME, ca_data='', budget=1.0, response_budget=1.0,
-                                      descriptors=(), owner=OWNER, from_address=FROM)
+                                      descriptors=(), owner=OWNER, from_address=FROM,
+                                      app_url=APP_URL, configuration_set=CONFIGURATION_SET)
                         if name == 'genuine':
                             # Past the policy, the next step is the TLS state, then the socket.
                             with self.assertRaises(Reached):
@@ -258,7 +366,8 @@ class SingleThreadTest(unittest.TestCase):
                 WRITER.deliver(veto=veto, gate=gate, control=None, handoff=None,
                                endpoint=('127.0.0.1', 4443), pinned=frozenset({'127.0.0.1'}),
                                server_name=NAME, ca_data='', budget=1.0, response_budget=1.0,
-                               descriptors=(), owner=OWNER, from_address=FROM)
+                               descriptors=(), owner=OWNER, from_address=FROM,
+                               app_url=APP_URL, configuration_set=CONFIGURATION_SET)
             tls.assert_not_called()
 
     def test_single_threaded_counts_the_tasks_of_this_process(self):
@@ -301,10 +410,42 @@ class ConfigTest(unittest.TestCase):
             'owner-two-at': config(ownerAddress='a@b@example.invalid'),
             'owner-empty': config(ownerAddress=''),
             'from-crlf': config(fromAddress='sender@example.invalid\r\nBcc: x@example.invalid'),
+            'no-app-url': json.dumps({k: v for k, v in json.loads(config()).items() if k != 'appUrl'}).encode(),
+            'app-http': config(appUrl='http://posta.example.invalid'),
+            'app-path': config(appUrl='https://posta.example.invalid/app'),
+            'app-trailing-slash': config(appUrl='https://posta.example.invalid/'),
+            'app-query': config(appUrl='https://posta.example.invalid?x=1'),
+            'app-fragment': config(appUrl='https://posta.example.invalid#x'),
+            'app-port': config(appUrl='https://posta.example.invalid:8443'),
+            'app-userinfo': config(appUrl='https://user@posta.example.invalid'),
+            'app-uppercase': config(appUrl='https://Posta.example.invalid'),
+            'app-single-label': config(appUrl='https://localhost'),
+            'app-ip': config(appUrl='https://203.0.113.7'),
+            'app-newline': config(appUrl='https://posta.example.invalid\n'),
+            'app-empty': config(appUrl=''),
+            'app-list': config(appUrl=['https://posta.example.invalid']),
+            'set-empty': config(configurationSetName=''),
+            'set-bad-char': config(configurationSetName='a b'),
+            'set-newline': config(configurationSetName='owner-test\n'),
+            'set-null': config(configurationSetName=None),
+            'set-long': config(configurationSetName='a' * 65),
         }
         for name, raw in bad.items():
             with self.subTest(name=name), self.assertRaises(WRITER.Refused):
                 WRITER.parse_config(raw, 'production', own_ids=(991, 991))
+
+    def test_app_url_and_optional_configuration_set_are_parsed(self):
+        value = WRITER.parse_config(config(), 'production', own_ids=(991, 991))
+        self.assertEqual((value['appUrl'], value['configurationSet']), (APP_URL, CONFIGURATION_SET))
+        bare = json.dumps({k: v for k, v in json.loads(config()).items() if k != 'configurationSetName'}).encode()
+        # Production always carries the configuration set the Node sender sets; the lab may omit it.
+        with self.assertRaises(WRITER.Refused):
+            WRITER.parse_config(bare, 'production', own_ids=(991, 991))
+        lab = json.dumps({**{k: v for k, v in json.loads(bare).items()}, 'endpoint': '127.0.0.1',
+                          'pinnedAddresses': ['127.0.0.1'], 'port': 4443,
+                          'arbitrationPath': '/tmp/x/sender.lock', 'budgetMs': 200}).encode()
+        value = WRITER.parse_config(lab, 'test', own_ids=(1000, 1000))
+        self.assertIsNone(value['configurationSet'])
 
     def test_lab_config_allows_loopback_and_any_absolute_arbitration_path(self):
         value = WRITER.parse_config(config(endpoint='127.0.0.1', pinnedAddresses=['127.0.0.1'], port=4443,
@@ -461,7 +602,7 @@ class VetoOwnerTest(unittest.TestCase):
             WRITER.deliver(veto=object(), gate=None, control=None, handoff=None,
                            endpoint=('127.0.0.1', 1), pinned=frozenset({'127.0.0.1'}), server_name=NAME,
                            ca_data='', budget=1.0, response_budget=1.0, descriptors=(), owner=OWNER,
-                           from_address=FROM)
+                           from_address=FROM, app_url=APP_URL, configuration_set=CONFIGURATION_SET)
 
     def test_lab_deliver_never_opens_a_socket_to_a_non_loopback_address(self):
         veto = object.__new__(WRITER.HmacChallengeVeto)
@@ -473,7 +614,8 @@ class VetoOwnerTest(unittest.TestCase):
                     mock.patch.object(WRITER.socket, 'socket') as opened, self.assertRaises(WRITER.Unavailable):
                 WRITER.deliver(veto=veto, gate=None, control=None, handoff=None, endpoint=(host, port),
                                pinned=frozenset({host}), server_name=NAME, ca_data='', budget=1.0,
-                               response_budget=1.0, descriptors=(), owner=OWNER, from_address=FROM)
+                               response_budget=1.0, descriptors=(), owner=OWNER, from_address=FROM,
+                               app_url=APP_URL, configuration_set=CONFIGURATION_SET)
             tls.assert_not_called()
             opened.assert_not_called()
 
@@ -552,7 +694,7 @@ class EntryTest(unittest.TestCase):
         uncertain = {'outcome': 'uncertain', 'messageId': None, 'status': None, 'reason': 'transport'}
         config_value = {'arbitrationPath': '/x', 'sender': (1, 1), 'endpoint': '127.0.0.1', 'port': 1,
                         'pinned': frozenset(), 'serverName': NAME, 'budget': 1.0, 'responseBudget': 1.0,
-                        'owner': OWNER, 'from': FROM}
+                        'owner': OWNER, 'from': FROM, 'appUrl': APP_URL, 'configurationSet': None}
 
         class Late:  # A send happened, then delivery itself failed.
             started = True

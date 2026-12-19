@@ -44,9 +44,13 @@ $CREDENTIALS_DIRECTORY holds exactly two files and never an SES credential:
       lab; the unit's IPAddressAllow must list the same set), arbitrationPath
       (fixed in production), sender {uid,gid} (the account that created the
       handoff pair), ownerAddress (the single admissible recipient) and
-      fromAddress (bare addr-specs, compared exactly), budgetMs (100..3000,
-      the authorization window) and responseBudgetMs (100..30000). Exactly
-      these keys.
+      fromAddress (bare addr-specs, compared exactly), appUrl (the https
+      origin of the public app: lowercase DNS name with at least one dot, no
+      port, userinfo, path, query, fragment or trailing slash), budgetMs
+      (100..3000, the authorization window) and responseBudgetMs (100..30000).
+      Exactly these keys plus configurationSetName ([A-Za-z0-9_-]{1,64};
+      required in production, optional in the lab); when present the body must carry exactly that
+      ConfigurationSetName, when absent the body must not carry the key.
   posta-owner-ses-writer-ca.pem   CA bundle that verifies the SES endpoint.
 
 Recipient policy: the signed SendEmail body is parsed strictly (UTF-8 JSON
@@ -56,8 +60,14 @@ Destination, optional ReplyToAddresses (one address), optional
 ConfigurationSetName, EmailTags, Content.Simple with the two List-Unsubscribe
 headers). Destination must be exactly {"ToAddresses": [ownerAddress]} (no
 CcAddresses/BccAddresses, not even empty) and FromEmailAddress must equal
-fromAddress. Anything else refuses ("recipient") before any TLS state, TCP
-socket or lock exists.
+fromAddress. The header-bound strings (Subject, List-Unsubscribe, List-Unsubscribe-Post,
+ReplyToAddresses, tag values) carry no control character (C0, DEL, C1, U+2028,
+U+2029), surrogate or format character (Cf); the body Html is free text. List-Unsubscribe must be exactly
+`<{appUrl}/u/{token}/one-click>` with token 64 lowercase hex (every Node
+producer uses randomBytes(32).toString("hex")), List-Unsubscribe-Post exactly
+`List-Unsubscribe=One-Click`, and the posta_job / posta_attempt tags must equal
+the jobId / attemptId of the handoff header. Anything else refuses
+("recipient") before any TLS state, TCP socket or lock exists.
 
 Inherited descriptors, exactly {0, 1, 2, 35, 36, 37, 38} (scanned at start;
 installed by the supervisor broker in S4, never by systemd itself):
@@ -219,6 +229,7 @@ import ssl  # noqa: E402
 import stat  # noqa: E402
 import struct  # noqa: E402
 import time  # noqa: E402
+import unicodedata  # noqa: E402
 
 PROTOCOL = 'POSTA_OWNER_SES_FIRST_WRITE_V1'
 HANDOFF = 'POSTA_OWNER_SES_WRITER_HANDOFF_V1'
@@ -489,7 +500,12 @@ CONFIG_NAME = 'posta-owner-ses-writer-config'
 CA_NAME = 'posta-owner-ses-writer-ca.pem'
 PRODUCTION_ARBITRATION = '/run/posta-owner-ses-arbitration/sender.lock'
 CONFIG_KEYS = ('protocol', 'serverName', 'port', 'endpoint', 'pinnedAddresses', 'arbitrationPath', 'sender',
-               'ownerAddress', 'fromAddress', 'budgetMs', 'responseBudgetMs')
+               'ownerAddress', 'fromAddress', 'appUrl', 'budgetMs', 'responseBudgetMs')
+CONFIG_OPTIONAL = ('configurationSetName',)
+# https origin only: lowercase DNS name (alphabetic TLD, so never an IP literal), at least one dot, no port/userinfo/path/query/fragment/trailing slash.
+APP_URL = re.compile(r'https://(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?')
+UNSUBSCRIBE_TOKEN = re.compile(r'[0-9a-f]{64}')
+UNSUBSCRIBE_POST = 'List-Unsubscribe=One-Click'
 # A bare addr-spec (no display name, no comment, no quoted local part).
 ADDRESS = re.compile(r"[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]{1,64}@[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?")
 CONFIGURATION_SET = re.compile(r'[A-Za-z0-9_-]{1,64}')
@@ -583,7 +599,7 @@ def parse_config(raw, mode, *, own_ids):
     def check(ok):
         _refuse_unless(ok, 'config')
 
-    check(isinstance(value, dict) and sorted(value) == sorted(CONFIG_KEYS)
+    check(isinstance(value, dict) and set(CONFIG_KEYS) <= set(value) <= {*CONFIG_KEYS, *CONFIG_OPTIONAL}
           and value['protocol'] == CONFIG_PROTOCOL)
     name, port, pins = value['serverName'], value['port'], value['pinnedAddresses']
     check(isinstance(name, str) and SES_HOST.fullmatch(name) is not None)
@@ -604,12 +620,19 @@ def parse_config(raw, mode, *, own_ids):
     owner, from_address = value['ownerAddress'], value['fromAddress']
     check(all(isinstance(item, str) and len(item) <= 254 and ADDRESS.fullmatch(item) is not None
               for item in (owner, from_address)))
+    app_url = value['appUrl']
+    check(isinstance(app_url, str) and len(app_url) <= 253 and APP_URL.fullmatch(app_url) is not None)
+    configuration_set = value.get('configurationSetName')
+    # The Node sender always sets one in production; a writer without it would refuse every send.
+    check(not production or 'configurationSetName' in value)
+    check('configurationSetName' not in value
+          or (isinstance(configuration_set, str) and CONFIGURATION_SET.fullmatch(configuration_set) is not None))
     budget, response_budget = value['budgetMs'], value['responseBudgetMs']
     check(type(budget) is int and 100 <= budget <= int(OBSERVATION_BUDGET * 1000))
     check(type(response_budget) is int and 100 <= response_budget <= 30000)
     return {'serverName': name, 'port': port, 'endpoint': value['endpoint'], 'pinned': frozenset(pins),
             'arbitrationPath': path, 'sender': (sender['uid'], sender['gid']), 'owner': owner,
-            'from': from_address,
+            'from': from_address, 'appUrl': app_url, 'configurationSet': configuration_set,
             'budget': budget / 1000, 'responseBudget': response_budget / 1000}
 
 
@@ -670,7 +693,15 @@ def _named_list(value, names, values):
                     for item, name in zip(value, names)))
 
 
-def check_body(body, owner, from_address):
+def _no_control(value):
+    """No C0, DEL, C1, U+2028/U+2029, surrogate or format (Cf: bidi, zero-width,
+    BOM) character (header-bound strings only)."""
+    return type(value) is str and not any(
+        ord(c) < 0x20 or 0x7f <= ord(c) <= 0x9f or ord(c) in (0x2028, 0x2029) or 0xd800 <= ord(c) <= 0xdfff
+        or unicodedata.category(c) == 'Cf' for c in value)
+
+
+def check_body(body, owner, from_address, app_url, configuration_set, identity):
     """Recipient policy on the signed SendEmail body: the configured owner is
     the single recipient. The accepted shape is exactly what
     server/intake/owner-ses-signed-request.mjs emits; anything else refuses."""
@@ -694,22 +725,30 @@ def check_body(body, owner, from_address):
         # Not a recipient. The Node side sends at most the job's single reply-to.
         reply = value['ReplyToAddresses']
         check(type(reply) is list and len(reply) == 1 and _text(reply[0], ADDRESS) and len(reply[0]) <= 254)
-    if 'ConfigurationSetName' in value:
-        check(_text(value['ConfigurationSetName'], CONFIGURATION_SET))
-    check(_named_list(value['EmailTags'], BODY_TAGS, _text))
+        check(_no_control(reply[0]))
+    # Present exactly when configured, with exactly the configured value.
+    check(('ConfigurationSetName' in value) == (configuration_set is not None)
+          and value.get('ConfigurationSetName') == configuration_set)
+    check(_named_list(value['EmailTags'], BODY_TAGS, _text)
+          and [tag['Value'] for tag in value['EmailTags']] == [identity['jobId'], identity['attemptId']]
+          and all(_no_control(tag['Value']) for tag in value['EmailTags']))
     content = value['Content']
     check(_object(content, ('Simple',)) and _object(content['Simple'], ('Subject', 'Body', 'Headers')))
     simple = content['Simple']
     check(_object(simple['Subject'], ('Data', 'Charset')) and type(simple['Subject']['Data']) is str
-          and simple['Subject']['Charset'] == 'UTF-8')
+          and _no_control(simple['Subject']['Data']) and simple['Subject']['Charset'] == 'UTF-8')
     check(_object(simple['Body'], ('Html',)) and _object(simple['Body']['Html'], ('Data', 'Charset'))
           and type(simple['Body']['Html']['Data']) is str and simple['Body']['Html']['Charset'] == 'UTF-8')
     # No Raw or Template content and no other header: neither can add a recipient.
-    check(_named_list(simple['Headers'], BODY_HEADERS, _text)
-          and simple['Headers'][1]['Value'] == 'List-Unsubscribe=One-Click')
+    check(_named_list(simple['Headers'], BODY_HEADERS, _text))
+    unsubscribe, post = simple['Headers'][0]['Value'], simple['Headers'][1]['Value']
+    prefix, suffix = '<' + app_url + '/u/', '/one-click>'
+    check(_no_control(unsubscribe) and _no_control(post) and post == UNSUBSCRIBE_POST
+          and unsubscribe.startswith(prefix) and unsubscribe.endswith(suffix)
+          and UNSUBSCRIBE_TOKEN.fullmatch(unsubscribe[len(prefix):len(unsubscribe) - len(suffix)]) is not None)
 
 
-def parse_production_handoff(frame, server_name, owner, from_address):
+def parse_production_handoff(frame, server_name, owner, from_address, app_url, configuration_set):
     """parse_handoff plus the S2 signed shape (SigV4 header, bound payload hash)
     and the recipient policy (`check_body`, refuses with reason 'recipient')."""
     identity, request = parse_handoff(frame, server_name)
@@ -718,7 +757,7 @@ def parse_production_handoff(frame, server_name, owner, from_address):
     _require(values.get(b'x-amz-content-sha256') == hashlib.sha256(body).hexdigest().encode('ascii')
              and values.get(b'authorization', b'').startswith(b'AWS4-HMAC-SHA256 ')
              and b'x-amz-date' in values and values.get(b'content-type') == b'application/json')
-    check_body(body, owner, from_address)
+    check_body(body, owner, from_address, app_url, configuration_set, identity)
     return identity, request
 
 
@@ -868,7 +907,7 @@ def _final_checks(deadline, gate, control, expected, output, peer):
 
 
 def deliver(*, veto, gate, control, handoff, endpoint, pinned, server_name, ca_data, budget,
-            response_budget, descriptors, owner, from_address):
+            response_budget, descriptors, owner, from_address, app_url, configuration_set=None):
     """One attempt behind the veto. Returns an outcome dict, refused before any
     possible write, accepted or uncertain after it. Never resends.
 
@@ -888,7 +927,7 @@ def deliver(*, veto, gate, control, handoff, endpoint, pinned, server_name, ca_d
     try:
         handoff.settimeout(budget)
         identity, request = parse_production_handoff(handoff.recv(4096 + MAX_REQUEST + 1), server_name,
-                                                     owner, from_address)
+                                                     owner, from_address, app_url, configuration_set)
         # One frame only, then EOF. A second frame refuses before any socket.
         _require(handoff.recv(1) == b'')
     except Refused:
@@ -968,7 +1007,8 @@ def main(argv=None, environ=None):
                           server_name=config['serverName'], ca_data=ca_data, budget=config['budget'],
                           response_budget=config['responseBudget'],
                           descriptors=(0, 1, 2, CONTROL_FD, ARBITRATION_FD), owner=config['owner'],
-                          from_address=config['from'])
+                          from_address=config['from'], app_url=config['appUrl'],
+                          configuration_set=config['configurationSet'])
         state, reason = outcome['outcome'], outcome['reason']
     except Refused as error:
         state, reason = 'refused', error.reason
