@@ -181,6 +181,51 @@ def synthetic_release(directory, commit, tree, *, protocol='POSTA_INTAKE_RELEASE
     return release, sha(raw)
 
 
+class InertSenderCatalogTest(unittest.TestCase):
+    """Lote S1: policy 11 selects the INERT sender, built by its own strict packager."""
+
+    def test_catalog_points_at_the_inert_packager_launcher_unit_and_peer(self):
+        record = CATALOG.CATALOG['owner-ses']
+        self.assertEqual(record['packager'], 'scripts/package-owner-ses-inert-release.py')
+        self.assertEqual(record['entry'], 'scripts/posta-operational-owner-ses-inert.mjs')
+        self.assertEqual(sorted(record['control'].values()), [
+            '/etc/systemd/system/posta-owner-ses.service',
+            '/opt/posta/libexec/posta-owner-ses-supervised-openat.py',
+            '/opt/posta/libexec/posta_owner_ses_pair_peer.py'])
+        for name, item in CATALOG.CATALOG.items():
+            for relative in (item['packager'], item['entry'], *item['control']):
+                self.assertTrue((ROOT / relative).is_file(), name + ':' + relative)
+
+    def test_fixture_release_carries_the_inert_entry_and_the_stamp(self):
+        root = Path(tempfile.mkdtemp(prefix='posta-s1-pkg-')).resolve()
+        self.addCleanup(BUNDLE._force_remove, root)
+        patch = mock.patch.dict(os.environ, {'NODE_ENV': 'test', 'POSTA_TEST_SLICE': '1'})
+        patch.start()
+        self.addCleanup(patch.stop)
+        packager = load('s1_inert_packager', 'scripts/package-owner-ses-inert-release.py').BUILD
+        node = root / 'node'
+        node.write_bytes(b'synthetic-node-22\n')
+        os.chmod(node, 0o555)
+        entry = root / 'entry.mjs'
+        shutil.copyfile(ROOT / CATALOG.CATALOG['owner-ses']['entry'], entry)
+        os.chmod(entry, 0o444)
+        trust = root / 'trust.json'
+        trust.write_bytes(packager._canonical({'version': 1, 'protocol': packager.TRUST_PROTOCOL, 'major': 22,
+                                               'sha256': [sha(node.read_bytes())]}))
+        os.chmod(trust, 0o444)
+        out = root / 'out'
+        out.mkdir(mode=0o700)
+        built = packager.build_candidate_test_fixture(out, node, entry, trust, os.geteuid(),
+                                                      source_stamp={'commit': COMMIT_A, 'tree': TREE_A})
+        release = Path(built['releaseDir'])
+        self.assertIn(b'"ownerSes":"inert"', (release / 'app/intake-coordinator-context.mjs').read_bytes())
+        self.assertEqual((release / 'app/intake-loader.mjs').read_bytes(), packager._loader_source(()))
+        self.assertEqual(json.loads((release / 'release-manifest.json').read_bytes())['protocol'],
+                         'POSTA_OWNER_SES_RELEASE_FIXTURE_V1')
+        found = VERIFY.inspect_release(release.parent, (release.name,), os.geteuid())
+        self.assertEqual((found['commit'], found['tree']), (COMMIT_A, TREE_A))
+
+
 class HostVerifierTest(unittest.TestCase):
     def setUp(self):
         self.root = Path(tempfile.mkdtemp(prefix='posta-e7-host-')).resolve()

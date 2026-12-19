@@ -14,6 +14,7 @@ WRAPPERS = (
     'install-operational-receiver-release.py',
     'install-provider-diagnostics-release.py',
     'install-owner-ses-release.py',
+    'install-owner-ses-inert-release.py',
 )
 
 

@@ -491,8 +491,8 @@ PRODUCTION_PEER = os.environ.get('POSTA_SYSTEMD_PRODUCTION_PEER_FIXTURE', '')
 def _prepare_owner_ses(selected):
     """Policy 11 (E1): install the INERT sender, its launcher, FD34 peer and broker.
 
-    The release is assembled here (no esbuild, no SDK): its entry imports
-    nothing and only prints one marker. No SES credential exists anywhere.
+    The release is built and installed by the inert packager and installer: its
+    entry imports nothing and only prints one marker. No SES credential exists anywhere.
     The duplicate-fd negative installs a measured mutant of the FD34 peer that
     keeps a second descriptor of the supervisor's socket.
     """
@@ -505,52 +505,55 @@ def _prepare_owner_ses(selected):
     libexec = Path('/opt/posta/libexec')
     selected._copy_owned(ROOT/'scripts/posta_supervisor_owner_ses_pair.py',
                          Path('/opt/posta-supervisor/lib/posta_supervisor_owner_ses_pair.py'), 0o444, 0, 0)
-    launcher = libexec/'posta-owner-ses-supervised-openat.py'
-    selected._copy_owned(ROOT/'scripts/posta-owner-ses-supervised-openat.py', launcher, 0o555, 0, 0)
-    peer_source = ROOT/'scripts/posta_owner_ses_pair_peer.py'
+    # S1: the release, launcher, unit, FD34 peer and its digest credential come from the
+    # production inert packager and installer, never from hand-placed files.
+    build = Path('/var/lib/posta-owner-ses-release-build')
+    build.mkdir(mode=0o755)
+    for directory in ('inputs', 'releases'):
+        (build/directory).mkdir(mode=0o700)
+        os.chown(build/directory, selected.BUILDER_UID, selected.BUILDER_GID)
+    for source, name, mode in (
+        (Path('/fixture-deps/node'), 'node', 0o555),
+        (ROOT/'scripts/posta-operational-owner-ses-inert.mjs', 'posta-operational-owner-ses-inert.mjs', 0o444),
+        (ROOT/'scripts/posta-owner-ses-supervised-openat.py', 'posta-owner-ses-supervised-openat.py', 0o555),
+        (ROOT/'infra/aws/candidates/owner-ses-inert/posta-owner-ses.service', 'posta-owner-ses.service', 0o644),
+        (ROOT/'scripts/posta_owner_ses_pair_peer.py', 'posta_owner_ses_pair_peer.py', 0o555)):
+        selected._copy_owned(source, build/'inputs'/name, mode, selected.BUILDER_UID, selected.BUILDER_GID)
+    selected._write(Path('/etc/posta/intake/posta-owner-ses-release-builder-identity.json'), selected._canonical({
+        'version': 1, 'protocol': 'POSTA_OWNER_SES_RELEASE_BUILDER_IDENTITY_V1',
+        'uid': selected.BUILDER_UID, 'gid': selected.BUILDER_GID, 'groups': [selected.BUILDER_GID]}), 0o444)
+    built = _run(['/usr/bin/setpriv', f'--reuid={selected.BUILDER_UID}', f'--regid={selected.BUILDER_GID}',
+        f'--groups={selected.BUILDER_GID}', '--bounding-set=-all', '--inh-caps=-all', '--ambient-caps=-all',
+        '--no-new-privs', '/usr/bin/python3', '-I', '-B', str(ROOT/'scripts/package-owner-ses-inert-release.py')],
+        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=90,
+        env={'PATH': '/usr/bin:/bin', 'LC_ALL': 'C', 'TZ': 'UTC'})
+    if built.stderr:
+        raise RuntimeError('owner SES inert build unavailable')
+    Path('/opt/posta/releases/operational-owner-ses').mkdir(mode=0o755)
+    installed = _run(['/usr/bin/python3', '-I', '-B', str(ROOT/'scripts/install-owner-ses-inert-release.py')],
+        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=60,
+        env={'PATH': '/usr/bin:/bin', 'LC_ALL': 'C', 'TZ': 'UTC'})
+    if installed.stderr:
+        raise RuntimeError('owner SES inert install unavailable')
+    peer = libexec/'posta_owner_ses_pair_peer.py'
+    digest = Path('/etc/posta/intake/posta-owner-ses-pair-peer-sha256')
     if OWNER_SES_MODE == 'duplicate-fd':
-        text = peer_source.read_text()
+        # The installer pins the real peer; the negative then swaps in a measured mutant
+        # (digest credential included), exactly as a compromised build would.
+        text = peer.read_text()
         anchor = "        channel.sendall(_canonical(dict(protocol=PROTOCOL, op='installed'"
         if text.count(anchor) != 1:
             raise RuntimeError('owner SES mutant unavailable')
-        peer_source = Path('/tmp/posta-owner-ses-pair-peer-mutant.py')
-        peer_source.write_text(text.replace(anchor, "        os.dup(CHANNEL_FD)\n" + anchor))
-    peer = libexec/'posta_owner_ses_pair_peer.py'
-    selected._copy_owned(peer_source, peer, 0o444, 0, 0)
-    selected._write(Path('/etc/posta/intake/posta-owner-ses-pair-peer-sha256'),
-                    (hashlib.sha256(peer.read_bytes()).hexdigest()+'\n').encode(), 0o400)
-    unit = Path('/etc/systemd/system/posta-owner-ses.service')
-    selected._copy_owned(ROOT/'infra/aws/candidates/owner-ses-inert/posta-owner-ses.service', unit, 0o644, 0, 0)
-    base = selected._module('fixture_owner_ses_base', libexec/'posta-intake-coordinator-openat.py')
-    packager = selected._module('fixture_owner_ses_packager', ROOT/'scripts/package-intake-coordinator-release.py')
-    values = {'app/intake-bootstrap.mjs': packager._bootstrap_source(),
-              'app/intake-coordinator-context.mjs': (ROOT/'scripts/posta-operational-owner-ses-inert.mjs').read_bytes(),
-              'app/intake-loader.mjs': packager._loader_source(()),
-              'bin/node': Path('/fixture-deps/node').read_bytes()}
-    manifest = selected._canonical(dict(version=1, protocol='POSTA_OWNER_SES_RELEASE_V1', requiredOwnerUid=0,
-        runtimePlatform='linux', runtimeArchitecture=os.uname().machine.lower(),
-        builderUid=selected.BUILDER_UID, builderGid=selected.BUILDER_GID,
-        artifacts={name: dict(mode=f'{base.ARTIFACTS[name][0]:04o}', sha256=hashlib.sha256(value).hexdigest(),
-                              size=len(value)) for name, value in sorted(values.items())}))
-    releases = Path('/opt/posta/releases/operational-owner-ses')
-    release = releases/('sha256-'+hashlib.sha256(manifest).hexdigest())
-    for part in ('app', 'bin'):
-        (release/part).mkdir(parents=True, mode=0o755)
-    for name, value in values.items():
-        selected._write(release/name, value, base.ARTIFACTS[name][0])
-    selected._write(release/'release-manifest.json', manifest, 0o444)
-    for directory in (release/'app', release/'bin', release, releases):
-        os.chown(directory, 0, 0)
-        directory.chmod(0o555)
-    python = Path(os.path.realpath('/usr/bin/python3'))
-    selection = selected._canonical(dict(version=1, protocol='POSTA_OWNER_SES_RELEASE_SELECTION_V1',
-        releaseDir=str(release), manifestSha256=hashlib.sha256(manifest).hexdigest(),
-        launcherSha256=hashlib.sha256(launcher.read_bytes()).hexdigest(),
-        pythonSha256=hashlib.sha256(python.read_bytes()).hexdigest(),
-        unitSha256=hashlib.sha256(unit.read_bytes()).hexdigest()))
-    selected._write(Path('/etc/posta/intake/posta-owner-ses-release-selection.json'), selection, 0o400)
-    return {'mode': OWNER_SES_MODE, 'releaseSha256': hashlib.sha256(manifest).hexdigest(),
-            'entrySha256': hashlib.sha256(values['app/intake-coordinator-context.mjs']).hexdigest(),
+        mutant = text.replace(anchor, "        os.dup(CHANNEL_FD)\n" + anchor).encode()
+        for path, data, mode in ((peer, mutant, 0o444), (digest, (hashlib.sha256(mutant).hexdigest()+'\n').encode(), 0o400)):
+            path.chmod(0o644)
+            path.write_bytes(data)
+            path.chmod(mode)
+    selection = json.loads(Path('/etc/posta/intake/posta-owner-ses-release-selection.json').read_bytes())
+    entry = Path(selection['releaseDir'])/'app/intake-coordinator-context.mjs'
+    return {'mode': OWNER_SES_MODE, 'releaseSha256': selection['manifestSha256'],
+            'entrySha256': hashlib.sha256(entry.read_bytes()).hexdigest(),
+            'build': json.loads(built.stdout), 'install': json.loads(installed.stdout),
             'sesCredential': False, 'transport': False}
 
 

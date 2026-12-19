@@ -56,13 +56,14 @@ CATALOG = {
         'selection': '/etc/posta/intake/posta-receiver-release-selection.json',
     },
     'owner-ses': {
-        'packager': 'scripts/package-owner-ses-release.py',
-        # Open item: the policy 11 INERT sender entry (posta-operational-owner-ses-inert.mjs)
-        # is not buildable by this packager, which requires the real SES runtime in the bundle.
-        'entry': 'scripts/posta-operational-owner-ses.mjs',
+        # Policy 11 selects the INERT sender: its packager refuses any import, the launcher is the
+        # supervised one and the FD34 pair peer travels with it (the installer pins all three).
+        'packager': 'scripts/package-owner-ses-inert-release.py',
+        'entry': 'scripts/posta-operational-owner-ses-inert.mjs',
         'control': {
-            'scripts/posta-owner-ses-openat.py': '/opt/posta/libexec/posta-owner-ses-openat.py',
-            'infra/aws/candidates/owner-ses/posta-owner-ses.service': '/etc/systemd/system/posta-owner-ses.service',
+            'scripts/posta-owner-ses-supervised-openat.py': '/opt/posta/libexec/posta-owner-ses-supervised-openat.py',
+            'infra/aws/candidates/owner-ses-inert/posta-owner-ses.service': '/etc/systemd/system/posta-owner-ses.service',
+            'scripts/posta_owner_ses_pair_peer.py': '/opt/posta/libexec/posta_owner_ses_pair_peer.py',
         },
         'releasesRoot': '/opt/posta/releases/operational-owner-ses',
         'selection': '/etc/posta/intake/posta-owner-ses-release-selection.json',

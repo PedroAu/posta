@@ -71,10 +71,11 @@ _FIXED = {
                     '/etc/posta/intake/posta-provider-diagnostics-release-builder-identity.json'),
     'receiver': ('install-operational-receiver-release.py', '/var/lib/posta-receiver-release-build',
                  '/etc/posta/intake/posta-receiver-release-builder-identity.json'),
-    'owner-ses': ('install-owner-ses-release.py', '/var/lib/posta-owner-ses-release-build',
+    'owner-ses': ('install-owner-ses-inert-release.py', '/var/lib/posta-owner-ses-release-build',
                   '/etc/posta/intake/posta-owner-ses-release-builder-identity.json'),
 }
 _RECEIVER_SOCKET = 'infra/aws/candidates/ingress/posta-receiver.socket'
+_OWNER_SES_PEER = 'scripts/posta_owner_ses_pair_peer.py'
 
 
 def default_layout():
@@ -344,8 +345,11 @@ def check_pins(manifest, layout):
     control, blockers, mismatches = manifest['control'], [], []
     shared = (SCRIPTS / 'install-intake-coordinator-release.py').read_text()
     for name, record in CATALOG.CATALOG.items():
-        launcher_rel = next(rel for rel in record['control'] if rel.endswith('.py'))
-        unit_rel = next(rel for rel in record['control'] if rel.endswith('.service'))
+        launchers = [rel for rel in record['control'] if rel.endswith('.py') and rel != _OWNER_SES_PEER]
+        units = [rel for rel in record['control'] if rel.endswith('.service')]
+        if len(launchers) != 1 or len(units) != 1:
+            raise Refusal('catalog-ambiguous:%s' % name)
+        launcher_rel, unit_rel = launchers[0], units[0]
         launcher_sha, unit_sha = control[launcher_rel]['sha256'], control[unit_rel]['sha256']
         installer = layout[name]['installer']
         if name == 'coordinator':
@@ -357,19 +361,18 @@ def check_pins(manifest, layout):
                 blockers.append('blocked-coordinator-unit-policies-9-11-fixture-marker-only')
         else:
             launcher_pins, unit_pins = _pins(installer)
+            if name == 'receiver':
+                socket_pins = re.findall(r"EXPECTED_SOCKET_SHA256 = '([0-9a-f]{64})'", Path(installer).read_text())
+                if control[_RECEIVER_SOCKET]['sha256'] not in socket_pins:
+                    mismatches.append('pin-mismatch:receiver:socket')
             if name == 'owner-ses':
-                # The policy 11 sender is the INERT release; the installer pins the real SES one.
-                # Until that is reconciled the sender cannot be installed from this bundle.
-                blockers.append('blocked-owner-ses-inert-release-diverges-from-installer-pins')
-            else:
-                if name == 'receiver':
-                    socket_pins = re.findall(r"EXPECTED_SOCKET_SHA256 = '([0-9a-f]{64})'", Path(installer).read_text())
-                    if control[_RECEIVER_SOCKET]['sha256'] not in socket_pins:
-                        mismatches.append('pin-mismatch:receiver:socket')
-                if launcher_sha not in launcher_pins:
-                    mismatches.append('pin-mismatch:%s:launcher' % name)
-                if unit_sha not in unit_pins:
-                    mismatches.append('pin-mismatch:%s:unit' % name)
+                peer_pins = re.findall(r"INSTALL.EXPECTED_PEER_SHA256 = '([0-9a-f]{64})'", Path(installer).read_text())
+                if control[_OWNER_SES_PEER]['sha256'] not in peer_pins:
+                    mismatches.append('pin-mismatch:owner-ses:peer')
+            if launcher_sha not in launcher_pins:
+                mismatches.append('pin-mismatch:%s:launcher' % name)
+            if unit_sha not in unit_pins:
+                mismatches.append('pin-mismatch:%s:unit' % name)
     if mismatches:
         raise Refusal(mismatches[0], mismatches)
     return blockers

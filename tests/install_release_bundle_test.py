@@ -236,7 +236,9 @@ class PinsTest(Case):
         for name, record in CATALOG.CATALOG.items():
             installer = (ROOT / 'scripts' / ORCH._FIXED[name][0]).read_text()
             for relative in record['control']:
-                if relative.endswith('.py'):
+                if relative.endswith('pair_peer.py'):
+                    digest = re.findall(r"INSTALL.EXPECTED_PEER_SHA256 = '([0-9a-f]{64})'", installer)[0]
+                elif relative.endswith('.py'):
                     digest = launcher if name == 'coordinator' else re.findall(r"INSTALL.EXPECTED_LAUNCHER_SHA256 = '([0-9a-f]{64})'", installer)[0]
                 elif relative.endswith('.service'):
                     digest = 'f' * 64 if name == 'coordinator' else re.findall(r"INSTALL.EXPECTED_UNIT_SHA256 = '([0-9a-f]{64})'", installer)[0]
@@ -244,8 +246,30 @@ class PinsTest(Case):
                     digest = re.findall(r"EXPECTED_SOCKET_SHA256 = '([0-9a-f]{64})'", installer)[0]
                 control[relative] = {'sha256': digest}
         blockers = ORCH.check_pins({'control': control}, self.layout_real())
-        self.assertEqual(sorted(blockers), ['blocked-coordinator-unit-policies-9-11-fixture-marker-only',
-                                            'blocked-owner-ses-inert-release-diverges-from-installer-pins'])
+        self.assertEqual(blockers, ['blocked-coordinator-unit-policies-9-11-fixture-marker-only'])
+        self.assertEqual(ORCH.CATALOG.CATALOG['owner-ses']['packager'], 'scripts/package-owner-ses-inert-release.py')
+        self.assertEqual(ORCH._FIXED['owner-ses'][0], 'install-owner-ses-inert-release.py')
+        self.assertIn('scripts/posta-owner-ses-supervised-openat.py', ORCH.CATALOG.CATALOG['owner-ses']['control'])
+        self.assertIn('scripts/posta_owner_ses_pair_peer.py', ORCH.CATALOG.CATALOG['owner-ses']['control'])
+        self.assertNotIn('scripts/posta-owner-ses-openat.py', ORCH.CATALOG.CATALOG['owner-ses']['control'])
+        # The inert sender's pins are checked like every other release: a divergent digest refuses.
+        for relative, kind in (('scripts/posta-owner-ses-supervised-openat.py', 'launcher'),
+                               ('infra/aws/candidates/owner-ses-inert/posta-owner-ses.service', 'unit'),
+                               ('scripts/posta_owner_ses_pair_peer.py', 'peer')):
+            changed = {key: dict(value) for key, value in control.items()}
+            changed[relative]['sha256'] = '0' * 64
+            with self.assertRaises(ORCH.Refusal) as caught:
+                ORCH.check_pins({'control': changed}, self.layout_real())
+            self.assertEqual(caught.exception.code, 'pin-mismatch:owner-ses:' + kind)
+        # A catalog record with a second launcher or unit is ambiguous and refuses.
+        for extra in ('scripts/extra-openat.py', 'infra/aws/extra.service'):
+            record = dict(ORCH.CATALOG.CATALOG['owner-ses'])
+            record['control'] = tuple(record['control']) + (extra,)
+            ambiguous = dict(control, **{extra: {'sha256': '1' * 64}})
+            with unittest.mock.patch.dict(ORCH.CATALOG.CATALOG, {'owner-ses': record}):
+                with self.assertRaises(ORCH.Refusal) as caught:
+                    ORCH.check_pins({'control': ambiguous}, self.layout_real())
+            self.assertEqual(str(caught.exception), 'catalog-ambiguous:owner-ses')
 
     def test_blockers_refuse_a_full_run_with_exit_code_3_and_stage_nothing(self):
         with unittest.mock.patch.object(ORCH, 'check_pins', return_value=['blocked-a', 'blocked-b']):
@@ -431,6 +455,50 @@ class TrustTest(PinsDoNotMatter):
     def test_work_root_must_be_private(self):
         os.chmod(self.work, 0o755)
         self.assertEqual(self.refusal(), 'work-root-not-private')
+
+
+class RealPinsStageTest(Case):
+    """Lote S1: the bundle carries the repository's own control files, checked against the real installers."""
+
+    def setUp(self):
+        super().setUp()
+        for name, record in CATALOG.CATALOG.items():
+            self.layout[name]['installer'] = ORCH.default_layout()[name]['installer']
+            for relative in record['control']:
+                target = self.bundle / 'control' / relative
+                target.write_bytes((ROOT / relative).read_bytes())
+                self.manifest['control'][relative]['sha256'] = sha(target.read_bytes())
+        self.write_manifest()
+
+    def test_stage_only_stages_the_inert_sender_with_launcher_unit_and_peer(self):
+        result = self.go()
+        self.assertEqual(result['staged'], list(CATALOG.CATALOG))
+        self.assertEqual(result['blockers'], ['blocked-coordinator-unit-policies-9-11-fixture-marker-only'])
+        inputs = self.layout['owner-ses']['buildRoot'] / 'inputs'
+        self.assertEqual(sorted(p.name for p in inputs.iterdir()),
+                         ['posta-owner-ses-supervised-openat.py', 'posta-owner-ses.service', 'posta_owner_ses_pair_peer.py'])
+        self.assertEqual(oct((inputs / 'posta_owner_ses_pair_peer.py').stat().st_mode & 0o777), '0o555')
+        self.assertEqual([p.name for p in (self.layout['owner-ses']['buildRoot'] / 'releases').iterdir()],
+                         [self.manifest['releases']['owner-ses']['releaseId']])
+
+    def test_full_run_refuses_with_the_coordinator_gap_only_and_stages_nothing(self):
+        with self.assertRaises(ORCH.Refusal) as caught:
+            self.go(stage_only=False)
+        self.assertEqual(caught.exception.blockers, ['blocked-coordinator-unit-policies-9-11-fixture-marker-only'])
+        self.assertTrue(caught.exception.code.startswith('blocked-'))
+        self.assertEqual(list((self.layout['owner-ses']['buildRoot'] / 'inputs').iterdir()), [])
+
+    def test_the_unsupervised_sender_pair_is_no_longer_accepted_for_owner_ses(self):
+        control = {rel: {'sha256': sha((ROOT / rel).read_bytes())}
+                   for record in CATALOG.CATALOG.values() for rel in record['control']}
+        for relative, source in (('scripts/posta-owner-ses-supervised-openat.py', 'scripts/posta-owner-ses-openat.py'),
+                                 ('infra/aws/candidates/owner-ses-inert/posta-owner-ses.service',
+                                  'infra/aws/candidates/owner-ses/posta-owner-ses.service')):
+            changed = dict(control)
+            changed[relative] = {'sha256': sha((ROOT / source).read_bytes())}
+            with self.assertRaises(ORCH.Refusal) as caught:
+                ORCH.check_pins({'control': changed}, ORCH.default_layout())
+            self.assertEqual(caught.exception.code, 'pin-mismatch:owner-ses:' + ('launcher' if source.endswith('.py') else 'unit'))
 
 
 class MainTest(unittest.TestCase):
