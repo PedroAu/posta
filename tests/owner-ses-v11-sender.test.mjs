@@ -5,7 +5,6 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash, createHmac } from "node:crypto";
 import {
-	existsSync,
 	mkdirSync,
 	mkdtempSync,
 	readFileSync,
@@ -697,9 +696,9 @@ test("no-network self-check on the real namespace: passes under --network none, 
 		const flags = readFileSync("/sys/class/net/" + name + "/flags", "ascii");
 		assert.equal(Number.parseInt(flags, 16) & 1, 0, name + " is down");
 	}
-	// The local Docker VM loads the tunnel modules: the fallbacks are seen.
-	if (existsSync("/.dockerenv"))
-		assert.ok(others.length > 0, "fallback tunnels seen in docker");
+	// Whether the fallback tunnels exist depends on the host kernel's loaded
+	// modules (present on the local Docker VM, absent on CI runners); the
+	// check must pass either way. Injected cases cover their presence.
 	assert.equal(assertOwnerSesNoNetwork(), true);
 });
 
