@@ -1174,7 +1174,7 @@ class SupervisedOwnerSesV11ReleaseVerifier(SupervisedOwnerSesReleaseVerifier):
         return pins
 
     def _handoff_socket(self, pid):
-        """fd 35 is one connected nonblocking SEQPACKET of the sender's netns, held only as fd 35."""
+        """fd 35 is one connected nonblocking SEQPACKET of the sender's netns, and the only SEQPACKET the sender holds."""
         number = self.handoff_fd
         try:
             info = os.stat(self._proc_path(pid, f'fd/{number}'))
@@ -1182,6 +1182,7 @@ class SupervisedOwnerSesV11ReleaseVerifier(SupervisedOwnerSesReleaseVerifier):
             listing = self._proc_bytes(pid, 'net/unix', 4 * 1024 * 1024).decode('ascii').split('\n')
             names = os.listdir(self._proc_path(pid, 'fd'))
             holders = []
+            sockets = {}
             for name in names:
                 if not name.isdecimal():
                     _fail()
@@ -1189,8 +1190,10 @@ class SupervisedOwnerSesV11ReleaseVerifier(SupervisedOwnerSesReleaseVerifier):
                     other = os.stat(self._proc_path(pid, 'fd/' + name))
                 except FileNotFoundError:
                     continue
-                if stat.S_ISSOCK(other.st_mode) and (other.st_dev, other.st_ino) == (info.st_dev, info.st_ino):
-                    holders.append(int(name))
+                if stat.S_ISSOCK(other.st_mode):
+                    sockets[int(name)] = other.st_ino
+                    if (other.st_dev, other.st_ino) == (info.st_dev, info.st_ino):
+                        holders.append(int(name))
         except (OSError, UnicodeError):
             _fail()
         flags = re.findall(rb'^flags:\s+([0-7]+)$', raw, re.MULTILINE)
@@ -1204,7 +1207,10 @@ class SupervisedOwnerSesV11ReleaseVerifier(SupervisedOwnerSesReleaseVerifier):
                 listed.add(int(fields[6]))
         if (not stat.S_ISSOCK(info.st_mode) or len(flags) != 1 or not int(flags[0], 8) & os.O_NONBLOCK
                 or inodes != [str(info.st_ino).encode('ascii')] or info.st_ino not in listed
-                or holders != [number]):
+                or holders != [number]
+                # Defence in depth: no other fd of the sender may be a listed SEQPACKET (a writer end kept
+                # at another fd). The peer itself is not proven here (UNIX_DIAG_PEER stays in S4b-4).
+                or [fd for fd, inode in sockets.items() if inode in listed] != [number]):
             _fail()
         return info.st_dev, info.st_ino
 

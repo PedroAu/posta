@@ -9,7 +9,10 @@ import hashlib
 import os
 from pathlib import Path
 import re
+import socket
 import stat
+import subprocess
+import sys
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -252,6 +255,10 @@ class SenderProcessTest(unittest.TestCase):
             'no-header': dict(listing=self.LISTING.split('\n', 1)[1]),
             'second-descriptor-of-the-inode': dict(other_holder=True),
             'two-flag-lines': dict(flag_lines=2),
+            'another-listed-seqpacket-at-another-fd': dict(
+                listing=self.LISTING + '1: 00000002 00000000 00000000 0005 03 77\n',
+                fds={'35': SimpleNamespace(st_dev=8, st_ino=42, st_mode=stat.S_IFSOCK),
+                     '40': SimpleNamespace(st_dev=8, st_ino=77, st_mode=stat.S_IFSOCK)}),
             'non-numeric-fd-name': dict(fds={'35': SimpleNamespace(st_dev=8, st_ino=42, st_mode=stat.S_IFSOCK),
                                              'x': SimpleNamespace(st_dev=8, st_ino=1, st_mode=stat.S_IFREG)}),
         }
@@ -302,6 +309,29 @@ class SenderProcessTest(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 verifier.verify_sender_process(43)
 
+    def test_a_refused_fd35_change_stays_refused_on_the_next_call(self):
+        verifier = self.verifier()
+        with patch.object(verifier, '_proc_stat', return_value=(43, 9)), \
+                patch.object(PARENT, 'verify_sender_process', return_value=True):
+            with patch.object(verifier, '_handoff_socket', return_value=(8, 42)):
+                self.assertTrue(verifier.verify_sender_process(43))
+            for _ in range(3):
+                with patch.object(verifier, '_handoff_socket', return_value=(8, 50)), \
+                        self.assertRaises(RuntimeError):
+                    verifier.verify_sender_process(43)
+            with patch.object(verifier, '_handoff_socket', return_value=(8, 42)):
+                self.assertTrue(verifier.verify_sender_process(43))
+
+    def test_the_order_is_fd35_then_the_parent_checks_then_fd35(self):
+        verifier = self.verifier()
+        calls = []
+        with patch.object(verifier, '_proc_stat', return_value=(43, 9)), \
+                patch.object(verifier, '_handoff_socket', side_effect=lambda pid: calls.append('fd35') or (8, 42)), \
+                patch.object(PARENT, 'verify_sender_process',
+                             side_effect=lambda *a, **k: calls.append('parent') or True):
+            self.assertTrue(verifier.verify_sender_process(43))
+        self.assertEqual(calls, ['fd35', 'parent', 'fd35'])
+
     def test_the_parent_checks_failing_fails_the_sender(self):
         verifier = self.verifier()
         with patch.object(verifier, '_proc_stat', return_value=(43, 9)), \
@@ -318,6 +348,61 @@ class SenderProcessTest(unittest.TestCase):
             self.assertTrue(verifier.verify_sender_process(43, starting=True))
             parent.assert_called_once_with(43, starting=True)
             handoff.assert_not_called()
+
+
+@unittest.skipUnless(sys.platform == 'linux', 'real /proc and AF_UNIX SEQPACKET semantics need Linux')
+class RealProcessFd35Test(unittest.TestCase):
+    """Runs the fd 35 check against a real child process holding real sockets."""
+
+    # The test process keeps every peer end, so the child holds only the ends it is meant to hold.
+    CHILD = (
+        'import os, sys\n'
+        'kind, mode, first, second = sys.argv[1], sys.argv[2], int(sys.argv[3]), int(sys.argv[4])\n'
+        'os.set_blocking(first, mode == "blocking")\n'
+        'os.dup2(first, 35, inheritable=False)\n'
+        'if kind == "second-holder":\n'
+        '    os.dup2(first, 40, inheritable=False)\n'
+        'if kind == "second-seqpacket":\n'
+        '    os.dup2(second, 40, inheritable=False)\n'
+        'os.close(first)\n'
+        'os.close(second)\n'
+        'print("ready", flush=True)\n'
+        'sys.stdin.read()\n')
+
+    def run_case(self, kind, mode='nonblocking'):
+        seq, strm = socket.SOCK_SEQPACKET, socket.SOCK_STREAM
+        if kind == 'unconnected':
+            ends = [socket.socket(socket.AF_UNIX, seq)]
+        else:
+            ends = list(socket.socketpair(socket.AF_UNIX, strm if kind == 'stream' else seq))
+        extra = list(socket.socketpair(socket.AF_UNIX, seq))
+        child = subprocess.Popen([sys.executable, '-I', '-c', self.CHILD, kind, mode, str(ends[0].fileno()),
+                                  str(extra[0].fileno())], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                 pass_fds=(ends[0].fileno(), extra[0].fileno()))
+        try:
+            self.assertEqual(child.stdout.readline().strip(), b'ready')
+            verifier = V11.__new__(V11)
+            verifier.__dict__['_closed'] = False
+            try:
+                return verifier._handoff_socket(child.pid)
+            except RuntimeError:
+                return None
+        finally:
+            child.stdin.close()
+            child.wait(timeout=10)
+            child.stdout.close()
+            for end in ends + extra:
+                end.close()
+
+    def test_the_correct_shape_is_accepted(self):
+        self.assertIsNotNone(self.run_case('seqpacket'))
+
+    def test_every_deviation_is_refused_against_a_real_process(self):
+        for kind, mode in (('second-seqpacket', 'nonblocking'), ('second-holder', 'nonblocking'),
+                           ('seqpacket', 'blocking'), ('stream', 'nonblocking'),
+                           ('unconnected', 'nonblocking')):
+            with self.subTest(case=kind, mode=mode):
+                self.assertIsNone(self.run_case(kind, mode))
 
 
 class SenderArgvTest(unittest.TestCase):
