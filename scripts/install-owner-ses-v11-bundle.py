@@ -1,0 +1,225 @@
+#!/usr/bin/python3
+"""Inert installer functions for the policy 11 v11 owner SES sender bundle (lab only).
+
+Not a command: there is no ``main``, no catalog entry and no policy path reaches this
+module (S4b-4 decides whether to switch the owner-ses catalog entry to v11 or to add a
+blocked gap). ``install`` needs an explicit ``root`` so nothing can default to the host.
+
+Order, and nothing is written before the last gate passes:
+  1. the bundle manifest digest equals the approved one passed by the caller;
+  2. the bundle holds exactly the eight pinned files (no extra entry, no link, no other type), the
+     manifest is the canonical manifest of those bytes, and the v11 release verifier's own
+     pin check (digest, mode, type, link count; ownership taken as root, since the installer makes it so)
+     accepts them;
+  3. the unit is byte-identical to the repo candidate except for the one E4 placeholder, which must be
+     replaced by a single plain file name (the candidate fixes the directory, so the path is absolute and
+     normalized by construction); any other difference, any ``@`` left, or a second substitution is refused.
+     (Chosen over an expected-unit-sha256 argument: the candidate is already reviewed in the repo, so no
+     second digest has to travel with the manifest digest.)
+  4. every target is inspected before the first write (existing identical is fine, a different one refuses),
+     the directory chain is walked from ``root`` one component at a time with O_NOFOLLOW (owner and mode
+     checked at each step), and files are created relative to the final directory fd.
+Then each file is written (an existing different file is never replaced), followed by the ``posta-owner-ses-handoff-pair-sha256`` credential: the sha256 of the
+handoff pair client bytes the unit loads, as the pair peer digest is produced by the inert installer.
+Never starts, enables or restarts a unit.
+"""
+import hashlib
+import importlib.util
+import json
+import os
+from pathlib import Path
+import re
+import stat
+
+SCRIPTS = Path(__file__).resolve().parent
+HANDOFF_PAIR = '/opt/posta/libexec/posta_owner_ses_handoff_pair.py'
+HANDOFF_PAIR_DIGEST = '/etc/posta/intake/posta-owner-ses-handoff-pair-sha256'
+LAUNCHER = '/opt/posta/libexec/posta-owner-ses-v11-supervised-openat.py'
+UNIT = '/etc/systemd/system/posta-owner-ses.service'
+UNIT_MODE = 0o644
+UNIT_LIMIT = 64 * 1024
+PLACEHOLDER = b'@POSTA_OWNER_SES_CREDENTIAL_SOURCE@'
+SOURCE_NAME = re.compile(rb'[A-Za-z0-9][A-Za-z0-9._-]{0,127}')
+# Built from parts: the unselected candidate is read by path here and named by no other script.
+CANDIDATE = SCRIPTS.parent.joinpath('infra', 'aws', 'candidates', 'owner-ses-v11', 'posta-owner-ses.service')
+
+
+def _module(name, path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+PACKAGER = _module('posta_owner_ses_v11_bundle_packager', SCRIPTS / 'package-owner-ses-v11-release.py')
+_require = PACKAGER._require
+
+
+def _strict_json(raw):
+    def pairs(items):
+        out = {}
+        for key, value in items:
+            _require(key not in out)
+            out[key] = value
+        return out
+    try:
+        return json.loads(raw.decode('ascii'), object_pairs_hook=pairs)
+    except (UnicodeDecodeError, ValueError) as error:
+        raise PACKAGER.PackageError('refused') from error
+
+
+def _bundle_files(bundle):
+    """Walk the bundle without following links: exactly manifest.json and the eight pinned files."""
+    bundle = Path(bundle)
+    _require(stat.S_ISDIR(os.lstat(bundle).st_mode))
+    _require(set(os.listdir(bundle)) == {PACKAGER.MANIFEST, PACKAGER.FILES})
+    wanted = {path.lstrip('/') for path, _ in PACKAGER.pins()}
+    directories = {''} | {'/'.join(item.split('/')[:index]) for item in wanted for index in range(1, item.count('/') + 1)}
+    found = {}
+    root = bundle / PACKAGER.FILES
+    _require(stat.S_ISDIR(os.lstat(root).st_mode))
+    stack = [(root, '')]
+    while stack:
+        directory, prefix = stack.pop()
+        for name in sorted(os.listdir(directory)):
+            relative = prefix + name
+            info = os.lstat(directory / name)
+            if stat.S_ISDIR(info.st_mode):
+                _require(relative in directories)
+                stack.append((directory / name, relative + '/'))
+            else:
+                _require(stat.S_ISREG(info.st_mode) and relative in wanted)
+                found['/' + relative] = directory / name
+    _require(set(found) == {'/' + item for item in wanted})
+    return found
+
+
+def verify_bundle(bundle, expected_manifest_sha256):
+    """Return {installed path: bytes} of a bundle the v11 verifier accepts, or raise."""
+    _require(isinstance(expected_manifest_sha256, str) and re.fullmatch(r'[0-9a-f]{64}', expected_manifest_sha256))
+    paths = _bundle_files(bundle)
+    manifest_raw = PACKAGER.read_regular(Path(bundle) / PACKAGER.MANIFEST)
+    _require(hashlib.sha256(manifest_raw).hexdigest() == expected_manifest_sha256)
+    contents = {path: PACKAGER.read_regular(target) for path, target in paths.items()}
+    manifest = _strict_json(manifest_raw)
+    _require(manifest_raw == PACKAGER.canonical(manifest) and manifest == PACKAGER.manifest_for(contents))
+    verifier_class = PACKAGER._load_verifier()
+
+    def reader(path, limit, capture=True):
+        _require(capture and path in paths)
+        info = os.lstat(paths[path])
+        raw = PACKAGER.read_regular(paths[path])
+        # Ownership is root by construction of the install; every other field is the file's own.
+        return raw, (info.st_dev, info.st_ino, 0, 0, info.st_mode, info.st_nlink, len(raw), 0, 0)
+
+    verifier = verifier_class.__new__(verifier_class)
+    verifier.captured = dict(contents)
+    verifier.manifest = {'sources': dict(manifest['sources'])}
+    verifier._closed = False
+    verifier.read_protected = reader
+    verifier._load_helper_contracts()
+    return contents
+
+
+def check_unit(unit, candidate=None):
+    """The unit must be the candidate with only the E4 placeholder replaced by one plain file name."""
+    _require(isinstance(unit, bytes) and 0 < len(unit) <= UNIT_LIMIT)
+    expected = PACKAGER.read_regular(CANDIDATE) if candidate is None else candidate
+    _require(isinstance(expected, bytes) and expected.count(PLACEHOLDER) == 1)
+    before, after = expected.split(PLACEHOLDER)
+    _require(b'@' not in before + after and len(unit) > len(before) + len(after)
+             and unit.startswith(before) and unit.endswith(after))
+    name = unit[len(before):len(unit) - len(after)]
+    _require(SOURCE_NAME.fullmatch(name) is not None and b'..' not in name and b'@' not in unit)
+    return unit
+
+
+def credential_for(handoff_pair_bytes):
+    return (hashlib.sha256(handoff_pair_bytes).hexdigest() + '\n').encode('ascii')
+
+
+DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+
+
+def _check_dir(descriptor, owner):
+    info = os.fstat(descriptor)
+    _require(stat.S_ISDIR(info.st_mode) and info.st_uid == owner and not info.st_mode & 0o022)
+
+
+def _open_chain(root, parts, owner):
+    """Open root, then each component with O_NOFOLLOW|O_DIRECTORY relative to the previous fd."""
+    current = os.open(root, DIR_FLAGS)
+    try:
+        _check_dir(current, owner)
+        for part in parts:
+            following = os.open(part, DIR_FLAGS, dir_fd=current)
+            os.close(current)
+            current = following
+            _check_dir(current, owner)
+        return current
+    except BaseException:
+        os.close(current)
+        raise
+
+
+def _plan(directory, name, value, mode, owner):
+    """'same' when an identical file is in place, 'write' when absent; anything else refuses."""
+    try:
+        descriptor = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK, dir_fd=directory)
+    except FileNotFoundError:
+        return 'write'
+    try:
+        info = os.fstat(descriptor)
+        _require(stat.S_ISREG(info.st_mode) and info.st_uid == owner and info.st_nlink == 1
+                 and stat.S_IMODE(info.st_mode) == mode and info.st_size == len(value))
+        _require(os.read(descriptor, len(value) + 1) == value)
+        return 'same'
+    finally:
+        os.close(descriptor)
+
+
+def _write(directory, name, value, mode, owner):
+    descriptor = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600,
+                         dir_fd=directory)
+    try:
+        offset = 0
+        while offset < len(value):
+            count = os.write(descriptor, value[offset:])
+            _require(count > 0)
+            offset += count
+        if os.geteuid() == 0:
+            os.fchown(descriptor, owner, owner)
+        os.fchmod(descriptor, mode)
+        os.fsync(descriptor)
+        info = os.fstat(descriptor)
+        _require(stat.S_ISREG(info.st_mode) and info.st_uid == owner and info.st_nlink == 1
+                 and info.st_size == len(value) and stat.S_IMODE(info.st_mode) == mode)
+    finally:
+        os.close(descriptor)
+    os.fsync(directory)
+
+
+def install(bundle, expected_manifest_sha256, unit, *, root, owner=0):
+    """Install the verified bundle files, the credential and the unit under ``root``. Returns the paths."""
+    contents = verify_bundle(bundle, expected_manifest_sha256)
+    unit = check_unit(unit)  # always against the reviewed repo candidate, never a caller's
+    modes = dict(PACKAGER.pins())
+    plan = [(path, contents[path], modes[path]) for path in sorted(contents)]
+    plan.append((HANDOFF_PAIR_DIGEST, credential_for(contents[HANDOFF_PAIR]), 0o400))
+    plan.append((UNIT, unit, UNIT_MODE))
+    opened = {}
+    try:
+        steps = []
+        for path, value, mode in plan:
+            parts = path.lstrip('/').split('/')
+            key = tuple(parts[:-1])
+            if key not in opened:
+                opened[key] = _open_chain(str(root), key, owner)
+            steps.append((opened[key], parts[-1], value, mode, _plan(opened[key], parts[-1], value, mode, owner)))
+        for directory, name, value, mode, action in steps:
+            if action == 'write':
+                _write(directory, name, value, mode, owner)
+    finally:
+        for descriptor in opened.values():
+            os.close(descriptor)
+    return [str(Path(root) / path.lstrip('/')) for path, _value, _mode in plan]

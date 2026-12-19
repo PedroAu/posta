@@ -863,6 +863,55 @@ class OwnerSesCustodyDoesNotSpawnTest(unittest.TestCase):
         self.assertIn("RestrictAddressFamilies=AF_UNIX", lines)
         self.assertIn("Restart=no", lines)
 
+    def test_the_v11_bundle_packager_and_installer_never_spawn(self):
+        for name in ("package-owner-ses-v11-release.py", "install-owner-ses-v11-bundle.py"):
+            text = (self.SCRIPTS / name).read_text()
+            # Build-side scripts load sibling modules by path; that is all the guard may find.
+            self.assertLessEqual(set(self.ANALYSIS.spawning_calls(self.SCRIPTS / name)),
+                                 {"import importlib.util", "importlib.util.spec_from_file_location", "exec_module",
+                                  "import ctypes", "reference getattr"}, name)  # ctypes: renameat2 only
+            for word in ("subprocess", "os.system", "Popen", "systemctl", "daemon-reload", "AF_INET", "socket"):
+                self.assertNotIn(word, text, (name, word))
+            self.assertEqual(self.ctypes_use(text), {"installer": [], "packager": self.RENAMEAT2_ONLY}[
+                "packager" if name.startswith("package") else "installer"], name)
+
+    # The only ctypes in the v11 build scripts: one CDLL(None, use_errno=True), one
+    # getattr(..., 'renameat2', None) and ctypes.get_errno(). Anything else (another
+    # CDLL, another getattr, any other ctypes attribute) is a way to call libc.
+    RENAMEAT2_ONLY = ["CDLL(None, use_errno=True)", "get_errno", "getattr(_, 'renameat2', None)"]
+
+    @staticmethod
+    def ctypes_use(text):
+        import ast
+        tree = ast.parse(text)
+        allowed = set()  # the getattr Name of the one allowed call form
+        found = []
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "getattr" \
+                    and len(node.args) == 3 and not node.keywords \
+                    and isinstance(node.args[1], ast.Constant) and node.args[1].value == "renameat2" \
+                    and isinstance(node.args[2], ast.Constant) and node.args[2].value is None:
+                allowed.add(node.func)
+                found.append("getattr(_, 'renameat2', None)")
+            elif isinstance(node, ast.Call) and ast.unparse(node.func) == "ctypes.CDLL":
+                found.append("CDLL(" + ", ".join([ast.unparse(a) for a in node.args]
+                                                 + [f"{k.arg}={ast.unparse(k.value)}" for k in node.keywords]) + ")")
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id == "ctypes" \
+                    and node.attr != "CDLL":
+                found.append(node.attr)
+            elif isinstance(node, ast.Name) and node.id == "getattr" and node not in allowed:
+                found.append("getattr")
+        return sorted(found)
+
+    def test_the_ctypes_allowance_refuses_any_other_libc_call(self):
+        text = (self.SCRIPTS / "package-owner-ses-v11-release.py").read_text()
+        self.assertEqual(self.ctypes_use(text), self.RENAMEAT2_ONLY)
+        for extra in ("\nctypes.CDLL(None).system(b'true')\n", "\ngetattr(ctypes.CDLL(None), 'fork')()\n",
+                      "\nctypes.cdll.LoadLibrary(None)\n", "\nf = getattr\n", "\nctypes.pythonapi\n"):
+            with self.subTest(extra=extra):
+                self.assertNotEqual(self.ctypes_use(text + extra), self.RENAMEAT2_ONLY)
+
     def test_the_guard_notices_a_spawn_added_to_a_custody_module(self):
         for module in ("posta-owner-ses-writer-openat.py", "posta_owner_ses_handoff_pair.py"):
             with tempfile.TemporaryDirectory() as directory:

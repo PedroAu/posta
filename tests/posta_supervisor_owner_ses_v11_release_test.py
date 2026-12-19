@@ -4,6 +4,7 @@ Lab only. Nothing here selects the verifier or the unit from a catalog, manifest
 or role profile (S4b-4 does that). The verifier is built without a real release:
 the helper pins and the fd 35 check are exercised through injected readers.
 """
+import ast
 import hashlib
 import os
 from pathlib import Path
@@ -462,6 +463,19 @@ class NothingReferencesTheV11VerifierYetTest(unittest.TestCase):
         for path in ROOT.joinpath('scripts').iterdir():
             if path.suffix in ('.py', '.mjs') and path.name != 'posta_supervisor_release_v2.py':
                 text = path.read_text(errors='replace')
+                if path.name == 'package-owner-ses-v11-release.py':
+                    # S4b-3b second slice: the inert packager loads the class to read its pins, in one function.
+                    tree = ast.parse(text)
+                    kept = [node for node in tree.body
+                            if not (isinstance(node, ast.FunctionDef) and node.name == '_load_verifier')]
+                    self.assertEqual(len(kept), len(tree.body) - 1)
+                    function = [node for node in tree.body
+                                if isinstance(node, ast.FunctionDef) and node.name == '_load_verifier'][0]
+                    self.assertEqual((function.decorator_list, function.args.defaults, function.args.kw_defaults,
+                                      function.args.args, function.returns), ([], [], [], [], None))
+                    self.assertEqual(len([node for node in ast.walk(function) if isinstance(node, ast.Constant)
+                                          and isinstance(node.value, str) and 'owner-ses-v11' in node.value]), 0)
+                    text = ast.unparse(ast.Module(body=kept, type_ignores=[]))
                 for item in needle:
                     self.assertNotIn(item, text, (path.name, item))
 

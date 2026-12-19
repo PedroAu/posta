@@ -1,0 +1,537 @@
+"""Lot S4b-3b (second slice): inert installer functions for the v11 owner SES sender bundle.
+
+Lab only. Nothing here reaches the installer from a catalog, role profile or the E7 orchestrator.
+"""
+import ast
+import re
+import hashlib
+import importlib.util
+import inspect
+import json
+import os
+from pathlib import Path
+import shutil
+import stat
+import tempfile
+import unittest
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def load(name, relative):
+    spec = importlib.util.spec_from_file_location(name, ROOT / relative)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+INSTALL = load('owner_ses_v11_install_under_test', 'scripts/install-owner-ses-v11-bundle.py')
+PACKAGE = INSTALL.PACKAGER
+LAUNCHER = load('owner_ses_v11_launcher_for_install_test', 'scripts/posta-owner-ses-v11-supervised-openat.py')
+UNIT = ROOT / 'infra/aws/candidates/owner-ses-v11/posta-owner-ses.service'
+INERT_UNIT = ROOT / 'infra/aws/candidates/owner-ses-inert/posta-owner-ses.service'
+HANDOFF = '/opt/posta/libexec/posta_owner_ses_handoff_pair.py'
+CREDENTIAL = '/etc/posta/intake/posta-owner-ses-handoff-pair-sha256'
+PINS = dict(PACKAGE.pins())
+
+
+def resolved_unit():
+    """The candidate with its one E4 placeholder replaced by a fixture file name."""
+    return UNIT.read_bytes().replace(b'@POSTA_OWNER_SES_CREDENTIAL_SOURCE@', b'posta-owner-ses-credentials.fixture')
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.directory = Path(tempfile.mkdtemp(prefix='s4b3b2-install-'))
+        self.addCleanup(shutil.rmtree, self.directory)
+        inputs = self.directory / 'inputs'
+        inputs.mkdir()
+        PACKAGE.collect_inputs(ROOT, inputs)
+        self.bundle = self.directory / 'bundle'
+        self.digest = PACKAGE.build_bundle(inputs, self.bundle)
+        self.root = self.directory / 'host'
+        for path in list(PINS) + [CREDENTIAL, INSTALL.UNIT]:
+            (self.root / path.lstrip('/')).parent.mkdir(parents=True, exist_ok=True)
+        self.owner = os.geteuid()
+
+    def file(self, path):
+        return self.bundle / 'files' / path.lstrip('/')
+
+    def unlock(self, path):
+        for part in (path, *path.parents):
+            if part == self.directory:
+                break
+            os.chmod(part, 0o755 if part.is_dir() else 0o644)
+
+    def install(self, unit=None, digest=None):
+        return INSTALL.install(self.bundle, digest or self.digest, resolved_unit() if unit is None else unit,
+                               root=self.root, owner=self.owner)
+
+    def installed(self):
+        return sorted(path.relative_to(self.root).as_posix() for path in self.root.rglob('*') if path.is_file())
+
+
+class InstallSignatureTest(unittest.TestCase):
+    def test_install_takes_no_caller_candidate(self):
+        # The unit is always compared with the reviewed repo candidate: a caller-supplied
+        # candidate would let any unit through (QA round 2, N1).
+        import inspect
+        self.assertEqual(list(inspect.signature(INSTALL.install).parameters),
+                         ['bundle', 'expected_manifest_sha256', 'unit', 'root', 'owner'])
+
+
+class VerifyBundleTest(Base):
+    def test_the_packaged_bundle_is_accepted_and_returns_the_pinned_bytes(self):
+        contents = INSTALL.verify_bundle(self.bundle, self.digest)
+        self.assertEqual(set(contents), set(PINS))
+        for path, raw in contents.items():
+            self.assertEqual(raw, self.file(path).read_bytes())
+
+    def test_a_wrong_or_malformed_manifest_digest_is_refused(self):
+        for value in ('0' * 64, self.digest.upper(), self.digest[:-1], '', None, 7, self.digest + '\n'):
+            with self.subTest(value=value), self.assertRaises(PACKAGE.PackageError):
+                INSTALL.verify_bundle(self.bundle, value)
+
+    def test_a_tampered_file_is_refused_even_with_the_manifest_digest_unchanged(self):
+        for path in PINS:
+            with self.subTest(path=path):
+                target = self.file(path)
+                self.unlock(target)
+                original = target.read_bytes()
+                target.write_bytes(original + b'#')
+                try:
+                    with self.assertRaises(PACKAGE.PackageError):
+                        INSTALL.verify_bundle(self.bundle, self.digest)
+                finally:
+                    target.write_bytes(original)
+                    os.chmod(target, PINS[path])
+
+    def test_a_changed_mode_is_refused_by_the_verifier(self):
+        for path, mode in PINS.items():
+            for wrong in (0o644, 0o755, 0o400, mode ^ 0o111, mode | 0o022):
+                with self.subTest(path=path, wrong=oct(wrong)):
+                    os.chmod(self.file(path), wrong)
+                    try:
+                        with self.assertRaises(RuntimeError):
+                            INSTALL.verify_bundle(self.bundle, self.digest)
+                    finally:
+                        os.chmod(self.file(path), mode)
+
+    def test_an_extra_missing_or_linked_entry_is_refused(self):
+        files = self.bundle / 'files'
+        for kind in ('file', 'dir', 'symlink', 'nested-file', 'root-file', 'missing', 'swapped-for-link', 'files-link'):
+            with self.subTest(kind=kind):
+                undo = []
+                if kind == 'file':
+                    extra = files / 'opt/posta/libexec/extra.py'
+                    extra.write_bytes(b'x')
+                    undo.append(extra.unlink)
+                elif kind == 'dir':
+                    extra = files / 'etc'
+                    extra.mkdir()
+                    undo.append(extra.rmdir)
+                elif kind == 'symlink':
+                    extra = files / 'opt/posta/libexec/link.py'
+                    extra.symlink_to('posta_owner_ses_pair_peer.py')
+                    undo.append(extra.unlink)
+                elif kind == 'nested-file':
+                    extra = files / 'opt/posta/libexec/sub'
+                    extra.mkdir()
+                    (extra / 'a').write_bytes(b'x')
+                    undo.append(lambda extra=extra: shutil.rmtree(extra))
+                elif kind == 'root-file':
+                    extra = self.bundle / 'extra.json'
+                    extra.write_bytes(b'{}')
+                    undo.append(extra.unlink)
+                elif kind == 'missing':
+                    target = self.file(HANDOFF)
+                    saved = target.read_bytes()
+                    target.unlink()
+                    undo.append(lambda target=target, saved=saved: (target.write_bytes(saved), os.chmod(target, PINS[HANDOFF])))
+                elif kind == 'swapped-for-link':
+                    target = self.file(HANDOFF)
+                    saved = target.read_bytes()
+                    target.unlink()
+                    elsewhere = self.directory / 'elsewhere'
+                    elsewhere.write_bytes(saved)
+                    target.symlink_to(elsewhere)
+                    undo.append(lambda target=target, saved=saved: (target.unlink(), target.write_bytes(saved),
+                                                                    os.chmod(target, PINS[HANDOFF])))
+                else:
+                    moved = self.directory / 'real-files'
+                    files.rename(moved)
+                    files.symlink_to(moved)
+                    undo.append(lambda moved=moved: (files.unlink(), moved.rename(files)))
+                try:
+                    with self.assertRaises((PACKAGE.PackageError, OSError)):
+                        INSTALL.verify_bundle(self.bundle, self.digest)
+                finally:
+                    for action in undo:
+                        action()
+        INSTALL.verify_bundle(self.bundle, self.digest)
+
+    def test_a_hard_linked_file_is_refused(self):
+        os.link(self.file(HANDOFF), self.directory / 'second-name')
+        with self.assertRaises((PACKAGE.PackageError, RuntimeError)):
+            INSTALL.verify_bundle(self.bundle, self.digest)
+
+    def test_a_consistently_rewritten_manifest_is_refused_when_it_is_not_the_approved_one(self):
+        manifest = json.loads((self.bundle / 'manifest.json').read_bytes())
+        manifest['sources'][HANDOFF] = '0' * 64
+        self.unlock(self.bundle / 'manifest.json')
+        (self.bundle / 'manifest.json').write_bytes(PACKAGE.canonical(manifest))
+        with self.assertRaises(PACKAGE.PackageError):
+            INSTALL.verify_bundle(self.bundle, self.digest)
+        # Even when the attacker also supplies the digest of the rewritten manifest the bytes disagree.
+        new = hashlib.sha256((self.bundle / 'manifest.json').read_bytes()).hexdigest()
+        with self.assertRaises(PACKAGE.PackageError):
+            INSTALL.verify_bundle(self.bundle, new)
+
+    def test_manifest_shape_variants_are_refused_even_with_their_own_digest(self):
+        good = json.loads((self.bundle / 'manifest.json').read_bytes())
+        variants = {
+            'extra-key': {**good, 'x': 1},
+            'wrong-protocol': {**good, 'protocol': 'OTHER'},
+            'dropped-source': {**good, 'sources': {k: v for k, v in good['sources'].items() if k != HANDOFF}},
+            'extra-source': {**good, 'sources': {**good['sources'], '/opt/posta/libexec/extra.py': '1' * 64}},
+            'wrong-mode-field': {**good, 'files': [{**item, 'mode': '0777'} for item in good['files']]},
+        }
+        self.unlock(self.bundle / 'manifest.json')
+        original = (self.bundle / 'manifest.json').read_bytes()
+        for name, value in variants.items():
+            with self.subTest(name=name):
+                raw = PACKAGE.canonical(value)
+                (self.bundle / 'manifest.json').write_bytes(raw)
+                with self.assertRaises(PACKAGE.PackageError):
+                    INSTALL.verify_bundle(self.bundle, hashlib.sha256(raw).hexdigest())
+        for name, raw in {'not-canonical': json.dumps(good, indent=2).encode(), 'duplicate-key':
+                          original.replace(b'{"files"', b'{"protocol":"x","files"', 1), 'garbage': b'{', 'non-ascii': b'\xff'}.items():
+            with self.subTest(name=name):
+                (self.bundle / 'manifest.json').write_bytes(raw)
+                with self.assertRaises(PACKAGE.PackageError):
+                    INSTALL.verify_bundle(self.bundle, hashlib.sha256(raw).hexdigest())
+
+    def test_the_v11_verifier_decides_and_a_refusal_there_refuses_the_install_before_any_write(self):
+        class Refusing(PACKAGE._load_verifier()):
+            def _load_helper_contracts(self):
+                raise RuntimeError('refused')
+        with patch.object(PACKAGE, '_load_verifier', lambda: Refusing):
+            with self.assertRaises(RuntimeError):
+                self.install()
+        self.assertEqual(self.installed(), [])
+
+    def test_the_verifier_used_is_the_v11_class_not_the_parent(self):
+        seen = []
+        cls = PACKAGE._load_verifier()
+
+        class Spy(cls):
+            def _load_helper_contracts(self):
+                seen.append(type(self).helper_pins)
+                return super()._load_helper_contracts()
+        with patch.object(PACKAGE, '_load_verifier', lambda: Spy):
+            INSTALL.verify_bundle(self.bundle, self.digest)
+        self.assertEqual(len(seen), 1)
+        self.assertEqual(dict(seen[0]), PINS)
+
+
+class UnitTest(Base):
+    def test_the_candidate_as_it_is_still_carries_the_e4_placeholder_and_is_refused(self):
+        with self.assertRaises(PACKAGE.PackageError):
+            INSTALL.check_unit(UNIT.read_bytes())
+        with self.assertRaises(PACKAGE.PackageError):
+            self.install(unit=UNIT.read_bytes())
+        self.assertEqual(self.installed(), [])
+
+    def test_the_resolved_candidate_is_accepted(self):
+        self.assertEqual(INSTALL.check_unit(resolved_unit()), resolved_unit())
+
+    def test_any_left_over_token_is_refused_wherever_it_sits(self):
+        base = resolved_unit()
+        for token in (b'@POSTA_X@', b'@a@', b'@lower.case-1@', b'@POSTA_OWNER_SES_CREDENTIAL_SOURCE@', b'@%@',
+                      b'@A B@', b'@@', b'@', b'@POSTA\\\nX@'):
+            for where in ('start', 'end', 'comment', 'value', 'source'):
+                unit = {'start': token + b'\n' + base, 'end': base + b'\n' + token,
+                        'comment': base + b'\n# ' + token + b'\n',
+                        'value': base.replace(b'PrivateNetwork=yes', b'PrivateNetwork=' + token),
+                        'source': UNIT.read_bytes().replace(b'@POSTA_OWNER_SES_CREDENTIAL_SOURCE@', token)}[where]
+                with self.subTest(token=token, where=where), self.assertRaises(PACKAGE.PackageError):
+                    INSTALL.check_unit(unit)
+
+    def test_the_evil_units_the_qa_found_are_refused(self):
+        launcher = INSTALL.LAUNCHER.encode()
+        base = resolved_unit()
+        exec_line = b'ExecStart=/usr/bin/python3 -I -B ' + launcher
+        evil = {
+            'shell-wrapper': base.replace(exec_line, b'ExecStart=/bin/sh -c "exec /tmp/evil" /usr/bin/python3 -I -B ' + launcher),
+            'exec-start-pre': base.replace(exec_line, b'ExecStartPre=+/tmp/evil\n' + exec_line),
+            'two-line-root': b'[Service]\nUser=root\n' + exec_line + b'\n',
+            'launcher-in-description': b'[Service]\nDescription=' + launcher + b'\nExecStart=/bin/true\n',
+            'hardening-dropped': base.replace(b'PrivateNetwork=yes', b'PrivateNetwork=no'),
+            'af-inet-added': base.replace(b'RestrictAddressFamilies=AF_UNIX', b'RestrictAddressFamilies=AF_UNIX AF_INET'),
+            'appended-line': base + b'ExecStartPost=/tmp/evil\n',
+            'trailing-newline-less': base.rstrip(b'\n'),
+            'inert-unit': INERT_UNIT.read_bytes(),
+        }
+        for name, unit in evil.items():
+            with self.subTest(name=name):
+                self.assertNotEqual(unit, base)
+                with self.assertRaises(PACKAGE.PackageError):
+                    INSTALL.check_unit(unit)
+                with self.assertRaises(PACKAGE.PackageError):
+                    self.install(unit=unit)
+                self.assertEqual(self.installed(), [])
+
+    def test_only_a_plain_file_name_may_replace_the_placeholder(self):
+        source = UNIT.read_bytes()
+        for good in (b'posta-owner-ses-credentials.fixture', b'a', b'A_1.b-c'):
+            INSTALL.check_unit(source.replace(b'@POSTA_OWNER_SES_CREDENTIAL_SOURCE@', good))
+        for bad in (b'', b'../x', b'a/../b', b'a..b', b'/abs', b'a b', b'a\tb', b'a\nExecStartPre=/x', b'-x', b'.hidden',
+                    b'a/b', b'x' * 129, b'\xc3\xa9', b'a@b'):
+            with self.subTest(bad=bad), self.assertRaises(PACKAGE.PackageError):
+                INSTALL.check_unit(source.replace(b'@POSTA_OWNER_SES_CREDENTIAL_SOURCE@', bad))
+
+    def test_the_comparison_candidate_must_have_exactly_one_placeholder_and_no_other_at_sign(self):
+        for candidate in (b'x', UNIT.read_bytes() + b'@POSTA_OWNER_SES_CREDENTIAL_SOURCE@', UNIT.read_bytes() + b'@',
+                          'text'):
+            with self.subTest(candidate=str(candidate)[:20]), self.assertRaises(PACKAGE.PackageError):
+                INSTALL.check_unit(resolved_unit(), candidate)
+
+    def test_the_unit_that_is_not_bytes_or_is_oversized_is_refused(self):
+        for unit in ('text', None, b'', resolved_unit() + b'#' * INSTALL.UNIT_LIMIT):
+            with self.subTest(unit=str(unit)[:20]), self.assertRaises(PACKAGE.PackageError):
+                INSTALL.check_unit(unit)
+
+    def test_the_launcher_path_matches_the_unit_candidate_and_the_pin(self):
+        self.assertIn(INSTALL.LAUNCHER, PINS)
+        self.assertEqual(INSTALL.LAUNCHER, LAUNCHER.LAUNCHER)
+        self.assertIn(b'ExecStart=/usr/bin/python3 -I -B ' + INSTALL.LAUNCHER.encode(), UNIT.read_bytes())
+
+
+class InstallTest(Base):
+    def test_installs_the_eight_files_the_credential_and_the_unit_with_the_expected_modes(self):
+        paths = self.install()
+        self.assertEqual(len(paths), 10)
+        for path, mode in PINS.items():
+            target = self.root / path.lstrip('/')
+            self.assertEqual(target.read_bytes(), self.file(path).read_bytes())
+            self.assertEqual(stat.S_IMODE(target.stat().st_mode), mode)
+        unit = self.root / INSTALL.UNIT.lstrip('/')
+        self.assertEqual(unit.read_bytes(), resolved_unit())
+        self.assertEqual(stat.S_IMODE(unit.stat().st_mode), 0o644)
+        self.assertEqual(len(self.installed()), 10)
+
+    def test_the_unit_mode_is_the_one_the_launcher_and_the_supervisor_require(self):
+        text = (ROOT / 'scripts/posta-owner-ses-v11-supervised-openat.py').read_text()
+        match = re.search(r"base\._open_absolute_file\(UNIT_PATH, \(0,\), (0o[0-7]+), ", text)
+        self.assertEqual(int(match.group(1), 8), INSTALL.UNIT_MODE)
+        self.assertEqual(LAUNCHER.UNIT_PATH, INSTALL.UNIT)
+        release = (ROOT / 'scripts/posta_supervisor_release_v2.py').read_text()
+        self.assertIn('0o644', release)
+
+    def test_an_ancestor_symlink_cannot_redirect_a_write_out_of_root(self):
+        outside = self.directory / 'outside'
+        outside.mkdir()
+        shutil.move(self.root / 'etc', outside / 'etc')
+        (self.root / 'etc').symlink_to(outside / 'etc')
+        with self.assertRaises(OSError):
+            self.install()
+        self.assertEqual([p for p in outside.rglob('*') if p.is_file()], [])
+        self.assertEqual(self.installed(), [])
+
+    def test_a_symlinked_root_or_a_symlinked_middle_component_is_refused(self):
+        link = self.directory / 'rootlink'
+        link.symlink_to(self.root)
+        with self.assertRaises(OSError):
+            INSTALL.install(self.bundle, self.digest, resolved_unit(), root=link, owner=self.owner)
+        moved = self.directory / 'moved-opt'
+        (self.root / 'opt/posta').rename(moved)
+        (self.root / 'opt/posta').symlink_to(moved)
+        with self.assertRaises(OSError):
+            self.install()
+        self.assertEqual([p for p in moved.rglob('*') if p.is_file()], [])
+
+    def test_a_foreign_owned_or_group_writable_directory_anywhere_in_the_chain_is_refused(self):
+        with self.assertRaises(PACKAGE.PackageError):
+            INSTALL.install(self.bundle, self.digest, resolved_unit(), root=self.root, owner=self.owner + 1)
+        self.assertEqual(self.installed(), [])
+        for relative in ('', 'opt', 'opt/posta', 'etc', 'etc/posta'):
+            with self.subTest(relative=relative):
+                directory = self.root / relative
+                os.chmod(directory, 0o775)
+                try:
+                    with self.assertRaises(PACKAGE.PackageError):
+                        self.install()
+                finally:
+                    os.chmod(directory, 0o755)
+                self.assertEqual(self.installed(), [])
+
+    def test_a_differing_existing_target_anywhere_leaves_nothing_written(self):
+        for path in list(PINS) + [CREDENTIAL, INSTALL.UNIT]:
+            with self.subTest(path=path):
+                shutil.rmtree(self.root)
+                for item in list(PINS) + [CREDENTIAL, INSTALL.UNIT]:
+                    (self.root / item.lstrip('/')).parent.mkdir(parents=True, exist_ok=True)
+                target = self.root / path.lstrip('/')
+                target.write_bytes(b'other')
+                os.chmod(target, 0o644)
+                with self.assertRaises(RuntimeError):
+                    self.install()
+                self.assertEqual(self.installed(), [path.lstrip('/')])
+                self.assertEqual(target.read_bytes(), b'other')
+
+    def test_an_existing_file_of_the_same_size_but_other_bytes_is_refused_and_nothing_is_written(self):
+        self.install()
+        for path in list(PINS) + [CREDENTIAL, INSTALL.UNIT]:
+            with self.subTest(path=path):
+                target = self.root / path.lstrip('/')
+                original, mode = target.read_bytes(), stat.S_IMODE(target.stat().st_mode)
+                os.chmod(target, 0o600)
+                target.write_bytes(original[:-1] + bytes([original[-1] ^ 1]))
+                os.chmod(target, mode)
+                other = self.root / HANDOFF.lstrip('/') if path != HANDOFF else self.root / CREDENTIAL.lstrip('/')
+                other.unlink()
+                try:
+                    with self.assertRaises(RuntimeError):
+                        self.install()
+                    self.assertFalse(other.exists())
+                finally:
+                    os.chmod(target, 0o600)
+                    target.write_bytes(original)
+                    os.chmod(target, mode)
+                    self.install()
+
+    def test_the_write_never_replaces_a_file_that_appeared_after_the_plan(self):
+        self.install()
+        with patch.object(INSTALL, '_plan', lambda *args: 'write'):
+            with self.assertRaises(FileExistsError):
+                self.install()
+
+    def test_an_existing_identical_file_with_another_mode_is_refused_and_nothing_else_is_written(self):
+        self.install()
+        unit = self.root / INSTALL.UNIT.lstrip('/')
+        os.chmod(unit, 0o444)
+        credential = self.root / CREDENTIAL.lstrip('/')
+        credential.unlink()
+        with self.assertRaises(RuntimeError):
+            self.install()
+        self.assertFalse(credential.exists())
+
+    def test_the_credential_equals_the_pinned_handoff_pair_digest(self):
+        self.install()
+        credential = self.root / CREDENTIAL.lstrip('/')
+        pinned = json.loads((self.bundle / 'manifest.json').read_bytes())['sources'][HANDOFF]
+        repo = hashlib.sha256((ROOT / 'scripts/posta_owner_ses_handoff_pair.py').read_bytes()).hexdigest()
+        self.assertEqual(credential.read_bytes(), (pinned + '\n').encode('ascii'))
+        self.assertEqual(pinned, repo)
+        self.assertEqual(pinned, hashlib.sha256((self.root / HANDOFF.lstrip('/')).read_bytes()).hexdigest())
+        self.assertEqual(stat.S_IMODE(credential.stat().st_mode), 0o400)
+        self.assertEqual(INSTALL.credential_for(b'x'), (hashlib.sha256(b'x').hexdigest() + '\n').encode())
+        self.assertEqual(CREDENTIAL, INSTALL.HANDOFF_PAIR_DIGEST)
+
+    def test_the_launcher_reads_the_installed_credential_back_as_the_pinned_digest(self):
+        self.install()
+        directory = os.open(self.root / CREDENTIAL.lstrip('/').rsplit('/', 1)[0], os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            self.assertEqual(LAUNCHER._credential_digest(directory, 'posta-owner-ses-handoff-pair-sha256'),
+                             hashlib.sha256((ROOT / 'scripts/posta_owner_ses_handoff_pair.py').read_bytes()).hexdigest())
+        finally:
+            os.close(directory)
+
+    def test_the_credential_name_and_path_are_the_ones_the_unit_loads(self):
+        line = ('LoadCredential=posta-owner-ses-handoff-pair-sha256:' + CREDENTIAL).encode()
+        self.assertIn(line, UNIT.read_bytes().splitlines())
+
+    def test_is_idempotent(self):
+        self.install()
+        before = {path: (self.root / path).stat().st_ino for path in self.installed()}
+        self.install()
+        self.assertEqual(before, {path: (self.root / path).stat().st_ino for path in self.installed()})
+
+    def test_an_existing_different_file_is_never_replaced(self):
+        for path in list(PINS) + [CREDENTIAL, INSTALL.UNIT]:
+            with self.subTest(path=path):
+                shutil.rmtree(self.root)
+                for item in list(PINS) + [CREDENTIAL, INSTALL.UNIT]:
+                    (self.root / item.lstrip('/')).parent.mkdir(parents=True, exist_ok=True)
+                target = self.root / path.lstrip('/')
+                target.write_bytes(b'other')
+                os.chmod(target, 0o444)
+                with self.assertRaises(RuntimeError):
+                    self.install()
+                self.assertEqual(target.read_bytes(), b'other')
+
+    def test_a_bad_bundle_unit_or_digest_writes_nothing(self):
+        os.chmod(self.file(HANDOFF), 0o644)
+        with self.assertRaises(RuntimeError):
+            self.install()
+        os.chmod(self.file(HANDOFF), PINS[HANDOFF])
+        with self.assertRaises(PACKAGE.PackageError):
+            self.install(digest='1' * 64)
+        with self.assertRaises(PACKAGE.PackageError):
+            self.install(unit=UNIT.read_bytes())
+        self.assertEqual(self.installed(), [])
+
+    def test_a_missing_or_unsafe_destination_directory_refuses_before_any_write(self):
+        shutil.rmtree(self.root / 'etc/systemd')
+        with self.assertRaises(OSError):
+            self.install()
+        self.assertEqual(self.installed(), [])
+        (self.root / 'etc/systemd/system').mkdir(parents=True)
+        os.chmod(self.root / 'etc/systemd/system', 0o777)
+        with self.assertRaises(PACKAGE.PackageError):
+            self.install()
+        self.assertEqual(self.installed(), [])
+
+    def test_a_symlinked_destination_is_refused(self):
+        target = self.root / HANDOFF.lstrip('/')
+        elsewhere = self.directory / 'elsewhere'
+        elsewhere.write_bytes(b'x')
+        target.symlink_to(elsewhere)
+        with self.assertRaises((RuntimeError, OSError)):
+            self.install()
+        self.assertEqual(elsewhere.read_bytes(), b'x')
+
+
+class InertTest(unittest.TestCase):
+    def test_install_has_no_default_root_and_the_module_is_not_a_command(self):
+        parameter = inspect.signature(INSTALL.install).parameters['root']
+        self.assertIs(parameter.default, inspect.Parameter.empty)
+        self.assertEqual(parameter.kind, inspect.Parameter.KEYWORD_ONLY)
+        text = (ROOT / 'scripts/install-owner-ses-v11-bundle.py').read_text()
+        tree = ast.parse(text)
+        self.assertEqual([node.name for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == 'main'], [])
+        self.assertNotIn('__main__', text)
+        self.assertNotIn('sys.argv', text)
+
+    def test_the_installer_spawns_nothing_and_touches_no_service_manager(self):
+        text = (ROOT / 'scripts/install-owner-ses-v11-bundle.py').read_text()
+        tree = ast.parse(text)
+        imported = set()
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                imported |= {alias.name.split('.')[0] for alias in node.names}
+            elif isinstance(node, ast.ImportFrom):
+                imported.add((node.module or '').split('.')[0])
+        self.assertEqual(imported - {'hashlib', 'importlib', 'json', 'os', 'pathlib', 're', 'stat'}, set())
+        for word in ('subprocess', 'systemctl', 'daemon-reload', 'os.system', 'Popen'):
+            self.assertNotIn(word, text)
+
+    def test_neither_the_catalog_nor_the_orchestrator_nor_prepare_reaches_the_new_pieces(self):
+        for name in ('posta_release_catalog.py', 'install-release-bundle.py', 'build-release-bundle.py',
+                     'prepare-supervisor-integrity.py', 'install-owner-ses-inert-release.py',
+                     'install-owner-ses-release.py', 'posta-supervisor-operational-v2.py'):
+            text = (ROOT / 'scripts' / name).read_text()
+            for word in ('install-owner-ses-v11', 'package-owner-ses-v11', 'owner-ses-v11/', 'handoff-pair-sha256',
+                         'SupervisedOwnerSesV11'):
+                self.assertNotIn(word, text, (name, word))
+
+    def test_the_catalog_still_selects_the_inert_sender(self):
+        catalog = load('catalog_for_v11_install_test', 'scripts/posta_release_catalog.py')
+        sender = catalog.CATALOG['owner-ses']
+        self.assertEqual(sender['packager'], 'scripts/package-owner-ses-inert-release.py')
+        self.assertNotIn('owner-ses-v11', json.dumps(catalog.CATALOG))
+
+
+if __name__ == '__main__':
+    unittest.main()

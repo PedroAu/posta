@@ -27,8 +27,8 @@ LoadCredential=posta-owner-ses-config-sha256:/etc/posta/intake/posta-owner-ses-c
 # with the provisioned SES credential file. The placeholder is an absolute path
 # that never exists, so left as is the unit fails at the credentials step
 # (243/CREDENTIALS). A bare token would not: systemd would look it up as a
-# credential name and start the unit without it. The installer must also refuse
-# any @...@ token left in an installed unit (S4b-4).
+# credential name and start the unit without it. The inert installer function
+# also refuses any token between two at-signs left in the unit text.
 LoadCredential=posta-owner-ses-credentials:/etc/posta/intake/@POSTA_OWNER_SES_CREDENTIAL_SOURCE@
 LoadCredential=posta-owner-ses-pair-peer-sha256:/etc/posta/intake/posta-owner-ses-pair-peer-sha256
 LoadCredential=posta-owner-ses-handoff-pair-sha256:/etc/posta/intake/posta-owner-ses-handoff-pair-sha256
