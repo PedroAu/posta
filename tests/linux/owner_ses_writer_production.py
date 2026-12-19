@@ -69,9 +69,12 @@ EXPECTED = {
               'report': 'written',
               'result': {'outcome': 'uncertain', 'messageId': None, 'status': None, 'reason': 'transport'},
               'node': NODE, 'netAudit': False},
-    # The listener is on loopback while the endpoint is 52.94.0.10: the audit
-    # hook, not the listener, proves that no INET socket and no connect exist.
-    'production': {'writer': 'refused', 'reason': 'veto-owner-absent', 'exit': 1, 'connections': 0, 'records': 0,
+    # Production now reaches the veto and the connect. The listener is on
+    # loopback while the endpoint is 52.94.0.10: the audit hook (CONNECT_AUDIT)
+    # fails the connect with ENETUNREACH and kills any sendmsg, bind, sendto or
+    # lookup, so nothing can leave and the writer refuses at connect, before the
+    # challenge (exactly what `--network none` does without the hook).
+    'production': {'writer': 'refused', 'reason': 'connect', 'exit': 1, 'connections': 0, 'records': 0,
                    'report': None, 'result': None, 'node': NODE, 'netAudit': True},
 }
 # Runs the writer's real __main__ under an audit hook that kills the process
@@ -91,8 +94,25 @@ runpy.run_path(%r, run_name='__main__')
 """
 
 
-def audited(path):
-    return [sys.executable, '-I', '-B', '-c', AUDIT % str(path)]
+# Production variant: the connect itself fails with ENETUNREACH (no packet is
+# ever sent, with or without a network namespace); every other way out kills.
+CONNECT_AUDIT = r"""
+import os, sys
+def _hook(event, args):
+    if event == 'socket.connect':
+        raise OSError(101, 'ENETUNREACH (audit hook)')
+    if event in ('socket.bind', 'socket.sendto', 'socket.sendmsg', 'socket.getaddrinfo',
+                 'socket.gethostbyname', 'socket.gethostbyaddr', 'socket.getnameinfo'):
+        os.write(2, ('NET-AUDIT ' + event + '\n').encode())
+        os._exit(77)
+sys.addaudithook(_hook)
+import runpy
+runpy.run_path(%r, run_name='__main__')
+"""
+
+
+def audited(path, template=AUDIT):
+    return [sys.executable, '-I', '-B', '-c', template % str(path)]
 
 
 def load(name, path):
@@ -272,7 +292,8 @@ def run(scenario, node):
         free_target(target)
         os.dup2(fd, target, inheritable=True)
     expected = EXPECTED[scenario]
-    command = audited(WRITER) if expected['netAudit'] else [sys.executable, '-I', '-B', str(WRITER)]
+    command = (audited(WRITER, CONNECT_AUDIT if production else AUDIT) if expected['netAudit']
+               else [sys.executable, '-I', '-B', str(WRITER)])
     broken = scenario == 'broken-stderr'
     if broken:
         stderr_read, stderr_target = os.pipe()
@@ -392,15 +413,20 @@ def expected():
 
 
 def audit_selftest():
-    """The audit wrapper itself: an INET socket or a name lookup must end in 77."""
+    """The audit wrappers: an INET socket or a lookup ends in 77; in production the connect fails with ENETUNREACH."""
     results = {}
+    refused = ('import socket\nc = socket.socket()\n'
+               'try:\n    c.connect(("52.94.0.10", 443))\nexcept OSError as error:\n    raise SystemExit(0 if error.errno == 101 else 5)\n'
+               'raise SystemExit(6)\n')
     with tempfile.TemporaryDirectory() as directory:
-        for name, code in (('inet', 'import socket\nsocket.socket(socket.AF_INET, socket.SOCK_STREAM)\n'),
-                           ('lookup', 'import socket\nsocket.getaddrinfo("127.0.0.1", 443)\n'),
-                           ('unix', 'import socket\nsocket.socketpair()\n')):
+        for name, code, template in (('inet', 'import socket\nsocket.socket(socket.AF_INET, socket.SOCK_STREAM)\n', AUDIT),
+                                     ('lookup', 'import socket\nsocket.getaddrinfo("127.0.0.1", 443)\n', AUDIT),
+                                     ('unix', 'import socket\nsocket.socketpair()\n', AUDIT),
+                                     ('connect-fails', refused, CONNECT_AUDIT),
+                                     ('connect-sendmsg', 'import socket\nsocket.socket().sendmsg([b"x"])\n', CONNECT_AUDIT)):
             path = Path(directory, name + '.py')
             path.write_text(code)
-            results[name] = subprocess.run(audited(path), capture_output=True, timeout=20).returncode
+            results[name] = subprocess.run(audited(path, template), capture_output=True, timeout=20).returncode
     print(json.dumps(results, sort_keys=True))
 
 

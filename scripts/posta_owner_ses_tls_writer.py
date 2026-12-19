@@ -15,10 +15,14 @@ separate dependencies.
 
 Lot S3: production entry (`main`, run as ``__main__``)
 ------------------------------------------------------
-The entry is reachable in production but inert: it refuses (fail closed) as
-long as the supervisor veto owner (lot S4: F_WRLCK arbitration, armed record,
-HMAC challenge answered by the supervisor) is absent. Only the lab boundary
-(`in_fixture`) can reach `deliver`, through the HMAC challenge test double.
+Since lot S4b-2 the entry reaches `deliver` in production too: it uses
+`SupervisorChallengeVeto` (constructible only in production, never in the
+fixture), and the endpoint must be a pinned global IPv4 literal on port 443,
+checked before the handoff read and before any TLS state, socket or lock.
+The lab boundary (`in_fixture`) uses `HmacChallengeVeto` with loopback only.
+Both classes share one wire. No byte leaves before the supervisor veto owner
+(lot S4b-1) answers the HMAC challenge on fd 36 with a clear authorization
+that it recorded first.
 
 Command line: exactly ``/usr/bin/python3 -I -B
 /opt/posta/libexec/posta_owner_ses_tls_writer.py`` with no argument.
@@ -74,7 +78,7 @@ installed by the supervisor broker in S4, never by systemd itself):
   35 handoff      AF_UNIX SOCK_SEQPACKET, writer end of the pair the Node sender
                   created in its own network namespace. SO_PEERCRED must be the
                   configured sender uid/gid. One frame, then EOF.
-  36 control      AF_UNIX SOCK_SEQPACKET to the coordinator: E2 challenge and
+  36 control      AF_UNIX SOCK_SEQPACKET to the supervisor veto owner: E2 challenge and
                   answer, E2 write report, then the S3 result frame.
   37 arbitration  O_RDONLY regular file, the arbitration inode at
                   arbitrationPath (E2 F_RDLCK veto section).
@@ -83,10 +87,10 @@ installed by the supervisor broker in S4, never by systemd itself):
                   with the veto owner, head: 64 hex journal head}. Closed after
                   it is read.
 
-Writer -> coordinator result channel (fd 36, one SEQPACKET datagram each,
+Writer -> supervisor veto owner result channel (fd 36, one SEQPACKET datagram each,
 canonical JSON, `mac` = HMAC-SHA256(key, canonical value without mac)):
   1. challenge  POSTA_OWNER_SES_FIRST_WRITE_V1 (E2, unchanged, unsigned).
-  2. answer     coordinator -> writer, E2 shape: the challenge plus coverage,
+  2. answer     veto owner -> writer, E2 shape: the challenge plus coverage,
                 pending, veto and mac. Late or different answers refuse.
   3. report     E2: the challenge plus result (written|partial|failed|refused)
                 and sent, signed. Sent right after the single sendmsg; the
@@ -99,7 +103,7 @@ canonical JSON, `mac` = HMAC-SHA256(key, canonical value without mac)):
   accepted means HTTP 200 with a body that is exactly {"MessageId": id}.
   Anything else after a possible start is uncertain. A missing report or
   result is uncertain too. No challenge means no byte left. The writer is
-  single use and never resends; reconciliation belongs to the coordinator.
+  single use and never resends; reconciliation belongs to the supervisor veto owner.
 
 Exit status: 0 accepted, 2 uncertain, 1 refused or unavailable, computed
 before the diagnostic and then delivered with os._exit (no interpreter
@@ -587,9 +591,14 @@ def _pinnable(text, mode):
         return False
     if address.version != 4 or str(address) != text:
         return False
-    # Production: global only. Lab: loopback only, never a global or private
-    # address, so a lab run can never reach the real service.
-    return address.is_global if mode == 'production' else mode == 'test' and address.is_loopback
+    # Production: global unicast only (loopback, private, link-local, CGNAT,
+    # unspecified, multicast and reserved ranges all refuse; IPv6 and its
+    # mapped/compatible forms never reach here). Lab: loopback only, never a
+    # global or private address, so a lab run can never reach the real service.
+    if mode == 'production':
+        return (address.is_global and not (address.is_loopback or address.is_private or address.is_link_local
+                                           or address.is_unspecified or address.is_multicast or address.is_reserved))
+    return mode == 'test' and address.is_loopback
 
 
 def parse_config(raw, mode, *, own_ids):
@@ -761,12 +770,14 @@ def parse_production_handoff(frame, server_name, owner, from_address, app_url, c
     return identity, request
 
 
-class HmacChallengeVeto:
-    """Writer side of the E2 challenge, answered in the lab by a test double of
-    the S4 supervisor veto owner. Constructible only inside the lab boundary."""
+class _ChallengeVeto:
+    """The one wire of the E2 challenge, shared by the lab double and the
+    production class so that both are byte-identical: challenge, answer and
+    signed report on fd 36, then the S3 result frame. Not constructible on its
+    own: a subclass decides where it may exist."""
 
     def __init__(self, control, key, head):
-        _require(in_fixture() and isinstance(key, bytes) and len(key) == 32 and _hex64(head))
+        _require(type(self) is not _ChallengeVeto and isinstance(key, bytes) and len(key) == 32 and _hex64(head))
         self.control, self.key, self.head = _seqpacket(control), key, head
         self.started = False
 
@@ -800,11 +811,29 @@ class HmacChallengeVeto:
             pass  # A missing result is uncertain for the coordinator.
 
 
+class HmacChallengeVeto(_ChallengeVeto):
+    """Writer side of the E2 challenge, answered in the lab by a test double of
+    the S4 supervisor veto owner. Constructible only inside the lab boundary."""
+
+    def __init__(self, control, key, head):
+        _require(in_fixture())
+        super().__init__(control, key, head)
+
+
+class SupervisorChallengeVeto(_ChallengeVeto):
+    """Writer side of the E2 challenge in production: the peer on fd 36 is the
+    supervisor veto owner (this file never imports it). Same wire as the lab
+    double. Constructible only in production mode and never inside the lab
+    boundary."""
+
+    def __init__(self, control, key, head, *, mode):
+        _require(mode == 'production' and not in_fixture())
+        super().__init__(control, key, head)
+
+
 def resolve_veto_owner(mode, control, key, head):
     if mode == 'production':
-        # Lot S4 builds the supervisor veto owner. Until then production is
-        # reachable but refuses here, before any TCP socket exists.
-        raise Refused('veto-owner-absent')
+        return SupervisorChallengeVeto(control, key, head, mode=mode)
     _refuse_unless(mode == 'test' and in_fixture(), 'veto-owner-absent')
     return HmacChallengeVeto(control, key, head)
 
@@ -916,11 +945,15 @@ def deliver(*, veto, gate, control, handoff, endpoint, pinned, server_name, ca_d
     `descriptors` are the descriptors that must still be open, besides the
     outbound socket, at the final re-check (the handoff is closed by then).
     """
-    _require(isinstance(veto, HmacChallengeVeto) and in_fixture())
+    production = isinstance(veto, SupervisorChallengeVeto)
+    _require((production and not in_fixture()) or (isinstance(veto, HmacChallengeVeto) and in_fixture()))
     host, port = endpoint
-    # Lab only (the veto is the lab test double): a pinned loopback literal.
-    _require(isinstance(host, str) and host in pinned and _pinnable(host, 'test')
-             and type(port) is int and 0 < port < 65536)
+    # Production: a pinned global unicast literal on 443. Lab (the veto is the
+    # lab test double): a pinned loopback literal. Refused before any TLS
+    # state, socket or lock exists.
+    mode = 'production' if production else 'test'
+    _require(isinstance(host, str) and host in pinned and _pinnable(host, mode)
+             and type(port) is int and (port == 443 if production else 0 < port < 65536))
     _require(isinstance(gate, ArbitrationGate) and _single_threaded())
     _seqpacket(control)
     _seqpacket(handoff)

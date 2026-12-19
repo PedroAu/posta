@@ -154,7 +154,8 @@ class UnitCandidateTest(unittest.TestCase):
         raw = UNIT.read_text()
         lines = [line for line in raw.splitlines() if line and not line.startswith('#')]
         for expected in ('User=posta-owner-ses-writer', 'Group=posta-owner-ses-writer',
-                         'RestrictAddressFamilies=AF_INET AF_INET6', 'IPAddressDeny=any',
+                         'RestrictAddressFamilies=AF_INET', 'ProtectProc=invisible', 'ProcSubset=pid',
+                         'IPAddressDeny=any',
                          'IPAddressAllow=@POSTA_OWNER_SES_PINNED_ADDRESSES@', 'ProtectSystem=strict',
                          'NoNewPrivileges=yes', 'Restart=no', 'CapabilityBoundingSet=', 'TasksMax=1',
                          'SystemCallFilter=@system-service', 'SystemCallArchitectures=native',
@@ -168,7 +169,8 @@ class UnitCandidateTest(unittest.TestCase):
             'LoadCredential=posta-owner-ses-writer-ca.pem:/etc/posta/intake/posta-owner-ses-writer-ca.pem'])
         self.assertEqual([line.split('=', 1)[1].split(':', 1)[0] for line in credentials],
                          [WRITER.CONFIG_NAME, WRITER.CA_NAME])
-        for forbidden in ('posta-owner-ses-credentials', 'PrivateNetwork', 'AF_UNIX', 'DynamicUser',
+        # AF_UNIX arrives only with the S4b-3 launcher ExecStart.
+        for forbidden in ('posta-owner-ses-credentials', 'PrivateNetwork', 'AF_INET6', 'AF_UNIX', 'DynamicUser',
                           'Restart=on', 'Restart=always', 'SupplementaryGroups', 'AmbientCapabilities=CAP'):
             self.assertNotIn(forbidden, '\n'.join(lines))
         unset = next(line for line in lines if line.startswith('UnsetEnvironment=')).split('=', 1)[1].split()

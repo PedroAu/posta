@@ -581,13 +581,39 @@ class ResultProtocolTest(unittest.TestCase):
             WRITER.result_frame(key, challenge, {**outcome, 'outcome': 'resend'})
 
 
+NOT_GLOBAL_UNICAST = (
+    '127.0.0.1', '127.1.2.3', '10.0.0.1', '172.16.0.1', '172.31.255.255', '192.168.1.1', '169.254.169.254',
+    '100.64.0.1', '100.127.255.255', '0.0.0.0', '224.0.0.1', '239.255.255.250', '255.255.255.255', '240.0.0.1',
+    '::1', '::', '::ffff:127.0.0.1', '::ffff:10.0.0.1', '::ffff:8.8.8.8', '::127.0.0.1', '::10.0.0.1',
+    'fe80::1', 'fc00::1', 'ff02::1', '2600:1f18::1', 'localhost', '', '127.0.0.1 ', '0177.0.0.1', '2130706433')
+PRODUCTION = {'NODE_ENV': 'production'}
+LAB = {'NODE_ENV': 'test', 'POSTA_TEST_SLICE': '1'}
+
+
+def deliver_kwargs(veto, host, port=443, **override):
+    value = dict(veto=veto, gate=mock.MagicMock(), control=mock.MagicMock(), handoff=mock.MagicMock(),
+                 endpoint=(host, port), pinned=frozenset({host}), server_name=NAME, ca_data='', budget=1.0,
+                 response_budget=1.0, descriptors=(), owner=OWNER, from_address=FROM, app_url=APP_URL,
+                 configuration_set=CONFIGURATION_SET)
+    value.update(override)
+    return value
+
+
 class VetoOwnerTest(unittest.TestCase):
-    def test_production_has_no_veto_owner_until_s4(self):
-        left, right = socket.socketpair()
+    @unittest.skipUnless(LINUX, 'Linux SEQPACKET')
+    def test_production_resolves_the_supervisor_veto_and_lab_the_double(self):
+        left, right = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
         with left, right:
-            with self.assertRaises(WRITER.Refused) as caught:
-                WRITER.resolve_veto_owner('production', left, b'\0' * 32, '7' * 64)
-            self.assertEqual(caught.exception.reason, 'veto-owner-absent')
+            with mock.patch.dict(os.environ, PRODUCTION, clear=True):
+                veto = WRITER.resolve_veto_owner('production', left, b'\0' * 32, '7' * 64)
+            self.assertIs(type(veto), WRITER.SupervisorChallengeVeto)
+            self.assertFalse(isinstance(veto, WRITER.HmacChallengeVeto))
+            with mock.patch.dict(os.environ, LAB, clear=True):
+                veto = WRITER.resolve_veto_owner('test', left, b'\0' * 32, '7' * 64)
+            self.assertIs(type(veto), WRITER.HmacChallengeVeto)
+            self.assertFalse(isinstance(veto, WRITER.SupervisorChallengeVeto))
+            with mock.patch.dict(os.environ, LAB, clear=True), self.assertRaises(WRITER.Refused):
+                WRITER.resolve_veto_owner('other', left, b'\0' * 32, '7' * 64)
 
     def test_the_test_double_veto_exists_only_inside_the_lab_boundary(self):
         left, right = socket.socketpair()
@@ -618,6 +644,223 @@ class VetoOwnerTest(unittest.TestCase):
                                app_url=APP_URL, configuration_set=CONFIGURATION_SET)
             tls.assert_not_called()
             opened.assert_not_called()
+
+
+class ProductionVetoBoundaryTest(unittest.TestCase):
+    """The production veto exists only in production mode; the lab double only in the fixture."""
+
+    def build(self, cls, *args, **kwargs):
+        control = mock.MagicMock(spec=socket.socket)
+        with mock.patch.object(WRITER, '_seqpacket', side_effect=lambda sock: sock):
+            return cls(control, b'\0' * 32, '7' * 64, *args, **kwargs)
+
+    def test_production_class_builds_in_production_only(self):
+        with mock.patch.object(WRITER, 'in_fixture', return_value=False):
+            self.assertIsInstance(self.build(WRITER.SupervisorChallengeVeto, mode='production'),
+                                  WRITER.SupervisorChallengeVeto)
+            for mode in ('test', 'other', '', None):
+                with self.subTest(mode=mode), self.assertRaises(WRITER.Unavailable):
+                    self.build(WRITER.SupervisorChallengeVeto, mode=mode)
+
+    def test_production_class_cannot_be_built_in_the_fixture(self):
+        for environ in (LAB, {**PRODUCTION, **LAB}):
+            with self.subTest(environ=environ), mock.patch.dict(os.environ, environ, clear=True), \
+                    mock.patch.object(WRITER.sys, 'platform', 'linux'), self.assertRaises(WRITER.Unavailable):
+                self.build(WRITER.SupervisorChallengeVeto, mode='production')
+        with mock.patch.object(WRITER, 'in_fixture', return_value=True), self.assertRaises(WRITER.Unavailable):
+            self.build(WRITER.SupervisorChallengeVeto, mode='production')
+
+    def test_lab_class_builds_in_the_fixture_only(self):
+        with mock.patch.object(WRITER, 'in_fixture', return_value=True):
+            self.assertIsInstance(self.build(WRITER.HmacChallengeVeto), WRITER.HmacChallengeVeto)
+        with mock.patch.object(WRITER, 'in_fixture', return_value=False), self.assertRaises(WRITER.Unavailable):
+            self.build(WRITER.HmacChallengeVeto)
+        with mock.patch.dict(os.environ, PRODUCTION, clear=True), self.assertRaises(WRITER.Unavailable):
+            self.build(WRITER.HmacChallengeVeto)
+
+    def test_the_shared_wire_is_not_constructible_on_its_own(self):
+        with mock.patch.object(WRITER, 'in_fixture', return_value=False), self.assertRaises(WRITER.Unavailable):
+            self.build(WRITER._ChallengeVeto)
+
+    def test_both_classes_share_one_wire_implementation(self):
+        for name in ('challenge', 'authorize', 'report', 'result'):
+            self.assertIs(getattr(WRITER.HmacChallengeVeto, name), getattr(WRITER.SupervisorChallengeVeto, name))
+            self.assertIs(getattr(WRITER.HmacChallengeVeto, name), getattr(WRITER._ChallengeVeto, name))
+
+    def transcript(self, make):
+        key = bytes(range(32))
+        left, right = socket.socketpair(socket.AF_UNIX, socket.SOCK_DGRAM)
+        with left, right, mock.patch.object(WRITER, '_seqpacket', side_effect=lambda sock: sock), \
+                mock.patch.object(WRITER.os, 'urandom', return_value=b'\x01' * 32), \
+                mock.patch.object(WRITER.os, 'getpid', return_value=4242):
+            veto = make(left, key, '7' * 64)
+            challenge = veto.challenge({name: name + '-1' for name in WRITER.IDENTITY}, b'request', b'record')
+            answer = {**challenge, 'coverage': 'complete', 'pending': False, 'veto': False}
+            right.send(WRITER._canonical({**answer, 'mac': WRITER.sign(key, answer)}))
+            self.assertIsNotNone(veto.authorize(challenge, 2.0))
+            veto.report(challenge, 'written', 7)
+            veto.result(challenge, {'outcome': 'accepted', 'messageId': 'm-1', 'status': 200, 'reason': None})
+            wires = []
+            for _ in range(3):
+                wires.append(right.recv(65536))
+            right.send(b'wrong')
+            self.assertIsNone(make(left, key, '7' * 64).authorize(challenge, 0.2))
+        return [WRITER._canonical(challenge), *wires]
+
+    def test_lab_and_production_produce_identical_bytes(self):
+        with mock.patch.object(WRITER, 'in_fixture', return_value=True):
+            lab = self.transcript(lambda *args: WRITER.HmacChallengeVeto(*args))
+        with mock.patch.object(WRITER, 'in_fixture', return_value=False):
+            production = self.transcript(lambda *args: WRITER.SupervisorChallengeVeto(*args, mode='production'))
+        self.assertEqual(lab, production)
+        self.assertEqual(len(lab), 4)
+        self.assertTrue(all(isinstance(item, bytes) and item for item in lab))
+        self.assertEqual(json.loads(lab[1])['protocol'], WRITER.PROTOCOL)
+        self.assertEqual(json.loads(lab[3])['protocol'], WRITER.RESULT_PROTOCOL)
+
+
+class Reached(Exception):
+    """Raised by the patched single-thread check: deliver got past the endpoint and veto checks."""
+
+
+class ProductionDeliverTest(unittest.TestCase):
+    """Production `deliver` refuses a non-global endpoint before any socket, TLS state or lock.
+
+    The gate is a real (uninitialised) ArbitrationGate and `_single_threaded`
+    raises Reached, so a refusal can only come from the checks under test: if one
+    were skipped, Reached (not Unavailable) would surface and fail the test."""
+
+    def production_veto(self):
+        return object.__new__(WRITER.SupervisorChallengeVeto)
+
+    def run_deliver(self, **kwargs):
+        with mock.patch.dict(os.environ, PRODUCTION, clear=True), mock.patch.object(WRITER, 'in_fixture', return_value=False), \
+                mock.patch.object(WRITER, 'MemoryTLS') as tls, mock.patch.object(WRITER.socket, 'socket') as opened, \
+                mock.patch.object(WRITER, '_single_threaded', side_effect=Reached) as single:
+            try:
+                WRITER.deliver(**kwargs)
+            finally:
+                self.last = (tls, opened, single)
+
+    def test_pinnable_in_production_is_global_unicast_ipv4_only(self):
+        for host in NOT_GLOBAL_UNICAST:
+            with self.subTest(host=host):
+                self.assertFalse(WRITER._pinnable(host, 'production'))
+        for host in ('52.94.0.10', '8.8.8.8', '198.51.101.1'):
+            with self.subTest(host=host):
+                self.assertTrue(WRITER._pinnable(host, 'production'))
+        self.assertFalse(WRITER._pinnable('52.94.0.10', 'test'))
+
+    def test_every_non_global_endpoint_refuses_before_any_socket_tls_or_lock(self):
+        for host in NOT_GLOBAL_UNICAST:
+            kwargs = deliver_kwargs(self.production_veto(), host, gate=object.__new__(WRITER.ArbitrationGate))
+            with self.subTest(host=host), self.assertRaises(WRITER.Unavailable):
+                self.run_deliver(**kwargs)
+            tls, opened, single = self.last
+            tls.assert_not_called()
+            opened.assert_not_called()
+            single.assert_not_called()
+            self.assertEqual(kwargs['handoff'].mock_calls, [])  # The handoff is not even read.
+            self.assertEqual(kwargs['control'].mock_calls, [])
+
+    def test_unpinned_or_wrong_port_global_endpoint_refuses_too(self):
+        for kwargs in (deliver_kwargs(self.production_veto(), '52.94.0.10', pinned=frozenset({'52.94.0.11'}), gate=object.__new__(WRITER.ArbitrationGate)),
+                       deliver_kwargs(self.production_veto(), '52.94.0.10', port=8443, gate=object.__new__(WRITER.ArbitrationGate)),
+                       deliver_kwargs(self.production_veto(), '52.94.0.10', port=0, gate=object.__new__(WRITER.ArbitrationGate)),
+                       deliver_kwargs(self.production_veto(), '52.94.0.10', port=True, gate=object.__new__(WRITER.ArbitrationGate)),
+                       deliver_kwargs(self.production_veto(), '52.94.0.10', pinned=frozenset(), gate=object.__new__(WRITER.ArbitrationGate))):
+            with self.subTest(endpoint=kwargs['endpoint']), self.assertRaises(WRITER.Unavailable):
+                self.run_deliver(**kwargs)
+            tls, opened, single = self.last
+            tls.assert_not_called()
+            opened.assert_not_called()
+            self.assertEqual(kwargs['handoff'].mock_calls, [])
+
+    def test_a_pinned_global_endpoint_passes_the_endpoint_check(self):
+        kwargs = deliver_kwargs(self.production_veto(), '52.94.0.10', gate=object.__new__(WRITER.ArbitrationGate))
+        with mock.patch.dict(os.environ, PRODUCTION, clear=True), mock.patch.object(WRITER, 'in_fixture', return_value=False), \
+                mock.patch.object(WRITER, '_single_threaded', side_effect=Reached), \
+                mock.patch.object(WRITER, 'MemoryTLS') as tls, self.assertRaises(Reached):
+            WRITER.deliver(**kwargs)
+        tls.assert_not_called()
+
+    def test_production_still_requires_a_single_thread_before_any_socket(self):
+        kwargs = deliver_kwargs(self.production_veto(), '52.94.0.10', gate=object.__new__(WRITER.ArbitrationGate))
+        with self.assertRaises(WRITER.Unavailable):
+            with mock.patch.dict(os.environ, PRODUCTION, clear=True), \
+                    mock.patch.object(WRITER, 'in_fixture', return_value=False), \
+                    mock.patch.object(WRITER, '_single_threaded', return_value=False) as single, \
+                    mock.patch.object(WRITER, 'MemoryTLS') as tls, mock.patch.object(WRITER.socket, 'socket') as opened:
+                try:
+                    WRITER.deliver(**kwargs)
+                finally:
+                    single.assert_called_once_with()
+                    tls.assert_not_called()
+                    opened.assert_not_called()
+                    self.assertEqual(kwargs['handoff'].mock_calls, [])
+
+    def test_the_wrong_veto_for_the_boundary_refuses_before_any_socket(self):
+        lab, production = object.__new__(WRITER.HmacChallengeVeto), self.production_veto()
+        # Each case is otherwise valid for the veto's own boundary, so only the boundary check can refuse it.
+        cases = (('lab veto outside the fixture', lab, False, '127.0.0.1', 4443),
+                 ('production veto inside the fixture', production, True, '52.94.0.10', 443),
+                 ('neither class', object(), False, '52.94.0.10', 443), ('none', None, True, '127.0.0.1', 4443),
+                 ('shared base class', object.__new__(WRITER._ChallengeVeto), False, '52.94.0.10', 443),
+                 ('shared base class in the fixture', object.__new__(WRITER._ChallengeVeto), True, '127.0.0.1', 4443))
+        for name, veto, fixture, host, port in cases:
+            kwargs = deliver_kwargs(veto, host, port, gate=object.__new__(WRITER.ArbitrationGate))
+            with self.subTest(name=name), mock.patch.object(WRITER, 'in_fixture', return_value=fixture), \
+                    mock.patch.object(WRITER, '_single_threaded', side_effect=Reached), \
+                    mock.patch.object(WRITER, 'MemoryTLS') as tls, mock.patch.object(WRITER.socket, 'socket') as opened, \
+                    self.assertRaises(WRITER.Unavailable):
+                WRITER.deliver(**kwargs)
+            tls.assert_not_called()
+            opened.assert_not_called()
+            self.assertEqual(kwargs['handoff'].mock_calls, [])
+
+    def test_each_veto_passes_its_own_boundary(self):
+        for veto, fixture, host, port in ((object.__new__(WRITER.HmacChallengeVeto), True, '127.0.0.1', 4443),
+                                          (self.production_veto(), False, '52.94.0.10', 443)):
+            kwargs = deliver_kwargs(veto, host, port, gate=object.__new__(WRITER.ArbitrationGate))
+            with self.subTest(veto=type(veto).__name__), mock.patch.object(WRITER, 'in_fixture', return_value=fixture), \
+                    mock.patch.object(WRITER, '_single_threaded', side_effect=Reached), self.assertRaises(Reached):
+                WRITER.deliver(**kwargs)
+
+    def test_lab_veto_still_refuses_a_global_endpoint(self):
+        lab = object.__new__(WRITER.HmacChallengeVeto)
+        kwargs = deliver_kwargs(lab, '52.94.0.10')
+        with mock.patch.object(WRITER, 'in_fixture', return_value=True), mock.patch.object(WRITER, 'MemoryTLS') as tls, \
+                mock.patch.object(WRITER.socket, 'socket') as opened, self.assertRaises(WRITER.Unavailable):
+            WRITER.deliver(**kwargs)
+        tls.assert_not_called()
+        opened.assert_not_called()
+
+    def test_main_reaches_the_production_veto_instead_of_refusing_veto_owner_absent(self):
+        config_value = {'arbitrationPath': '/x', 'sender': (1, 1), 'endpoint': '52.94.0.10', 'port': 443,
+                        'pinned': frozenset({'52.94.0.10'}), 'serverName': NAME, 'budget': 1.0,
+                        'responseBudget': 1.0, 'owner': OWNER, 'from': FROM, 'appUrl': APP_URL,
+                        'configurationSet': None}
+        seen = {}
+
+        def deliver(**kwargs):
+            seen['veto'] = kwargs['veto']
+            return {'outcome': 'refused', 'messageId': None, 'status': None, 'reason': 'veto'}
+
+        control = mock.MagicMock(spec=socket.socket)
+        with mock.patch.object(WRITER, 'preflight', return_value='production'), \
+                mock.patch.object(WRITER, 'open_descriptors', return_value=WRITER.INHERITED), \
+                mock.patch.object(WRITER, 'read_credentials', return_value=(b'', '')), \
+                mock.patch.object(WRITER, 'parse_config', return_value=config_value), \
+                mock.patch.object(WRITER, '_adopt', return_value=control), mock.patch.object(WRITER, 'ArbitrationGate'), \
+                mock.patch.object(WRITER, 'read_attempt', return_value=(b'\0' * 32, '7' * 64)), \
+                mock.patch.object(WRITER.os, 'close'), mock.patch.object(WRITER, 'handoff_peer'), \
+                mock.patch.object(WRITER, '_seqpacket', side_effect=lambda sock: sock), \
+                mock.patch.object(WRITER, 'in_fixture', return_value=False), \
+                mock.patch.object(WRITER, 'deliver', side_effect=deliver), \
+                mock.patch.object(WRITER, '_emit') as emit:
+            self.assertEqual(WRITER.main(argv=['writer'], environ={'CREDENTIALS_DIRECTORY': '/x'}), 1)
+        self.assertIsInstance(seen['veto'], WRITER.SupervisorChallengeVeto)
+        emit.assert_called_once_with('refused', 'veto')
 
 
 class EntryTest(unittest.TestCase):
@@ -744,7 +987,7 @@ class LinuxHarnessTest(unittest.TestCase):
     def test_the_network_audit_wrapper_kills_inet_sockets_and_lookups(self):
         run = subprocess.run([sys.executable, '-I', '-B', str(HARNESS), 'audit-selftest'], capture_output=True,
                              text=True, timeout=60, check=True)
-        self.assertEqual(json.loads(run.stdout), {'inet': 77, 'lookup': 77, 'unix': 0})
+        self.assertEqual(json.loads(run.stdout), {'connect-fails': 0, 'connect-sendmsg': 77, 'inet': 77, 'lookup': 77, 'unix': 0})
 
     def test_all_scenarios(self):
         for name, expected in json.loads(subprocess.run(

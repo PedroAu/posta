@@ -4,8 +4,8 @@ BindsTo=posta-coordinator-supervisor.service posta-intake-coordinator.service
 After=posta-coordinator-supervisor.service
 
 # Not enabled anywhere. The writer refuses unless it inherits exactly fds
-# 35-38 from the supervisor broker (lot S4), and in production it refuses
-# while the supervisor veto owner (lot S4) is absent.
+# 35-38 from the supervisor broker (lot S4b-3); in production fd 36 is answered
+# by the supervisor veto owner (SupervisorChallengeVeto).
 [Service]
 Type=simple
 Slice=system-posta.slice
@@ -29,9 +29,11 @@ ProtectHome=yes
 PrivateTmp=yes
 PrivateDevices=yes
 PrivateIPC=yes
-# IPv4/IPv6 sockets only; the writer itself accepts only an IPv4 literal from
-# the pinned set and never resolves a name.
-RestrictAddressFamilies=AF_INET AF_INET6
+# IPv4 sockets for the pinned SES addresses (no AF_INET6: the writer accepts
+# only an IPv4 literal and never resolves a name). The inherited AF_UNIX
+# descriptors 35 and 36 are not affected by this filter; AF_UNIX is added only
+# in S4b-3, together with the launcher ExecStart that needs it.
+RestrictAddressFamilies=AF_INET
 IPAddressDeny=any
 # PLACEHOLDER: the installer replaces this token with one IPAddressAllow=<ip>/32
 # line per pinned SES address (the same set as pinnedAddresses in the writer
@@ -41,6 +43,10 @@ IPAddressAllow=@POSTA_OWNER_SES_PINNED_ADDRESSES@
 ReadOnlyPaths=/opt/posta/libexec/posta_owner_ses_tls_writer.py
 ReadOnlyPaths=/etc/systemd/system/posta-owner-ses-writer.service
 InaccessiblePaths=-/var/lib/posta-intake-coordinator -/var/lib/posta-coordinator -/opt/posta/data -/etc/posta/intake -/opt/posta/releases
+# The writer reads only /proc/self/{task,fd}: other processes are invisible and
+# only the pid entries of procfs are mounted.
+ProtectProc=invisible
+ProcSubset=pid
 ProtectControlGroups=yes
 ProtectKernelTunables=yes
 ProtectKernelModules=yes

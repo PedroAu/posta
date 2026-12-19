@@ -49,6 +49,10 @@ SCENARIOS = {
     'crash-answered': {'crash': ['answered', None]},
     'crash-started': {'crash': ['started', None]},
     'crash-outcome': {'crash': ['half', '.outcome']},
+    # The writer in PRODUCTION mode (SupervisorChallengeVeto, global pinned endpoint, fixed arbitration path)
+    # answered by the real veto owner. Needs root for /run/posta-owner-ses-arbitration. The connect to the
+    # pinned global address fails (ENETUNREACH: by the audit hook, which is what `--network none` does too).
+    'production-refused': {'production': True, 'audit': True},
 }
 RECORDS = ['armed', 'authorized', 'claim', 'dispatched', 'outcome', 'started']
 # After an accepted or uncertain attempt the ledger refuses any job, before the same-job check.
@@ -64,6 +68,11 @@ EXPECTED = {
              'order': ['claim', 'armed', 'veto', 'dispatched', 'outcome'],
              'ledger': ['armed', 'claim', 'dispatched', 'outcome', 'veto'], 'connections': 1, 'records': 0,
              'recordMatches': None, 'rearm': ['notice-veto', 'notice-veto'], 'writers': 1},
+    # Refused at connect, before the challenge: never authorized, no byte, the job stays consumed.
+    'production-refused': {'phase': 'live', 'outcome': ['refused', 'never-authorized'], 'writerExit': 1,
+                           'order': ['claim', 'armed', 'dispatched', 'outcome'],
+                           'ledger': ['armed', 'claim', 'dispatched', 'outcome'], 'connections': 0, 'records': 0,
+                           'recordMatches': None, 'rearm': REARM, 'writers': 1},
     'crash-armed': {'phase': 'recovered', 'outcome': ['refused', 'never-dispatched'], 'writerExit': None,
                     'order': ['claim', 'armed'], 'ledger': ['armed', 'claim', 'outcome'], 'connections': 0,
                     'records': 0, 'recordMatches': None, 'rearm': REARM, 'writers': 0},
@@ -115,8 +124,8 @@ runpy.run_path(%r, run_name='__main__')
 """
 
 
-def audited(path):
-    return [sys.executable, '-I', '-B', '-c', AUDIT % str(path)]
+def audited(path, template=AUDIT):
+    return [sys.executable, '-I', '-B', '-c', template % str(path)]
 
 
 def load(name, path):
@@ -147,8 +156,12 @@ def launcher(config_path):
     if gate != 37:
         os.close(gate)
     environment = {'POSTA_INTAKE_ROLE': 'owner-ses-writer', 'CREDENTIALS_DIRECTORY': config['credentials'],
-                   'PATH': '/usr/bin:/bin', 'NODE_ENV': 'test', 'POSTA_TEST_SLICE': '1'}
-    command = audited(WRITER) if config['audit'] else [sys.executable, '-I', '-B', str(WRITER)]
+                   'PATH': '/usr/bin:/bin', **({'NODE_ENV': 'production'} if config.get('production')
+                                               else {'NODE_ENV': 'test', 'POSTA_TEST_SLICE': '1'})}
+    if config.get('production'):
+        command = audited(WRITER, load('posta_owner_ses_production_harness_s4b2', PRODUCTION_HARNESS).CONNECT_AUDIT)
+    else:
+        command = audited(WRITER) if config['audit'] else [sys.executable, '-I', '-B', str(WRITER)]
     os.execve(sys.executable, command, environment)
 
 
@@ -306,7 +319,14 @@ def run(scenario):
     listener.listen(4)
     endpoint = Endpoint(listener, context, e2)
     (work / 'attempts').mkdir(mode=0o700)
-    lock = work / 'sender.lock'
+    production_mode = bool(spec.get('production'))
+    if production_mode:
+        assert os.geteuid() == 0, 'the production scenario needs root for /run/posta-owner-ses-arbitration'
+        lock = Path(production.PRODUCTION_ARBITRATION)
+        lock.parent.mkdir(mode=0o755, exist_ok=True)
+        lock.touch()
+    else:
+        lock = work / 'sender.lock'
 
     # The sender: a frame generator that creates the handoff pair in its own account.
     broker, broker_peer = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
@@ -326,7 +346,9 @@ def run(scenario):
     credentials = work / 'credentials'
     credentials.mkdir(mode=0o700)
     config = {'protocol': 'POSTA_OWNER_SES_WRITER_CONFIG_V1', 'serverName': production.NAME,
-              'port': listener.getsockname()[1], 'endpoint': '127.0.0.1', 'pinnedAddresses': ['127.0.0.1'],
+              'port': 443 if production_mode else listener.getsockname()[1],
+              'endpoint': '52.94.0.10' if production_mode else '127.0.0.1',
+              'pinnedAddresses': ['52.94.0.10'] if production_mode else ['127.0.0.1'],
               'arbitrationPath': str(lock), 'sender': {'uid': sender_ids[0], 'gid': sender_ids[1]},
               'ownerAddress': production.OWNER, 'fromAddress': production.FROM,
               'appUrl': 'https://posta.example.invalid', 'configurationSetName': 'owner-test',
@@ -336,6 +358,7 @@ def run(scenario):
     settings = work / 'owner.json'
     settings.write_text(json.dumps({'lock': str(lock), 'ledger': str(work / 'attempts'), 'credentials': str(credentials),
                                     'audit': bool(spec.get('audit')), 'crash': spec.get('crash'),
+                                    'production': production_mode,
                                     'notice': bool(spec.get('notice')), 'attemptId': production.ATTEMPT_ID,
                                     'jobId': production.JOB_ID, 'head': production.HEAD}))
 

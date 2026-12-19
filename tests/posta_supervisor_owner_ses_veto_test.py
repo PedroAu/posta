@@ -1283,6 +1283,8 @@ class InterlockTest(unittest.TestCase):
                                              capture_output=True, text=True, check=True).stdout)
         for name, want in expected.items():
             with self.subTest(name=name):
+                if name == 'production-refused' and os.geteuid() != 0:
+                    self.skipTest('production scenario needs root for /run/posta-owner-ses-arbitration')
                 self.assertEqual(self.run_scenario(name), {'scenario': name, **want})
 
     def test_the_audit_wrapper_kills_a_send_on_an_inet_socket_only(self):
