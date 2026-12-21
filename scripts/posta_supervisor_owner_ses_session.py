@@ -17,7 +17,9 @@ the life of the generation:
   server/intake/operational-owner-ses-channel.mjs). The coordinator never
   receives the FD34 end. The relay arms the veto owner, starts the writer,
   waits until the writer broker handed fds 35, 36 and 38 over, and only then
-  writes the one request frame to the sender.
+  writes the one request frame to the sender. Like the Node coordinator did,
+  it refuses a hello whose configHash is not the digest of the pinned owner
+  SES config (OWNER_SES_CONFIG and its sha256 pin): nothing is armed.
 
 Invariants
 - `reconcile()` runs before READY; an attempt the crash rules of design 2.5
@@ -60,10 +62,17 @@ WRITER_UNIT = 'posta-owner-ses-writer.service'
 WRITER_ACCOUNT = 'posta-owner-ses-writer'
 ANCHOR = '/etc/posta/intake/posta-intake-main-anchor.json'
 ANCHOR_PIN = '/etc/posta/intake/posta-intake-main-anchor.sha256'
+# The approved owner SES config: the same root-owned pair the sender's unit loads with LoadCredential
+# (posta-owner-ses-config, posta-owner-ses-config-sha256). The hello's configHash must be its digest.
+OWNER_SES_CONFIG = '/etc/posta/intake/posta-owner-ses-config.json'
+OWNER_SES_CONFIG_PIN = '/etc/posta/intake/posta-owner-ses-config-sha256'
+OWNER_SES_CONFIG_PROTOCOL = 'POSTA_OWNER_SES_CONFIG_V1'
+OWNER_SES_CONFIG_KEYS = frozenset(('protocol', 'diagnostics', 'senderRoleArn'))
 CHANNEL_PROTOCOL = 'POSTA_OWNER_SES_CHANNEL_V2'
 HELLO_LIMIT = 1024
 REQUEST_LIMIT = 5 * 1024 * 1024 + 1024
 SEND_BUDGET = 5.0
+EXIT_POLL = 0.1  # between two `owner_ses_writer_exit` queries after EOF on fd 36
 JOB_KEYS = frozenset(('id', 'tenant', 'campaign', 'contact', 'email', 'mode', 'status', 'token', 'html', 'subject',
                       'sender', 'reply_to', 'created'))
 ITEM_KEYS = frozenset(('attemptId', 'generationId', 'epochId', 'head', 'job'))
@@ -159,6 +168,7 @@ class OwnerSesWriterSession:
         self._item = None
         self.outcome = None
         self._writer = None  # (pid, start, InvocationID) of the dispatched writer
+        self._exit_query = None  # clock of the last exit query after EOF on fd 36
         self.closed = False
         self.arbitration = self.ledger = self.owner = self.handoff = self.broker = None
         try:
@@ -199,6 +209,27 @@ class OwnerSesWriterSession:
             _fail('anchor')
         return installation
 
+    def _config_hash(self):
+        """The configHash the Node channel derives from the pinned owner SES config (digest of its canonical form)."""
+        verifier = self.profile.release_verifier
+        try:
+            pin, _ = verifier._open_read(OWNER_SES_CONFIG_PIN, 65)
+            raw, _ = verifier._open_read(OWNER_SES_CONFIG, 16384)
+        except Exception:  # noqa: BLE001 - a missing or unreadable pin refuses the hello
+            _fail('config')
+        if (type(pin) is not bytes or type(raw) is not bytes
+                or hashlib.sha256(raw).hexdigest().encode('ascii') + b'\n' != pin):
+            _fail('config')
+        try:
+            value = json.loads(raw.decode('utf-8'), object_pairs_hook=_unique)
+        except (ValueError, UnicodeError):
+            _fail('config')
+        if not (type(value) is dict and set(value) == OWNER_SES_CONFIG_KEYS
+                and value['protocol'] == OWNER_SES_CONFIG_PROTOCOL and type(value['diagnostics']) is dict
+                and type(value['senderRoleArn']) is str):
+            _fail('config')
+        return _digest(value)
+
     def _generation_ok(self):
         return (not self.stop.is_set() and self.pin.check() is True and self.bootstrap.identity() == self.before
                 and not self.closed)
@@ -233,7 +264,7 @@ class OwnerSesWriterSession:
             try:
                 with open('%s/%s/status' % (self._proc_root, name), 'rb') as stream:
                     lines = stream.read(65536).decode('ascii').splitlines()
-            except FileNotFoundError:
+            except (FileNotFoundError, ProcessLookupError):
                 continue
             ids = [line.split()[1:] for line in lines if line.startswith('Uid:')]
             if len(ids) != 1:
@@ -340,7 +371,12 @@ class OwnerSesWriterSession:
         if self.state == 'hello':
             line = self._relay_recv()
             if line is not None:
-                self._hello = parse_hello(line)
+                hello = parse_hello(line)
+                # Latched first: unless the sender's config is the approved one, nothing is armed in this generation.
+                self.state = 'spent'
+                if hello['configHash'] != self._config_hash():
+                    _fail('config-hash')
+                self._hello = hello
                 self.state = 'idle'
         elif self.state == 'idle':
             item = self._job_source() if self._job_source is not None else None
@@ -432,9 +468,22 @@ class OwnerSesWriterSession:
             if self.owner.pump(attempt, 0.0) == 'timeout':
                 break
         if attempt.eof:
-            self._finish(self.bootstrap.owner_ses_writer_exit(self._writer[2]))
+            self._exited(attempt)
         elif self._clock() >= attempt.deadline:
             self._expire()
+
+    def _exited(self, attempt):
+        """EOF on fd 36 comes when the writer closes its descriptors, before systemd reaps it: until the unit is
+        inactive under the pinned InvocationID its exit is unproven. Ask again (at most every EXIT_POLL, without
+        blocking: the bootstrap keeps the watchdog between polls) until proven or until the attempt section ends;
+        then the outcome is written with what is proven, None (fail closed) after the deadline."""
+        now = self._clock()
+        if self._exit_query is not None and now < self._exit_query + EXIT_POLL and now < attempt.deadline:
+            return
+        self._exit_query = now
+        status = self.bootstrap.owner_ses_writer_exit(self._writer[2])
+        if status is not None or self._clock() >= attempt.deadline:
+            self._finish(status)
 
     def _finish(self, exit_status):
         self.state = 'spent'

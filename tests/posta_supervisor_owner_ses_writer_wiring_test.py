@@ -6,6 +6,7 @@ sender's FD34 peer, decision 2), one attempt per job (decision 5), the attempt
 section bound; the bootstrap's optional generation units and the session's place
 around READY; the profile's optional writer unit and its inspection.
 """
+import fcntl
 import hashlib
 import importlib.util
 import json
@@ -45,6 +46,16 @@ WRITER_PID, WRITER_START, WRITER_INVOCATION = 5555, 888, 'b' * 32
 WRITER_IDS = (990, 990)
 ATTEMPT_ID = '0b6f4f2e-3c1d-4a8b-9e7f-1a2b3c4d5e6f'
 JOB_ID = '7d1e2f3a-4b5c-4d6e-8f70-8192a3b4c5d6'
+# The approved owner SES config (shape only: the session binds its digest, Node validates the fields).
+CONFIG = {'protocol': 'POSTA_OWNER_SES_CONFIG_V1', 'senderRoleArn': 'arn:aws:iam::123456789012:role/posta-owner-ses',
+          'diagnostics': {'protocol': 'POSTA_PROVIDER_DIAGNOSTICS_CONFIG_V2', 'accountId': '123456789012',
+                          'ownerEmail': 'owner@example.test', 'sender': 'sender@example.test', 'testEnabled': True,
+                          'sendEnabled': False, 'subject': 'Ção'}}
+# The file need not be canonical (its pin is over the raw bytes); it carries raw UTF-8, as Node writes it.
+CONFIG_RAW = json.dumps(CONFIG, indent=2, ensure_ascii=False).encode()
+# The Node channel's configHash, generated with Node (server/intake/operational-owner-ses-channel.mjs `digest`:
+# sha256 of JSON.stringify of the canonical, sorted-key config), not with this file's own Python.
+CONFIG_HASH = '7e3ba11492f95c75d49cfc080651a7a1d257047853ae60e3e309f4875b0dda1d'
 
 
 def job(**over):
@@ -143,9 +154,16 @@ def owner_class():
     return build
 
 
+class FakeHolderArbitration(VETO.ArbitrationOwner):
+    """Real descriptor and locks; only the F_GETLK answer (Linux only) names the writer as the reader."""
+
+    def reader(self):
+        return fcntl.F_RDLCK, WRITER_PID
+
+
 class Rig:
     def __init__(self, case, directory=None, *, job_source=None, pending=lambda: False, generation='gen-1',
-                 broker=FakeBroker, handoff=FakeHandoff, clock=time.monotonic):
+                 broker=FakeBroker, handoff=FakeHandoff, clock=time.monotonic, arbitration=VETO.ArbitrationOwner):
         self.case = case
         base = '/tmp' if os.path.isdir('/tmp') else None
         self.directory = Path(directory or tempfile.mkdtemp(prefix='s4w', dir=base))
@@ -163,7 +181,9 @@ class Rig:
         case.addCleanup(self.fd34.close)
         case.addCleanup(self.sender_end.close)
         anchor = json.dumps({'installationId': INSTALLATION}).encode()
-        files = {SESSION.ANCHOR: anchor, SESSION.ANCHOR_PIN: hashlib.sha256(anchor).hexdigest().encode() + b'\n'}
+        files = {SESSION.ANCHOR: anchor, SESSION.ANCHOR_PIN: hashlib.sha256(anchor).hexdigest().encode() + b'\n',
+                 SESSION.OWNER_SES_CONFIG: CONFIG_RAW,
+                 SESSION.OWNER_SES_CONFIG_PIN: hashlib.sha256(CONFIG_RAW).hexdigest().encode() + b'\n'}
         self.files = files
         self.pin = MagicMock()
         self.pin.check.return_value = True
@@ -174,7 +194,7 @@ class Rig:
                                          owner_ses_writer_exit=self.writer_exit)
         self.sender_checks = []
         self.profile = SimpleNamespace(
-            owner_ses_veto_module=SimpleNamespace(ArbitrationOwner=VETO.ArbitrationOwner,
+            owner_ses_veto_module=SimpleNamespace(ArbitrationOwner=arbitration,
                                                   AttemptLedger=VETO.AttemptLedger, VetoOwner=owner_class(),
                                                   WriterBroker=broker),
             owner_ses_handoff_module=SimpleNamespace(HandoffReceiver=handoff),
@@ -239,7 +259,7 @@ class Rig:
 
     # FD34 sender side
     def hello(self, **over):
-        value = {'protocol': SESSION.CHANNEL_PROTOCOL, 'configHash': 'e' * 64, 'challenge': 'f' * 64, **over}
+        value = {'protocol': SESSION.CHANNEL_PROTOCOL, 'configHash': CONFIG_HASH, 'challenge': 'f' * 64, **over}
         self.sender_end.sendall(json.dumps(value, sort_keys=True, separators=(',', ':')).encode() + b'\n')
         return value
 
@@ -515,6 +535,228 @@ class RelayTest(unittest.TestCase):
         for _ in range(3):
             self.assertEqual(rig.session.poll(), 'idle')
         self.assertEqual((rig.starts, [n for n in rig.names() if n.startswith('job-')]), ([], []))
+
+
+class ConfigHashTest(unittest.TestCase):
+    """QA P2-2 (S4b-4a): the relay binds the hello's configHash to the pinned owner SES config, as the Node
+    coordinator did (operational-owner-ses-channel.mjs): otherwise refused, revoked, nothing armed."""
+
+    def refused(self, rig, **over):
+        calls = []
+        rig.session._job_source = lambda: calls.append(1) or item()
+        rig.session.reconcile()
+        rig.hello(**over)
+        with self.assertRaises(SESSION.SessionUnavailable):
+            rig.session.poll()
+        self.assertEqual(rig.session.state, 'spent')
+        self.assertTrue(rig.session.owner.revoked)
+        self.assertEqual(rig.session.handoff.revoked, 'session')
+        self.assertEqual((calls, rig.starts, rig.session.attempt), ([], [], None))
+        self.assertEqual([name for name in rig.names() if name.endswith('.armed') or name.startswith('job-')], [])
+        rig.nothing_on_fd34()
+
+    def test_the_approved_hash_arms(self):
+        rig = Rig(self, job_source=lambda: item())
+        rig.session.reconcile()
+        rig.hello()
+        self.assertEqual(rig.session.poll(), 'idle')
+        self.assertEqual(rig.session.poll(), 'dispatched')
+        digest = VETO.attempt_hash(INSTALLATION, ATTEMPT_ID)
+        self.assertIn('attempt-%s.armed' % digest, rig.names())
+        self.assertEqual(len(rig.starts), 1)
+
+    def test_a_mismatched_hash_refuses(self):
+        for name, value in (('other', 'e' * 64), ('raw-file-digest', hashlib.sha256(CONFIG_RAW).hexdigest())):
+            with self.subTest(name=name):
+                self.refused(Rig(self), configHash=value)
+
+    def test_a_missing_or_malformed_pin_refuses(self):
+        pin = SESSION.OWNER_SES_CONFIG_PIN
+        good = hashlib.sha256(CONFIG_RAW).hexdigest().encode()
+        bad_json = b'{"protocol": "POSTA_OWNER_SES_CONFIG_V1",'
+        # The approved config with an earlier, other `protocol`: a last-wins parse yields exactly CONFIG, whose
+        # digest the hello presents, so only the duplicate-key check can refuse it.
+        duplicate = b'{"protocol":"x",' + json.dumps(CONFIG, ensure_ascii=False).encode()[1:]
+        extra = json.dumps({**CONFIG, 'extra': 1}).encode()
+        cases = (('pin-missing', lambda files: files.pop(pin)),
+                 ('config-missing', lambda files: files.pop(SESSION.OWNER_SES_CONFIG)),
+                 ('pin-no-newline', lambda files: files.update({pin: good})),
+                 ('pin-uppercase', lambda files: files.update({pin: good.upper() + b'\n'})),
+                 ('pin-not-hex', lambda files: files.update({pin: b'z' * 64 + b'\n'})),
+                 ('pin-other-bytes', lambda files: files.update({pin: hashlib.sha256(b'x').hexdigest().encode() + b'\n'})),
+                 ('config-not-json', lambda files: files.update({SESSION.OWNER_SES_CONFIG: bad_json, pin: hashlib.sha256(
+                     bad_json).hexdigest().encode() + b'\n'})),
+                 ('config-duplicate-key', lambda files: files.update({SESSION.OWNER_SES_CONFIG: duplicate,
+                                                                      pin: hashlib.sha256(duplicate).hexdigest().encode() + b'\n'})),
+                 ('config-extra-key', lambda files: files.update({SESSION.OWNER_SES_CONFIG: extra, pin: hashlib.sha256(
+                     extra).hexdigest().encode() + b'\n'})))
+        for name, change in cases:
+            with self.subTest(name=name):
+                rig = Rig(self)
+                change(rig.files)
+                self.refused(rig)
+        # A pinned file of another shape is refused even when the hello presents its exact digest.
+        for name, value in (('extra-key', {**CONFIG, 'extra': 'x'}), ('other-protocol', {**CONFIG, 'protocol': 'V2'}),
+                            ('diagnostics-not-object', {**CONFIG, 'diagnostics': 'x'}),
+                            ('role-not-string', {**CONFIG, 'senderRoleArn': 1}), ('not-object', [CONFIG])):
+            with self.subTest(name=name):
+                raw = json.dumps(value).encode()
+                rig = Rig(self)
+                rig.files.update({SESSION.OWNER_SES_CONFIG: raw, pin: hashlib.sha256(raw).hexdigest().encode() + b'\n'})
+                self.refused(rig, configHash=hashlib.sha256(json.dumps(
+                    value, sort_keys=True, separators=(',', ':'), ensure_ascii=False).encode()).hexdigest())
+
+
+class ExitAfterEofTest(unittest.TestCase):
+    """QA P2-1 (S4b-4a): EOF on fd 36 precedes systemd's reap. The exit is asked again until the unit is
+    inactive under the pinned InvocationID, or until the attempt section ends (then fail closed)."""
+
+    def relayed(self, now):
+        rig = Rig(self, job_source=lambda: item(), clock=lambda: now[0])
+        rig.session.reconcile()
+        rig.hello()
+        rig.session.poll()
+        rig.session.poll()
+        rig.session.broker.acquired = True
+        self.assertEqual(rig.session.poll(), 'relayed')
+        rig.frame()
+        return rig
+
+    def test_the_proven_exit_is_awaited(self):
+        now = [1000.0]
+        rig = self.relayed(now)
+        unproven = [3]
+        proven = rig.writer_exit
+
+        def writer_exit(invocation):
+            if unproven[0]:
+                unproven[0] -= 1
+                rig.exits.append(invocation)
+                return None  # the unit is still active: not reaped yet
+            return proven(invocation)
+
+        rig.bootstrap.owner_ses_writer_exit = writer_exit
+        rig.session.broker.control.send(b'')
+        self.assertEqual(rig.session.poll(), 'relayed')
+        self.assertEqual(len(rig.exits), 1)
+        self.assertEqual(rig.session.poll(), 'relayed')  # rate limited: no second query in the same instant
+        self.assertEqual(len(rig.exits), 1)
+        self.assertTrue(rig.session.writer_expected() and rig.session.in_attempt)
+        for _ in range(3):
+            now[0] += SESSION.EXIT_POLL
+            state = rig.session.poll()
+        self.assertEqual((state, rig.exits), ('spent', [WRITER_INVOCATION] * 4))
+        self.assertEqual(rig.session.outcome, {'outcome': 'refused', 'reason': 'never-authorized'})
+        record = rig.record('attempt-%s.outcome' % VETO.attempt_hash(INSTALLATION, ATTEMPT_ID))
+        self.assertEqual((record['outcome'], record['evidence']['exit']), ('refused', rig.exit_status))
+
+    def test_an_exit_never_proven_before_the_deadline_stays_fail_closed(self):
+        now = [1000.0]
+        rig = self.relayed(now)
+        queries = []
+        rig.bootstrap.owner_ses_writer_exit = lambda invocation: queries.append(invocation)
+        rig.session.broker.control.send(b'')
+        deadline = rig.session.attempt.deadline
+        while now[0] < deadline:
+            self.assertEqual(rig.session.poll(), 'relayed')
+            now[0] += 1.0
+        self.assertEqual(rig.session.poll(), 'spent')
+        self.assertGreater(len(queries), 2)
+        self.assertEqual(set(queries), {WRITER_INVOCATION})
+        self.assertEqual(rig.session.outcome, {'outcome': 'uncertain', 'reason': 'containment-unproven'})
+        record = rig.record('attempt-%s.outcome' % VETO.attempt_hash(INSTALLATION, ATTEMPT_ID))
+        self.assertIsNone(record['evidence']['exit'])
+
+
+class SessionRefusalCoverageTest(unittest.TestCase):
+    """QA P2-3 (S4b-4a): refusals that no test covered (each kills one surviving mutant)."""
+
+    def test_a_challenge_from_a_writer_without_the_sender_peer_is_vetoed(self):
+        for peer, event in ((True, ['authorized', 'answered']), (False, ['vetoed'])):
+            with self.subTest(peer=peer):
+                rig = Rig(self, job_source=lambda: item(), arbitration=FakeHolderArbitration)
+                peers = []
+                rig.profile.owner_ses_writer_verifier.verify_writer_peer = (
+                    lambda writer, sender, peer=peer, peers=peers: peers.append((writer, sender)) or peer)
+                rig.session.reconcile()
+                rig.hello()
+                rig.session.poll()
+                rig.session.poll()
+                rig.session.broker.acquired = True
+                rig.session.poll()
+                rig.frame()
+                events = []
+                rig.session.owner._trace = lambda name, attempt: events.append(name)
+                challenge = {'protocol': VETO.PROTOCOL, 'installationId': INSTALLATION, 'generationId': 'gen-1',
+                             'epochId': 'epoch-1', 'attemptId': ATTEMPT_ID, 'jobId': JOB_ID, 'pid': WRITER_PID,
+                             'nonce': '1' * 64, 'requestSha256': '2' * 64, 'recordSha256': '3' * 64, 'head': 'c' * 64}
+                control = rig.session.broker.control
+                control.send(VETO.canonical(challenge))
+                self.assertEqual(rig.session.poll(), 'relayed')
+                self.assertEqual(peers, [(WRITER_PID, SENDER[0])])
+                self.assertEqual(events, event)
+                control.settimeout(2)
+                answer = json.loads(control.recv(65536))
+                self.assertIs(answer['veto'], not peer)
+                authorized = 'attempt-%s.authorized' % VETO.attempt_hash(INSTALLATION, ATTEMPT_ID)
+                self.assertIs(authorized in rig.names(), peer)
+
+    def test_an_error_in_poll_revokes_the_owner_and_the_receiver(self):
+        for name, setup in (('broker-violation', lambda rig: setattr(rig.session.broker, 'poll', lambda: 'violation')),
+                            ('fd34-eof', lambda rig: rig.sender_end.close())):
+            with self.subTest(name=name):
+                rig = Rig(self)
+                rig.session.reconcile()
+                setup(rig)
+                with self.assertRaises(SESSION.SessionUnavailable):
+                    rig.session.poll()
+                self.assertIs(rig.session.owner.revoked, True)
+                self.assertEqual(rig.session.handoff.revoked, 'session')
+
+    def test_a_failed_start_after_staging_leaves_the_generation_spent(self):
+        calls = []
+        rig = Rig(self, job_source=lambda: calls.append(1) or item())
+
+        def start_fails():
+            raise RuntimeError('systemctl start failed')
+
+        rig.bootstrap.start_owner_ses_writer = start_fails
+        rig.session.reconcile()
+        hello = rig.hello()
+        rig.session.poll()
+        with self.assertRaises(RuntimeError):
+            rig.session.poll()
+        self.assertEqual(rig.session.broker.events, ['dispatch', 'stage'])
+        self.assertEqual((rig.session.state, rig.session.in_attempt, rig.session.writer_expected()),
+                         ('spent', False, False))
+        self.assertEqual(json.loads(rig.frame()), {**hello, 'refused': True})
+        self.assertEqual(rig.session.outcome, {'outcome': 'refused', 'reason': 'never-authorized'})
+        # Even with the receiver un-revoked, the job source is never asked again: never re-armed.
+        rig.session.handoff.revoked = None
+        for _ in range(3):
+            self.assertEqual(rig.session.poll(), 'spent')
+        self.assertEqual((calls, rig.starts), ([1], []))
+        rig.nothing_on_fd34()
+
+    def test_a_closed_session_refuses_the_generation(self):
+        rig = Rig(self)
+        self.assertTrue(rig.session._generation_ok())
+        rig.session.close()
+        self.assertFalse(rig.session._generation_ok())
+
+    def test_a_process_that_vanishes_while_listed_is_skipped(self):
+        rig = Rig(self)
+        rig.process(7001, WRITER_IDS[0], 1)
+        rig.process(7002, WRITER_IDS[0] + 1, 1)
+        real = open
+
+        def racing(path, *args, **kwargs):
+            if str(path).endswith('/7001/status'):
+                raise ProcessLookupError(3, 'No such process')
+            return real(path, *args, **kwargs)
+
+        with patch.object(SESSION, 'open', racing, create=True):
+            self.assertEqual(rig.session._writer_processes(WRITER_IDS[0]), [])
 
 
 class ProductionConstructionTest(unittest.TestCase):
