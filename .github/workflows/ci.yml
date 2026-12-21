@@ -88,7 +88,9 @@ jobs:
   test:
     name: Test Node (${{ matrix.fixture }})
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # owner-revision runs its 22 files serially as a non-root UID and has taken
+    # 13-20+ minutes on hosted runners; the others stay at 20.
+    timeout-minutes: ${{ matrix.fixture == 'owner-revision' && 35 || 20 }}
     strategy:
       fail-fast: false
       matrix:
