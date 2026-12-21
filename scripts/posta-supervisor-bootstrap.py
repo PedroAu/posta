@@ -753,6 +753,37 @@ def _retire_generation_slice(expected_identity, *, timeout=10, missing_ok=False)
     return _retire_group(GENERATION_SLICE, expected_identity, timeout=timeout, missing_ok=missing_ok)
 
 
+OWNER_SES_WRITER_UNIT = 'posta-owner-ses-writer.service'
+
+
+def start_owner_ses_writer():
+    """Real policy 11: start the optional writer unit for the one armed attempt (no retry)."""
+    subprocess.run(['/usr/bin/systemctl', '--system', 'start', OWNER_SES_WRITER_UNIT],
+                   check=True, capture_output=True, text=True, timeout=3,
+                   env={'PATH': '/usr/bin:/bin', 'LC_ALL': 'C'})
+
+
+def owner_ses_writer_exit(invocation):
+    """The writer's exit code, a negative signal number, or None when not proven for `invocation`."""
+    try:
+        lines = subprocess.run(['/usr/bin/systemctl', '--system', 'show',
+                                '--property=InvocationID,ActiveState,ExecMainCode,ExecMainStatus',
+                                OWNER_SES_WRITER_UNIT], check=True, capture_output=True, text=True, timeout=3,
+                               env={'PATH': '/usr/bin:/bin', 'LC_ALL': 'C'}).stdout.splitlines()
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if not all('=' in line for line in lines):
+        return None
+    props = dict(line.split('=', 1) for line in lines)
+    if (len(props) != len(lines) or props.get('InvocationID') != invocation
+            or props.get('ActiveState') not in ('inactive', 'failed')
+            or not props.get('ExecMainStatus', '').isdecimal()):
+        return None
+    status = int(props['ExecMainStatus'])
+    # CLD_EXITED = 1; CLD_KILLED = 2 and CLD_DUMPED = 3 carry a signal number.
+    return {'1': status, '2': -status, '3': -status}.get(props.get('ExecMainCode'))
+
+
 def _retire_slice_if_present(expected_identity):
     # Only absence on opening the slice itself is tolerated. A disappearance
     # during inspection or retirement is uncertain and remains a failure.
@@ -1115,7 +1146,7 @@ def _starting_population(slice_fd, units):
     return population
 
 
-def _settle_starting_groups(slice_fd, first, allowed, ids_ready=None):
+def _settle_starting_groups(slice_fd, first, allowed, ids_ready=None, required=None):
     # systemd can start the application before its witness dependencies.
     # Only a growing subset is admissible while waiting. No role, scope or
     # heartbeat is accepted here. The full two-snapshot inspection follows.
@@ -1124,6 +1155,8 @@ def _settle_starting_groups(slice_fd, first, allowed, ids_ready=None):
     # At most one normal poll period, inside the existing startup deadline.
     deadline = time.monotonic() + 1
     prior = None
+    # Optional units (policy 11: the writer) are allowed but never awaited.
+    required = allowed if required is None else required
     while True:
         remaining = deadline - time.monotonic()
         if remaining <= 0:
@@ -1132,12 +1165,12 @@ def _settle_starting_groups(slice_fd, first, allowed, ids_ready=None):
         current = _slice_directories(slice_fd)
         if not first <= current <= allowed:
             raise RuntimeError('supervisor unavailable')
-        if current == allowed:
+        if required <= current:
             population = _starting_population(slice_fd, current)
             # Type=simple can publish a stable PID while systemd is still
             # preparing its namespace as root. This only schedules the scan.
             # On timeout the strict identity and host checks still run.
-            if set(population) == allowed and (ids_ready is None or ids_ready(population)):
+            if required <= set(population) and (ids_ready is None or ids_ready(population)):
                 if population == prior:
                     return current
                 prior = population
@@ -1157,6 +1190,10 @@ def inspect_allowlisted_generation(expected_identity, *, stopping=False, require
         raise RuntimeError('supervisor unavailable')
     generation_slice = Path(getattr(profile, 'generation_slice_path', GENERATION_SLICE)) if profile is not None else GENERATION_SLICE
     allowed_units = tuple(getattr(profile, 'allowed_generation_units', ALLOWED_GENERATION_UNITS)) if profile is not None else ALLOWED_GENERATION_UNITS
+    # Allowed but never required (policy 11: the writer); empty for policies 4 to 10.
+    optional_units = frozenset(getattr(profile, 'optional_generation_units', ())) if profile is not None else frozenset()
+    if not optional_units <= set(allowed_units):
+        raise RuntimeError('supervisor unavailable')
     # systemd creates the fixed role groups during activation. Capture the
     # pinned policy before taking the two strict population snapshots so the
     # policy I/O cannot stretch the interval between those snapshots.
@@ -1171,11 +1208,12 @@ def inspect_allowlisted_generation(expected_identity, *, stopping=False, require
             raise RuntimeError('supervisor unavailable')
         first = _slice_directories(slice_fd)
         allowed = set(allowed_units)
-        if not first.issubset(allowed) or (require_all and first != allowed):
+        required = allowed - optional_units
+        if not first.issubset(allowed) or (require_all and not required <= first):
             raise RuntimeError('supervisor unavailable')
         if profile is not None and not require_all and not stopping:
             first = _settle_starting_groups(slice_fd, first, allowed,
-                                            getattr(profile, 'activation_ids_ready', None))
+                                            getattr(profile, 'activation_ids_ready', None), required=required)
         # Measure the supervisor chain, role policy and role artifacts once per
         # observation cycle. Per-role systemd/proc checks still happen below.
         if policy is None:
@@ -1238,7 +1276,8 @@ def inspect_allowlisted_generation(expected_identity, *, stopping=False, require
                 (after.st_dev, after.st_ino) != (current.st_dev, current.st_ino) or
                 identity(stopping=stopping) != expected_identity):
             raise RuntimeError('supervisor unavailable')
-        if require_all and len(observed) != len(allowed_units):
+        # Every required unit, plus every present optional unit, must be observed.
+        if require_all and len(observed) != len(required) + len(set(members) & optional_units):
             raise RuntimeError('supervisor unavailable')
         return tuple(observed)
     finally: os.close(slice_fd)
@@ -1396,6 +1435,7 @@ def _supervise_allowlisted(stop, notify, *, interval=1, startup_timeout=20, prof
     ingress_server = None
     certificate_server = None
     owner_ses_server = None
+    owner_ses_session = None
     succession = not recovery and getattr(profile, 'succession_adapter', None) is not None
     ingress_required = not recovery and _ingress_profile(profile)
     ingress_session = None
@@ -1499,6 +1539,22 @@ def _supervise_allowlisted(stop, notify, *, interval=1, startup_timeout=20, prof
                 identity=identity, inspect_allowlisted_generation=inspect_allowlisted_generation),
                 profile=profile, generation=generation, before=before, pin=pin, stop=stop)
             profile.owner_ses_pair = owner_ses_server
+        # Real policy 11 only (S4b-4a): the writer session (veto owner, writer
+        # broker, fd 35 handoff receiver, FD34 relay) next to the FD34 broker.
+        # Its ledger is reconciled BEFORE READY: an attempt the crash rules
+        # cannot resolve refuses READY.
+        owner_ses_session_class = getattr(profile, 'owner_ses_session_class', None)
+        if owner_ses_session_class is not None and not recovery:
+            if owner_ses_server is None:
+                raise RuntimeError('supervisor unavailable')
+            owner_ses_session = owner_ses_session_class(bootstrap=sys.modules.get(__name__) or types.SimpleNamespace(
+                identity=identity, start_owner_ses_writer=start_owner_ses_writer,
+                owner_ses_writer_exit=owner_ses_writer_exit),
+                profile=profile, generation=generation, before=before, pin=pin, stop=stop)
+            profile.owner_ses_session = owner_ses_session
+            owner_ses_session.reconcile()
+            if pin.check() is not True or identity() != before or stop.is_set():
+                raise RuntimeError('supervisor unavailable')
         scope_class = getattr(profile, 'operation_scope_server_class', None)
         if scope_class is not None:
             scope_server = scope_class(bootstrap=sys.modules.get(__name__) or types.SimpleNamespace(
@@ -1540,6 +1596,22 @@ def _supervise_allowlisted(stop, notify, *, interval=1, startup_timeout=20, prof
                 owner_ses_server.poll(converged=converged)
                 if notify('WATCHDOG=1') is not True:
                     raise RuntimeError('supervisor unavailable')
+            if owner_ses_session is not None:
+                stage = 'owner-ses-writer'
+                owner_ses_session.poll(converged=converged)
+                # Attempt section (design 2.3): between arming and the outcome
+                # only the session and the pin are served, so the writer's 3 s
+                # answer budget never waits for a full role inspection. The
+                # session bounds the section and revokes the generation after it.
+                while owner_ses_session.in_attempt:
+                    if pin.check() is not True or stop.is_set() or identity() != before:
+                        raise RuntimeError('supervisor unavailable')
+                    if notify('WATCHDOG=1') is not True:
+                        raise RuntimeError('supervisor unavailable')
+                    time.sleep(.02)
+                    owner_ses_session.poll(converged=converged)
+                if notify('WATCHDOG=1') is not True:
+                    raise RuntimeError('supervisor unavailable')
             stage = 'role-inspection'
             # The first READY opens only the systemd dependency transaction.
             # During a bounded bootstrap window, the supervisor keeps its own
@@ -1552,8 +1624,16 @@ def _supervise_allowlisted(stop, notify, *, interval=1, startup_timeout=20, prof
             else:
                 roles = inspect_allowlisted_generation(before, require_all=converged, profile=profile)
             expected_count = len(getattr(profile, 'allowed_generation_units', ALLOWED_GENERATION_UNITS)) if profile is not None else len(ALLOWED_GENERATION_UNITS)
+            optional_units = set(getattr(profile, 'optional_generation_units', ())) if profile is not None else set()
             was_converged = converged
-            if len(roles) == expected_count:
+            if optional_units:
+                # Converged once every required unit is observed; an optional unit never counts.
+                expected_count -= len(optional_units)
+                if len({role[0] for role in roles} - optional_units) == expected_count:
+                    converged = True
+                elif time.monotonic() - startup_started >= startup_timeout:
+                    raise RuntimeError('supervisor unavailable')
+            elif len(roles) == expected_count:
                 converged = True
             elif time.monotonic() - startup_started >= startup_timeout:
                 raise RuntimeError('supervisor unavailable')
@@ -1611,6 +1691,8 @@ def _supervise_allowlisted(stop, notify, *, interval=1, startup_timeout=20, prof
     finally:
         try:
             try:
+                if owner_ses_session is not None:
+                    owner_ses_session.close()
                 if owner_ses_server is not None:
                     owner_ses_server.close()
                 if certificate_server is not None:

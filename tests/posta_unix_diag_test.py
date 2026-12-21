@@ -317,10 +317,25 @@ class SourceShapeTest(unittest.TestCase):
                          ["getattr(ctypes.CDLL(None, use_errno=True), 'setns', None)"])
         self.assertFalse([node for node in ast.walk(tree) if isinstance(node, ast.Name) and node.id in ('subprocess',)])
         self.assertFalse([node for node in ast.walk(ast.parse(text)) if isinstance(node, ast.ImportFrom)])
+        # S4b-4a: only the policy 11 entry names it (the pinned path and the one _module load); the
+        # session receives the loaded module through the profile and passes paired_for_pid only.
+        named = {}
         for path in list((ROOT / 'scripts').iterdir()) + list((ROOT / 'infra').rglob('*')):
             if path.is_file() and path.suffix in ('.py', '.mjs', '.sh', '.service', '.json', '.yaml', '.yml') \
                     and path.name != 'posta_unix_diag.py':
-                self.assertNotIn('posta_unix_diag', path.read_text(errors='replace'), path.name)
+                count = path.read_text(errors='replace').count('posta_unix_diag')
+                if count:
+                    named[path.name] = count
+        # The docstrings of the session and of the handoff receiver name it once each.
+        self.assertEqual(named, {'posta-supervisor-operational-v2.py': 2, 'posta_supervisor_owner_ses_session.py': 1,
+                                 'posta_supervisor_owner_ses_handoff.py': 1})
+        handoff = (ROOT / 'scripts/posta_supervisor_owner_ses_handoff.py').read_text()
+        self.assertNotIn('import posta_unix_diag', handoff)
+        session = (ROOT / 'scripts/posta_supervisor_owner_ses_session.py').read_text()
+        # Code only (the docstring names the module): one use of the loaded module, its pair proof.
+        code = ast.unparse(ast.Module(body=ast.parse(session).body[1:], type_ignores=[]))
+        self.assertEqual(code.count('diag.'), 1)
+        self.assertIn('pair_proof=diag.paired_for_pid)', session)
 
 
 def inode(sock):

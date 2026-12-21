@@ -35,6 +35,11 @@ OWNER_LAUNCHER_POLICY_VERSION = 10
 # FD34, and the veto until the first write and the SES transport (E2) are absent.
 OWNER_SES_POLICY_VERSION = 11
 OWNER_SES_UNIT = 'posta-owner-ses.service'
+# Real policy 11 (lot S4b-4a): the TLS writer is an OPTIONAL generation unit. It
+# exists only between the dispatch and the outcome of the generation's one
+# attempt, is never counted by `require_all`, and any writer cgroup the writer
+# session does not expect fails the generation.
+OWNER_SES_WRITER_UNIT = 'posta-owner-ses-writer.service'
 OWNER_SESSION_PROFILE = 'owner-session-v5'
 OWNER_LOGIN_LIMIT_PATH = '/var/lib/posta-owner-login-limit/owner-login-limit.sqlite3'
 CERTIFICATE_UNIT = "posta-sns-certificate.service"
@@ -62,17 +67,27 @@ ROLE_IDENTITIES = {
     RECEIVER_UNIT: ('posta-receiver', 'posta-receiver'),
     CERTIFICATE_UNIT: ('posta-sns-certificate', 'posta-sns-certificate'),
     OWNER_SES_UNIT: ('posta-owner-ses', 'posta-owner-ses'),
+    OWNER_SES_WRITER_UNIT: ('posta-owner-ses-writer', 'posta-owner-ses-writer'),
 }
 
 SANDBOX = {
-    # E1 inertness is enforced here, not trusted from the release: any sender
-    # unit with a network namespace or an IP address family fails closed.
+    # Enforced here, not trusted from the release: any sender unit with a
+    # network namespace or an IP address family fails closed. The v11 sender
+    # also has no D-Bus and no systemd-resolved socket.
     OWNER_SES_UNIT: {
         'UMask': '0077', 'CapabilityBoundingSet': '', 'ReadWritePaths': '',
-        'InaccessiblePaths': '-/var/lib/posta-intake-coordinator -/var/lib/posta-coordinator -/opt/posta/data -/etc/posta/intake',
+        'InaccessiblePaths': '-/var/lib/posta-intake-coordinator -/var/lib/posta-coordinator -/opt/posta/data -/etc/posta/intake -/run/dbus -/run/systemd/resolve',
         'PrivateTmp': 'yes', 'PrivateDevices': 'yes', 'ProtectControlGroups': 'yes',
         'PrivateNetwork': 'yes', 'ProtectHome': 'yes', 'ProtectSystem': 'strict',
         'NoNewPrivileges': 'yes', 'RestrictAddressFamilies': 'AF_UNIX',
+    },
+    # The writer: IPv4 to the pinned SES addresses only, AF_UNIX for its launcher, no AF_INET6.
+    OWNER_SES_WRITER_UNIT: {
+        'UMask': '0077', 'CapabilityBoundingSet': '', 'ReadWritePaths': '',
+        'InaccessiblePaths': '-/var/lib/posta-intake-coordinator -/var/lib/posta-coordinator -/opt/posta/data -/etc/posta/intake -/opt/posta/releases',
+        'PrivateTmp': 'yes', 'PrivateDevices': 'yes', 'ProtectControlGroups': 'yes',
+        'PrivateNetwork': 'no', 'ProtectHome': 'yes', 'ProtectSystem': 'strict',
+        'NoNewPrivileges': 'yes', 'RestrictAddressFamilies': 'AF_UNIX AF_INET',
     },
     CERTIFICATE_UNIT: {
         "UMask": "0077", "CapabilityBoundingSet": "", "ReadWritePaths": "",
@@ -266,6 +281,8 @@ class RoleProfileV2:
     generation_slice_path = GENERATION_SLICE_PATH
     allowed_generation_units = UNITS
     configured_generation_units = UNITS
+    # Allowed and configured, never required: empty for policies 4 to 10.
+    optional_generation_units = ()
     role_unit_identity = ROLE_IDENTITIES
 
     def __init__(self, *, chain_verifier, ledger, release_verifier=None):
@@ -292,6 +309,8 @@ class RoleProfileV2:
         self.owner_ses_verifier = None
         self.owner_ses_owner = None
         self.owner_ses_pair = None
+        self.owner_ses_writer_verifier = None
+        self.owner_ses_session = None
 
     def enable_application(self, verifier):
         _require(self.application_verifier is None and callable(getattr(verifier, 'verify_application_process', None)))
@@ -389,6 +408,32 @@ class RoleProfileV2:
             supervisor.close()
             raise _unavailable() from None
         return negotiation, application
+
+    def enable_owner_ses_writer(self, verifier, *, veto_module, handoff_module, unix_diag, session_class):
+        """Real policy 11 (S4b-4a): the v11 sender plus the optional TLS writer unit.
+
+        The sender verifier must be the v11 one (it measures fd 35). The veto
+        owner, the writer broker and the handoff receiver are built per
+        generation by `session_class` (the bootstrap constructs it next to the
+        FD34 broker); this only records the pinned modules.
+        """
+        _require(self.owner_ses_verifier is not None and self.owner_ses_writer_verifier is None
+                 and getattr(self.owner_ses_verifier, 'handoff_fd', None) == 35
+                 and callable(getattr(verifier, 'verify_writer_process', None))
+                 and callable(getattr(verifier, 'verify_writer_peer', None))
+                 and all(callable(getattr(veto_module, name, None)) for name in
+                         ('ArbitrationOwner', 'AttemptLedger', 'VetoOwner', 'WriterBroker'))
+                 and callable(getattr(handoff_module, 'HandoffReceiver', None))
+                 and callable(getattr(unix_diag, 'paired_for_pid', None)) and callable(session_class))
+        self.owner_ses_writer_verifier = verifier
+        self.owner_ses_veto_module = veto_module
+        self.owner_ses_handoff_module = handoff_module
+        self.owner_ses_unix_diag = unix_diag
+        self.owner_ses_session_class = session_class
+        self.allowed_generation_units = (*UNITS, APPLICATION_UNIT, DIAGNOSTICS_UNIT, RECEIVER_UNIT,
+                                         CERTIFICATE_UNIT, OWNER_SES_UNIT, OWNER_SES_WRITER_UNIT)
+        self.configured_generation_units = self.allowed_generation_units
+        self.optional_generation_units = (OWNER_SES_WRITER_UNIT,)
 
     def verify_chain(self):
         """Run the already-pinned V2 source/manifest verifier."""
@@ -493,7 +538,8 @@ class RoleProfileV2:
 
     @staticmethod
     def _properties(unit):
-        _require(unit in (*UNITS, APPLICATION_UNIT, DIAGNOSTICS_UNIT, RECEIVER_UNIT, CERTIFICATE_UNIT, OWNER_SES_UNIT))
+        _require(unit in (*UNITS, APPLICATION_UNIT, DIAGNOSTICS_UNIT, RECEIVER_UNIT, CERTIFICATE_UNIT, OWNER_SES_UNIT,
+                          OWNER_SES_WRITER_UNIT))
         result = subprocess.run(
             ["/usr/bin/systemctl", "--system", "show", "--all",
              "--property=" + ",".join(SERVICE_PROPERTIES), unit],
@@ -507,7 +553,8 @@ class RoleProfileV2:
 
     def activation_ids_ready(self, population):
         """Schedule a strict scan after credential drop and the Node exec boundary."""
-        _require(set(population) == set(self.allowed_generation_units))
+        allowed = set(self.allowed_generation_units)
+        _require(allowed - set(self.optional_generation_units) <= set(population) <= allowed)
         # The coordinator authenticates the supervisor through a transient
         # systemctl child before sending its launcher request. While blocked
         # waiting for the response it cannot fork that child mid-inspection.
@@ -644,6 +691,10 @@ class RoleProfileV2:
                      else 'node' if command[:1] == ["/proc/self/fd/19"] else 'transitional')
             print(f'activation unit={unit} phase={phase} processes={len(cgroup_processes)}',
                   file=sys.stderr, flush=True)
+        if unit == OWNER_SES_WRITER_UNIT:
+            return self._inspect_owner_ses_writer(unit, props, main_pid=main_pid, control_pid=control_pid,
+                                                  cgroup_processes=cgroup_processes, policy=policy,
+                                                  expected_cgroup=expected_cgroup)
         if unit == OWNER_SES_UNIT:
             return self._inspect_owner_ses(unit, props, main_pid=main_pid, control_pid=control_pid,
                                            cgroup_processes=cgroup_processes, allow_starting=allow_starting,
@@ -729,6 +780,27 @@ class RoleProfileV2:
         owner = (main_pid, _proc_starttime(main_pid), props['InvocationID'])
         _require(self.owner_ses_owner is None or owner == self.owner_ses_owner)
         self.owner_ses_owner = owner
+        return (unit, main_pid, props['InvocationID'], expected_cgroup, cgroup_processes)
+
+    def _inspect_owner_ses_writer(self, unit, props, *, main_pid, control_pid, cgroup_processes, policy,
+                                  expected_cgroup):
+        """Policy 11 writer: present only while the session expects its one attempt.
+
+        One process, the unit's MainPID, pinned (pid, start, InvocationID) at
+        dispatch. Before the broker hands its descriptors over it is the
+        launcher (argv and fds 0-2 plus the broker socket); afterwards it is the
+        writer. Any other writer cgroup, including one after the outcome, fails.
+        """
+        verifier = self.owner_ses_writer_verifier
+        session = self.owner_ses_session
+        _require(verifier is not None and session is not None and unit == OWNER_SES_WRITER_UNIT
+                 and session.writer_expected() is True)
+        _require(main_pid > 1 and control_pid == 0 and cgroup_processes == frozenset((main_pid,)))
+        _require(_proc_cgroup(main_pid).count('0::' + expected_cgroup) == 1)
+        _require(session.writer_owner() == (main_pid, _proc_starttime(main_pid), props['InvocationID']))
+        launcher = _proc_cmdline(main_pid) == list(policy['units'][unit]['ExecStart'][0][1])
+        _require(not launcher or session.launcher_phase() is True)
+        _require(verifier.verify_writer_process(main_pid, launcher=launcher) is True)
         return (unit, main_pid, props['InvocationID'], expected_cgroup, cgroup_processes)
 
     def _validate_coordinator_helpers(self, main_pid, processes, policy):

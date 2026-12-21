@@ -53,18 +53,34 @@ OWNER_MODULES = (
 )
 OWNER_SESSION_PROFILE = 'owner-session-v5'
 OWNER_LOGIN_LIMIT_PATH = '/var/lib/posta-owner-login-limit/owner-login-limit.sqlite3'
-# Policy 11 (lote E1, lab only) = policy 10 plus the owner SES sender unit,
-# measured by SupervisedOwnerSesReleaseVerifier, and its FD34 pair created only
-# by the supervisor broker. INERT in E1: the unit has no network and no SES
-# credential, the supervisor never writes FD34, and the veto until the first
-# write and the SES transport (E2) are absent from every pinned source.
+# Policy 11 (lab only) = policy 10 plus the owner SES sender unit and its FD34
+# pair created only by the supervisor broker (lote E1), and, since lot S4b-4a,
+# the REAL sender: the v11 sender measured by SupervisedOwnerSesV11ReleaseVerifier
+# (FD34 plus the fd 35 handoff), the optional TLS writer unit measured by
+# OwnerSesWriterReleaseVerifier, and the supervisor writer session (veto owner,
+# writer broker, handoff receiver, sock_diag pair proof, FD34 relay). The inert
+# launcher stays measured only so that a unit still pointing at it is refused
+# at owner-ses-pair (the v11 verifier pins the v11 launcher).
 OWNER_SES_POLICY = 11
 OWNER_SES_PAIR = '/opt/posta-supervisor/lib/posta_supervisor_owner_ses_pair.py'
+OWNER_SES_VETO = '/opt/posta-supervisor/lib/posta_supervisor_owner_ses_veto.py'
+OWNER_SES_HANDOFF = '/opt/posta-supervisor/lib/posta_supervisor_owner_ses_handoff.py'
+OWNER_SES_SESSION = '/opt/posta-supervisor/lib/posta_supervisor_owner_ses_session.py'
+OWNER_SES_UNIX_DIAG = '/opt/posta-supervisor/lib/posta_unix_diag.py'
+OWNER_SES_WRITER_VERIFIER = '/opt/posta-supervisor/lib/posta_owner_ses_writer_verifier.py'
 OWNER_SES_SOURCES = (OWNER_SES_PAIR,
     '/opt/posta/libexec/posta-owner-ses-supervised-openat.py',
     '/opt/posta/libexec/posta_owner_ses_pair_peer.py',
-    '/etc/posta/intake/posta-owner-ses-pair-peer-sha256')
-OWNER_SES_FRAGMENTS = ('/etc/systemd/system/posta-owner-ses.service',)
+    '/etc/posta/intake/posta-owner-ses-pair-peer-sha256',
+    OWNER_SES_VETO, OWNER_SES_WRITER_VERIFIER,
+    '/opt/posta/libexec/posta_owner_ses_tls_writer.py',
+    '/opt/posta/libexec/posta-owner-ses-writer-openat.py',
+    '/opt/posta/libexec/posta-owner-ses-v11-supervised-openat.py',
+    '/opt/posta/libexec/posta_owner_ses_handoff_pair.py',
+    OWNER_SES_HANDOFF, OWNER_SES_SESSION, OWNER_SES_UNIX_DIAG,
+    '/etc/posta/intake/posta-owner-ses-handoff-pair-sha256')
+OWNER_SES_FRAGMENTS = ('/etc/systemd/system/posta-owner-ses.service',
+    '/etc/systemd/system/posta-owner-ses-writer.service')
 LAUNCHER = '/opt/posta/libexec/posta-intake-coordinator-openat.py'
 APPLICATION_LAUNCHER = '/opt/posta/libexec/posta-operational-application-openat.py'
 LEDGER = '/opt/posta-supervisor/lib/posta_generation_ledger.py'
@@ -479,6 +495,7 @@ def load_runtime():
         return current, files
     release_verifier = release_module.ReleaseVerifier(
         launcher=launcher, read_protected=read_protected, manifest=manifest, captured=captured)
+    closers = []
     try:
         profile = profile_module.RoleProfileV2(
             chain_verifier=bound_chain, ledger=ledger, release_verifier=release_verifier)
@@ -515,11 +532,26 @@ def load_runtime():
         if manifest['policyVersion'] == OWNER_SES_POLICY:
             # Measures the selected sender release now: a swapped launcher, a
             # helper pin or an unmeasured release fails here, before READY.
-            sender = release_module.SupervisedOwnerSesReleaseVerifier(
+            sender = release_module.SupervisedOwnerSesV11ReleaseVerifier(
                 read_protected=read_protected, manifest=manifest, captured=captured)
             profile.enable_owner_ses(sender)
             sender_pair = _module('posta_supervisor_owner_ses_pair', OWNER_SES_PAIR, captured[OWNER_SES_PAIR])
             profile.owner_ses_pair_class = sender_pair.SupervisorOwnerSesPair
+            # The writer is measured now too; the veto owner and its broker are
+            # built per generation by the session, next to the FD34 broker.
+            writer_module = _module('posta_owner_ses_writer_verifier', OWNER_SES_WRITER_VERIFIER,
+                                    captured[OWNER_SES_WRITER_VERIFIER])
+            writer = writer_module.OwnerSesWriterReleaseVerifier(read_protected=read_protected, manifest=manifest,
+                captured=captured, python_sha256=manifest['interpreter']['sha256'])
+            closers.append(writer.close)
+            veto_module = _module('posta_supervisor_owner_ses_veto', OWNER_SES_VETO, captured[OWNER_SES_VETO])
+            handoff_module = _module('posta_supervisor_owner_ses_handoff', OWNER_SES_HANDOFF,
+                                     captured[OWNER_SES_HANDOFF])
+            diag_module = _module('posta_unix_diag', OWNER_SES_UNIX_DIAG, captured[OWNER_SES_UNIX_DIAG])
+            session_module = _module('posta_supervisor_owner_ses_session', OWNER_SES_SESSION,
+                                     captured[OWNER_SES_SESSION])
+            profile.enable_owner_ses_writer(writer, veto_module=veto_module, handoff_module=handoff_module,
+                                            unix_diag=diag_module, session_class=session_module.OwnerSesWriterSession)
         if manifest.get('protocol') == SUCCESSION_PROTOCOL:
             profile.succession_adapter = _module('posta_main_checkpoint_preauthorization', PREAUTHORIZATION, captured[PREAUTHORIZATION])
             profile.succession_manifest = manifest
@@ -528,6 +560,8 @@ def load_runtime():
             profile.recovery_request_sha256 = (manifest['recoveryRequestSha256'] if manifest.get('protocol') == RECOVERY_V3_PROTOCOL else manifest['recoveryRequest']['sha256'])
             profile.enable_recovery()
     except BaseException:
+        for close in closers:
+            close()
         release_verifier.close()
         raise
     return bootstrap, profile, manifest
@@ -576,6 +610,8 @@ def main():
                      else bootstrap.supervise_allowlisted)
         result = supervise(stop, notifier(), profile=profile)
     finally:
+        if getattr(profile, 'owner_ses_writer_verifier', None) is not None:
+            profile.owner_ses_writer_verifier.close()
         profile.release_verifier.close()
     if result != {'stopped': True, 'admission': False, 'ack': False, 'send': False}:
         _fail()

@@ -35,6 +35,35 @@ INTEGRITY = load('posta_policy11_integrity_under_test', 'scripts/prepare-supervi
 BOOTSTRAP_SOURCE = (ROOT / 'scripts/posta-supervisor-bootstrap.py').read_text()
 INERT_ENTRY = ROOT / 'scripts/posta-operational-owner-ses-inert.mjs'
 INERT_UNIT = ROOT / 'infra/aws/candidates/owner-ses-inert/posta-owner-ses.service'
+V11_UNIT = ROOT / 'infra/aws/candidates/owner-ses-v11/posta-owner-ses.service'
+WRITER_UNIT = ROOT / 'infra/aws/candidates/owner-ses-writer/posta-owner-ses-writer.service'
+PINS = ['52.94.0.10', '52.94.0.11']
+
+
+def provisioned_v11_unit():
+    """The candidate after the installer replaced its E4 placeholder (a synthetic file name)."""
+    return V11_UNIT.read_bytes().replace(b'@POSTA_OWNER_SES_CREDENTIAL_SOURCE@', b'posta-owner-ses-credentials.json')
+
+
+def provisioned_writer_unit(pins=PINS):
+    lines = b'\n'.join(b'IPAddressAllow=%s/32' % pin.encode() for pin in pins)
+    return WRITER_UNIT.read_bytes().replace(b'IPAddressAllow=@POSTA_OWNER_SES_PINNED_ADDRESSES@', lines)
+
+
+# The real policy 11 additions of lot S4b-4a (design 2.8 plus the handoff receiver the v11
+# verifier already pins, the session module and the sock_diag helper).
+REAL_SOURCES = {
+    '/opt/posta-supervisor/lib/posta_supervisor_owner_ses_veto.py',
+    '/opt/posta-supervisor/lib/posta_owner_ses_writer_verifier.py',
+    '/opt/posta/libexec/posta_owner_ses_tls_writer.py',
+    '/opt/posta/libexec/posta-owner-ses-writer-openat.py',
+    '/opt/posta/libexec/posta-owner-ses-v11-supervised-openat.py',
+    '/opt/posta/libexec/posta_owner_ses_handoff_pair.py',
+    '/opt/posta-supervisor/lib/posta_supervisor_owner_ses_handoff.py',
+    '/opt/posta-supervisor/lib/posta_supervisor_owner_ses_session.py',
+    '/opt/posta-supervisor/lib/posta_unix_diag.py',
+    '/etc/posta/intake/posta-owner-ses-handoff-pair-sha256',
+}
 SENDER_SOURCES = {
     E.OWNER_SES_PAIR: 'scripts/posta_supervisor_owner_ses_pair.py',
     '/opt/posta/libexec/posta-owner-ses-supervised-openat.py': 'scripts/posta-owner-ses-supervised-openat.py',
@@ -83,8 +112,11 @@ class ManifestPolicy11Tests(TestCase):
                              E.sources_for_policy(10, succession=succession) + E.OWNER_SES_SOURCES)
             self.assertEqual(E.fragments_for_policy(11, succession=succession),
                              E.fragments_for_policy(10, succession=succession) + E.OWNER_SES_FRAGMENTS)
-        self.assertEqual(set(SENDER_SOURCES) | {'/etc/posta/intake/posta-owner-ses-pair-peer-sha256'},
+        self.assertEqual(set(SENDER_SOURCES) | {'/etc/posta/intake/posta-owner-ses-pair-peer-sha256'} | REAL_SOURCES,
                          set(E.OWNER_SES_SOURCES))
+        self.assertEqual(len(E.OWNER_SES_SOURCES), len(set(E.OWNER_SES_SOURCES)))
+        self.assertEqual(E.OWNER_SES_FRAGMENTS, ('/etc/systemd/system/posta-owner-ses.service',
+                                                 '/etc/systemd/system/posta-owner-ses-writer.service'))
         # The peer-to-peer launcher and its helper are not part of policy 11.
         for path in ('/opt/posta/libexec/posta-owner-ses-openat.py', '/opt/posta/libexec/posta_owner_ses_peer.py'):
             self.assertNotIn(path, E.sources_for_policy(11, succession=True))
@@ -226,7 +258,7 @@ class RoleProfilePolicy11Tests(TestCase):
     def sender():
         return SimpleNamespace(verify_sender_process=lambda *_a, **_k: True, channel_fd=34)
 
-    def test_constants_and_inert_sandbox(self):
+    def test_constants_and_sender_and_writer_sandboxes(self):
         self.assertEqual((R.OWNER_SES_POLICY_VERSION, R.OWNER_SES_UNIT), (E.OWNER_SES_POLICY, 'posta-owner-ses.service'))
         sandbox = R.SANDBOX[R.OWNER_SES_UNIT]
         self.assertEqual(set(sandbox), set(R.ROLE_SANDBOX_PROPERTIES))
@@ -234,6 +266,21 @@ class RoleProfilePolicy11Tests(TestCase):
         for family in ('AF_UNIX AF_INET', 'AF_INET6', 'AF_UNIX AF_INET AF_INET6'):
             self.assertFalse(R.sandbox_property_matches('RestrictAddressFamilies', family, sandbox['RestrictAddressFamilies']))
         self.assertEqual(R.ROLE_IDENTITIES[R.OWNER_SES_UNIT], ('posta-owner-ses', 'posta-owner-ses'))
+        # The v11 sender also hides D-Bus and systemd-resolved; the values are the candidate unit's.
+        raw = V11_UNIT.read_text()
+        self.assertEqual(sandbox['InaccessiblePaths'].split(), ' '.join(
+            line.split('=', 1)[1] for line in raw.splitlines() if line.startswith('InaccessiblePaths=')).split())
+        writer = R.SANDBOX[R.OWNER_SES_WRITER_UNIT]
+        self.assertEqual(set(writer), set(R.ROLE_SANDBOX_PROPERTIES))
+        self.assertEqual((writer['PrivateNetwork'], writer['RestrictAddressFamilies']), ('no', 'AF_UNIX AF_INET'))
+        for family in ('AF_UNIX AF_INET AF_INET6', 'AF_INET AF_INET6', 'AF_INET'):
+            self.assertFalse(R.sandbox_property_matches('RestrictAddressFamilies', family, writer['RestrictAddressFamilies']))
+        raw = WRITER_UNIT.read_text()
+        self.assertEqual(writer['InaccessiblePaths'], next(
+            line.split('=', 1)[1] for line in raw.splitlines() if line.startswith('InaccessiblePaths=')))
+        self.assertEqual(R.ROLE_IDENTITIES[R.OWNER_SES_WRITER_UNIT], ('posta-owner-ses-writer', 'posta-owner-ses-writer'))
+        self.assertEqual(len({value for value in R.ROLE_IDENTITIES.values()}), len(R.ROLE_IDENTITIES))
+        self.assertEqual(R.RoleProfileV2.optional_generation_units, ())
 
     def test_enable_owner_ses_requires_policy_10_and_a_fd34_sender_verifier(self):
         value = self.profile()
@@ -316,7 +363,7 @@ class EntryPolicy11Tests(TestCase):
     def setUp(self):
         self.addCleanup(isolated_modules().stop)
 
-    def _load(self, version, *, sender_error=None):
+    def _load(self, version, *, sender_error=None, writer_error=None):
         import collections
         entry = load('posta_policy11_entry_runtime', 'scripts/posta-supervisor-operational-v2.py')
         modules, events = {}, []
@@ -340,8 +387,16 @@ class EntryPolicy11Tests(TestCase):
                     if sender_error is not None:
                         raise sender_error
                     return 'sender-verifier'
-                value.SupervisedOwnerSesReleaseVerifier = sender
+                value.SupervisedOwnerSesV11ReleaseVerifier = sender
+                value.SupervisedOwnerSesReleaseVerifier = lambda **kwargs: events.append(('inert-verifier',))
                 value.ReleaseVerifier.return_value.close = lambda: events.append(('release-close',))
+            if name == 'posta_owner_ses_writer_verifier':
+                def writer(**kwargs):
+                    events.append(('writer-verifier', kwargs['python_sha256']))
+                    if writer_error is not None:
+                        raise writer_error
+                    return SimpleNamespace(close=lambda: events.append(('writer-close',)))
+                value.OwnerSesWriterReleaseVerifier = writer
             return value
 
         chain = manifest(version)
@@ -362,6 +417,21 @@ class EntryPolicy11Tests(TestCase):
         self.assertLess(names.index('sender-verifier'), names.index('enable_owner_ses'))
         self.assertIn(('enable_owner_ses', ('sender-verifier',)), events)
         self.assertIs(profile.owner_ses_pair_class, modules['posta_supervisor_owner_ses_pair'].SupervisorOwnerSesPair)
+        # Real policy 11: the v11 sender verifier, never the inert one, then the writer verifier on the
+        # manifest's interpreter digest, then enable_owner_ses_writer with the four pinned modules.
+        self.assertNotIn('inert-verifier', names)
+        self.assertIn(('writer-verifier', manifest(11)['interpreter']['sha256']), events)
+        self.assertLess(names.index('enable_owner_ses'), names.index('writer-verifier'))
+        self.assertLess(names.index('writer-verifier'), names.index('enable_owner_ses_writer'))
+        call = [event for event in events if event[0] == 'enable_owner_ses_writer']
+        self.assertEqual(len(call), 1)
+        self.assertEqual(set(modules) >= {'posta_supervisor_owner_ses_veto', 'posta_supervisor_owner_ses_handoff',
+                                          'posta_unix_diag', 'posta_supervisor_owner_ses_session'}, True)
+        # A writer verifier failure aborts load_runtime and closes the release verifier.
+        error, _, events = self._load(11, writer_error=RuntimeError('unmeasured writer'))
+        self.assertIsInstance(error, RuntimeError)
+        self.assertNotIn('enable_owner_ses_writer', [event[0] for event in events])
+        self.assertIn(('release-close',), events)
         # The failing verifier never reaches enable_owner_ses nor a runtime result.
         error, _, events = self._load(11, sender_error=RuntimeError('unmeasured'))
         self.assertIsInstance(error, RuntimeError)
@@ -370,6 +440,7 @@ class EntryPolicy11Tests(TestCase):
         # Policy 10 never builds the sender verifier or the broker class.
         (_, profile10, _), _, events = self._load(10)
         self.assertNotIn('sender-verifier', [event[0] for event in events])
+        self.assertNotIn('writer-verifier', [event[0] for event in events])
         self.assertFalse(hasattr(profile10, 'owner_ses_pair_class'))
 
     def _supervise(self, pair_class, *, stops=(True,), pair_poll=None):
@@ -437,13 +508,28 @@ class IntegrityPolicy11Tests(TestCase):
     def _contract(self):
         return load('posta_policy11_contract', 'scripts/posta-supervisor-operational-v2.py')
 
-    def _manifest(self, contract, unit=None, **options):
-        unit = INERT_UNIT.read_bytes() if unit is None else unit
+    ACCOUNTS = {'posta-owner-ses': 23001, 'posta-owner-ses-writer': 23002, 'posta-intake-coordinator': 23003}
+
+    def _files(self, unit=None, writer=None, config=None):
+        return {'/etc/systemd/system/posta-owner-ses.service': provisioned_v11_unit() if unit is None else unit,
+                '/etc/systemd/system/posta-owner-ses-writer.service':
+                    provisioned_writer_unit() if writer is None else writer,
+                INTEGRITY.OWNER_SES_WRITER_CONFIG: json.dumps(
+                    {'pinnedAddresses': PINS, 'sender': {'uid': 23001, 'gid': 23001}} if config is None else config
+                ).encode()}
+
+    def _accounts(self, accounts=None):
+        accounts = self.ACCOUNTS if accounts is None else accounts
+        return (patch.object(INTEGRITY.pwd, 'getpwnam', side_effect=lambda name: SimpleNamespace(pw_uid=accounts[name])),
+                patch.object(INTEGRITY.grp, 'getgrnam', side_effect=lambda name: SimpleNamespace(gr_gid=accounts[name])))
+
+    def _manifest(self, contract, unit=None, *, writer=None, config=None, accounts=None, **options):
+        files = self._files(unit, writer, config)
+        users, groups = self._accounts(accounts)
         with patch.object(INTEGRITY, '_load_v2_contract', return_value=(contract, 'a' * 64)), \
                 patch.object(INTEGRITY, '_digest', return_value='a' * 64), \
-                patch.object(INTEGRITY, '_open_protected', return_value=-1), \
-                patch.object(INTEGRITY.os, 'read', return_value=unit), \
-                patch.object(INTEGRITY.os, 'close'), \
+                patch.object(INTEGRITY, '_read_owner_ses_file', side_effect=lambda path: files[path]), \
+                users, groups, \
                 patch.object(INTEGRITY.os.path, 'realpath', return_value='/usr/bin/python3.11'):
             return INTEGRITY.build_v2_manifest(**options)
 
@@ -461,53 +547,136 @@ class IntegrityPolicy11Tests(TestCase):
         with self.assertRaises(RuntimeError):
             self._manifest(contract, owner_ses=True, **{**base, 'owner_launcher': False})
 
-    def test_sender_unit_with_ses_credentials_or_network_is_never_measured(self):
+    BASE = dict(diagnostics=True, succession=True, ingress=True, certificate=True,
+                ingress_witness=WITNESS['publicKeyEd25519'], owner_launcher=True, owner_ses=True)
+
+    def test_only_the_v11_sender_and_a_pinned_writer_are_measured(self):
         contract = self._contract()
-        base = dict(diagnostics=True, succession=True, ingress=True, certificate=True,
-                    ingress_witness=WITNESS['publicKeyEd25519'], owner_launcher=True, owner_ses=True)
-        inert = INERT_UNIT.read_bytes()
-        self.assertEqual(self._manifest(contract, inert, **base)['policyVersion'], 11)
-        for unit in (
-                inert.replace(b'PrivateNetwork=yes\n', b'PrivateNetwork=no\n'),
-                inert.replace(b'RestrictAddressFamilies=AF_UNIX\n', b'RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6\n'),
-                inert + b'LoadCredential=posta-owner-ses-credentials:/etc/posta/intake/posta-owner-ses-credentials.json\n',
-                inert + b'LoadCredentialEncrypted=x:/etc/x\n',
-                inert + b'LoadCredential=extra:/etc/posta/intake/extra\n',
-                inert.replace(b'LoadCredential=posta-coordinator-launcher-sha256:/etc/posta/intake/posta-coordinator-launcher-sha256\n', b''),
-                inert.replace(b'/etc/posta/intake/posta-owner-ses-pair-peer-sha256', b'/etc/posta/intake/other'),
-                inert + b'NetworkNamespacePath=/run/netns/lab\n',
-                inert + b'IPCNamespacePath=/run/ipc\n',
-                inert + b'JoinsNamespaceOf=posta-intake-coordinator.service\n',
-                inert + b'PrivateNetwork=no\n',
-                inert + b'RestrictAddressFamilies=AF_UNIX AF_INET\n',
-                (ROOT / 'infra/aws/candidates/owner-ses/posta-owner-ses.service').read_bytes()):
-            with self.assertRaises(RuntimeError):
-                self._manifest(contract, unit, **base)
+        self.assertEqual(self._manifest(contract, **self.BASE)['policyVersion'], 11)
+        v11 = provisioned_v11_unit()
+        ses = b'LoadCredential=posta-owner-ses-credentials:/etc/posta/intake/posta-owner-ses-credentials.json\n'
+        launcher = b'ExecStart=/usr/bin/python3 -I -B /opt/posta/libexec/posta-owner-ses-v11-supervised-openat.py\n'
+        senders = {
+            'inert-unit-under-real-11': INERT_UNIT.read_bytes(),
+            'peer-to-peer-unit': (ROOT / 'infra/aws/candidates/owner-ses/posta-owner-ses.service').read_bytes(),
+            'unprovisioned-placeholder': V11_UNIT.read_bytes(),
+            'private-network-no': v11.replace(b'PrivateNetwork=yes\n', b'PrivateNetwork=no\n'),
+            'second-private-network': v11 + b'PrivateNetwork=no\n',
+            'af-inet': v11.replace(b'RestrictAddressFamilies=AF_UNIX\n', b'RestrictAddressFamilies=AF_UNIX AF_INET\n'),
+            'af-inet6': v11 + b'RestrictAddressFamilies=AF_INET6\n',
+            'restart-always': v11.replace(b'Restart=no\n', b'Restart=always\n'),
+            'restart-on-failure-added': v11 + b'Restart=on-failure\n',
+            'restart-missing': v11.replace(b'Restart=no\n', b''),
+            'wrong-account': v11.replace(b'User=posta-owner-ses\n', b'User=posta-owner-ses-writer\n'),
+            'legacy-account': v11.replace(b'User=posta-owner-ses\n', b'User=posta-intake-coordinator\n'),
+            'wrong-group': v11.replace(b'Group=posta-owner-ses\n', b'Group=posta-owner-ses-writer\n'),
+            'dynamic-user': v11 + b'DynamicUser=yes\n',
+            'inert-launcher': v11.replace(launcher, b'ExecStart=/usr/bin/python3 -I -B /opt/posta/libexec/posta-owner-ses-supervised-openat.py\n'),
+            'no-ses-credential': v11.replace(ses, b''),
+            'second-ses-credential': v11 + ses.replace(b'credentials.json', b'credentials-2.json'),
+            'ses-credential-elsewhere': v11.replace(ses, ses.replace(b'/etc/posta/intake/', b'/var/lib/legacy/')),
+            'encrypted-credential': v11 + b'LoadCredentialEncrypted=x:/etc/x\n',
+            'set-credential': v11 + b'SetCredential=posta-owner-ses-credentials:legacy\n',
+            'extra-credential': v11 + b'LoadCredential=extra:/etc/posta/intake/extra\n',
+            'missing-handoff-pin': v11.replace(b'LoadCredential=posta-owner-ses-handoff-pair-sha256:/etc/posta/intake/posta-owner-ses-handoff-pair-sha256\n', b''),
+            'netns-join': v11 + b'NetworkNamespacePath=/run/netns/lab\n',
+            'ipc-join': v11 + b'IPCNamespacePath=/run/ipc\n',
+            'joins-namespace': v11 + b'JoinsNamespaceOf=posta-intake-coordinator.service\n',
+            'continuation': v11.replace(b'PrivateNetwork=yes\n', b'PrivateNetwork=\\\nyes\n'),
+            'ip-deny-missing': v11.replace(b'IPAddressDeny=any\n', b''),
+            'capabilities': v11.replace(b'CapabilityBoundingSet=\n', b'CapabilityBoundingSet=CAP_NET_RAW\n'),
+        }
+        for name, unit in senders.items():
+            with self.subTest(sender=name):
+                self.assertNotEqual(unit, v11)
+                with self.assertRaises(RuntimeError):
+                    self._manifest(contract, unit, **self.BASE)
+        writer = provisioned_writer_unit()
+        allow = b'IPAddressAllow=52.94.0.10/32\nIPAddressAllow=52.94.0.11/32'
+        writers = {
+            'unprovisioned-placeholder': WRITER_UNIT.read_bytes(),
+            'restart-always': writer.replace(b'Restart=no\n', b'Restart=always\n'),
+            'restart-missing': writer.replace(b'Restart=no\n', b''),
+            'af-inet6': writer.replace(b'RestrictAddressFamilies=AF_UNIX AF_INET\n',
+                                       b'RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6\n'),
+            # AF_INET6 anywhere on a directive line, not only in the (exactly matched) family list.
+            'af-inet6-elsewhere': writer + b'SocketBindAllow=AF_INET6\n',
+            'tasksmax-missing': writer.replace(b'TasksMax=1\n', b''),
+            'tasksmax-2': writer.replace(b'TasksMax=1\n', b'TasksMax=2\n'),
+            'wrong-account': writer.replace(b'User=posta-owner-ses-writer\n', b'User=posta-owner-ses\n'),
+            'wrong-group': writer.replace(b'Group=posta-owner-ses-writer\n', b'Group=posta-owner-ses\n'),
+            'missing-pin': writer.replace(allow, b'IPAddressAllow=52.94.0.10/32'),
+            'extra-pin': writer.replace(allow, allow + b'\nIPAddressAllow=52.94.0.12/32'),
+            'wider-prefix': writer.replace(allow, b'IPAddressAllow=52.94.0.10/32\nIPAddressAllow=52.94.0.0/16'),
+            'any': writer.replace(allow, allow + b'\nIPAddressAllow=any'),
+            'ip-deny-missing': writer.replace(b'IPAddressDeny=any\n', b''),
+            'private-network': writer + b'PrivateNetwork=yes\n',
+            'ses-credential': writer + b'LoadCredential=posta-owner-ses-credentials:/etc/posta/intake/x\n',
+            'launcher-swapped': writer.replace(b'posta-owner-ses-writer-openat.py\n', b'posta_owner_ses_tls_writer.py\n'),
+        }
+        for name, unit in writers.items():
+            with self.subTest(writer=name):
+                self.assertNotEqual(unit, writer)
+                with self.assertRaises(RuntimeError):
+                    self._manifest(contract, writer=unit, **self.BASE)
+        configs = {
+            'pins-differ': {'pinnedAddresses': ['52.94.0.10'], 'sender': {'uid': 23001, 'gid': 23001}},
+            'loopback-pin': {'pinnedAddresses': ['127.0.0.1'], 'sender': {'uid': 23001, 'gid': 23001}},
+            'private-pin': {'pinnedAddresses': ['10.0.0.1'], 'sender': {'uid': 23001, 'gid': 23001}},
+            'ipv6-pin': {'pinnedAddresses': ['2001:db8::1'], 'sender': {'uid': 23001, 'gid': 23001}},
+            'non-canonical-pin': {'pinnedAddresses': ['052.94.0.10', '52.94.0.11'], 'sender': {'uid': 23001, 'gid': 23001}},
+            'sender-is-coordinator': {'pinnedAddresses': PINS, 'sender': {'uid': 23003, 'gid': 23003}},
+            'sender-is-writer': {'pinnedAddresses': PINS, 'sender': {'uid': 23002, 'gid': 23002}},
+            'no-sender': {'pinnedAddresses': PINS},
+        }
+        for name, config in configs.items():
+            with self.subTest(config=name):
+                with self.assertRaises(RuntimeError):
+                    self._manifest(contract, config=config, **self.BASE)
+        # E4: the sender account must be its own (distinct uid and gid from the writer and the coordinator).
+        for name, accounts in (('shared-uid', {**self.ACCOUNTS, 'posta-owner-ses-writer': 23001}),
+                               ('shared-with-coordinator', {**self.ACCOUNTS, 'posta-intake-coordinator': 23001})):
+            with self.subTest(accounts=name), self.assertRaises(RuntimeError):
+                self._manifest(contract, accounts=accounts, **self.BASE)
 
     def test_role_policy_11_adds_only_the_sender_role(self):
         identities = {}
         users = ['posta-intake-coordinator', 'posta-witness-observer', 'posta-witness-egress-main',
                  'posta-witness-egress-dlq', 'posta-application', 'posta-provider-diagnostics',
-                 'posta-receiver', 'posta-sns-certificate', 'posta-owner-ses']
+                 'posta-receiver', 'posta-sns-certificate', 'posta-owner-ses', 'posta-owner-ses-writer']
         for index, user in enumerate(users):
             identities[user] = 22000 + index
         with patch.object(INTEGRITY.pwd, 'getpwnam', side_effect=lambda name: SimpleNamespace(pw_uid=identities[name])), \
                 patch.object(INTEGRITY.grp, 'getgrnam', side_effect=lambda name: SimpleNamespace(gr_gid=identities[name])), \
                 patch.object(INTEGRITY, '_digest', return_value='a' * 64), \
-                patch.object(INTEGRITY, '_require_inert_owner_ses_unit'):
+                patch.object(INTEGRITY, '_require_owner_ses_v11_units'):
             base = dict(diagnostics=True, ingress=True, certificate=True, ingress_proof=True, owner_launcher=True)
             ten = INTEGRITY.build_v2_policy(**base)
             eleven = INTEGRITY.build_v2_policy(owner_ses=True, **base)
             with self.assertRaises(RuntimeError):
                 INTEGRITY.build_v2_policy(owner_ses=True, **{**base, 'owner_launcher': False})
         self.assertEqual((ten['version'], eleven['version']), (10, 11))
-        unit = 'posta-owner-ses.service'
-        launcher = '/opt/posta/libexec/posta-owner-ses-supervised-openat.py'
+        unit, writer = 'posta-owner-ses.service', 'posta-owner-ses-writer.service'
+        launcher = '/opt/posta/libexec/posta-owner-ses-v11-supervised-openat.py'
+        writer_launcher = '/opt/posta/libexec/posta-owner-ses-writer-openat.py'
         self.assertEqual(eleven['units'][unit]['ExecStart'],
                          [{'path': INTEGRITY.PYTHON, 'argv': [INTEGRITY.PYTHON, '-I', '-B', launcher], 'ignoreFailure': False}])
-        self.assertEqual(set(eleven['units']) - set(ten['units']), {unit})
-        self.assertEqual(set(eleven['artifacts']) - set(ten['artifacts']), {launcher})
-        self.assertEqual(set(eleven['fragments']) - set(ten['fragments']), {unit})
+        self.assertEqual(eleven['units'][writer]['ExecStart'],
+                         [{'path': INTEGRITY.PYTHON, 'argv': [INTEGRITY.PYTHON, '-I', '-B', writer_launcher],
+                           'ignoreFailure': False}])
+        self.assertEqual(set(eleven['units']) - set(ten['units']), {unit, writer})
+        self.assertEqual(set(eleven['artifacts']) - set(ten['artifacts']), {launcher, writer_launcher})
+        self.assertEqual(set(eleven['fragments']) - set(ten['fragments']), {unit, writer})
+        # Every artifact of the role policy is a pinned source of the real policy 11 manifest.
+        self.assertLessEqual({launcher, writer_launcher}, set(E.OWNER_SES_SOURCES))
+        # The writer must not share the sender's account (E4).
+        with patch.object(INTEGRITY.pwd, 'getpwnam', side_effect=lambda name: SimpleNamespace(
+                pw_uid=identities['posta-owner-ses' if name == 'posta-owner-ses-writer' else name])), \
+                patch.object(INTEGRITY.grp, 'getgrnam', side_effect=lambda name: SimpleNamespace(gr_gid=identities[name])), \
+                patch.object(INTEGRITY, '_digest', return_value='a' * 64), \
+                patch.object(INTEGRITY, '_require_owner_ses_v11_units'):
+            with self.assertRaises(RuntimeError):
+                INTEGRITY.build_v2_policy(owner_ses=True, **base)
         self.assertEqual(eleven['helpers'], ten['helpers'])
 
 
@@ -533,7 +702,10 @@ class InertSenderTests(TestCase):
         for key in ('UMask', 'ProtectSystem', 'NoNewPrivileges', 'PrivateTmp', 'PrivateDevices', 'ProtectHome',
                     'ProtectControlGroups', 'PrivateNetwork'):
             self.assertIn(f'{key}={sandbox[key]}\n', raw)
-        self.assertIn(f"InaccessiblePaths={sandbox['InaccessiblePaths']}\n", raw)
+        # Real policy 11 (S4b-4a): the inert unit survives only as a negative. Its sandbox lacks the
+        # v11 D-Bus/resolved paths and its ExecStart is not the launcher the v11 verifier pins.
+        self.assertNotIn(f"InaccessiblePaths={sandbox['InaccessiblePaths']}\n", raw)
+        self.assertNotIn(RELEASE.SupervisedOwnerSesV11ReleaseVerifier.launcher_name, raw)
 
     def test_launcher_refuses_ses_credentials_or_an_ip_capable_sandbox(self):
         self.enterContext(patch.object(LAUNCHER.socket, 'SOCK_CLOEXEC', 0o2000000, create=True))

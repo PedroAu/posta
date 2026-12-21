@@ -86,12 +86,15 @@ class PinTest(unittest.TestCase):
         self.assertEqual(VERIFIER.SOURCE, LAUNCHER_MODULE.WRITER)
         self.assertEqual(VERIFIER.OwnerSesWriterReleaseVerifier.argv, (LAUNCHER_MODULE.PYTHON, '-I', '-B', LAUNCHER_MODULE.WRITER))
 
-    def test_not_yet_measured_by_any_supervisor_policy(self):
-        # Lot S4 adds the writer and its verifier to sources_for_policy.
+    def test_measured_only_by_the_real_policy_11_entry(self):
+        # Lot S4b-4a: the entry pins the writer, its verifier, its launcher and the handoff pair in
+        # OWNER_SES_SOURCES and loads the verifier once. Exact counts; the release verifier never names it.
         text = (ROOT / 'scripts/posta-supervisor-operational-v2.py').read_text()
-        for name in ('posta_owner_ses_tls_writer', 'posta_owner_ses_writer_verifier', 'posta-owner-ses-writer',
-                     'posta_owner_ses_handoff_pair'):
-            self.assertNotIn(name, text)
+        self.assertEqual({name: text.count(name) for name in (
+            'posta_owner_ses_tls_writer', 'posta_owner_ses_writer_verifier', 'posta-owner-ses-writer',
+            'posta_owner_ses_handoff_pair')},
+            {'posta_owner_ses_tls_writer': 1, 'posta_owner_ses_writer_verifier': 2, 'posta-owner-ses-writer': 2,
+             'posta_owner_ses_handoff_pair': 1})
         self.assertNotIn('posta_owner_ses_writer_verifier', (ROOT / 'scripts/posta_supervisor_release_v2.py').read_text())
 
     def test_accounts_must_be_three_distinct_non_root_identities(self):

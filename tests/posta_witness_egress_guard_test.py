@@ -789,6 +789,9 @@ class OwnerSesCustodyDoesNotSpawnTest(unittest.TestCase):
     def test_handoff_pair_receiver_and_broker_never_spawn(self):
         self.assertEqual(self.ANALYSIS.spawning_calls(self.SCRIPTS / "posta_owner_ses_handoff_pair.py"), [])
         self.assertEqual(self.ANALYSIS.spawning_calls(self.SCRIPTS / "posta_supervisor_owner_ses_handoff.py"), [])
+        # S4b-4a: the writer session starts the writer only through a bootstrap function.
+        self.assertLessEqual(set(self.ANALYSIS.spawning_calls(self.SCRIPTS / "posta_supervisor_owner_ses_session.py")),
+                             {"reference getattr"})
         # The veto module predates S4b-3a and already carries one getattr; nothing spawn-capable.
         self.assertLessEqual(set(self.ANALYSIS.spawning_calls(self.SCRIPTS / "posta_supervisor_owner_ses_veto.py")),
                              {"reference getattr"})
@@ -796,7 +799,7 @@ class OwnerSesCustodyDoesNotSpawnTest(unittest.TestCase):
     def test_no_systemctl_and_no_subprocess_in_the_custody_modules(self):
         for name in ("posta-owner-ses-writer-openat.py", "posta-owner-ses-v11-supervised-openat.py",
                      "posta_owner_ses_handoff_pair.py", "posta_supervisor_owner_ses_handoff.py",
-                     "posta_supervisor_owner_ses_veto.py"):
+                     "posta_supervisor_owner_ses_veto.py", "posta_supervisor_owner_ses_session.py"):
             tree = ast.parse((self.SCRIPTS / name).read_text())
             code = ast.unparse(ast.Module(body=tree.body[1:], type_ignores=[]))
             for word in ("systemctl", "subprocess", "busctl", "Popen"):
@@ -821,8 +824,15 @@ class OwnerSesCustodyDoesNotSpawnTest(unittest.TestCase):
             self.assertGreaterEqual(seen, 1, name)
         # INET names appear only in the sender launcher's refusal probe.
         for name in ("posta-owner-ses-writer-openat.py", "posta_owner_ses_handoff_pair.py",
-                     "posta_supervisor_owner_ses_handoff.py", "posta_supervisor_owner_ses_veto.py"):
+                     "posta_supervisor_owner_ses_handoff.py", "posta_supervisor_owner_ses_veto.py",
+                     "posta_supervisor_owner_ses_session.py"):
             self.assertNotRegex((self.SCRIPTS / name).read_text(), r"AF_INET")
+        # The session binds and connects nothing itself: the receiver and the broker own their sockets.
+        tree = ast.parse((self.SCRIPTS / "posta_supervisor_owner_ses_session.py").read_text())
+        self.assertEqual([ast.unparse(node) for node in ast.walk(tree) if isinstance(node, ast.Call)
+                          and isinstance(node.func, ast.Attribute)
+                          and node.func.attr in ("connect", "bind", "sendto", "create_connection", "connect_ex",
+                                                 "socket", "socketpair")], [])
         tree = ast.parse((self.SCRIPTS / "posta-owner-ses-v11-supervised-openat.py").read_text())
         code = ast.unparse(ast.Module(body=tree.body[1:], type_ignores=[]))
         self.assertEqual(code.count("AF_INET"), 2)

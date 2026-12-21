@@ -1,10 +1,11 @@
 """Policy 11 lot S4b-1: the supervisor veto owner of the owner SES writer (lab only).
 
-NOT WIRED. No policy, launcher, `sources_for_policy`, bootstrap, profile or
-prepare imports this module, and nothing in production calls `arm()`: the
-caller of `arm()` (the job source on FD34) is a pending owner decision, so only
-tests call it. It starts no process and runs no systemctl: starting the writer
-is a callback of the caller (`dispatch(..., start)`).
+Wired by the real policy 11 (lot S4b-4a): posta_supervisor_owner_ses_session
+builds the owner, its ledger, its arbitration descriptor and the writer broker
+once per generation, runs `reconcile()` before READY, and is the only caller of
+`arm()` (the supervisor relays the FD34 job, decision of 2026-12-20). This
+module starts no process and runs no systemctl: starting the writer is a
+callback of the caller (`dispatch(..., start)`).
 
 Invariants (design: lot S4b, sections 2.1 to 2.5)
 - ArbitrationOwner holds the ONLY descriptor of the arbitration inode in this
@@ -20,7 +21,7 @@ Invariants (design: lot S4b, sections 2.1 to 2.5)
   as present with unknown content.
 - One job claim binds a job to ONE attemptId for ever: a second claim, even
   under another attemptId, fails with EEXIST and the job is refused for ever,
-  even after a provably refused attempt (policy to be confirmed by the owner).
+  even after a provably refused attempt (confirmed by the owner, 2026-12-20).
 - Records in order: claim, armed, dispatched, authorized, started, outcome.
   `authorized` is durable BEFORE the HMAC authorizing answer leaves on fd 36.
 - Crash rule: no `authorized` record AND the writer proven contained => the
@@ -1020,24 +1021,25 @@ class WriterBroker:
     dispatch fails; a caller that calls `VetoOwner.dispatch` directly gets it
     at the next `poll`, or at `close()` if nothing polls again.
 
-    Carry-forwards to S4b-4 (documented, not implemented here): (1) the broker
-    checks pid, uid, gid and start time but not the unit InvocationID, and does
-    not call `verify_writer_process(launcher=True)` between the second `_pinned`
-    and the `sendmsg`; (2) the wiring must connect a `HandoffReceiver`
-    revocation to `VetoOwner`/`WriterBroker` and decide where the handoff
-    socket is served."""
+    S4b-4a: `launcher_proof(pid)` (required; in production
+    `verify_writer_process(pid, launcher=True)`) must answer True between the
+    second `_pinned` and the `sendmsg`. The systemd InvocationID is pinned by the
+    caller's `writer_main()`, which answers only for the InvocationID recorded
+    when the unit was started (posta_supervisor_owner_ses_session). The session
+    revokes the owner and the receiver together on any failure."""
 
     def __init__(self, owner, *, path=BROKER_SOCKET, group_id=None, writer_main, process_start, writer_ids,
-                 handoff, trace=None, listener=None, peercred=None):
+                 handoff, launcher_proof, trace=None, listener=None, peercred=None):
         """`listener` and `peercred` are host-test seams (an already listening
         socket; a SO_PEERCRED stand-in): the production path binds `path`."""
         _require(isinstance(owner, VetoOwner) and callable(writer_main) and callable(process_start)
-                 and callable(handoff) and isinstance(path, str) and os.path.isabs(path) and '\0' not in path
+                 and callable(handoff) and callable(launcher_proof) and isinstance(path, str) and os.path.isabs(path) and '\0' not in path
                  and isinstance(writer_ids, tuple) and len(writer_ids) == 2
                  and all(type(value) is int and value > 0 for value in writer_ids))
         self.owner, self.path = owner, path
         self._writer_main, self._process_start = writer_main, process_start
         self._writer_ids, self._handoff = writer_ids, handoff
+        self._launcher_proof = launcher_proof
         self._trace = trace or (lambda *_args: None)
         self._held = None  # [handoff end socket, control fd, material fd] until transferred
         self._staged = None  # the attempt `_held` was taken for
@@ -1177,6 +1179,9 @@ class WriterBroker:
             return 'violation'
         if not self._pinned(peer):  # Unchanged around the read: a recycled pid is refused.
             self._violation('peer')
+            return 'violation'
+        if not _checked(lambda: self._launcher_proof(peer[0])):
+            self._violation('launcher')
             return 'violation'
         # One acquisition per generation, latched before any descriptor leaves.
         self.acquired = True

@@ -27,7 +27,14 @@ custody tests are what prove behaviour. What it enforces:
 * the receivers the allow-list names (`peer_channel`, `channel`, `self.channel`,
   `.control`, `._active`) are bound only by the listed statements;
 * no `global`, `nonlocal`, walrus or `match` (a `match` capture rebinds a name
-  as a plain string, which the bind rule would not see).
+  as a plain string, which the bind rule would not see);
+* (S4b-4a, QA P3-3) the factories that feed those receivers are guarded too:
+  `_channel` (the veto control pair factory), `listener` (accept() source) and
+  `_fd34` (the session's FD34 end) are bound only by the listed statements, and
+  an explicit `.__init__` call is allowed only as `super().__init__`;
+* (S4b-4a, QA P3-4) the production wiring module (posta_supervisor_owner_ses_session)
+  is linted with the same rules, and no call in it may pass a test seam
+  (`channel=`, `listener=`, `peercred=`, `material=`, `proc=`) to the modules it builds.
 """
 import ast
 
@@ -49,7 +56,8 @@ FORBIDDEN_ATTRS = frozenset({'methodcaller', 'attrgetter', 'modules', 'getattr',
                              'spawnlpe', 'spawnv', 'spawnve', 'spawnvp', 'spawnvpe'})
 GUARDED_SITES = frozenset({'_serve', 'pump', 'VetoOwner'})
 BOUND_NAMES = frozenset({'peer_channel', 'channel'})
-BOUND_ATTRIBUTES = frozenset({'channel', 'control', '_active'})
+BOUND_ATTRIBUTES = frozenset({'channel', 'control', '_active', '_channel', 'listener', '_fd34'})
+SEAM_KEYWORDS = frozenset({'channel', 'listener', 'peercred', 'material', 'proc'})
 
 
 def _read_attr(attr):
@@ -74,7 +82,10 @@ POLICY = {
                             ('HandoffReceiver.revoke', 'self.channel', 'Assign:None'),
                             ('HandoffReceiver.close', 'self.channel', 'Assign:None'),
                             ('HandoffReceiver._accept', 'self.channel', 'Assign:channel'),
-                            ('HandoffReceiver._on_closed', 'self.channel', 'Assign:None')},
+                            ('HandoffReceiver._on_closed', 'self.channel', 'Assign:None'),
+                            ('HandoffReceiver.__init__', 'self.listener', 'Assign:(None, listener)'),
+                            ('HandoffReceiver.__init__', 'self.listener', 'Assign:listener'),
+                            ('HandoffReceiver.close', 'self.listener', 'Assign:None')},
     },
     'veto': {
         'imports': {'array', 'contextlib', 'errno', 'fcntl', 'hashlib', 'hmac', 'json', 'os', 're', 'secrets', 'socket',
@@ -95,7 +106,36 @@ POLICY = {
                             ('VetoOwner.__init__', 'self._active', 'Assign:None'),
                             ('VetoOwner.arm', 'self._active', 'Assign:attempt'),
                             ('VetoOwner._abandon', 'self._active', 'Assign:(None, True, True)'),
-                            ('VetoOwner._settle', 'self._active', 'Assign:(None, True)')},
+                            ('VetoOwner._settle', 'self._active', 'Assign:(None, True)'),
+                            ('VetoOwner.__init__', 'self._channel', 'Assign:channel or _seqpacket_pair'),
+                            ('WriterBroker.__init__', 'self.listener', 'Assign:(None, listener)'),
+                            ('WriterBroker.__init__', 'self.listener', 'Assign:listener'),
+                            ('WriterBroker.close', 'self.listener', 'Assign:None')},
+    },
+    # The production wiring (S4b-4a): it may read only the sender's FD34 end and
+    # the pinned anchor and /proc files; the veto control channel is read only by
+    # VetoOwner.pump, which the session calls at one site.
+    'session': {
+        'imports': {'grp', 'hashlib', 'json', 'os', 'pwd', 're', 'secrets', 'select', 'time'},
+        'seams': True,
+        'sites': {('call', 'OwnerSesWriterSession._pump', 'self.owner.pump(attempt, 0.0)'),
+                  ('call', 'OwnerSesWriterSession.__init__',
+                   "veto.VetoOwner(installation=installation, arbitration=self.arbitration, ledger=self.ledger, "
+                   "supervisor={'bootId': before[0], 'generation': self.generation, 'invocation': before[1]}, "
+                   "generation_ok=self._generation_ok, sender_ok=self._sender_ok, "
+                   "writer_inactive=self._writer_inactive, writer_proof=self._writer_proof, "
+                   "writer_contained=self._writer_contained, coverage=self._coverage, pending=self._pending)")},
+        'reads': {('OwnerSesWriterSession._relay_recv', 'self._fd34', 'recv'),
+                  ('OwnerSesWriterSession._relay_step', 'self', '_relay_recv'),
+                  ('OwnerSesWriterSession._process_start', 'stream', 'read'),
+                  ('OwnerSesWriterSession._writer_processes', 'stream', 'read')},
+        'functions': set(),
+        'names': {('OwnerSesWriterSession._process_start', 'open'), ('OwnerSesWriterSession._writer_processes', 'open')},
+        'adopt': set(),
+        'binds': set(),
+        'attribute_binds': {('OwnerSesWriterSession.__init__', 'self._fd34', 'Assign:None'),
+                            ('OwnerSesWriterSession._relay_step', 'self._fd34', 'Assign:self.pair.pair[0]'),
+                            ('OwnerSesWriterSession.close', 'self._fd34', 'Assign:None')},
     },
 }
 
@@ -148,7 +188,8 @@ def violations(source, kind):
                 text = ast.unparse(child)
                 if child.attr in GUARDED_SITES:
                     site(owner, child)
-                if (_dunder(child.attr) and child.attr != '__init__') or child.attr in FORBIDDEN_ATTRS:
+                if ((_dunder(child.attr) and child.attr != '__init__') or child.attr in FORBIDDEN_ATTRS
+                        or (child.attr == '__init__' and text != 'super().__init__')):
                     found.append(('attribute', owner, text))
                 if isinstance(child.ctx, ast.Load):
                     if _read_attr(child.attr):
@@ -182,6 +223,10 @@ def violations(source, kind):
             elif isinstance(child, ast.Call):
                 if not isinstance(child.func, (ast.Name, ast.Attribute)):
                     found.append(('computed-callee', owner, ast.unparse(child.func)))
+                if policy.get('seams'):
+                    for keyword in child.keywords:
+                        if keyword.arg is None or keyword.arg in SEAM_KEYWORDS:
+                            found.append(('seam', owner, ast.unparse(child.func), str(keyword.arg)))
                 if ast.unparse(child.func) == 'socket.socket' and (
                         any(keyword.arg == 'fileno' or keyword.arg is None for keyword in child.keywords)
                         or len(child.args) > 3 or any(isinstance(arg, ast.Starred) for arg in child.args)):

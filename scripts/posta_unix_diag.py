@@ -1,7 +1,8 @@
 """Policy 11 lot S4b-4 prerequisite: prove two unix sockets are the two ends of ONE socketpair (lab only, INERT).
 
-NOT WIRED. Nothing in a policy, launcher, bootstrap, profile or the supervisor
-modules imports this file. It answers one question with the kernel's own data:
+Wired by the real policy 11 (lot S4b-4a): the supervisor entry pins this file
+and the writer session passes `paired_for_pid` to HandoffReceiver as its
+`pair_proof`; nothing else imports it. It answers one question with the kernel's own data:
 what is the peer inode of this unix socket inode (NETLINK_SOCK_DIAG,
 unix_diag_req with UDIAG_SHOW_PEER, attribute UNIX_DIAG_PEER)? That closes the
 design risk "the fd 35 pairing is not proven": the sender's fd 35 and the
@@ -41,7 +42,7 @@ use_errno=True)`, one lookup of the name 'setns' and `get_errno`. Every failure
 (no capability, no syscall, bad descriptor, dead process) is UnixDiagError and
 means refuse.
 
-S4b-4 call site: HandoffReceiver._on_closed, after the existing fd 35 / listed
+Call site (S4b-4a): HandoffReceiver._on_closed, after the existing fd 35 / listed
 checks and BEFORE `ready` is sent:
 
     paired_for_pid(node, writer, sender['pid'], sender['start'])

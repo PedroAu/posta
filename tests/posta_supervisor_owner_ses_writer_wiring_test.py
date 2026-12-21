@@ -1,0 +1,862 @@
+"""Lot S4b-4a: real policy 11 wiring at host level (session, bootstrap, profile).
+
+Covers the writer session (posta_supervisor_owner_ses_session): reconciliation of
+every design 2.5 row before READY, the FD34 relay (the supervisor is the
+sender's FD34 peer, decision 2), one attempt per job (decision 5), the attempt
+section bound; the bootstrap's optional generation units and the session's place
+around READY; the profile's optional writer unit and its inspection.
+"""
+import hashlib
+import importlib.util
+import json
+import os
+from pathlib import Path
+import socket
+import sys
+import tempfile
+import time
+import types
+from types import SimpleNamespace
+import unittest
+from unittest.mock import MagicMock, patch
+
+ROOT = Path(__file__).resolve().parents[1]
+LINUX = sys.platform == 'linux'
+
+
+def load(name, path):
+    spec = importlib.util.spec_from_file_location(name, ROOT / path)
+    value = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(value)
+    return value
+
+
+VETO = load('wiring_veto', 'scripts/posta_supervisor_owner_ses_veto.py')
+HANDOFF = load('wiring_handoff', 'scripts/posta_supervisor_owner_ses_handoff.py')
+SESSION = load('wiring_session', 'scripts/posta_supervisor_owner_ses_session.py')
+BOOT = load('wiring_bootstrap', 'scripts/posta-supervisor-bootstrap.py')
+R = load('wiring_profile', 'scripts/posta_supervisor_role_profile_v2.py')
+RELEASE = load('wiring_release', 'scripts/posta_supervisor_release_v2.py')
+GUARD = load('wiring_read_guard', 'tests/owner_ses_read_guard.py')
+
+INSTALLATION = 'install-1'
+SENDER = (4321, 777, 'a' * 32, '/system.slice/system-posta.slice/posta-owner-ses.service', 1001, 1001, 'f' * 64)
+WRITER_PID, WRITER_START, WRITER_INVOCATION = 5555, 888, 'b' * 32
+WRITER_IDS = (990, 990)
+ATTEMPT_ID = '0b6f4f2e-3c1d-4a8b-9e7f-1a2b3c4d5e6f'
+JOB_ID = '7d1e2f3a-4b5c-4d6e-8f70-8192a3b4c5d6'
+
+
+def job(**over):
+    value = {'id': JOB_ID, 'tenant': 'tenant-1', 'campaign': 'campaign-1', 'contact': 'contact-1',
+             'email': 'owner@example.test', 'mode': 'ses-test', 'status': 'processing', 'token': 'd' * 64,
+             'html': '<p>teste</p>', 'subject': '[TESTE INTERNO] lote', 'reply_to': 'reply@example.test',
+             'sender': json.dumps({'name': 'Posta', 'address': 'sender@example.test'}),
+             'created': '2026-12-20T10:00:00.000Z'}
+    value.update(over)
+    return value
+
+
+def item(**over):
+    value = {'attemptId': ATTEMPT_ID, 'generationId': 'gen-1', 'epochId': 'epoch-1', 'head': 'c' * 64, 'job': job()}
+    value.update(over)
+    return value
+
+
+def dgram_pair():
+    return socket.socketpair(socket.AF_UNIX, socket.SOCK_DGRAM)
+
+
+def file_material(content):
+    handle, name = tempfile.mkstemp(prefix='posta-wiring-material-')
+    try:
+        os.write(handle, content)
+    finally:
+        os.close(handle)
+    fd = os.open(name, os.O_RDONLY | os.O_CLOEXEC)
+    os.unlink(name)
+    return fd
+
+
+class FakeListener:
+    def accept(self):
+        raise BlockingIOError
+
+    def close(self):
+        pass
+
+
+class FakeHandoff:
+    instances = []
+
+    def __init__(self, **kwargs):
+        self.kwargs, self.state, self.revoked, self.closed = kwargs, 'ready', None, False
+        FakeHandoff.instances.append(self)
+
+    def poll(self):
+        if self.revoked:
+            raise HANDOFF.HandoffRefused(self.revoked)
+        return self.state
+
+    def revoke(self, reason):
+        self.revoked = reason
+
+    def take_writer_end(self):
+        raise AssertionError('the session never takes the writer end itself')
+
+    def close(self):
+        self.closed = True
+
+
+class FakeBroker:
+    """Records stage/dispatch; the descriptor custody itself is tested in posta_owner_ses_custody_test."""
+
+    def __init__(self, owner, **kwargs):
+        self.owner, self.kwargs = owner, kwargs
+        self.acquired = self.revoked = self.closed = False
+        self.control = None
+        self.events = []
+
+    def stage(self, attempt):
+        self.events.append('stage')
+        self.control = socket.socket(fileno=os.dup(attempt.writer_end.fileno()))
+
+    def dispatch(self, attempt, start, section=VETO.ATTEMPT_SECTION):
+        self.events.append('dispatch')
+        return self.owner.dispatch(attempt, start, section)
+
+    def poll(self):
+        return 'idle'
+
+    def close(self):
+        self.closed = True
+        if self.control is not None:
+            self.control.close()
+
+
+def owner_class():
+    """The real VetoOwner; off Linux the memfd and SEQPACKET pair are replaced (test-side module patch)."""
+    def build(**kwargs):
+        if not LINUX:
+            kwargs.update(channel=dgram_pair, material=file_material)
+        return VETO.VetoOwner(**kwargs)
+    return build
+
+
+class Rig:
+    def __init__(self, case, directory=None, *, job_source=None, pending=lambda: False, generation='gen-1',
+                 broker=FakeBroker, handoff=FakeHandoff, clock=time.monotonic):
+        self.case = case
+        base = '/tmp' if os.path.isdir('/tmp') else None
+        self.directory = Path(directory or tempfile.mkdtemp(prefix='s4w', dir=base))
+        ledger = self.directory / 'attempts'
+        if not ledger.exists():
+            ledger.mkdir(mode=0o700)
+        self.proc = self.directory / 'proc'
+        self.proc.mkdir(exist_ok=True)
+        self.writer_props = {'ActiveState': 'inactive', 'MainPID': '0', 'InvocationID': ''}
+        self.starts, self.exits = [], []
+        self.exit_status = 1
+        self.fd34, self.sender_end = socket.socketpair()
+        self.fd34.setblocking(False)
+        self.sender_end.settimeout(2)
+        case.addCleanup(self.fd34.close)
+        case.addCleanup(self.sender_end.close)
+        anchor = json.dumps({'installationId': INSTALLATION}).encode()
+        files = {SESSION.ANCHOR: anchor, SESSION.ANCHOR_PIN: hashlib.sha256(anchor).hexdigest().encode() + b'\n'}
+        self.files = files
+        self.pin = MagicMock()
+        self.pin.check.return_value = True
+        self.stop = MagicMock()
+        self.stop.is_set.return_value = False
+        self.bootstrap = SimpleNamespace(identity=lambda: ('boot-1', 'inv-1'),
+                                         start_owner_ses_writer=self.start_writer,
+                                         owner_ses_writer_exit=self.writer_exit)
+        self.sender_checks = []
+        self.profile = SimpleNamespace(
+            owner_ses_veto_module=SimpleNamespace(ArbitrationOwner=VETO.ArbitrationOwner,
+                                                  AttemptLedger=VETO.AttemptLedger, VetoOwner=owner_class(),
+                                                  WriterBroker=broker),
+            owner_ses_handoff_module=SimpleNamespace(HandoffReceiver=handoff),
+            owner_ses_unix_diag=SimpleNamespace(paired_for_pid=lambda *args: True),
+            owner_ses_writer_verifier=SimpleNamespace(verify_writer_process=lambda pid, **kw: True,
+                                                      verify_writer_peer=lambda writer, sender: True),
+            owner_ses_verifier=SimpleNamespace(verify_sender_process=lambda pid: self.sender_checks.append(pid) or True),
+            owner_ses_pair=SimpleNamespace(established=True, record={'owner': SENDER}, pair=(self.fd34, None)),
+            release_verifier=SimpleNamespace(_open_read=lambda path, limit: (files[path], (1,))),
+            _properties=lambda unit: dict(self.writer_props) if unit == SESSION.WRITER_UNIT else {},
+            succession_manifest={'protocol': 'succession'}, recovery_request_bytes=None)
+        self.job_source = job_source
+        patches = [patch.object(SESSION, 'ARBITRATION_PATH', str(self.directory / 'sender.lock')),
+                   patch.object(SESSION, 'LEDGER_PATH', str(ledger)),
+                   patch.object(SESSION, 'HANDOFF_SOCKET', str(self.directory / 'h.sock')),
+                   patch.object(SESSION, 'WRITER_SOCKET', str(self.directory / 'w.sock')),
+                   patch.object(SESSION, 'grp', SimpleNamespace(getgrnam=lambda name: SimpleNamespace(gr_gid=WRITER_IDS[1]))),
+                   patch.object(SESSION, 'pwd', SimpleNamespace(getpwnam=lambda name: SimpleNamespace(pw_uid=WRITER_IDS[0])))]
+        for item_patch in patches:
+            item_patch.start()
+            case.addCleanup(item_patch.stop)
+        self.session = SESSION.OwnerSesWriterSession(
+            bootstrap=self.bootstrap, profile=self.profile, generation=generation, before=('boot-1', 'inv-1'),
+            pin=self.pin, stop=self.stop, job_source=job_source, pending=pending, proc_root=str(self.proc),
+            clock=clock)
+        case.addCleanup(self.session.close)
+
+    # writer unit stand-ins
+    def start_writer(self):
+        self.starts.append(time.monotonic())
+        self.writer_props = {'ActiveState': 'active', 'MainPID': str(WRITER_PID), 'InvocationID': WRITER_INVOCATION}
+        self.process(WRITER_PID, WRITER_IDS[0], WRITER_START)
+
+    def writer_exit(self, invocation):
+        self.exits.append(invocation)
+        self.writer_props = {'ActiveState': 'inactive', 'MainPID': '0', 'InvocationID': WRITER_INVOCATION}
+        directory = self.proc / str(WRITER_PID)
+        for leaf in ('stat', 'status'):
+            (directory / leaf).unlink()
+        directory.rmdir()
+        return self.exit_status
+
+    def process(self, pid, uid, start):
+        directory = self.proc / str(pid)
+        directory.mkdir()
+        (directory / 'stat').write_text('%d (python3) S ' % pid + ' '.join(['0'] * 18 + [str(start)]) + ' 0\n')
+        (directory / 'status').write_text('Name:\tpython3\nUid:\t%d\t%d\t%d\t%d\n' % (uid, uid, uid, uid))
+
+    # ledger
+    def ledger(self):
+        return VETO.AttemptLedger(SESSION.LEDGER_PATH)
+
+    def names(self):
+        return sorted(os.listdir(SESSION.LEDGER_PATH))
+
+    def record(self, name):
+        ledger = self.ledger()
+        try:
+            return ledger.read(name)[1]
+        finally:
+            ledger.close()
+
+    # FD34 sender side
+    def hello(self, **over):
+        value = {'protocol': SESSION.CHANNEL_PROTOCOL, 'configHash': 'e' * 64, 'challenge': 'f' * 64, **over}
+        self.sender_end.sendall(json.dumps(value, sort_keys=True, separators=(',', ':')).encode() + b'\n')
+        return value
+
+    def frame(self):
+        data = b''
+        while not data.endswith(b'\n'):
+            chunk = self.sender_end.recv(1 << 20)
+            if not chunk:
+                break
+            data += chunk
+        return data
+
+    def nothing_on_fd34(self):
+        self.sender_end.setblocking(False)
+        try:
+            with self.case.assertRaises(BlockingIOError):
+                self.sender_end.recv(1)
+        finally:
+            self.sender_end.settimeout(2)
+
+
+def seed(rig_directory, rows):
+    """Write ledger records as a crashed earlier supervisor left them."""
+    ledger = VETO.AttemptLedger(str(rig_directory / 'attempts'))
+    try:
+        ledger.lock_owner()
+        ledger.pin_installation(INSTALLATION)
+        for name, kind, record in rows:
+            if kind is None:  # partial or unreadable record
+                fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=ledger.fd)
+                os.write(fd, b'{"v":1,"ki')
+                os.close(fd)
+            else:
+                ledger.write(name, kind, record)
+    finally:
+        ledger.close()
+
+
+def identity(attempt=ATTEMPT_ID, job_id=JOB_ID):
+    return {'installationId': INSTALLATION, 'generationId': 'gen-0', 'epochId': 'epoch-0', 'attemptId': attempt,
+            'jobId': job_id}
+
+
+def rows_until(stage, attempt=ATTEMPT_ID, job_id=JOB_ID):
+    digest = VETO.attempt_hash(INSTALLATION, attempt)
+    claim = ('job-%s.claim' % VETO.job_hash(INSTALLATION, job_id), 'claim',
+             {'installationId': INSTALLATION, 'jobId': job_id, 'attemptId': attempt})
+    stages = [('attempt-%s.armed' % digest, 'armed', {**identity(attempt, job_id), 'head': 'c' * 64}),
+              ('attempt-%s.dispatched' % digest, 'dispatched', identity(attempt, job_id)),
+              ('attempt-%s.authorized' % digest, 'authorized', identity(attempt, job_id)),
+              ('attempt-%s.started' % digest, 'started', identity(attempt, job_id))]
+    count = {'claim': 0, 'armed': 1, 'dispatched': 2, 'authorized': 3, 'started': 4}[stage]
+    return [claim] + stages[:count], digest
+
+
+class ReconcileBeforeReadyTest(unittest.TestCase):
+    """Design 2.5 rows that apply at a supervisor start, through the session's reconcile()."""
+
+    def outcome(self, rig, digest):
+        return rig.record('attempt-%s.outcome' % digest)
+
+    def test_each_crash_row_resolves_by_appending_only(self):
+        cases = (('claim', 'refused', 'never-armed', True), ('armed', 'refused', 'never-dispatched', True),
+                 ('dispatched', 'refused', 'never-authorized', True),
+                 ('dispatched', 'uncertain', 'containment-unproven', False),
+                 ('authorized', 'uncertain', 'authorized-no-report', True),
+                 ('started', 'uncertain', 'started-no-result', True))
+        for stage, outcome, reason, contained in cases:
+            with self.subTest(stage=stage, contained=contained):
+                directory = Path(tempfile.mkdtemp(prefix='s4r', dir='/tmp' if os.path.isdir('/tmp') else None))
+                (directory / 'attempts').mkdir(mode=0o700)
+                rows, digest = rows_until(stage)
+                seed(directory, rows)
+                before = sorted(os.listdir(directory / 'attempts'))
+                rig = Rig(self, directory)
+                if not contained:
+                    rig.writer_props = {'ActiveState': 'active', 'MainPID': '6000', 'InvocationID': 'c' * 32}
+                resolutions = rig.session.reconcile()
+                self.assertEqual([entry[1:] for entry in resolutions], [(outcome, reason)])
+                record = self.outcome(rig, digest)
+                self.assertEqual((record['outcome'], record['reason'], record['by']), (outcome, reason, 'reconcile'))
+                if reason == 'never-authorized':
+                    self.assertEqual(record['evidence']['containment']['writerProcesses'], 0)
+                after = rig.names()
+                # Only appended: every earlier record (the job claim included) is still there, unchanged.
+                self.assertEqual(sorted(set(after) - set(before)), ['attempt-%s.outcome' % digest])
+                self.assertTrue(set(before) <= set(after))
+
+    def test_a_writer_process_still_alive_is_not_containment(self):
+        directory = Path(tempfile.mkdtemp(prefix='s4r', dir='/tmp' if os.path.isdir('/tmp') else None))
+        (directory / 'attempts').mkdir(mode=0o700)
+        rows, digest = rows_until('dispatched')
+        seed(directory, rows)
+        rig = Rig(self, directory)
+        rig.process(6001, WRITER_IDS[0], 1)  # unit inactive, but a process of the writer uid survives
+        rig.session.reconcile()
+        self.assertEqual(self.outcome(rig, digest)['reason'], 'containment-unproven')
+
+    def test_a_partial_claim_consumes_the_job(self):
+        directory = Path(tempfile.mkdtemp(prefix='s4r', dir='/tmp' if os.path.isdir('/tmp') else None))
+        (directory / 'attempts').mkdir(mode=0o700)
+        job_name = 'job-%s.claim' % VETO.job_hash(INSTALLATION, JOB_ID)
+        seed(directory, [(job_name, None, None)])
+        rig = Rig(self, directory)
+        rig.session.reconcile()
+        reconciled = rig.record('job-%s.reconciled' % VETO.job_hash(INSTALLATION, JOB_ID))
+        self.assertEqual((reconciled['outcome'], reconciled['reason']), ('refused', 'never-armed'))
+        self.assertIn(job_name, rig.names())
+
+    def test_an_unresolvable_ledger_refuses_ready(self):
+        for name, rows in (
+                ('unexpected-entry', [('stray-file', 'claim', {'x': 1})]),
+                ('unreadable-reconciled', [('attempt-%s.armed' % VETO.attempt_hash(INSTALLATION, ATTEMPT_ID), 'armed',
+                                            {**identity(), 'head': 'c' * 64}),
+                                           ('attempt-%s.reconciled' % VETO.attempt_hash(INSTALLATION, ATTEMPT_ID),
+                                            None, None)])):
+            with self.subTest(name=name):
+                directory = Path(tempfile.mkdtemp(prefix='s4r', dir='/tmp' if os.path.isdir('/tmp') else None))
+                (directory / 'attempts').mkdir(mode=0o700)
+                seed(directory, rows)
+                rig = Rig(self, directory)
+                with self.assertRaises(SESSION.SessionUnavailable):
+                    rig.session.reconcile()
+
+    def test_a_reconciled_job_is_never_armed_again(self):
+        directory = Path(tempfile.mkdtemp(prefix='s4r', dir='/tmp' if os.path.isdir('/tmp') else None))
+        (directory / 'attempts').mkdir(mode=0o700)
+        rows, _digest = rows_until('authorized')
+        seed(directory, rows)
+        calls = []
+        rig = Rig(self, directory, job_source=lambda: calls.append(1) or item(attemptId=str(
+            '1c2d3e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f')))
+        rig.session.reconcile()
+        hello = rig.hello()
+        rig.session.poll()
+        rig.session.poll()
+        # The same job under a NEW attemptId: refused for ever (job-claimed), no writer started.
+        self.assertEqual(json.loads(rig.frame()), {**hello, 'refused': True})
+        self.assertEqual((rig.starts, rig.session.state, calls), ([], 'spent', [1]))
+
+
+class RelayTest(unittest.TestCase):
+    """The supervisor is the sender's FD34 peer: arm, start the writer, relay only after acquisition."""
+
+    def ready(self, rig):
+        rig.session.reconcile()
+        hello = rig.hello()
+        self.assertEqual(rig.session.poll(), 'idle')
+        return hello
+
+    def test_one_job_one_attempt_relayed_after_acquisition_then_settled(self):
+        calls = []
+        rig = Rig(self, job_source=lambda: calls.append(1) or item())
+        self.assertEqual(rig.session.poll(), 'hello')  # nothing read yet, nothing armed
+        self.assertEqual(calls, [])
+        hello = self.ready(rig)
+        self.assertEqual(rig.session.poll(), 'dispatched')
+        broker = rig.session.broker
+        self.assertEqual(broker.events, ['dispatch', 'stage'])
+        self.assertEqual(len(rig.starts), 1)
+        self.assertEqual(rig.session.writer_owner(), (WRITER_PID, WRITER_START, WRITER_INVOCATION))
+        self.assertTrue(rig.session.writer_expected() and rig.session.launcher_phase())
+        claim = 'job-%s.claim' % VETO.job_hash(INSTALLATION, JOB_ID)
+        self.assertIn(claim, rig.names())
+        # No byte reaches the sender before the writer acquired its descriptors.
+        rig.session.poll()
+        rig.nothing_on_fd34()
+        broker.acquired = True
+        self.assertEqual(rig.session.poll(), 'relayed')
+        self.assertFalse(rig.session.launcher_phase())
+        wire = rig.frame()
+        request = json.loads(wire)
+        self.assertEqual(wire, json.dumps(request, sort_keys=True, separators=(',', ':'), ensure_ascii=False).encode() + b'\n')
+        body = {key: value for key, value in request.items() if key != 'requestHash'}
+        self.assertEqual(set(body), {'protocol', 'configHash', 'challenge', 'requestId', 'attemptId', 'job'})
+        self.assertEqual({key: body[key] for key in hello}, hello)
+        self.assertEqual((body['attemptId'], body['job']), (ATTEMPT_ID, job()))
+        self.assertEqual(request['requestHash'], hashlib.sha256(json.dumps(
+            body, sort_keys=True, separators=(',', ':'), ensure_ascii=False).encode()).hexdigest())
+        # The writer exits before any challenge: EOF on fd 36, unit inactive, no writer process left.
+        broker.control.send(b'')
+        self.assertEqual(rig.session.poll(), 'spent')
+        self.assertEqual(rig.exits, [WRITER_INVOCATION])
+        self.assertEqual(rig.session.outcome, {'outcome': 'refused', 'reason': 'never-authorized'})
+        self.assertFalse(rig.session.writer_expected())
+        # Spent: the job source is never asked again in this generation and nothing more is relayed.
+        rig.session.poll()
+        self.assertEqual(calls, [1])
+        rig.nothing_on_fd34()
+
+        # Next generation, same ledger, same job (even with a new attemptId): never armed again.
+        rig.session.close()
+        again = Rig(self, rig.directory, generation='gen-2', job_source=lambda: item(
+            attemptId='2c3d4e5f-6a7b-4c8d-9e0f-1a2b3c4d5e6f'))
+        hello = self.ready(again)
+        self.assertEqual(again.session.poll(), 'spent')
+        self.assertEqual(json.loads(again.frame()), {**hello, 'refused': True})
+        self.assertEqual(again.starts, [])
+
+    def test_a_refused_arm_answers_the_sender_and_starts_nothing(self):
+        for name, setup in (
+                ('writer-active', lambda rig: rig.writer_props.update(ActiveState='active', MainPID='6000')),
+                ('sender-unverified', lambda rig: setattr(rig.profile.owner_ses_verifier, 'verify_sender_process',
+                                                          lambda pid: False)),
+                ('handoff-not-ready', lambda rig: setattr(rig.session.handoff, 'state', 'listening')),
+                ('generation-pin', lambda rig: setattr(rig.pin.check, 'return_value', False)),
+                ('bad-job', lambda rig: setattr(rig.session, '_job_source', lambda: item(job=job(mode='ses')))),
+                ('bad-head', lambda rig: setattr(rig.session, '_job_source', lambda: item(head='x')))):
+            with self.subTest(name=name):
+                rig = Rig(self, job_source=lambda: item())
+                hello = self.ready(rig)
+                setup(rig)
+                self.assertEqual(rig.session.poll(), 'spent')
+                self.assertEqual(json.loads(rig.frame()), {**hello, 'refused': True})
+                self.assertEqual(rig.starts, [])
+                rig.session.poll()
+                rig.nothing_on_fd34()
+
+    def test_the_attempt_section_bound_settles_uncertain_and_fails_the_generation(self):
+        now = [time.monotonic()]
+        rig = Rig(self, job_source=lambda: item(), clock=lambda: now[0])
+        self.ready(rig)
+        rig.session.poll()
+        rig.session.broker.acquired = True
+        rig.session.poll()
+        rig.frame()
+        now[0] += VETO.ATTEMPT_SECTION + 1
+        with self.assertRaises(SESSION.SessionUnavailable):
+            rig.session.poll()
+        self.assertEqual(rig.session.outcome, {'outcome': 'uncertain', 'reason': 'attempt-section'})
+        self.assertEqual(rig.session.state, 'spent')
+
+    def test_closing_with_an_attempt_in_flight_leaves_it_uncertain(self):
+        rig = Rig(self, job_source=lambda: item())
+        self.ready(rig)
+        rig.session.poll()
+        rig.session.close()
+        self.assertEqual(rig.session.outcome, {'outcome': 'uncertain', 'reason': 'closed'})
+        digest = VETO.attempt_hash(INSTALLATION, ATTEMPT_ID)
+        self.assertEqual(rig.record('attempt-%s.outcome' % digest)['outcome'], 'uncertain')
+
+    def test_a_malformed_hello_or_an_eof_fails_closed(self):
+        for name, wire in (('spaces', b'{"challenge": "' + b'f' * 64 + b'"}\n'),
+                           ('protocol', json.dumps({'challenge': 'f' * 64, 'configHash': 'e' * 64,
+                                                    'protocol': 'POSTA_OWNER_SES_CHANNEL_V1'},
+                                                   separators=(',', ':')).encode() + b'\n'),
+                           ('two-lines', b'{}\n{}\n'), ('oversize', b'x' * 2048)):
+            with self.subTest(name=name):
+                rig = Rig(self)
+                rig.session.reconcile()
+                rig.sender_end.sendall(wire)
+                with self.assertRaises(SESSION.SessionUnavailable):
+                    rig.session.poll()
+        rig = Rig(self)
+        rig.sender_end.close()
+        with self.assertRaises(SESSION.SessionUnavailable):
+            rig.session.poll()
+
+    def test_pending_defaults_to_vetoed_until_notice_ingestion_exists(self):
+        rig = Rig(self, pending=None)
+        self.assertTrue(rig.session._pending())
+        rig.session._pending_source = lambda: None
+        self.assertTrue(rig.session._pending())
+        rig.session._pending_source = lambda: False
+        self.assertFalse(rig.session._pending())
+        self.assertEqual(rig.session._coverage(), 'complete')
+        rig.pin.check.return_value = False
+        self.assertEqual(rig.session._coverage(), 'unknown')
+
+    def test_no_job_source_means_nothing_is_ever_armed(self):
+        rig = Rig(self)
+        self.ready(rig)
+        for _ in range(3):
+            self.assertEqual(rig.session.poll(), 'idle')
+        self.assertEqual((rig.starts, [n for n in rig.names() if n.startswith('job-')]), ([], []))
+
+
+class ProductionConstructionTest(unittest.TestCase):
+    def test_the_real_receiver_and_broker_get_their_groups_and_required_proofs(self):
+        built = {}
+
+        def receiver(**kwargs):
+            built['receiver'] = kwargs
+            return HANDOFF.HandoffReceiver(listener=FakeListener(), **kwargs)
+
+        def broker(owner, **kwargs):
+            built['broker'] = kwargs
+            return VETO.WriterBroker(owner, listener=FakeListener(), **kwargs)
+
+        rig = Rig(self, broker=broker, handoff=receiver)
+        diag = rig.profile.owner_ses_unix_diag
+        self.assertIs(built['receiver']['pair_proof'], diag.paired_for_pid)
+        self.assertEqual(built['receiver']['path'], SESSION.HANDOFF_SOCKET)
+        self.assertEqual(built['broker']['path'], SESSION.WRITER_SOCKET)
+        self.assertEqual((built['receiver']['group_id'], built['broker']['group_id']), (WRITER_IDS[1],) * 2)
+        self.assertEqual(built['broker']['writer_ids'], WRITER_IDS)
+        self.assertIs(built['broker']['handoff'].__self__, rig.session.handoff)
+        self.assertEqual(built['broker']['handoff'].__name__, 'take_writer_end')
+        self.assertNotIn('listener', built['receiver'] | built['broker'])
+        # The pinned InvocationID: writer_main answers only for the writer started for this attempt.
+        self.assertIsNone(rig.session._writer_main())
+        rig.session._writer = (WRITER_PID, WRITER_START, WRITER_INVOCATION)
+        rig.writer_props = {'ActiveState': 'active', 'MainPID': str(WRITER_PID), 'InvocationID': WRITER_INVOCATION}
+        self.assertEqual(rig.session._writer_main(), (WRITER_PID, WRITER_START))
+        rig.writer_props['InvocationID'] = 'd' * 32
+        self.assertIsNone(rig.session._writer_main())
+        calls = []
+        rig.profile.owner_ses_writer_verifier.verify_writer_process = lambda pid, **kw: calls.append((pid, kw)) or True
+        self.assertTrue(rig.session._launcher_proof(WRITER_PID))
+        self.assertEqual(calls, [(WRITER_PID, {'launcher': True})])
+
+    def test_the_session_refuses_a_recovery_profile_or_missing_modules(self):
+        for name in ('owner_ses_veto_module', 'owner_ses_handoff_module', 'owner_ses_unix_diag',
+                     'owner_ses_writer_verifier', 'owner_ses_pair', 'recovery'):
+            with self.subTest(name=name):
+                rig = Rig(self)
+                profile = SimpleNamespace(**vars(rig.profile))
+                if name == 'recovery':
+                    profile.recovery_request_bytes = b'x'
+                else:
+                    setattr(profile, name, None)
+                with self.assertRaises(SESSION.SessionUnavailable):
+                    SESSION.OwnerSesWriterSession(bootstrap=rig.bootstrap, profile=profile, generation='g',
+                                                  before=('boot-1', 'inv-1'), pin=rig.pin, stop=rig.stop)
+
+    def test_a_tampered_anchor_refuses_the_session(self):
+        rig = Rig(self)
+        rig.session.close()
+        rig.files[SESSION.ANCHOR] = json.dumps({'installationId': 'other'}).encode()
+        with self.assertRaises(SESSION.SessionUnavailable):
+            SESSION.OwnerSesWriterSession(bootstrap=rig.bootstrap, profile=rig.profile, generation='g',
+                                          before=('boot-1', 'inv-1'), pin=rig.pin, stop=rig.stop)
+
+    def test_the_session_module_passes_the_read_guard_and_its_mutants_fail(self):
+        source = (ROOT / 'scripts/posta_supervisor_owner_ses_session.py').read_text()
+        self.assertEqual(GUARD.violations(source, 'session'), [])
+        mutants = {
+            'listener-seam': ("pair_proof=diag.paired_for_pid)", "pair_proof=diag.paired_for_pid, listener=None)"),
+            'channel-seam': ("pending=self._pending)", "pending=self._pending, channel=None)"),
+            'explicit-init': ("        self.closed = True\n        try:",
+                              "        self.closed = True\n        self.owner.__init__()\n        try:"),
+            'fd34-is-the-writer-end': ("            self._fd34 = self.pair.pair[0]",
+                                       "            self._fd34 = self.handoff.take_writer_end()"),
+            'factory-rebind': ("        self.closed = True\n        try:",
+                               "        self.closed = True\n        self.owner._channel = None\n        try:"),
+            'second-pump-site': ("        self._finish(None)\n        _fail('attempt-section')",
+                                 "        self.owner.pump(self.attempt, 0.0)\n        self._finish(None)\n"
+                                 "        _fail('attempt-section')"),
+            'subprocess': ('import grp\n', 'import grp\nimport subprocess\n'),
+        }
+        for name, (old, new) in mutants.items():
+            with self.subTest(mutant=name):
+                self.assertEqual(source.count(old), 1)
+                self.assertTrue(GUARD.violations(source.replace(old, new), 'session'))
+
+
+class ProfileWriterTest(unittest.TestCase):
+    def profile(self):
+        value = R.RoleProfileV2(chain_verifier=lambda: None, ledger=object())
+        value.owner_ses_verifier = SimpleNamespace(handoff_fd=35, verify_sender_process=lambda *a, **k: True)
+        return value
+
+    def modules(self):
+        return dict(veto_module=SimpleNamespace(ArbitrationOwner=object, AttemptLedger=object, VetoOwner=object,
+                                                WriterBroker=object),
+                    handoff_module=SimpleNamespace(HandoffReceiver=object),
+                    unix_diag=SimpleNamespace(paired_for_pid=print), session_class=object)
+
+    WRITER = SimpleNamespace(verify_writer_process=print, verify_writer_peer=print)
+
+    def test_enable_owner_ses_writer_adds_one_optional_unit(self):
+        value = self.profile()
+        value.allowed_generation_units = (*R.UNITS, R.OWNER_SES_UNIT)
+        value.enable_owner_ses_writer(self.WRITER, **self.modules())
+        self.assertEqual(value.optional_generation_units, (R.OWNER_SES_WRITER_UNIT,))
+        self.assertEqual(value.allowed_generation_units[-2:], (R.OWNER_SES_UNIT, R.OWNER_SES_WRITER_UNIT))
+        self.assertEqual(value.configured_generation_units, value.allowed_generation_units)
+        with self.assertRaises(RuntimeError):
+            value.enable_owner_ses_writer(self.WRITER, **self.modules())
+        bad = [lambda p, m: setattr(p, 'owner_ses_verifier', None),
+               lambda p, m: setattr(p, 'owner_ses_verifier', SimpleNamespace(handoff_fd=None)),
+               lambda p, m: m.update(veto_module=SimpleNamespace(ArbitrationOwner=object)),
+               lambda p, m: m.update(handoff_module=SimpleNamespace()),
+               lambda p, m: m.update(unix_diag=SimpleNamespace(paired=print)),
+               lambda p, m: m.update(session_class=None)]
+        for index, change in enumerate(bad):
+            with self.subTest(case=index):
+                value, modules = self.profile(), self.modules()
+                change(value, modules)
+                with self.assertRaises(RuntimeError):
+                    value.enable_owner_ses_writer(self.WRITER, **modules)
+        with self.assertRaises(RuntimeError):
+            self.profile().enable_owner_ses_writer(SimpleNamespace(verify_writer_process=print), **self.modules())
+
+    def test_activation_waits_for_required_units_only(self):
+        value = self.profile()
+        value.allowed_generation_units = ('a.service', 'b.service', R.OWNER_SES_WRITER_UNIT)
+        value.optional_generation_units = (R.OWNER_SES_WRITER_UNIT,)
+        value.launcher_mode_sent = True
+        with patch.object(R, 'ROLE_IDENTITIES', {'a.service': ('a', 'a'), 'b.service': ('b', 'b')}), \
+                patch.object(R.pwd, 'getpwnam', return_value=SimpleNamespace(pw_uid=5)), \
+                patch.object(R.grp, 'getgrnam', return_value=SimpleNamespace(gr_gid=5)), \
+                patch.object(R, '_proc_ids', return_value=(5,) * 4):
+            self.assertTrue(value.activation_ids_ready({'a.service': {11}, 'b.service': {12}}))
+            with self.assertRaises(RuntimeError):
+                value.activation_ids_ready({'a.service': {11}})
+            with self.assertRaises(RuntimeError):
+                value.activation_ids_ready({'a.service': {11}, 'b.service': {12}, 'c.service': {13}})
+
+    def inspect(self, value, *, cmdline, owner=(WRITER_PID, WRITER_START, WRITER_INVOCATION), expected=True,
+                launcher_phase=True, processes=(WRITER_PID,), start=WRITER_START):
+        calls = []
+        value.owner_ses_writer_verifier = SimpleNamespace(
+            verify_writer_process=lambda pid, *, launcher: calls.append((pid, launcher)) or True)
+        value.owner_ses_session = SimpleNamespace(writer_expected=lambda: expected, writer_owner=lambda: owner,
+                                                  launcher_phase=lambda: launcher_phase)
+        policy = {'units': {R.OWNER_SES_WRITER_UNIT: {'ExecStart': ((
+            '/usr/bin/python3', ('/usr/bin/python3', '-I', '-B', '/opt/posta/libexec/posta-owner-ses-writer-openat.py'),
+            False),)}}}
+        group = '/system.slice/system-posta.slice/' + R.OWNER_SES_WRITER_UNIT
+        with patch.object(R, '_proc_cgroup', return_value='0::' + group + '\n'), \
+                patch.object(R, '_proc_cmdline', return_value=cmdline), \
+                patch.object(R, '_proc_starttime', return_value=start):
+            role = value._inspect_owner_ses_writer(R.OWNER_SES_WRITER_UNIT, {'InvocationID': WRITER_INVOCATION},
+                                                   main_pid=WRITER_PID, control_pid=0,
+                                                   cgroup_processes=frozenset(processes), policy=policy,
+                                                   expected_cgroup=group)
+        return role, calls
+
+    def test_the_writer_is_inspected_only_while_the_session_expects_it(self):
+        launcher = ['/usr/bin/python3', '-I', '-B', '/opt/posta/libexec/posta-owner-ses-writer-openat.py']
+        writer = ['/usr/bin/python3', '-I', '-B', '/opt/posta/libexec/posta_owner_ses_tls_writer.py']
+        value = self.profile()
+        role, calls = self.inspect(value, cmdline=launcher)
+        self.assertEqual((role[:3], calls), ((R.OWNER_SES_WRITER_UNIT, WRITER_PID, WRITER_INVOCATION),
+                                             [(WRITER_PID, True)]))
+        role, calls = self.inspect(value, cmdline=writer, launcher_phase=False)
+        self.assertEqual(calls, [(WRITER_PID, False)])
+        for name, options in (('not-expected', dict(expected=False)),
+                              ('after-outcome', dict(expected=None)),
+                              ('launcher-after-acquisition', dict(launcher_phase=False)),
+                              ('other-pid', dict(owner=(WRITER_PID + 1, WRITER_START, WRITER_INVOCATION))),
+                              ('recycled-pid', dict(start=WRITER_START + 1)),
+                              ('other-invocation', dict(owner=(WRITER_PID, WRITER_START, 'e' * 32))),
+                              ('second-process', dict(processes=(WRITER_PID, WRITER_PID + 1)))):
+            with self.subTest(name=name), self.assertRaises(RuntimeError):
+                self.inspect(self.profile(), cmdline=launcher, **options)
+        value = self.profile()
+        value.owner_ses_session = None
+        value.owner_ses_writer_verifier = self.WRITER
+        with self.assertRaises(RuntimeError):
+            value._inspect_owner_ses_writer(R.OWNER_SES_WRITER_UNIT, {'InvocationID': WRITER_INVOCATION},
+                                            main_pid=WRITER_PID, control_pid=0,
+                                            cgroup_processes=frozenset((WRITER_PID,)), policy={},
+                                            expected_cgroup='')
+
+    def test_the_inert_launcher_is_refused_at_the_fd34_broker_under_real_11(self):
+        # The FD34 broker's acquire calls verify_sender_process(starting=True): the v11 verifier pins the v11
+        # launcher argv, so the inert launcher (broker V1 only, no fd 35) never gets FD34.
+        cls = RELEASE.SupervisedOwnerSesV11ReleaseVerifier
+        verifier = cls.__new__(cls)
+        verifier.launcher = SimpleNamespace(FIXED_LAUNCHER='/opt/posta/libexec/' + cls.launcher_name)
+        inert = ['/usr/bin/python3', '-I', '-B', '/opt/posta/libexec/posta-owner-ses-supervised-openat.py']
+        v11 = ['/usr/bin/python3', '-I', '-B', '/opt/posta/libexec/posta-owner-ses-v11-supervised-openat.py']
+        with patch.object(cls, '_verify_python_executable', return_value='python'):
+            with patch.object(cls, '_proc_cmdline', return_value=v11):
+                self.assertEqual(verifier._verify_python_process(4321), 'python')
+            with patch.object(cls, '_proc_cmdline', return_value=inert), self.assertRaises(RuntimeError):
+                verifier._verify_python_process(4321)
+
+
+class BootstrapOptionalUnitsTest(unittest.TestCase):
+    IDENTITY = ('boot', 'invocation', '7', BOOT.GROUP)
+
+    def slice(self, populated):
+        directory = Path(tempfile.mkdtemp(prefix='s4s'))
+        for index, unit in enumerate(populated):
+            (directory / unit).mkdir()
+            (directory / unit / 'cgroup.events').write_text('populated 1\n')
+            (directory / unit / 'cgroup.procs').write_text(f'{11 + index}\n')
+        return directory
+
+    def inspect(self, populated, *, optional=('writer.service',), allowed=('a.service', 'b.service', 'writer.service')):
+        root = self.slice(populated)
+        profile = types.SimpleNamespace(generation_slice_path=root, allowed_generation_units=allowed,
+                                        optional_generation_units=optional,
+                                        role_identity=lambda unit, **kw: (unit, next(iter(kw['cgroup_processes']))),
+                                        load_policy=lambda _: {'units': {}, 'artifacts': {}, 'fragments': {}})
+        with patch.object(BOOT, 'identity', return_value=self.IDENTITY), \
+                patch.object(BOOT, '_verify_host_role_processes'):
+            return BOOT.inspect_allowlisted_generation(self.IDENTITY, profile=profile, require_all=True)
+
+    def test_require_all_never_counts_the_optional_writer(self):
+        self.assertEqual({role[0] for role in self.inspect(('a.service', 'b.service'))}, {'a.service', 'b.service'})
+        self.assertEqual({role[0] for role in self.inspect(('a.service', 'b.service', 'writer.service'))},
+                         {'a.service', 'b.service', 'writer.service'})
+        for populated in (('a.service', 'writer.service'), ('a.service',), ('a.service', 'b.service', 'other.service')):
+            with self.subTest(populated=populated), self.assertRaises(RuntimeError):
+                self.inspect(populated)
+        # Policies 4 to 10: no optional unit, so the writer would be a required unit (unchanged behaviour).
+        with self.assertRaises(RuntimeError):
+            self.inspect(('a.service', 'b.service'), optional=())
+        with self.assertRaises(RuntimeError):
+            self.inspect(('a.service', 'b.service'), optional=('ghost.service',))
+
+    def test_startup_settling_waits_for_required_units_only(self):
+        allowed = {'a.service', 'b.service', 'writer.service'}
+        required = {'a.service', 'b.service'}
+        population = {'a.service': frozenset((11,)), 'b.service': frozenset((12,))}
+        with patch.object(BOOT, '_slice_directories', return_value=required), \
+                patch.object(BOOT, '_starting_population', return_value=population), \
+                patch.object(BOOT.time, 'sleep'):
+            self.assertEqual(BOOT._settle_starting_groups(4, {'a.service'}, allowed, required=required), required)
+        # Without `required` (policies 4 to 10) every allowed unit is still awaited: no early stable
+        # return, the scan runs to the one-second deadline and hands the strict inspection what it saw.
+        with patch.object(BOOT, '_slice_directories', return_value=required), \
+                patch.object(BOOT, '_starting_population', return_value=population) as scan, \
+                patch.object(BOOT.time, 'sleep') as sleep, \
+                patch.object(BOOT.time, 'monotonic', side_effect=[0, .1, .2, .3, 1.5]):
+            self.assertEqual(BOOT._settle_starting_groups(4, {'a.service'}, allowed), required)
+            self.assertEqual((sleep.call_count, scan.call_count), (3, 0))
+
+
+class BootstrapSessionTest(unittest.TestCase):
+    READY = 'READY=1\nSTATUS=authority and application admission remain closed'
+
+    def supervise(self, *, reconcile=None, attempt_polls=0, stops=(False, True)):
+        events = []
+        identity = ('boot', 'invocation', '7', BOOT.GROUP)
+        stop = MagicMock()
+        stop.is_set.return_value = False
+        stop.wait.side_effect = list(stops)
+        pin = MagicMock()
+        pin.check.return_value = True
+        pin.close.side_effect = lambda: events.append('pin-close')
+        pair = MagicMock()
+        pair.poll.side_effect = lambda **kw: events.append('pair-poll')
+        pair.close.side_effect = lambda: events.append('pair-close')
+        remaining = [attempt_polls]
+
+        class Session:
+            def __init__(self, **kwargs):
+                events.append(('session', tuple(sorted(kwargs))))
+                self.kwargs = kwargs
+
+            def reconcile(self):
+                events.append('reconcile')
+                if reconcile is not None:
+                    raise reconcile
+
+            def poll(self, **kw):
+                events.append('session-poll')
+                remaining[0] = max(0, remaining[0] - 1)
+
+            @property
+            def in_attempt(self):
+                return remaining[0] > 0
+
+            def close(self):
+                events.append('session-close')
+
+        scope = MagicMock()
+        profile = SimpleNamespace(operation_scope_server_class=MagicMock(return_value=scope),
+                                  allowed_generation_units=('posta-intake-coordinator.service',),
+                                  owner_ses_pair_class=MagicMock(return_value=pair), owner_ses_session_class=Session)
+        inspections = []
+        with patch.object(BOOT, 'identity', return_value=identity), \
+                patch.object(BOOT, 'prepare', return_value={'recorded': True, 'admission': False, 'ack': False}), \
+                patch.object(BOOT, '_pin_generation', return_value=pin), \
+                patch.object(BOOT, 'inspect_allowlisted_generation',
+                             side_effect=lambda *a, **k: inspections.append(len(events)) or events.append('inspect') or ()), \
+                patch.object(BOOT, '_note_reconciliation', return_value=True), \
+                patch.object(BOOT, '_retire_slice_if_present', side_effect=lambda _: events.append('retire')):
+            try:
+                BOOT.supervise_allowlisted(stop, lambda message: events.append(message) or True, profile=profile,
+                                           startup_timeout=5)
+                error = None
+            except RuntimeError as failure:
+                error = failure
+        return events, error, profile
+
+    def test_reconcile_runs_before_ready_and_the_session_closes_first(self):
+        events, error, profile = self.supervise()
+        self.assertIsNone(error)
+        names = [event if isinstance(event, str) else event[0] for event in events]
+        self.assertEqual(events[names.index('session')][1], ('before', 'bootstrap', 'generation', 'pin', 'profile', 'stop'))
+        self.assertLess(names.index('session'), names.index('reconcile'))
+        self.assertLess(names.index('reconcile'), names.index(self.READY))
+        self.assertLess(names.index(self.READY), names.index('session-poll'))
+        self.assertLess(names.index('pair-poll'), names.index('session-poll'))
+        self.assertLess(names.index('session-close'), names.index('pair-close'))
+        self.assertLess(names.index('pair-close'), names.index('retire'))
+        self.assertIsInstance(profile.owner_ses_session, object)
+
+    def test_an_unresolvable_ledger_refuses_ready(self):
+        events, error, _ = self.supervise(reconcile=RuntimeError('unresolvable'))
+        self.assertEqual(str(error), 'unresolvable')
+        self.assertNotIn(self.READY, events)
+        self.assertNotIn('WATCHDOG=1', events)
+        names = [event if isinstance(event, str) else event[0] for event in events]
+        self.assertLess(names.index('session-close'), names.index('pair-close'))
+        self.assertIn('retire', events)
+
+    def test_the_attempt_section_serves_only_the_session_and_the_watchdog(self):
+        events, error, _ = self.supervise(attempt_polls=4)
+        self.assertIsNone(error)
+        first = events.index('session-poll')
+        section = events[first:events.index('inspect', first)]
+        self.assertEqual(section.count('session-poll'), 4)
+        self.assertNotIn('pair-poll', section)
+        self.assertGreaterEqual(section.count('WATCHDOG=1'), 3)
+
+    def test_no_session_for_profiles_without_the_class(self):
+        source = (ROOT / 'scripts/posta-supervisor-bootstrap.py').read_text()
+        self.assertEqual(source.count("getattr(profile, 'owner_ses_session_class', None)"), 1)
+        self.assertIn('if owner_ses_session_class is not None and not recovery:', source)
+
+
+if __name__ == '__main__':
+    unittest.main()

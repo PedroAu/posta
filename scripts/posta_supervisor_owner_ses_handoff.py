@@ -1,9 +1,9 @@
 """Policy 11 lot S4b-3a: supervisor side of the fd 35 handoff (broker V2, lab only).
 
-NOT WIRED. Nothing in a policy, launcher, bootstrap or profile imports this
-module. It does not depend on who finally calls `arm()` (the FD34 relay
-decision): it only receives the writer end of the handoff pair from the sender
-and keeps it until the writer broker takes it (`take_writer_end()`).
+Wired by the real policy 11 (lot S4b-4a): posta_supervisor_owner_ses_session
+builds one receiver per generation. It only receives the writer end of the
+handoff pair from the sender and keeps it until the writer broker takes it
+(`take_writer_end()`).
 
 Protocol POSTA_SUPERVISOR_OWNER_SES_PAIR_V2, one connection per generation, one
 SOCK_SEQPACKET datagram per message, canonical JSON (sorted keys, no spaces):
@@ -20,7 +20,11 @@ the sender's SO_PEERCRED (a socketpair names its creator on both ends, so an
 end the sender did not create is refused), the pid start time must be unchanged
 (a recycled pid is refused), the Node end must be the only descriptor of its
 inode in the sender and sit at fd 35, the writer end must be listed in the
-sender's network namespace and must exist nowhere in the sender after `closed`.
+sender's network namespace and must exist nowhere in the sender after `closed`,
+and the kernel must confirm that the Node end and the writer end are the two
+live ends of ONE socketpair (`pair_proof(node, writer, pid, start)`, in
+production posta_unix_diag.paired_for_pid from the sender's netns; this needs
+CAP_SYS_ADMIN and the setns syscall in the supervisor unit).
 Any violation, a duplicate, an out-of-order message, a second connection or the
 deadline revokes the handoff: the held end is shut down and closed, `ready` is
 never sent, and the receiver stays revoked.
@@ -153,13 +157,16 @@ class LinuxProc:
 class HandoffReceiver:
     """One generation's receiver of the writer end. Fail closed, never retried."""
 
-    def __init__(self, *, path=SOCKET, group_id=None, sender, proc=None, clock=time.monotonic,
+    def __init__(self, *, path=SOCKET, group_id=None, sender, pair_proof, proc=None, clock=time.monotonic,
                  deadline=DEADLINE, trace=None, listener=None):
         """`listener`: an already listening socket (host tests only); then no
-        path is bound, chowned or unlinked."""
-        if not (callable(sender) and isinstance(path, str) and os.path.isabs(path) and '\0' not in path):
+        path is bound, chowned or unlinked. `pair_proof` is required: there
+        is no permissive default."""
+        if not (callable(sender) and callable(pair_proof) and isinstance(path, str) and os.path.isabs(path)
+                and '\0' not in path):
             _fail('arguments')
         self._sender, self._proc, self._clock = sender, proc or LinuxProc(), clock
+        self._pair_proof = pair_proof
         self._trace = trace or (lambda *_args: None)
         self.path = path
         self.session = secrets.token_hex(32)
@@ -391,6 +398,13 @@ class HandoffReceiver:
                 or not {node, writer} <= proc.listed(pid)
                 or proc.start(pid) != sender['start']):
             _fail('custody')
+        # The kernel's own answer: each end's peer is the other one (sock_diag, sender netns, pidfd-pinned).
+        try:
+            proven = self._pair_proof(node, writer, pid, sender['start'])
+        except Exception:  # noqa: BLE001 - UnixDiagError or any failure is no proof
+            proven = False
+        if proven is not True:
+            _fail('pair-proof')
         wire = canonical({'op': 'ready', 'protocol': PROTOCOL, 'role': ROLE, 'session': self.session})
         if self.channel.send(wire) != len(wire):
             _fail('ready-not-sent')

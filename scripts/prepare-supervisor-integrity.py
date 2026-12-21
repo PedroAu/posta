@@ -7,6 +7,7 @@ enable sending. Replacing a manifest is an administrative maintenance action.
 """
 import hashlib
 import grp
+import ipaddress
 import json
 import os
 import pwd
@@ -37,20 +38,53 @@ V2_ROLES = {
     'posta-witness-egress-main.service': ('posta-witness-egress-main', 'posta-witness-egress-dialer.py'),
     'posta-witness-egress-dlq.service': ('posta-witness-egress-dlq', 'posta-witness-egress-dialer.py'),
 }
-# Policy 11 (E1): the sender unit fragment must be the inert form. The supervisor
-# enforces the network sandbox at runtime; SES credential material is refused here.
+# Real policy 11 (lot S4b-4a): allow-lists for the v11 sender unit and the
+# writer unit. Line based and exact: every listed directive appears once with
+# exactly this value, and the forbidden material appears nowhere. The supervisor
+# re-checks the effective systemd properties at runtime.
 OWNER_SES_UNIT = 'posta-owner-ses.service'
-OWNER_SES_INERT_REQUIRED = (b'PrivateNetwork=yes\n', b'RestrictAddressFamilies=AF_UNIX\n')
-OWNER_SES_INERT_FORBIDDEN = (b'posta-owner-ses-credentials', b'AF_INET', b'LoadCredentialEncrypted=',
-                             b'SetCredential', b'ImportCredential=')
-# Whitelist: exactly these LoadCredential lines, and no directive that joins another
-# network/IPC namespace (which would bypass PrivateNetwork=yes).
-OWNER_SES_CREDENTIAL_LINES = frozenset((
+OWNER_SES_WRITER_UNIT = 'posta-owner-ses-writer.service'
+OWNER_SES_WRITER_CONFIG = '/etc/posta/intake/posta-owner-ses-writer-config.json'
+# E4 (2026-12-20): the sender runs as its own new account, distinct from the
+# writer and the coordinator, with a new SES credential and no legacy token.
+OWNER_SES_ACCOUNT = 'posta-owner-ses'
+OWNER_SES_WRITER_ACCOUNT = 'posta-owner-ses-writer'
+OWNER_SES_V11_LINES = {
+    b'User': b'User=posta-owner-ses', b'Group': b'Group=posta-owner-ses',
+    b'SupplementaryGroups': b'SupplementaryGroups=posta-owner-ses-channel',
+    b'ExecStart': b'ExecStart=/usr/bin/python3 -I -B /opt/posta/libexec/posta-owner-ses-v11-supervised-openat.py',
+    b'PrivateNetwork': b'PrivateNetwork=yes', b'RestrictAddressFamilies': b'RestrictAddressFamilies=AF_UNIX',
+    b'IPAddressDeny': b'IPAddressDeny=any', b'Restart': b'Restart=no', b'NoNewPrivileges': b'NoNewPrivileges=yes',
+    b'CapabilityBoundingSet': b'CapabilityBoundingSet=',
+}
+OWNER_SES_V11_CREDENTIAL_LINES = frozenset((
     b'LoadCredential=posta-owner-ses-release-selection:/etc/posta/intake/posta-owner-ses-release-selection.json',
+    b'LoadCredential=posta-owner-ses-config:/etc/posta/intake/posta-owner-ses-config.json',
+    b'LoadCredential=posta-owner-ses-config-sha256:/etc/posta/intake/posta-owner-ses-config-sha256',
     b'LoadCredential=posta-owner-ses-pair-peer-sha256:/etc/posta/intake/posta-owner-ses-pair-peer-sha256',
+    b'LoadCredential=posta-owner-ses-handoff-pair-sha256:/etc/posta/intake/posta-owner-ses-handoff-pair-sha256',
     b'LoadCredential=posta-coordinator-launcher-sha256:/etc/posta/intake/posta-coordinator-launcher-sha256',
 ))
-OWNER_SES_NAMESPACE_DIRECTIVES = (b'NetworkNamespacePath', b'IPCNamespacePath', b'JoinsNamespaceOf')
+# The one SES credential line (E4, provisional): a plain file name under
+# /etc/posta/intake. The candidate's placeholder (a token between at-signs) is
+# refused here, so an unprovisioned unit is never measured.
+OWNER_SES_CREDENTIAL = re.compile(rb'LoadCredential=posta-owner-ses-credentials:/etc/posta/intake/[A-Za-z0-9][A-Za-z0-9._-]{0,127}')
+OWNER_SES_WRITER_LINES = {
+    b'User': b'User=posta-owner-ses-writer', b'Group': b'Group=posta-owner-ses-writer',
+    b'ExecStart': b'ExecStart=/usr/bin/python3 -I -B /opt/posta/libexec/posta-owner-ses-writer-openat.py',
+    b'RestrictAddressFamilies': b'RestrictAddressFamilies=AF_UNIX AF_INET', b'IPAddressDeny': b'IPAddressDeny=any',
+    b'Restart': b'Restart=no', b'TasksMax': b'TasksMax=1', b'NoNewPrivileges': b'NoNewPrivileges=yes',
+    b'CapabilityBoundingSet': b'CapabilityBoundingSet=',
+}
+OWNER_SES_WRITER_CREDENTIAL_LINES = frozenset((
+    b'LoadCredential=posta-owner-ses-writer-config:/etc/posta/intake/posta-owner-ses-writer-config.json',
+    b'LoadCredential=posta-owner-ses-writer-ca.pem:/etc/posta/intake/posta-owner-ses-writer-ca.pem',
+))
+OWNER_SES_FORBIDDEN = (b'LoadCredentialEncrypted', b'SetCredential', b'ImportCredential', b'DynamicUser',
+                       b'NetworkNamespacePath', b'IPCNamespacePath', b'JoinsNamespaceOf', b'AF_INET6')
+# An at-sign is a leftover installer placeholder on every directive line except the
+# systemd syscall-set names (`@system-service`), which only SystemCallFilter uses.
+OWNER_SES_AT_ALLOWED = b'SystemCallFilter='
 _DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 _FILE_FLAGS = os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK
 _LIMIT = 16 * 1024 * 1024
@@ -147,7 +181,7 @@ def _load_v2_contract():
 def build_v2_manifest(*, application=False, diagnostics=False, succession=False, ingress=False, certificate=False, ingress_witness=None, owner_launcher=False, owner_ses=False):
     if certificate and not ingress:
         raise RuntimeError("integrity manifest unavailable")
-    # Policy 11 = policy 10 + inert owner SES sender and its supervisor FD34 pair.
+    # Policy 11 = policy 10 + the v11 owner SES sender, its FD34 pair and the optional writer unit.
     if owner_ses and not owner_launcher:
         raise RuntimeError('integrity manifest unavailable')
     # Policy 10 = policy 9 + V5 owner launcher; constants come from the entry.
@@ -162,7 +196,7 @@ def build_v2_manifest(*, application=False, diagnostics=False, succession=False,
     interpreter = os.path.realpath(PYTHON)
     version = 11 if owner_ses else 10 if owner_launcher else 9 if ingress_witness is not None else 8 if certificate else 7 if ingress else 6 if diagnostics else 5 if application else 4
     if owner_ses:
-        _require_inert_owner_ses_unit()
+        _require_owner_ses_v11_units()
     payload = {
         'version': 1, 'profile': 'RoleProfileV2', 'policyVersion': version,
         'interpreter': {'path': interpreter, 'sha256': _digest(interpreter)},
@@ -182,27 +216,76 @@ def build_v2_manifest(*, application=False, diagnostics=False, succession=False,
     return contract.validate_manifest(payload)
 
 
-def _require_inert_owner_ses_unit():
-    """E1: refuse to measure a sender fragment that could hold SES material or IP sockets."""
-    fd = _open_protected('/etc/systemd/system/' + OWNER_SES_UNIT)
+def _read_owner_ses_file(path):
+    fd = _open_protected(path)
     try:
         raw = os.read(fd, 1024 * 1024 + 1)
     finally:
         os.close(fd)
-    if (not 0 < len(raw) <= 1024 * 1024 or
-            any(raw.count(item) != 1 for item in OWNER_SES_INERT_REQUIRED) or
-            any(item in raw for item in OWNER_SES_INERT_FORBIDDEN) or
-            not _owner_ses_inert_lines(raw)):
+    if not 0 < len(raw) <= 1024 * 1024:
         raise RuntimeError('integrity manifest unavailable')
+    return raw
 
 
-def _owner_ses_inert_lines(raw):
+def _unit_lines(raw, required, credentials, *, extra_credentials=0, forbidden=()):
+    """The directive lines of a unit, checked against an exact allow-list.
+
+    Comment lines are skipped; a line continuation is refused outright, so
+    every directive is exactly one physical line. The forbidden material may
+    appear on no directive line."""
     lines = [line.strip() for line in raw.split(b'\n')]
-    credentials = [line for line in lines if line.startswith(b'LoadCredential')]
-    return (set(credentials) == OWNER_SES_CREDENTIAL_LINES and len(credentials) == len(OWNER_SES_CREDENTIAL_LINES) and
-            sum(line.startswith(b'PrivateNetwork') for line in lines) == 1 and
-            sum(line.startswith(b'RestrictAddressFamilies') for line in lines) == 1 and
-            not any(line.startswith(OWNER_SES_NAMESPACE_DIRECTIVES) for line in lines))
+    lines = [line for line in lines if line and not line.startswith((b'#', b';'))]
+    if any(line.endswith(b'\\') or any(item in line for item in (*OWNER_SES_FORBIDDEN, *forbidden))
+           or (b'@' in line and not line.startswith(OWNER_SES_AT_ALLOWED)) for line in lines):
+        raise RuntimeError('integrity manifest unavailable')
+    for key, expected in required.items():
+        if [line for line in lines if line.split(b'=', 1)[0].strip() == key] != [expected]:
+            raise RuntimeError('integrity manifest unavailable')
+    loaded = [line for line in lines if line.startswith(b'LoadCredential')]
+    known = [line for line in loaded if line in credentials]
+    if set(known) != credentials or len(known) != len(credentials) or len(loaded) != len(known) + extra_credentials:
+        raise RuntimeError('integrity manifest unavailable')
+    return lines, [line for line in loaded if line not in credentials]
+
+
+def _account_ids(name):
+    uid, gid = pwd.getpwnam(name).pw_uid, grp.getgrnam(name).gr_gid
+    if type(uid) is not int or type(gid) is not int or uid <= 0 or gid <= 0:
+        raise RuntimeError('integrity manifest unavailable')
+    return uid, gid
+
+
+def _require_owner_ses_v11_units():
+    """Real policy 11: measure only the v11 sender unit and a writer unit whose pins equal its config."""
+    _lines, ses = _unit_lines(_read_owner_ses_file('/etc/systemd/system/' + OWNER_SES_UNIT), OWNER_SES_V11_LINES,
+                              OWNER_SES_V11_CREDENTIAL_LINES, extra_credentials=1, forbidden=(b'AF_INET',))
+    if len(ses) != 1 or OWNER_SES_CREDENTIAL.fullmatch(ses[0]) is None:
+        raise RuntimeError('integrity manifest unavailable')
+    lines, _none = _unit_lines(_read_owner_ses_file('/etc/systemd/system/' + OWNER_SES_WRITER_UNIT),
+                               OWNER_SES_WRITER_LINES, OWNER_SES_WRITER_CREDENTIAL_LINES)
+    if any(line.startswith(b'PrivateNetwork') and line != b'PrivateNetwork=no' for line in lines):
+        raise RuntimeError('integrity manifest unavailable')
+    try:
+        config = json.loads(_read_owner_ses_file(OWNER_SES_WRITER_CONFIG).decode('ascii'))
+        pins = config['pinnedAddresses']
+        sender = config['sender']
+        addresses = [ipaddress.IPv4Address(pin) for pin in pins]
+    except (ValueError, UnicodeError, KeyError, TypeError):
+        raise RuntimeError('integrity manifest unavailable') from None
+    if (not isinstance(pins, list) or not 1 <= len(pins) <= 16 or len(set(pins)) != len(pins)
+            or any(str(address) != pin or not address.is_global for address, pin in zip(addresses, pins))):
+        raise RuntimeError('integrity manifest unavailable')
+    allowed = [line for line in lines if line.split(b'=', 1)[0].strip() == b'IPAddressAllow']
+    if sorted(allowed) != sorted(b'IPAddressAllow=%s/32' % pin.encode('ascii') for pin in pins):
+        raise RuntimeError('integrity manifest unavailable')
+    # E4: the writer only accepts the handoff from the new sender account, and the
+    # sender, the writer and the coordinator never share a uid or a gid.
+    sender_ids = _account_ids(OWNER_SES_ACCOUNT)
+    ids = (sender_ids, _account_ids(OWNER_SES_WRITER_ACCOUNT), _account_ids('posta-intake-coordinator'))
+    if (not isinstance(sender, dict) or sorted(sender) != ['gid', 'uid']
+            or (sender['uid'], sender['gid']) != sender_ids
+            or len({item[0] for item in ids}) != 3 or len({item[1] for item in ids}) != 3):
+        raise RuntimeError('integrity manifest unavailable')
 
 
 def build_v2_policy(*, application=False, diagnostics=False, ingress=False, certificate=False, ingress_proof=False, owner_launcher=False, owner_ses=False):
@@ -233,8 +316,9 @@ def build_v2_policy(*, application=False, diagnostics=False, ingress=False, cert
     if certificate:
         roles['posta-sns-certificate.service'] = ('posta-sns-certificate', 'posta-sns-certificate-service.py')
     if owner_ses:
-        _require_inert_owner_ses_unit()
-        roles[OWNER_SES_UNIT] = ('posta-owner-ses', 'posta-owner-ses-supervised-openat.py')
+        _require_owner_ses_v11_units()
+        roles[OWNER_SES_UNIT] = (OWNER_SES_ACCOUNT, 'posta-owner-ses-v11-supervised-openat.py')
+        roles[OWNER_SES_WRITER_UNIT] = (OWNER_SES_WRITER_ACCOUNT, 'posta-owner-ses-writer-openat.py')
     for unit, (user, script) in roles.items():
         uid, gid = pwd.getpwnam(user).pw_uid, grp.getgrnam(user).gr_gid
         if (type(uid) is not int or type(gid) is not int or uid <= 0 or gid <= 0 or

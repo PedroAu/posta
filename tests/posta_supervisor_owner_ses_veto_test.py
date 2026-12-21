@@ -1290,8 +1290,11 @@ class GuardTest(unittest.TestCase):
                         self.assertEqual(len(kept), len(tree.body) - 1)
                         text = ast.unparse(ast.Module(body=kept, type_ignores=[]))
                     if 'posta_supervisor_owner_ses_veto' in text:
-                        offenders.append(str(path.relative_to(ROOT)))
-        self.assertEqual(offenders, [])
+                        offenders.append((str(path.relative_to(ROOT)), text.count('posta_supervisor_owner_ses_veto')))
+        # S4b-4a: only the real policy 11 entry names it: the pinned path and the one _module load.
+        # The session names it once, in its docstring.
+        self.assertEqual(sorted(offenders), [('scripts/posta-supervisor-operational-v2.py', 2),
+                                             ('scripts/posta_supervisor_owner_ses_session.py', 1)])
 
 
 @unittest.skipUnless(LINUX and __import__('shutil').which('openssl'), 'Linux real-process interlock')

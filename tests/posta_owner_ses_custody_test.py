@@ -99,14 +99,23 @@ def ino(sock):
 class ReceiverRig:
     """One receiver, one scripted sender process and one handoff pair."""
 
+    def pair_proof(self, node, writer, pid, start):
+        self.proofs.append((node, writer, pid, start, self.receiver.state))
+        if isinstance(self.proof, BaseException):
+            raise self.proof
+        return self.proof
+
     def __init__(self, case):
         self.case = case
         self.proc = FakeProc()
         self.listener = FakeListener()
         self.now = [0.0]
         self.sender = {'pid': SENDER_PID, 'uid': SENDER_UID, 'gid': SENDER_GID, 'start': SENDER_START}
+        self.proofs = []
+        self.proof = True
         self.receiver = HANDOFF.HandoffReceiver(path='/run/posta-test/handoff.sock', sender=lambda: self.sender,
-                                                proc=self.proc, listener=self.listener, clock=lambda: self.now[0])
+                                                pair_proof=self.pair_proof, proc=self.proc, listener=self.listener,
+                                                clock=lambda: self.now[0])
         self.node, self.writer = socket.socketpair()
         for sock in (self.node, self.writer):
             case.addCleanup(sock.close)
@@ -394,6 +403,37 @@ class ReceiverTest(unittest.TestCase):
                 rig.refused('custody')
                 rig.nothing_sent()
 
+    def test_ready_needs_the_kernel_pair_proof_after_the_proc_checks(self):
+        # S4b-4a: posta_unix_diag.paired_for_pid at _on_closed, with the pinned sender pid and start.
+        rig = self.rig()
+        self.addCleanup(rig.receiver.close)  # ready still holds the writer end
+        self.to_handed(rig)
+        rig.closed()
+        self.assertEqual(rig.poll(), 'ready')
+        self.assertEqual(rig.proofs, [(ino(rig.node), ino(rig.writer), SENDER_PID, SENDER_START, 'handed')])
+        for name, proof in (('false', False), ('none', None), ('truthy', 1), ('error', OSError('diag')),
+                            ('unix-diag-error', RuntimeError('UnixDiagError'))):
+            with self.subTest(name=name):
+                rig = self.rig()
+                rig.proof = proof
+                self.to_handed(rig)
+                rig.closed()
+                rig.refused('pair-proof')
+                rig.nothing_sent()
+                self.assertEqual(len(rig.proofs), 1)
+        # A failed /proc check never reaches the proof.
+        rig = self.rig()
+        self.to_handed(rig)
+        rig.proc.holders.update({ino(rig.writer): [40]})
+        rig.closed()
+        rig.refused('custody')
+        self.assertEqual(rig.proofs, [])
+
+    def test_the_pair_proof_is_required(self):
+        with self.assertRaises(HANDOFF.HandoffRefused):
+            HANDOFF.HandoffReceiver(path='/run/posta-test/handoff.sock', sender=lambda: {}, pair_proof=None,
+                                    listener=FakeListener())
+
     def test_a_second_connection_revokes_and_closes_the_held_end(self):
         rig = self.rig()
         self.to_handed(rig)
@@ -496,10 +536,11 @@ class BrokerRig:
             case.addCleanup(sock.close)
         self.taken = None
         self.identities = {}
+        self.launcher_calls, self.launcher_answer = [], True
         self.broker = VETO.WriterBroker(
             self.owner, writer_main=lambda: self.main, process_start=lambda pid: self.start_of.get(pid, -1),
             writer_ids=(990, 990), handoff=self.take, listener=self.listener, peercred=lambda sock: self.peer,
-            trace=self.trace)
+            launcher_proof=self.launcher_proof, trace=self.trace)
         case.addCleanup(self.broker.close)
         self.attempt = self.fx.arm()
         if dispatch:
@@ -521,6 +562,12 @@ class BrokerRig:
     def take(self):
         self.taken = self.end_b
         return self.end_b
+
+    def launcher_proof(self, pid):
+        self.launcher_calls.append(pid)
+        if isinstance(self.launcher_answer, BaseException):
+            raise self.launcher_answer
+        return self.launcher_answer
 
     def start(self, attempt):
         self.identities = {'control': ino(attempt.writer_end), 'material': os.fstat(attempt.material_fd).st_ino,
@@ -654,6 +701,25 @@ class BrokerTest(unittest.TestCase):
                 self.assertTrue(rig.taken.fileno() == -1)
                 self.assertEqual(rig.attempt.forced, 'writer-broker-peer')
 
+    def test_the_launcher_proof_runs_after_the_second_pin_and_before_any_descriptor(self):
+        # S4b-4a carry-forward: verify_writer_process(launcher=True) between the second _pinned and sendmsg.
+        for name, answer in (('false', False), ('none', None), ('error', OSError('proc'))):
+            with self.subTest(name=name):
+                rig = BrokerRig(self)
+                rig.launcher_answer = answer
+                theirs = rig.connect()
+                self.assertEqual(rig.broker.poll(), 'violation')
+                self.assertEqual(rig.receive(theirs), (b'', []))
+                self.assertEqual(rig.broker.held, ())
+                self.assertTrue(rig.owner.revoked)
+                self.assertEqual(rig.attempt.forced, 'writer-broker-launcher')
+                self.assertEqual(rig.launcher_calls, [4242])
+        rig = BrokerRig(self)
+        theirs = rig.connect()
+        self.assertEqual(rig.broker.poll(), 'acquired')
+        self.assertEqual(rig.launcher_calls, [4242])
+        rig.receive(theirs)
+
     def test_a_start_time_that_changes_while_the_request_is_read_is_refused(self):
         rig = BrokerRig(self)
         starts = iter((5555, 6000))  # equal at the first check, moved at the second
@@ -747,16 +813,16 @@ class BrokerTest(unittest.TestCase):
 
     def test_constructor_requires_every_injected_fact(self):
         fx = VT.Fixture(self)
-        for name in ('writer_main', 'process_start', 'handoff'):
+        for name in ('writer_main', 'process_start', 'handoff', 'launcher_proof'):
             kwargs = dict(writer_main=lambda: None, process_start=lambda pid: 0, writer_ids=(990, 990),
-                          handoff=lambda: None, listener=FakeListener())
+                          handoff=lambda: None, launcher_proof=lambda pid: True, listener=FakeListener())
             kwargs[name] = None
             with self.subTest(name=name), self.assertRaises(VETO.VetoUnavailable):
                 VETO.WriterBroker(fx.owner, **kwargs)
         for ids in ((0, 990), (990,), 'x'):
             with self.subTest(ids=ids), self.assertRaises(VETO.VetoUnavailable):
                 VETO.WriterBroker(fx.owner, writer_main=lambda: None, process_start=lambda pid: 0, writer_ids=ids,
-                                  handoff=lambda: None, listener=FakeListener())
+                                  handoff=lambda: None, launcher_proof=lambda pid: True, listener=FakeListener())
 
 
 class LauncherTest(unittest.TestCase):
@@ -1033,9 +1099,25 @@ class BytesUnchangedTest(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertEqual(hashlib.sha256((ROOT / path).read_bytes()).hexdigest(), digest)
 
-    def test_the_veto_module_and_pair_peer_stay_unwired(self):
-        for name in ('posta-supervisor-operational-v2.py', 'posta_supervisor_role_profile_v2.py',
-                     'posta-supervisor-bootstrap.py', 'prepare-supervisor-integrity.py', 'posta_supervisor_release_v2.py'):
+    # S4b-4a: the v11 pieces are wired, and only at these sites (exact counts per file): the entry pins and
+    # loads them for policy 11, the profile checks the modules it is given, the bootstrap builds the session
+    # and prepare names the two launchers of the allow-lists. Nothing else in these files may name them.
+    WIRED = {
+        'posta-supervisor-operational-v2.py': {'owner_ses_handoff': 3, 'posta-owner-ses-writer-openat': 1,
+                                               'posta-owner-ses-v11-supervised': 1, 'SupervisedOwnerSesV11': 2,
+                                               'posta_supervisor_owner_ses_veto': 2, 'owner_ses_session': 2},
+        'posta_supervisor_role_profile_v2.py': {'owner_ses_handoff': 1, 'WriterBroker': 1, 'HandoffReceiver': 1,
+                                                'owner_ses_session': 3},
+        'posta-supervisor-bootstrap.py': {'owner_ses_session': 15},
+        'prepare-supervisor-integrity.py': {'posta-owner-ses-writer-openat': 2, 'posta-owner-ses-v11-supervised': 2},
+        'posta_supervisor_release_v2.py': {},
+    }
+
+    def test_the_v11_pieces_are_named_only_at_the_wired_sites(self):
+        words = ('owner_ses_handoff', 'posta-owner-ses-writer-openat', 'posta-owner-ses-v11-supervised',
+                 'WriterBroker', 'HandoffReceiver', 'send_writer_end', 'SupervisedOwnerSesV11',
+                 'posta_supervisor_owner_ses_veto', 'owner_ses_session')
+        for name, expected in self.WIRED.items():
             text = (ROOT / 'scripts' / name).read_text()
             if name == 'posta_supervisor_release_v2.py':
                 # S4b-3b: only the unselected v11 verifier class may name the v11 pieces.
@@ -1044,9 +1126,7 @@ class BytesUnchangedTest(unittest.TestCase):
                         if not (isinstance(node, ast.ClassDef) and node.name == 'SupervisedOwnerSesV11ReleaseVerifier')]
                 self.assertEqual(len(kept), len(tree.body) - 1)
                 text = ast.unparse(ast.Module(body=kept, type_ignores=[]))
-            for word in ('owner_ses_handoff', 'posta-owner-ses-writer-openat', 'posta-owner-ses-v11-supervised',
-                         'WriterBroker', 'HandoffReceiver', 'send_writer_end', 'SupervisedOwnerSesV11'):
-                self.assertNotIn(word, text, (name, word))
+            self.assertEqual({word: text.count(word) for word in words if word in text}, expected, name)
 
 
 class GuardTest(unittest.TestCase):

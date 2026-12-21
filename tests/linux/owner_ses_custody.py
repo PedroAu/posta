@@ -97,6 +97,7 @@ def load(name, path):
 VETO = load('custody_veto', SCRIPTS / 'posta_supervisor_owner_ses_veto.py')
 HANDOFF = load('custody_handoff', SCRIPTS / 'posta_supervisor_owner_ses_handoff.py')
 VERIFIER = load('custody_verifier', SCRIPTS / 'posta_owner_ses_writer_verifier.py')
+DIAG = load('custody_diag', SCRIPTS / 'posta_unix_diag.py')
 PYTHON_SHA = hashlib.sha256(Path(os.path.realpath(PYTHON)).read_bytes()).hexdigest()
 
 
@@ -196,6 +197,9 @@ class Rig:
         self.receiver = HANDOFF.HandoffReceiver(
             path=str(self.handoff_path), sender=lambda: {'pid': self.sender.pid, 'uid': ids[0], 'gid': ids[1],
                                                          'start': self.sender_start},
+            # As root the kernel's sock_diag proof runs for real (setns into the sender netns needs
+            # CAP_SYS_ADMIN in both user namespaces); unprivileged runs cover only the /proc checks.
+            pair_proof=options.pop('pair_proof', DIAG.paired_for_pid if self.root else (lambda *_args: True)),
             trace=lambda *a: self.events.append(('receiver',) + a), **options)
         os.chmod(self.handoff_path, 0o666)
         return self.receiver
@@ -215,6 +219,7 @@ class Rig:
             self.owner, path=str(self.broker_path), writer_ids=self.writer_ids, handoff=self.receiver.take_writer_end,
             writer_main=writer_main or (lambda: (self.writer.pid, self.proc.start(self.writer.pid))),
             process_start=process_start or self.proc.start,
+            launcher_proof=lambda pid: pid == self.writer.pid,
             trace=lambda *a: self.events.append(('broker',) + a + ((self.broker.held, ) if a[0] == 'ready' else ())))
         os.chmod(self.broker_path, 0o666)
         return self.broker

@@ -548,6 +548,12 @@ class NothingReferencesTheV11VerifierYetTest(unittest.TestCase):
         for path in ROOT.joinpath('scripts').iterdir():
             if path.suffix in ('.py', '.mjs') and path.name != 'posta_supervisor_release_v2.py':
                 text = path.read_text(errors='replace')
+                if path.name == 'posta-supervisor-operational-v2.py':
+                    # S4b-4a: the real policy 11 entry selects the v11 verifier at exactly one site.
+                    self.assertEqual(text.count('SupervisedOwnerSesV11ReleaseVerifier'), 2)  # comment + call
+                    self.assertEqual(text.count('release_module.SupervisedOwnerSesV11ReleaseVerifier('), 1)
+                    text = text.replace('release_module.SupervisedOwnerSesV11ReleaseVerifier(', '').replace(
+                        'by SupervisedOwnerSesV11ReleaseVerifier', '')
                 if path.name == 'package-owner-ses-v11-release.py':
                     # S4b-3b second slice: the inert packager loads the class to read its pins, in one function.
                     tree = ast.parse(text)

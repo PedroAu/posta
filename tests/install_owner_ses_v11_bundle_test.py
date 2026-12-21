@@ -518,13 +518,21 @@ class InertTest(unittest.TestCase):
             self.assertNotIn(word, text)
 
     def test_neither_the_catalog_nor_the_orchestrator_nor_prepare_reaches_the_new_pieces(self):
+        words = ('install-owner-ses-v11', 'package-owner-ses-v11', 'owner-ses-v11/', 'handoff-pair-sha256',
+                 'SupervisedOwnerSesV11')
         for name in ('posta_release_catalog.py', 'install-release-bundle.py', 'build-release-bundle.py',
-                     'prepare-supervisor-integrity.py', 'install-owner-ses-inert-release.py',
-                     'install-owner-ses-release.py', 'posta-supervisor-operational-v2.py'):
+                     'install-owner-ses-inert-release.py', 'install-owner-ses-release.py'):
             text = (ROOT / 'scripts' / name).read_text()
-            for word in ('install-owner-ses-v11', 'package-owner-ses-v11', 'owner-ses-v11/', 'handoff-pair-sha256',
-                         'SupervisedOwnerSesV11'):
+            for word in words:
                 self.assertNotIn(word, text, (name, word))
+        # Lot S4b-4a wires the real policy 11: prepare requires the handoff-pair pin credential in the
+        # v11 unit and the entry measures that pin and builds the v11 verifier. Exact counts, nothing else;
+        # neither reaches the v11 installer nor the packager (the catalog switch is S4b-4c).
+        wired = {'prepare-supervisor-integrity.py': {'handoff-pair-sha256': 2},
+                 'posta-supervisor-operational-v2.py': {'handoff-pair-sha256': 1, 'SupervisedOwnerSesV11': 2}}
+        for name, expected in wired.items():
+            text = (ROOT / 'scripts' / name).read_text()
+            self.assertEqual({word: text.count(word) for word in words if word in text}, expected, name)
 
     def test_the_catalog_still_selects_the_inert_sender(self):
         catalog = load('catalog_for_v11_install_test', 'scripts/posta_release_catalog.py')
