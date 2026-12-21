@@ -686,8 +686,29 @@ class MeasuredConfigTest(unittest.TestCase):
             with self.subTest(name=name):
                 rig = Rig(self)
                 rig.session.close()
+                for path in (SESSION.HANDOFF_SOCKET, SESSION.WRITER_SOCKET):
+                    if os.path.lexists(path):
+                        os.unlink(path)
                 rig.files.update(files)
                 rig.measure()
+                # QA P3-1: refused before any lock, ledger or socket is opened.
+                veto_module = rig.profile.owner_ses_veto_module
+                with patch.object(veto_module, 'ArbitrationOwner') as arbitration, \
+                        patch.object(veto_module, 'AttemptLedger') as ledger, \
+                        self.assertRaises(SESSION.SessionUnavailable):
+                    SESSION.OwnerSesWriterSession(bootstrap=rig.bootstrap, profile=rig.profile, generation='g',
+                                                  before=('boot-1', 'inv-1'), pin=rig.pin, stop=rig.stop)
+                arbitration.assert_not_called()
+                ledger.assert_not_called()
+                self.assertFalse(os.path.lexists(SESSION.HANDOFF_SOCKET))
+                self.assertFalse(os.path.lexists(SESSION.WRITER_SOCKET))
+        # QA P3-2: a verifier whose capture or manifest sources are not dicts is refused.
+        for name, change in (('captured-none', lambda verifier: setattr(verifier, 'captured', None)),
+                             ('sources-list', lambda verifier: setattr(verifier, 'manifest', {'sources': []}))):
+            with self.subTest(verifier=name):
+                rig = Rig(self)
+                rig.session.close()
+                change(rig.profile.release_verifier)
                 with self.assertRaises(SESSION.SessionUnavailable):
                     SESSION.OwnerSesWriterSession(bootstrap=rig.bootstrap, profile=rig.profile, generation='g',
                                                   before=('boot-1', 'inv-1'), pin=rig.pin, stop=rig.stop)
