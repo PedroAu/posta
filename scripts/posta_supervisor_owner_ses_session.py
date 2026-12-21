@@ -64,6 +64,7 @@ ANCHOR = '/etc/posta/intake/posta-intake-main-anchor.json'
 ANCHOR_PIN = '/etc/posta/intake/posta-intake-main-anchor.sha256'
 # The approved owner SES config: the same root-owned pair the sender's unit loads with LoadCredential
 # (posta-owner-ses-config, posta-owner-ses-config-sha256). The hello's configHash must be its digest.
+# Both are policy 11 measured sources (entry OWNER_SES_SOURCES, lot S4b-4b-1).
 OWNER_SES_CONFIG = '/etc/posta/intake/posta-owner-ses-config.json'
 OWNER_SES_CONFIG_PIN = '/etc/posta/intake/posta-owner-ses-config-sha256'
 OWNER_SES_CONFIG_PROTOCOL = 'POSTA_OWNER_SES_CONFIG_V1'
@@ -173,6 +174,8 @@ class OwnerSesWriterSession:
         self.arbitration = self.ledger = self.owner = self.handoff = self.broker = None
         try:
             installation = self._installation()
+            # The measured config must match its pin before READY: a mismatch refuses the session, hence READY.
+            self._config_hash()
             self.arbitration = veto.ArbitrationOwner(ARBITRATION_PATH, before[0])
             self.ledger = veto.AttemptLedger(LEDGER_PATH)
             self.owner = veto.VetoOwner(
@@ -210,14 +213,23 @@ class OwnerSesWriterSession:
         return installation
 
     def _config_hash(self):
-        """The configHash the Node channel derives from the pinned owner SES config (digest of its canonical form)."""
+        """The configHash the Node channel derives from the pinned owner SES config (digest of its canonical form).
+
+        Both files are policy 11 measured sources (lot S4b-4b-1). They are read again now, through the same
+        protected reader (root-owned, single-link regular file, not group/other writable, no symlink), and
+        accepted only byte-identical to the bytes the entry captured and to the manifest digests: the value
+        parsed here IS the measured content, so a file changed after measurement is refused, not used."""
         verifier = self.profile.release_verifier
         try:
             pin, _ = verifier._open_read(OWNER_SES_CONFIG_PIN, 65)
             raw, _ = verifier._open_read(OWNER_SES_CONFIG, 16384)
+            sources, captured = verifier.manifest['sources'], verifier.captured
         except Exception:  # noqa: BLE001 - a missing or unreadable pin refuses the hello
             _fail('config')
-        if (type(pin) is not bytes or type(raw) is not bytes
+        if (type(pin) is not bytes or type(raw) is not bytes or type(sources) is not dict or type(captured) is not dict
+                or captured.get(OWNER_SES_CONFIG_PIN) != pin or captured.get(OWNER_SES_CONFIG) != raw
+                or sources.get(OWNER_SES_CONFIG_PIN) != hashlib.sha256(pin).hexdigest()
+                or sources.get(OWNER_SES_CONFIG) != hashlib.sha256(raw).hexdigest()
                 or hashlib.sha256(raw).hexdigest().encode('ascii') + b'\n' != pin):
             _fail('config')
         try:

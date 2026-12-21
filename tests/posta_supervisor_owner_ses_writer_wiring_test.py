@@ -39,6 +39,7 @@ BOOT = load('wiring_bootstrap', 'scripts/posta-supervisor-bootstrap.py')
 R = load('wiring_profile', 'scripts/posta_supervisor_role_profile_v2.py')
 RELEASE = load('wiring_release', 'scripts/posta_supervisor_release_v2.py')
 GUARD = load('wiring_read_guard', 'tests/owner_ses_read_guard.py')
+ENTRY = load('wiring_entry', 'scripts/posta-supervisor-operational-v2.py')
 
 INSTALLATION = 'install-1'
 SENDER = (4321, 777, 'a' * 32, '/system.slice/system-posta.slice/posta-owner-ses.service', 1001, 1001, 'f' * 64)
@@ -185,6 +186,9 @@ class Rig:
                  SESSION.OWNER_SES_CONFIG: CONFIG_RAW,
                  SESSION.OWNER_SES_CONFIG_PIN: hashlib.sha256(CONFIG_RAW).hexdigest().encode() + b'\n'}
         self.files = files
+        # What the entry captured and the manifest pins (lot S4b-4b-1: the config and its pin are measured).
+        self.measured, self.sources = {}, {}
+        self.measure()
         self.pin = MagicMock()
         self.pin.check.return_value = True
         self.stop = MagicMock()
@@ -203,7 +207,8 @@ class Rig:
                                                       verify_writer_peer=lambda writer, sender: True),
             owner_ses_verifier=SimpleNamespace(verify_sender_process=lambda pid: self.sender_checks.append(pid) or True),
             owner_ses_pair=SimpleNamespace(established=True, record={'owner': SENDER}, pair=(self.fd34, None)),
-            release_verifier=SimpleNamespace(_open_read=lambda path, limit: (files[path], (1,))),
+            release_verifier=SimpleNamespace(_open_read=lambda path, limit: (files[path], (1,)),
+                                             captured=self.measured, manifest={'sources': self.sources}),
             _properties=lambda unit: dict(self.writer_props) if unit == SESSION.WRITER_UNIT else {},
             succession_manifest={'protocol': 'succession'}, recovery_request_bytes=None)
         self.job_source = job_source
@@ -221,6 +226,13 @@ class Rig:
             pin=self.pin, stop=self.stop, job_source=job_source, pending=pending, proc_root=str(self.proc),
             clock=clock)
         case.addCleanup(self.session.close)
+
+    def measure(self):
+        """Measure the current files as a new manifest and capture would (the release verifier sees the result)."""
+        self.measured.clear()
+        self.measured.update(self.files)
+        self.sources.clear()
+        self.sources.update({path: hashlib.sha256(raw).hexdigest() for path, raw in self.files.items()})
 
     # writer unit stand-ins
     def start_writer(self):
@@ -594,6 +606,7 @@ class ConfigHashTest(unittest.TestCase):
             with self.subTest(name=name):
                 rig = Rig(self)
                 change(rig.files)
+                rig.measure()  # measured as such: only the content checks behind the measurement can refuse
                 self.refused(rig)
         # A pinned file of another shape is refused even when the hello presents its exact digest.
         for name, value in (('extra-key', {**CONFIG, 'extra': 'x'}), ('other-protocol', {**CONFIG, 'protocol': 'V2'}),
@@ -603,8 +616,212 @@ class ConfigHashTest(unittest.TestCase):
                 raw = json.dumps(value).encode()
                 rig = Rig(self)
                 rig.files.update({SESSION.OWNER_SES_CONFIG: raw, pin: hashlib.sha256(raw).hexdigest().encode() + b'\n'})
+                rig.measure()
                 self.refused(rig, configHash=hashlib.sha256(json.dumps(
                     value, sort_keys=True, separators=(',', ':'), ensure_ascii=False).encode()).hexdigest())
+
+
+class MeasuredConfigTest(unittest.TestCase):
+    """Lot S4b-4b-1: the owner SES config and its pin are policy 11 measured sources. The session accepts them
+    only byte-identical to the captured bytes and to the manifest digests, and refuses before READY a measured
+    config whose pin does not match it."""
+
+    def test_the_session_reads_the_entrys_measured_paths(self):
+        self.assertEqual((SESSION.OWNER_SES_CONFIG, SESSION.OWNER_SES_CONFIG_PIN),
+                         (ENTRY.OWNER_SES_CONFIG, ENTRY.OWNER_SES_CONFIG_PIN))
+        self.assertEqual(ENTRY.OWNER_SES_SOURCES[-2:], (ENTRY.OWNER_SES_CONFIG, ENTRY.OWNER_SES_CONFIG_PIN))
+        for version in (4, 5, 6, 7, 8, 9, 10):
+            for succession in (False, True):
+                self.assertFalse({SESSION.OWNER_SES_CONFIG, SESSION.OWNER_SES_CONFIG_PIN}
+                                 & set(ENTRY.sources_for_policy(version, succession=succession)))
+        for succession in (False, True):
+            self.assertLessEqual({SESSION.OWNER_SES_CONFIG, SESSION.OWNER_SES_CONFIG_PIN},
+                                 set(ENTRY.sources_for_policy(11, succession=succession)))
+
+    def test_a_file_changed_after_measurement_refuses_the_hello(self):
+        pin = SESSION.OWNER_SES_CONFIG_PIN
+        other = json.dumps({**CONFIG, 'senderRoleArn': 'arn:aws:iam::123456789012:role/other'}).encode()
+        other_pin = hashlib.sha256(other).hexdigest().encode() + b'\n'
+        cases = (
+            # A consistent config and pin swapped in after the capture: the hello presents their exact digest.
+            ('swapped-pair', lambda rig: rig.files.update({SESSION.OWNER_SES_CONFIG: other, pin: other_pin}),
+             CONFIG_HASH and hashlib.sha256(json.dumps(json.loads(other), sort_keys=True, separators=(',', ':'),
+                                                       ensure_ascii=False).encode()).hexdigest()),
+            ('config-byte', lambda rig: rig.files.update({SESSION.OWNER_SES_CONFIG: CONFIG_RAW + b' '}), CONFIG_HASH),
+            ('pin-byte', lambda rig: rig.files.update({pin: rig.files[pin].upper()}), CONFIG_HASH),
+            ('config-missing', lambda rig: rig.files.pop(SESSION.OWNER_SES_CONFIG), CONFIG_HASH),
+            ('pin-missing', lambda rig: rig.files.pop(pin), CONFIG_HASH),
+            # The capture and the manifest must both hold the file read now.
+            ('not-captured', lambda rig: rig.measured.pop(SESSION.OWNER_SES_CONFIG), CONFIG_HASH),
+            ('pin-not-captured', lambda rig: rig.measured.pop(pin), CONFIG_HASH),
+            ('not-in-manifest', lambda rig: rig.sources.pop(SESSION.OWNER_SES_CONFIG), CONFIG_HASH),
+            ('pin-not-in-manifest', lambda rig: rig.sources.pop(pin), CONFIG_HASH),
+            ('other-manifest-digest', lambda rig: rig.sources.update({SESSION.OWNER_SES_CONFIG: 'e' * 64}), CONFIG_HASH),
+            ('other-pin-digest', lambda rig: rig.sources.update({pin: 'e' * 64}), CONFIG_HASH),
+            ('other-capture', lambda rig: rig.measured.update({SESSION.OWNER_SES_CONFIG: other}), CONFIG_HASH),
+        )
+        for name, change, digest in cases:
+            with self.subTest(name=name):
+                rig = Rig(self)
+                change(rig)
+                ConfigHashTest.refused(self, rig, configHash=digest)
+
+    def test_the_unchanged_measured_pair_arms(self):
+        rig = Rig(self, job_source=lambda: item())
+        self.assertEqual(rig.session._config_hash(), CONFIG_HASH)
+        rig.session.reconcile()
+        rig.hello()
+        self.assertEqual(rig.session.poll(), 'idle')
+        self.assertEqual(rig.session.poll(), 'dispatched')
+
+    def test_a_measured_pin_mismatch_refuses_the_session_hence_ready(self):
+        pin = SESSION.OWNER_SES_CONFIG_PIN
+        extra = json.dumps({**CONFIG, 'extra': 1}).encode()
+        cases = (('pin-of-other-bytes', {pin: hashlib.sha256(b'x').hexdigest().encode() + b'\n'}),
+                 ('pin-no-newline', {pin: hashlib.sha256(CONFIG_RAW).hexdigest().encode()}),
+                 ('config-not-pinned', {SESSION.OWNER_SES_CONFIG: CONFIG_RAW + b'\n'}),
+                 ('pinned-but-other-shape', {SESSION.OWNER_SES_CONFIG: extra,
+                                             pin: hashlib.sha256(extra).hexdigest().encode() + b'\n'}))
+        for name, files in cases:
+            with self.subTest(name=name):
+                rig = Rig(self)
+                rig.session.close()
+                rig.files.update(files)
+                rig.measure()
+                with self.assertRaises(SESSION.SessionUnavailable):
+                    SESSION.OwnerSesWriterSession(bootstrap=rig.bootstrap, profile=rig.profile, generation='g',
+                                                  before=('boot-1', 'inv-1'), pin=rig.pin, stop=rig.stop)
+        # Unmeasured (a manifest from before lot S4b-4b-1): refused at construction too.
+        for name in ('config', 'pin'):
+            with self.subTest(unmeasured=name):
+                rig = Rig(self)
+                rig.session.close()
+                rig.sources.pop(SESSION.OWNER_SES_CONFIG if name == 'config' else pin)
+                with self.assertRaises(SESSION.SessionUnavailable):
+                    SESSION.OwnerSesWriterSession(bootstrap=rig.bootstrap, profile=rig.profile, generation='g',
+                                                  before=('boot-1', 'inv-1'), pin=rig.pin, stop=rig.stop)
+
+
+@unittest.skipUnless(LINUX and hasattr(os, 'geteuid') and os.geteuid() == 0,
+                     'root on Linux: root-owned files under a root-owned directory')
+class MeasuredConfigFilesystemTest(unittest.TestCase):
+    """The same binding over real files: the entry's protected reader measures and captures them (as
+    capture_chain does), the release verifier's reader reads them again at hello. Owner, mode, link count,
+    symlink and content are the reader's checks; the capture equality is the session's."""
+
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp(prefix='posta-s4b4b1-', dir='/'))
+        self.addCleanup(self._cleanup)
+        os.chmod(self.root, 0o755)
+        self.config = self.root / 'posta-owner-ses-config.json'
+        self.pin = self.root / 'posta-owner-ses-config-sha256'
+        for path, raw in ((self.config, CONFIG_RAW), (self.pin, hashlib.sha256(CONFIG_RAW).hexdigest().encode() + b'\n')):
+            path.write_bytes(raw)
+            os.chmod(path, 0o444)
+        for name, value in (('OWNER_SES_CONFIG', str(self.config)), ('OWNER_SES_CONFIG_PIN', str(self.pin))):
+            item_patch = patch.object(SESSION, name, value)
+            item_patch.start()
+            self.addCleanup(item_patch.stop)
+
+    def _cleanup(self):
+        for path in self.root.iterdir():
+            path.unlink()
+        self.root.rmdir()
+
+    def rig(self, **kwargs):
+        rig = Rig(self, **kwargs)
+        rig.session.close()
+        captured, sources = {}, {}
+        for path in (str(self.config), str(self.pin)):
+            raw, _identity = ENTRY.read_protected(path)
+            captured[path], sources[path] = raw, hashlib.sha256(raw).hexdigest()
+        verifier = RELEASE.ReleaseVerifier.__new__(RELEASE.ReleaseVerifier)
+        verifier._closed = False
+        verifier.read_protected = ENTRY.read_protected
+        verifier.captured = {**rig.measured, **captured}
+        verifier.manifest = {'sources': {**rig.sources, **sources}}
+        anchor_read = rig.profile.release_verifier._open_read
+        real_read = verifier._open_read
+        verifier._open_read = lambda path, limit: (real_read(path, limit) if path in captured
+                                                   else anchor_read(path, limit))
+        rig.profile.release_verifier = verifier
+        rig.session = SESSION.OwnerSesWriterSession(
+            bootstrap=rig.bootstrap, profile=rig.profile, generation='gen-1', before=('boot-1', 'inv-1'),
+            pin=rig.pin, stop=rig.stop, job_source=kwargs.get('job_source'), pending=lambda: False,
+            proc_root=str(rig.proc))
+        self.addCleanup(rig.session.close)
+        return rig
+
+    def replace(self, path, raw, mode=0o444):
+        staged = path.with_name(path.name + '.new')
+        staged.write_bytes(raw)
+        os.chmod(staged, mode)
+        os.replace(staged, path)
+
+    def test_measured_files_arm(self):
+        rig = self.rig(job_source=lambda: item())
+        rig.session.reconcile()
+        rig.hello()
+        self.assertEqual(rig.session.poll(), 'idle')
+        self.assertEqual(rig.session.poll(), 'dispatched')
+
+    def test_every_change_after_measurement_refuses_the_hello(self):
+        def symlink(path):
+            target = path.with_name(path.name + '.target')
+            target.write_bytes(path.read_bytes())
+            os.chmod(target, 0o444)
+            path.unlink()
+            os.symlink(target.name, path)
+
+        def hardlink(path):
+            os.link(path, path.with_name(path.name + '.link'))
+
+        cases = {
+            'config-missing': lambda: self.config.unlink(),
+            'pin-missing': lambda: self.pin.unlink(),
+            'config-byte': lambda: self.replace(self.config, CONFIG_RAW.replace(b'owner@', b'other@')),
+            'pin-byte': lambda: self.replace(self.pin, self.pin.read_bytes().upper()),
+            'config-mode': lambda: os.chmod(self.config, 0o666),
+            'pin-mode': lambda: os.chmod(self.pin, 0o646),
+            'config-owner': lambda: os.chown(self.config, 1000, 0),
+            'pin-group': lambda: os.chown(self.pin, 0, 1000),
+            'config-symlink': lambda: symlink(self.config),
+            'pin-symlink': lambda: symlink(self.pin),
+            'config-hardlink': lambda: hardlink(self.config),
+        }
+        for name, change in cases.items():
+            with self.subTest(name=name):
+                rig = self.rig()
+                change()
+                ConfigHashTest.refused(self, rig)
+                self._cleanup()
+                self.root.mkdir(mode=0o755)
+                self.setUp_files()
+
+    def setUp_files(self):
+        os.chmod(self.root, 0o755)
+        for path, raw in ((self.config, CONFIG_RAW), (self.pin, hashlib.sha256(CONFIG_RAW).hexdigest().encode() + b'\n')):
+            path.write_bytes(raw)
+            os.chmod(path, 0o444)
+
+    def test_a_missing_symlinked_or_writable_file_is_never_measured(self):
+        # capture_chain's reader: what it refuses never becomes a measured source, so the supervisor never starts.
+        for name, change in (('missing', lambda: self.config.unlink()),
+                             ('writable', lambda: os.chmod(self.config, 0o664)),
+                             ('not-root', lambda: os.chown(self.config, 1000, 1000)),
+                             ('symlink', lambda: (self.config.unlink(), os.symlink(self.pin.name, self.config)))):
+            with self.subTest(name=name):
+                change()
+                with self.assertRaises((RuntimeError, OSError)):
+                    ENTRY.read_protected(str(self.config))
+                self._cleanup()
+                self.root.mkdir(mode=0o755)
+                self.setUp_files()
+
+    def test_a_measured_pin_mismatch_refuses_the_session(self):
+        self.replace(self.pin, hashlib.sha256(b'other').hexdigest().encode() + b'\n')
+        with self.assertRaises(SESSION.SessionUnavailable):
+            self.rig()
 
 
 class ExitAfterEofTest(unittest.TestCase):

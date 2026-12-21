@@ -68,6 +68,8 @@ OWNER_SES_HANDOFF = '/opt/posta-supervisor/lib/posta_supervisor_owner_ses_handof
 OWNER_SES_SESSION = '/opt/posta-supervisor/lib/posta_supervisor_owner_ses_session.py'
 OWNER_SES_UNIX_DIAG = '/opt/posta-supervisor/lib/posta_unix_diag.py'
 OWNER_SES_WRITER_VERIFIER = '/opt/posta-supervisor/lib/posta_owner_ses_writer_verifier.py'
+OWNER_SES_CONFIG = '/etc/posta/intake/posta-owner-ses-config.json'
+OWNER_SES_CONFIG_PIN = '/etc/posta/intake/posta-owner-ses-config-sha256'
 OWNER_SES_SOURCES = (OWNER_SES_PAIR,
     '/opt/posta/libexec/posta-owner-ses-supervised-openat.py',
     '/opt/posta/libexec/posta_owner_ses_pair_peer.py',
@@ -78,7 +80,11 @@ OWNER_SES_SOURCES = (OWNER_SES_PAIR,
     '/opt/posta/libexec/posta-owner-ses-v11-supervised-openat.py',
     '/opt/posta/libexec/posta_owner_ses_handoff_pair.py',
     OWNER_SES_HANDOFF, OWNER_SES_SESSION, OWNER_SES_UNIX_DIAG,
-    '/etc/posta/intake/posta-owner-ses-handoff-pair-sha256')
+    '/etc/posta/intake/posta-owner-ses-handoff-pair-sha256',
+    # Lot S4b-4b-1: the approved owner SES config and its pin, which the session
+    # binds the sender's hello to. Measured like every other intake pin; the
+    # session accepts them only byte-identical to these captured bytes.
+    OWNER_SES_CONFIG, OWNER_SES_CONFIG_PIN)
 OWNER_SES_FRAGMENTS = ('/etc/systemd/system/posta-owner-ses.service',
     '/etc/systemd/system/posta-owner-ses-writer.service')
 LAUNCHER = '/opt/posta/libexec/posta-intake-coordinator-openat.py'

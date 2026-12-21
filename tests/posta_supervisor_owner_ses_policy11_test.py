@@ -63,6 +63,9 @@ REAL_SOURCES = {
     '/opt/posta-supervisor/lib/posta_supervisor_owner_ses_session.py',
     '/opt/posta-supervisor/lib/posta_unix_diag.py',
     '/etc/posta/intake/posta-owner-ses-handoff-pair-sha256',
+    # Lot S4b-4b-1: the approved owner SES config and its pin, bound to the sender's hello.
+    '/etc/posta/intake/posta-owner-ses-config.json',
+    '/etc/posta/intake/posta-owner-ses-config-sha256',
 }
 SENDER_SOURCES = {
     E.OWNER_SES_PAIR: 'scripts/posta_supervisor_owner_ses_pair.py',
