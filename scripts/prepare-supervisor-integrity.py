@@ -255,6 +255,12 @@ def _account_ids(name):
     return uid, gid
 
 
+def _pinnable(address):
+    """The writer's production rule for a pinned SES address: global unicast only."""
+    return (address.is_global and not (address.is_loopback or address.is_private or address.is_link_local
+                                       or address.is_unspecified or address.is_multicast or address.is_reserved))
+
+
 def _require_owner_ses_v11_units():
     """Real policy 11: measure only the v11 sender unit and a writer unit whose pins equal its config."""
     _lines, ses = _unit_lines(_read_owner_ses_file('/etc/systemd/system/' + OWNER_SES_UNIT), OWNER_SES_V11_LINES,
@@ -273,7 +279,7 @@ def _require_owner_ses_v11_units():
     except (ValueError, UnicodeError, KeyError, TypeError):
         raise RuntimeError('integrity manifest unavailable') from None
     if (not isinstance(pins, list) or not 1 <= len(pins) <= 16 or len(set(pins)) != len(pins)
-            or any(str(address) != pin or not address.is_global for address, pin in zip(addresses, pins))):
+            or any(str(address) != pin or not _pinnable(address) for address, pin in zip(addresses, pins))):
         raise RuntimeError('integrity manifest unavailable')
     allowed = [line for line in lines if line.split(b'=', 1)[0].strip() == b'IPAddressAllow']
     if sorted(allowed) != sorted(b'IPAddressAllow=%s/32' % pin.encode('ascii') for pin in pins):

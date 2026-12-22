@@ -861,7 +861,8 @@ class WriterUnitTest(unittest.TestCase):
                  'leading-zero': ['052.94.0.10'], 'private': ['10.0.0.1'], 'loopback': ['127.0.0.1'],
                  'link-local': ['169.254.169.254'], 'ipv6': ['2600:1f18::1'], 'cidr': ['52.94.0.0/24'],
                  'name': ['email.us-east-2.amazonaws.com'], 'number': [3232235777], 'bool': [True],
-                 'wildcard': ['any'], 'whitespace': [' 52.94.0.10']}
+                 'wildcard': ['any'], 'whitespace': [' 52.94.0.10'], 'multicast': ['224.0.0.251'], 'multicast-high': ['239.255.255.250'],
+                 'reserved': ['240.0.0.1'], 'unspecified': ['0.0.0.0'], 'cgnat': ['100.64.0.1']}
         for name, pins in cases.items():
             with self.subTest(name=name):
                 self.put({**self.CONFIG, 'pinnedAddresses': pins})
@@ -889,6 +890,8 @@ class WriterUnitTest(unittest.TestCase):
                 if len(self.parts) != 4 or any(not 0 <= item < 256 for item in self.parts):
                     raise ValueError(value)
                 self.is_global = True
+                self.is_loopback = self.is_private = self.is_link_local = False
+                self.is_unspecified = self.is_multicast = self.is_reserved = False
 
             def __str__(self):
                 return '.'.join(str(item) for item in self.parts)
@@ -899,6 +902,41 @@ class WriterUnitTest(unittest.TestCase):
                     INSTALL.pinned_addresses(json.dumps({'pinnedAddresses': [pin]}).encode())
         with patch.object(INSTALL.ipaddress, 'IPv4Address', Lenient):
             self.assertEqual(INSTALL.pinned_addresses(json.dumps({'pinnedAddresses': self.PINS}).encode()), self.PINS)
+
+    def test_render_never_trusts_the_callers_pins(self):
+        for pins in (['any'], ['0.0.0.0/0'], ['224.0.0.251'], ['10.0.0.1'], ['52.94.0.10', '52.94.0.10'],
+                     ['052.94.0.10']):
+            with self.subTest(pins=pins):
+                with self.assertRaises(Exception):
+                    INSTALL.render_writer_unit(pins)
+
+    def test_the_pin_rule_is_the_one_the_writer_and_prepare_use(self):
+        writer = load('writer_for_pin_rule_test', 'scripts/posta_owner_ses_tls_writer.py')
+        integrity = load('integrity_for_pin_rule_test', 'scripts/prepare-supervisor-integrity.py')
+        import ipaddress
+        for text in ('52.94.0.10', '3.5.140.2', '224.0.0.251', '239.255.255.250', '240.0.0.1', '10.0.0.1', '127.0.0.1',
+                     '169.254.169.254', '100.64.0.1', '0.0.0.0', '255.255.255.255', '192.0.2.1', '198.51.100.7',
+                     '203.0.113.9', '192.88.99.1', '198.18.0.1'):
+            address = ipaddress.IPv4Address(text)
+            expected = writer._pinnable(text, 'production')
+            self.assertEqual(INSTALL._pinnable(address), expected, text)
+            self.assertEqual(integrity._pinnable(address), expected, text)
+
+    @unittest.skipUnless(os.geteuid() == 0, 'ownership checks need root')
+    def test_a_config_or_unit_or_directory_of_another_owner_or_group_is_refused(self):
+        self.make()
+        for name, change in (('config-owner', lambda: os.chown(self.config, 1000, 0)),
+                             ('config-group', lambda: os.chown(self.config, 0, 1000)),
+                             ('unit-owner', lambda: os.chown(self.unit, 1000, 0)),
+                             ('unit-group', lambda: os.chown(self.unit, 0, 1000)),
+                             ('directory', lambda: os.chown(self.config.parent, 1000, 0))):
+            with self.subTest(name=name):
+                change()
+                with self.assertRaises(Exception):
+                    self.make()
+                os.chown(self.config, 0, 0)
+                os.chown(self.unit, 0, 0)
+                os.chown(self.config.parent, 0, 0)
 
     def test_an_unsafe_config_file_is_refused(self):
         for name, build in (('missing', lambda: self.config.unlink()),

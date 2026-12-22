@@ -156,9 +156,10 @@ def credential_for(handoff_pair_bytes):
 DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 
 
-def _gid(owner):
-    """The group files are created in: the owner's own (root:root on the host), the process group otherwise."""
-    return owner if os.geteuid() == 0 else os.getegid()
+def _gid(directory, owner):
+    """The group a file created in ``directory`` ends up in: the owner's own (root:root on the host, set by
+    fchown); without root, the directory's (BSD, or a setgid directory), as the kernel assigns it."""
+    return owner if os.geteuid() == 0 else os.fstat(directory).st_gid
 
 
 def _check_dir(descriptor, owner):
@@ -190,7 +191,7 @@ def _plan(directory, name, value, mode, owner):
         return 'write'
     try:
         info = os.fstat(descriptor)
-        _require(stat.S_ISREG(info.st_mode) and info.st_uid == owner and info.st_gid == _gid(owner)
+        _require(stat.S_ISREG(info.st_mode) and info.st_uid == owner and info.st_gid == _gid(directory, owner)
                  and info.st_nlink == 1 and stat.S_IMODE(info.st_mode) == mode and info.st_size == len(value))
         _require(os.read(descriptor, len(value) + 1) == value)
         return 'same'
@@ -212,7 +213,7 @@ def _write(directory, name, value, mode, owner):
         os.fchmod(descriptor, mode)
         os.fsync(descriptor)
         info = os.fstat(descriptor)
-        _require(stat.S_ISREG(info.st_mode) and info.st_uid == owner and info.st_gid == _gid(owner)
+        _require(stat.S_ISREG(info.st_mode) and info.st_uid == owner and info.st_gid == _gid(directory, owner)
                  and info.st_nlink == 1 and info.st_size == len(value) and stat.S_IMODE(info.st_mode) == mode)
     finally:
         os.close(descriptor)
@@ -353,6 +354,23 @@ def install_supervisor_libs(*, root, owner=0):
     return [str(Path(root) / path.lstrip('/')) for path, _value, _mode in plan]
 
 
+def _pinnable(address):
+    """The writer's production rule (posta_owner_ses_tls_writer._pinnable): global unicast only."""
+    return (address.is_global and not (address.is_loopback or address.is_private or address.is_link_local
+                                       or address.is_unspecified or address.is_multicast or address.is_reserved))
+
+
+def _pin_literal(pin):
+    """One pin as the writer, prepare and this installer all read it, or a refusal."""
+    _require(isinstance(pin, str) and re.fullmatch(r'[0-9.]{7,15}', pin) is not None)
+    try:
+        address = ipaddress.IPv4Address(pin)
+    except ValueError:
+        _require(False)
+    _require(str(address) == pin and _pinnable(address))
+    return pin
+
+
 def pinned_addresses(config_raw):
     """The pinnedAddresses of the writer config: 1..16 distinct global IPv4 literals in canonical form
     (the same rule prepare-supervisor-integrity measures the installed unit against)."""
@@ -362,19 +380,16 @@ def pinned_addresses(config_raw):
     pins = config['pinnedAddresses']
     _require(1 <= len(pins) <= 16 and len(set(pins)) == len(pins))
     for pin in pins:
-        _require(isinstance(pin, str) and re.fullmatch(r'[0-9.]{7,15}', pin) is not None)
-        try:
-            address = ipaddress.IPv4Address(pin)
-        except ValueError:
-            _require(False)
-        _require(str(address) == pin and address.is_global)
+        _pin_literal(pin)
     return list(pins)
 
 
 def render_writer_unit(pins, candidate=None):
     """The reviewed writer unit candidate with its one IPAddressAllow placeholder line replaced by one
     ``IPAddressAllow=<ip>/32`` line per pinned address. Anything else left to resolve refuses."""
-    _require(isinstance(pins, list) and 1 <= len(pins) <= 16)
+    _require(isinstance(pins, list) and 1 <= len(pins) <= 16 and len(set(pins)) == len(pins))
+    for pin in pins:
+        _pin_literal(pin)  # public function: never trust the caller's list
     expected = PACKAGER.read_regular(WRITER_CANDIDATE) if candidate is None else candidate
     _require(isinstance(expected, bytes) and expected.count(WRITER_PLACEHOLDER) == 1)
     lines = b'\n'.join(b'IPAddressAllow=%s/32' % pin.encode('ascii') for pin in pins)
@@ -390,8 +405,8 @@ def _read_protected_file(directory, name, owner, limit):
     descriptor = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK, dir_fd=directory)
     try:
         info = os.fstat(descriptor)
-        _require(stat.S_ISREG(info.st_mode) and info.st_uid == owner and info.st_nlink == 1
-                 and not info.st_mode & 0o022 and 0 < info.st_size <= limit)
+        _require(stat.S_ISREG(info.st_mode) and info.st_uid == owner and info.st_gid == _gid(directory, owner)
+                 and info.st_nlink == 1 and not info.st_mode & 0o022 and 0 < info.st_size <= limit)
         raw = os.read(descriptor, info.st_size + 1)
         _require(len(raw) == info.st_size)
         return raw
@@ -407,7 +422,9 @@ def install_writer_unit(*, root, owner=0):
     (an owner-owned, single-link, not group/other-writable regular file reached without a symlink), never
     from the caller, so the installed IPAddressAllow lines are the config's pins by construction. Written
     root 0644, never replaced: a unit already there must be byte-identical, otherwise it refuses and
-    changing the pins is a deliberate operator step. Starts and enables nothing."""
+    changing the pins is a deliberate operator step: stop the writer, remove the installed unit, reinstall,
+    reload the service manager, run prepare-supervisor-integrity again so the manifest measures the new
+    unit, and restart the supervisor. Starts and enables nothing."""
     parts = WRITER_CONFIG.lstrip('/').split('/')
     directory = _open_chain(str(root), parts[:-1], owner)
     try:
