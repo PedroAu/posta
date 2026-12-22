@@ -14,6 +14,7 @@ import shutil
 import stat
 import tempfile
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -513,7 +514,7 @@ class InertTest(unittest.TestCase):
                 imported |= {alias.name.split('.')[0] for alias in node.names}
             elif isinstance(node, ast.ImportFrom):
                 imported.add((node.module or '').split('.')[0])
-        self.assertEqual(imported - {'hashlib', 'importlib', 'json', 'os', 'pathlib', 're', 'stat'}, set())
+        self.assertEqual(imported - {'hashlib', 'importlib', 'ipaddress', 'json', 'os', 'pathlib', 're', 'stat'}, set())
         for word in ('subprocess', 'systemctl', 'daemon-reload', 'os.system', 'Popen'):
             self.assertNotIn(word, text)
 
@@ -734,6 +735,40 @@ class SupervisorLibsTest(unittest.TestCase):
                 if variant == 'link':
                     (self.lib / 'extra-name').unlink()
 
+    def test_a_symlinked_target_or_a_different_owner_or_group_refuses(self):
+        names = sorted(Path(p).name for p in self.libs)
+        victim = self.lib / names[0]
+        real = self.lib / 'elsewhere.py'
+        real.write_bytes((ROOT / 'scripts' / names[0]).read_bytes())
+        os.chmod(real, 0o444)
+        os.symlink(real, victim)  # a symlink to an identical, 0444 copy is still not the file
+        with self.assertRaises(Exception):
+            self.make()
+        self.assertTrue(victim.is_symlink())
+        self.assertEqual(sorted(os.listdir(self.lib)), sorted([names[0], 'elsewhere.py']))
+        victim.unlink()
+        real.unlink()
+        if os.geteuid() == 0:
+            for uid, gid in ((1000, 0), (0, 1000), (1000, 1000)):
+                self.make()
+                os.chown(victim, uid, gid)
+                with self.assertRaises(Exception, msg=(uid, gid)):
+                    self.make()
+                for name in os.listdir(self.lib):
+                    (self.lib / name).unlink()
+        else:
+            self.skipTest('the owner and group variants need root')
+
+    def test_an_empty_or_malformed_library_list_refuses_before_anything_is_written(self):
+        for name, sources in (('empty', ()), ('traversal', ('/opt/posta-supervisor/lib/../x.py',)),
+                              ('not-python', ('/opt/posta-supervisor/lib/x.sh',)),
+                              ('nested', ('/opt/posta-supervisor/lib/sub/x.py',))):
+            with self.subTest(name=name):
+                with patch.object(INSTALL, '_module', lambda *a, _s=sources: SimpleNamespace(OWNER_SES_SOURCES=_s)):
+                    with self.assertRaises(Exception):
+                        self.make()
+                self.assertEqual(os.listdir(self.lib), [])
+
     def test_a_missing_or_symlinked_or_unsafe_directory_chain_refuses(self):
         shutil.rmtree(self.root / 'opt')
         with self.assertRaises(Exception):
@@ -755,6 +790,153 @@ class SupervisorLibsTest(unittest.TestCase):
         text = (ROOT / 'scripts/posta-supervisor-operational-v2.py').read_text()
         self.assertNotIn('install_supervisor_libs', text)
         self.assertNotIn('install-owner-ses-v11', text)
+
+
+class WriterUnitTest(unittest.TestCase):
+    """Lot S4b-4b-5: the writer unit is rendered from the config on the host, so IPAddressAllow is its pins."""
+
+    PINS = ['52.94.0.10', '52.94.0.11']
+    CONFIG = {'protocol': 'POSTA_OWNER_SES_WRITER_CONFIG_V1', 'pinnedAddresses': PINS, 'endpoint': '52.94.0.10'}
+
+    def setUp(self):
+        self.directory = Path(tempfile.mkdtemp(prefix='s4b4b5-writer-'))
+        self.addCleanup(shutil.rmtree, self.directory)
+        self.root = self.directory / 'host'
+        self.config = self.root / INSTALL.WRITER_CONFIG.lstrip('/')
+        self.unit = self.root / INSTALL.WRITER_UNIT.lstrip('/')
+        self.config.parent.mkdir(parents=True)
+        self.unit.parent.mkdir(parents=True)
+        self.owner = os.geteuid()
+        self.put(self.CONFIG)
+
+    def put(self, value, mode=0o444):
+        if self.config.exists() or self.config.is_symlink():
+            self.config.chmod(0o644)
+            self.config.unlink()
+        raw = value if isinstance(value, bytes) else json.dumps(value).encode()
+        self.config.write_bytes(raw)
+        os.chmod(self.config, mode)
+
+    def make(self):
+        return INSTALL.install_writer_unit(root=self.root, owner=self.owner)
+
+    def test_the_rendered_unit_is_the_candidate_with_one_allow_line_per_pin(self):
+        candidate = (ROOT / 'infra/aws/candidates/owner-ses-writer/posta-owner-ses-writer.service').read_bytes()
+        expected = candidate.replace(b'IPAddressAllow=@POSTA_OWNER_SES_PINNED_ADDRESSES@',
+                                     b'IPAddressAllow=52.94.0.10/32\nIPAddressAllow=52.94.0.11/32')
+        self.assertEqual(INSTALL.render_writer_unit(self.PINS), expected)
+
+    def test_prepare_accepts_the_installed_unit_and_its_allow_lines_are_the_config_pins(self):
+        integrity = load('integrity_for_writer_install_test', 'scripts/prepare-supervisor-integrity.py')
+        unit = INSTALL.render_writer_unit(self.PINS)
+        lines, _ = integrity._unit_lines(unit, integrity.OWNER_SES_WRITER_LINES,
+                                         integrity.OWNER_SES_WRITER_CREDENTIAL_LINES)
+        allowed = sorted(line for line in lines if line.split(b'=', 1)[0].strip() == b'IPAddressAllow')
+        self.assertEqual(allowed, sorted(b'IPAddressAllow=%s/32' % pin.encode() for pin in self.PINS))
+        self.assertTrue(all(b'@' not in line or line.startswith(b'SystemCallFilter=') for line in lines))
+
+    def test_it_installs_0644_from_the_host_config_and_a_second_run_changes_nothing(self):
+        path, pins = self.make()
+        self.assertEqual((path, pins), (str(self.unit), self.PINS))
+        info = self.unit.stat()
+        self.assertEqual((self.unit.read_bytes(), oct(stat.S_IMODE(info.st_mode)), info.st_uid),
+                         (INSTALL.render_writer_unit(self.PINS), '0o644', self.owner))
+        inode = info.st_ino
+        self.make()
+        self.assertEqual(self.unit.stat().st_ino, inode)
+
+    def test_changing_the_config_pins_changes_the_unit_but_never_replaces_an_installed_one(self):
+        self.put({**self.CONFIG, 'pinnedAddresses': ['52.94.0.10'], 'endpoint': '52.94.0.10'})
+        self.make()
+        self.assertEqual(self.unit.read_bytes().count(b'IPAddressAllow=52.94.'), 1)
+        self.put(self.CONFIG)
+        before = self.unit.read_bytes()
+        with self.assertRaises(Exception):
+            self.make()
+        self.assertEqual(self.unit.read_bytes(), before)
+
+    def test_bad_pins_are_refused_and_nothing_is_written(self):
+        big = ['52.94.0.%d' % number for number in range(1, 18)]
+        cases = {'empty': [], 'seventeen': big, 'duplicate': ['52.94.0.10', '52.94.0.10'],
+                 'leading-zero': ['052.94.0.10'], 'private': ['10.0.0.1'], 'loopback': ['127.0.0.1'],
+                 'link-local': ['169.254.169.254'], 'ipv6': ['2600:1f18::1'], 'cidr': ['52.94.0.0/24'],
+                 'name': ['email.us-east-2.amazonaws.com'], 'number': [3232235777], 'bool': [True],
+                 'wildcard': ['any'], 'whitespace': [' 52.94.0.10']}
+        for name, pins in cases.items():
+            with self.subTest(name=name):
+                self.put({**self.CONFIG, 'pinnedAddresses': pins})
+                with self.assertRaises(Exception):
+                    self.make()
+                self.assertFalse(self.unit.exists())
+        for name, raw in (('not-json', b'nope'), ('list', b'[]'), ('no-pins', b'{}'), ('pins-string', b'{"pinnedAddresses":"52.94.0.10"}'),
+                          ('duplicate-key', b'{"pinnedAddresses":["10.0.0.1"],"pinnedAddresses":["52.94.0.10"]}'),
+                          ('oversized', b'{"pinnedAddresses":["52.94.0.10"],"x":"' + b'a' * 17000 + b'"}')):
+            with self.subTest(name=name):
+                self.put(raw)
+                with self.assertRaises(Exception):
+                    self.make()
+                self.assertFalse(self.unit.exists())
+
+    def test_the_pin_shape_is_checked_here_even_when_ipaddress_is_lenient(self):
+        # Older CPython accepts leading zeros and stray blanks in IPv4Address (CVE-2024-4032 family): the
+        # canonical-form and shape checks must not depend on the interpreter's parser.
+        class Lenient:
+            def __init__(self, value):
+                try:
+                    self.parts = [int(item) for item in value.split('.')]
+                except ValueError:
+                    raise ValueError(value) from None
+                if len(self.parts) != 4 or any(not 0 <= item < 256 for item in self.parts):
+                    raise ValueError(value)
+                self.is_global = True
+
+            def __str__(self):
+                return '.'.join(str(item) for item in self.parts)
+
+        for pin in ('052.94.0.10', ' 52.94.0.10', '52.94.0.10 ', '52.094.0.10', '+52.94.0.10'):
+            with self.subTest(pin=pin), patch.object(INSTALL.ipaddress, 'IPv4Address', Lenient):
+                with self.assertRaises(Exception):
+                    INSTALL.pinned_addresses(json.dumps({'pinnedAddresses': [pin]}).encode())
+        with patch.object(INSTALL.ipaddress, 'IPv4Address', Lenient):
+            self.assertEqual(INSTALL.pinned_addresses(json.dumps({'pinnedAddresses': self.PINS}).encode()), self.PINS)
+
+    def test_an_unsafe_config_file_is_refused(self):
+        for name, build in (('missing', lambda: self.config.unlink()),
+                            ('writable', lambda: self.put(self.CONFIG, 0o666)),
+                            ('group-writable', lambda: self.put(self.CONFIG, 0o664)),
+                            ('symlink', lambda: (self.config.chmod(0o644), self.config.rename(self.config.with_name('real')),
+                                                 os.symlink('real', self.config))),
+                            ('hardlink', lambda: os.link(self.config, self.config.with_name('second')))):
+            with self.subTest(name=name):
+                self.put(self.CONFIG)
+                for extra in self.config.parent.iterdir():
+                    if extra != self.config:
+                        extra.unlink()
+                build()
+                with self.assertRaises(Exception):
+                    self.make()
+                self.assertFalse(self.unit.exists())
+
+    def test_the_candidate_must_have_exactly_one_placeholder_and_no_other_token(self):
+        candidate = (ROOT / 'infra/aws/candidates/owner-ses-writer/posta-owner-ses-writer.service').read_bytes()
+        placeholder = b'IPAddressAllow=@POSTA_OWNER_SES_PINNED_ADDRESSES@'
+        for name, bad in (('none', candidate.replace(placeholder, b'IPAddressAllow=any')),
+                          ('two', candidate + b'\n' + placeholder),
+                          ('other-token', candidate.replace(b'Restart=no', b'Restart=@ON_FAILURE@'))):
+            with self.subTest(name=name):
+                with self.assertRaises(Exception):
+                    INSTALL.render_writer_unit(self.PINS, candidate=bad)
+
+    def test_a_different_existing_unit_refuses_and_is_untouched(self):
+        self.unit.write_bytes(b'[Service]\nExecStart=/bin/true\n')
+        os.chmod(self.unit, 0o644)
+        with self.assertRaises(Exception):
+            self.make()
+        self.assertEqual(self.unit.read_bytes(), b'[Service]\nExecStart=/bin/true\n')
+
+    def test_the_installer_is_still_unreferenced_by_the_policy_paths(self):
+        for name in ('posta-supervisor-operational-v2.py', 'prepare-supervisor-integrity.py'):
+            self.assertNotIn('install_writer_unit', (ROOT / 'scripts' / name).read_text())
 
 
 if __name__ == '__main__':

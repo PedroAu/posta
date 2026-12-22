@@ -25,6 +25,7 @@ Never starts, enables or restarts a unit.
 """
 import hashlib
 import importlib.util
+import ipaddress
 import json
 import os
 from pathlib import Path
@@ -36,6 +37,12 @@ HANDOFF_PAIR = '/opt/posta/libexec/posta_owner_ses_handoff_pair.py'
 HANDOFF_PAIR_DIGEST = '/etc/posta/intake/posta-owner-ses-handoff-pair-sha256'
 SUPERVISOR_LIB = '/opt/posta-supervisor/lib/'
 SUPERVISOR_LIB_MODE = 0o444
+WRITER_UNIT = '/etc/systemd/system/posta-owner-ses-writer.service'
+WRITER_CONFIG = '/etc/posta/intake/posta-owner-ses-writer-config.json'
+WRITER_CONFIG_LIMIT = 16384
+WRITER_PLACEHOLDER = b'IPAddressAllow=@POSTA_OWNER_SES_PINNED_ADDRESSES@'
+WRITER_CANDIDATE = SCRIPTS.parent.joinpath('infra', 'aws', 'candidates', 'owner-ses-writer',
+                                           'posta-owner-ses-writer.service')
 LEDGER_PARENT = '/var/lib/posta-supervisor'
 LEDGER_NAME = 'owner-ses-attempts'
 LEDGER_MODE = 0o700
@@ -149,6 +156,11 @@ def credential_for(handoff_pair_bytes):
 DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 
 
+def _gid(owner):
+    """The group files are created in: the owner's own (root:root on the host), the process group otherwise."""
+    return owner if os.geteuid() == 0 else os.getegid()
+
+
 def _check_dir(descriptor, owner):
     info = os.fstat(descriptor)
     _require(stat.S_ISDIR(info.st_mode) and info.st_uid == owner and not info.st_mode & 0o022)
@@ -178,8 +190,8 @@ def _plan(directory, name, value, mode, owner):
         return 'write'
     try:
         info = os.fstat(descriptor)
-        _require(stat.S_ISREG(info.st_mode) and info.st_uid == owner and info.st_nlink == 1
-                 and stat.S_IMODE(info.st_mode) == mode and info.st_size == len(value))
+        _require(stat.S_ISREG(info.st_mode) and info.st_uid == owner and info.st_gid == _gid(owner)
+                 and info.st_nlink == 1 and stat.S_IMODE(info.st_mode) == mode and info.st_size == len(value))
         _require(os.read(descriptor, len(value) + 1) == value)
         return 'same'
     finally:
@@ -200,8 +212,8 @@ def _write(directory, name, value, mode, owner):
         os.fchmod(descriptor, mode)
         os.fsync(descriptor)
         info = os.fstat(descriptor)
-        _require(stat.S_ISREG(info.st_mode) and info.st_uid == owner and info.st_nlink == 1
-                 and info.st_size == len(value) and stat.S_IMODE(info.st_mode) == mode)
+        _require(stat.S_ISREG(info.st_mode) and info.st_uid == owner and info.st_gid == _gid(owner)
+                 and info.st_nlink == 1 and info.st_size == len(value) and stat.S_IMODE(info.st_mode) == mode)
     finally:
         os.close(descriptor)
     os.fsync(directory)
@@ -299,7 +311,9 @@ def supervisor_libs():
 
     Derived from the supervisor entry's own measured list (OWNER_SES_SOURCES), so a library added there
     without being shipped here is a test failure, not a host that cannot start. Each is the repo script of
-    the same name; the entry itself and the rest of the supervisor are installed by their own flow."""
+    the same name. The entry and these libraries must come from the same checkout (same commit): the list is
+    read from this checkout's entry, and a library from another revision could disagree with it on an API only
+    at run time. The entry itself and the other supervisor libraries have no installer in this repository yet."""
     entry = _module('posta_supervisor_operational_v2_for_libs', SCRIPTS / 'posta-supervisor-operational-v2.py')
     libs = {}
     for path in entry.OWNER_SES_SOURCES:
@@ -337,3 +351,76 @@ def install_supervisor_libs(*, root, owner=0):
         for descriptor in opened.values():
             os.close(descriptor)
     return [str(Path(root) / path.lstrip('/')) for path, _value, _mode in plan]
+
+
+def pinned_addresses(config_raw):
+    """The pinnedAddresses of the writer config: 1..16 distinct global IPv4 literals in canonical form
+    (the same rule prepare-supervisor-integrity measures the installed unit against)."""
+    _require(isinstance(config_raw, bytes) and 0 < len(config_raw) <= WRITER_CONFIG_LIMIT)
+    config = _strict_json(config_raw)
+    _require(isinstance(config, dict) and isinstance(config.get('pinnedAddresses'), list))
+    pins = config['pinnedAddresses']
+    _require(1 <= len(pins) <= 16 and len(set(pins)) == len(pins))
+    for pin in pins:
+        _require(isinstance(pin, str) and re.fullmatch(r'[0-9.]{7,15}', pin) is not None)
+        try:
+            address = ipaddress.IPv4Address(pin)
+        except ValueError:
+            _require(False)
+        _require(str(address) == pin and address.is_global)
+    return list(pins)
+
+
+def render_writer_unit(pins, candidate=None):
+    """The reviewed writer unit candidate with its one IPAddressAllow placeholder line replaced by one
+    ``IPAddressAllow=<ip>/32`` line per pinned address. Anything else left to resolve refuses."""
+    _require(isinstance(pins, list) and 1 <= len(pins) <= 16)
+    expected = PACKAGER.read_regular(WRITER_CANDIDATE) if candidate is None else candidate
+    _require(isinstance(expected, bytes) and expected.count(WRITER_PLACEHOLDER) == 1)
+    lines = b'\n'.join(b'IPAddressAllow=%s/32' % pin.encode('ascii') for pin in pins)
+    unit = expected.replace(WRITER_PLACEHOLDER, lines)
+    for line in unit.split(b'\n'):
+        line = line.strip()
+        # An at-sign left on a directive is an unresolved token; only syscall sets (@system-service) use it.
+        _require(line.startswith((b'#', b';')) or b'@' not in line or line.startswith(b'SystemCallFilter='))
+    return unit
+
+
+def _read_protected_file(directory, name, owner, limit):
+    descriptor = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK, dir_fd=directory)
+    try:
+        info = os.fstat(descriptor)
+        _require(stat.S_ISREG(info.st_mode) and info.st_uid == owner and info.st_nlink == 1
+                 and not info.st_mode & 0o022 and 0 < info.st_size <= limit)
+        raw = os.read(descriptor, info.st_size + 1)
+        _require(len(raw) == info.st_size)
+        return raw
+    finally:
+        os.close(descriptor)
+
+
+def install_writer_unit(*, root, owner=0):
+    """Render the writer unit from the writer config provisioned on the host and install it. Returns
+    (unit path, pinned addresses).
+
+    The pins come only from ``/etc/posta/intake/posta-owner-ses-writer-config.json`` as found under ``root``
+    (an owner-owned, single-link, not group/other-writable regular file reached without a symlink), never
+    from the caller, so the installed IPAddressAllow lines are the config's pins by construction. Written
+    root 0644, never replaced: a unit already there must be byte-identical, otherwise it refuses and
+    changing the pins is a deliberate operator step. Starts and enables nothing."""
+    parts = WRITER_CONFIG.lstrip('/').split('/')
+    directory = _open_chain(str(root), parts[:-1], owner)
+    try:
+        config = _read_protected_file(directory, parts[-1], owner, WRITER_CONFIG_LIMIT)
+    finally:
+        os.close(directory)
+    pins = pinned_addresses(config)
+    unit = render_writer_unit(pins)
+    unit_parts = WRITER_UNIT.lstrip('/').split('/')
+    directory = _open_chain(str(root), unit_parts[:-1], owner)
+    try:
+        if _plan(directory, unit_parts[-1], unit, UNIT_MODE, owner) == 'write':
+            _write(directory, unit_parts[-1], unit, UNIT_MODE, owner)
+    finally:
+        os.close(directory)
+    return str(Path(root) / WRITER_UNIT.lstrip('/')), pins

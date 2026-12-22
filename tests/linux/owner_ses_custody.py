@@ -147,6 +147,7 @@ class Rig:
         real = (SCRIPTS / 'posta-owner-ses-writer-openat.py').read_text()
         self.stub = self.dir / 'posta_owner_ses_tls_writer.py'
         self.stub.write_text(STUB)
+        os.chmod(self.stub, 0o644)  # the writer's uid must read it whatever the umask (0077 under the supervisor)
         self.lock = self.dir / 'sender.lock'
         self.broker_path = self.dir / 'writer.sock'
         self.handoff_path = self.dir / 'handoff.sock'
