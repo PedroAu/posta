@@ -675,5 +675,87 @@ class LedgerTest(unittest.TestCase):
             self.make()
 
 
+class SupervisorLibsTest(unittest.TestCase):
+    """Lot S4b-4b-4: the owner SES supervisor libraries reach /opt/posta-supervisor/lib byte for byte."""
+
+    def setUp(self):
+        self.directory = Path(tempfile.mkdtemp(prefix='s4b4b4-libs-'))
+        self.addCleanup(shutil.rmtree, self.directory)
+        self.root = self.directory / 'host'
+        self.lib = self.root / INSTALL.SUPERVISOR_LIB.strip('/')
+        self.lib.mkdir(parents=True)
+        self.owner = os.geteuid()
+        self.libs = INSTALL.supervisor_libs()
+
+    def make(self):
+        return INSTALL.install_supervisor_libs(root=self.root, owner=self.owner)
+
+    def test_the_set_is_exactly_the_libraries_the_entry_measures_under_the_supervisor_lib(self):
+        entry = load('entry_for_libs_install_test', 'scripts/posta-supervisor-operational-v2.py')
+        measured = {path for path in entry.OWNER_SES_SOURCES if path.startswith('/opt/posta-supervisor/lib/')}
+        self.assertEqual(set(self.libs), measured)
+        self.assertEqual(len(measured), 6)
+        for path, source in self.libs.items():
+            self.assertEqual(source, ROOT / 'scripts' / Path(path).name)
+            self.assertTrue(source.is_file(), source)
+
+    def test_it_installs_every_library_byte_for_byte_root_0444_and_returns_the_paths(self):
+        paths = self.make()
+        self.assertEqual(sorted(paths), sorted(str(self.root / p.lstrip('/')) for p in self.libs))
+        for path, source in self.libs.items():
+            target = self.root / path.lstrip('/')
+            info = target.stat()
+            self.assertEqual((target.read_bytes(), oct(stat.S_IMODE(info.st_mode)), info.st_uid, info.st_nlink),
+                             (source.read_bytes(), '0o444', self.owner, 1), path)
+        self.assertEqual(sorted(os.listdir(self.lib)), sorted(Path(p).name for p in self.libs))
+
+    def test_a_second_run_changes_nothing(self):
+        self.make()
+        before = {name: (self.lib / name).stat().st_ino for name in os.listdir(self.lib)}
+        self.make()
+        self.assertEqual({name: (self.lib / name).stat().st_ino for name in os.listdir(self.lib)}, before)
+
+    def test_a_different_existing_library_refuses_and_leaves_nothing_written(self):
+        names = sorted(Path(p).name for p in self.libs)
+        for variant in ('bytes', 'mode', 'link'):
+            with self.subTest(variant=variant):
+                for name in os.listdir(self.lib):
+                    (self.lib / name).chmod(0o644)
+                    (self.lib / name).unlink()
+                victim = self.lib / names[-1]
+                good = (ROOT / 'scripts' / names[-1]).read_bytes()
+                victim.write_bytes(good + b'#' if variant == 'bytes' else good)
+                if variant == 'link':
+                    os.link(victim, self.lib / 'extra-name')
+                os.chmod(victim, 0o644 if variant == 'mode' else 0o444)
+                with self.assertRaises(Exception):
+                    self.make()
+                self.assertEqual(sorted(set(os.listdir(self.lib)) - {'extra-name'}), [names[-1]])
+                if variant == 'link':
+                    (self.lib / 'extra-name').unlink()
+
+    def test_a_missing_or_symlinked_or_unsafe_directory_chain_refuses(self):
+        shutil.rmtree(self.root / 'opt')
+        with self.assertRaises(Exception):
+            self.make()
+        outside = self.directory / 'outside'
+        (outside / 'posta-supervisor' / 'lib').mkdir(parents=True)
+        os.symlink(outside, self.root / 'opt')
+        with self.assertRaises(Exception):
+            self.make()
+        self.assertEqual(os.listdir(outside / 'posta-supervisor' / 'lib'), [])
+        os.unlink(self.root / 'opt')
+        self.lib.mkdir(parents=True)
+        os.chmod(self.lib, 0o777)
+        with self.assertRaises(Exception):
+            self.make()
+        self.assertEqual(os.listdir(self.lib), [])
+
+    def test_the_catalog_and_the_policy_paths_still_do_not_reach_the_installer(self):
+        text = (ROOT / 'scripts/posta-supervisor-operational-v2.py').read_text()
+        self.assertNotIn('install_supervisor_libs', text)
+        self.assertNotIn('install-owner-ses-v11', text)
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -34,6 +34,8 @@ import stat
 SCRIPTS = Path(__file__).resolve().parent
 HANDOFF_PAIR = '/opt/posta/libexec/posta_owner_ses_handoff_pair.py'
 HANDOFF_PAIR_DIGEST = '/etc/posta/intake/posta-owner-ses-handoff-pair-sha256'
+SUPERVISOR_LIB = '/opt/posta-supervisor/lib/'
+SUPERVISOR_LIB_MODE = 0o444
 LEDGER_PARENT = '/var/lib/posta-supervisor'
 LEDGER_NAME = 'owner-ses-attempts'
 LEDGER_MODE = 0o700
@@ -290,3 +292,48 @@ def _marker_state(directory, name, owner):
         return 'present' if _plan(directory, name, GENESIS_CONTENT, 0o444, owner) == 'same' else 'absent'
     except FileNotFoundError:
         return 'absent'
+
+
+def supervisor_libs():
+    """{installed path: repo source} of the owner SES libraries the supervisor loads in policy 11.
+
+    Derived from the supervisor entry's own measured list (OWNER_SES_SOURCES), so a library added there
+    without being shipped here is a test failure, not a host that cannot start. Each is the repo script of
+    the same name; the entry itself and the rest of the supervisor are installed by their own flow."""
+    entry = _module('posta_supervisor_operational_v2_for_libs', SCRIPTS / 'posta-supervisor-operational-v2.py')
+    libs = {}
+    for path in entry.OWNER_SES_SOURCES:
+        if path.startswith(SUPERVISOR_LIB):
+            name = path[len(SUPERVISOR_LIB):]
+            _require(re.fullmatch(r'[A-Za-z0-9_]+\.py', name) is not None)
+            libs[path] = SCRIPTS / name
+    return libs
+
+
+def install_supervisor_libs(*, root, owner=0):
+    """Install the owner SES supervisor libraries, byte for byte from this checkout. Returns the paths.
+
+    Same discipline as ``install``: the directory chain is walked from ``root`` with O_NOFOLLOW and owner
+    checks, every target is inspected before the first write (an identical file is fine, a different one
+    refuses and nothing is written), files are created root-owned 0444 and never replaced, and no unit is
+    started or enabled. The measured manifest is made later, by prepare-supervisor-integrity, over these
+    bytes."""
+    libs = supervisor_libs()
+    _require(len(libs) > 0)
+    plan = [(path, PACKAGER.read_regular(source), SUPERVISOR_LIB_MODE) for path, source in sorted(libs.items())]
+    opened = {}
+    try:
+        steps = []
+        for path, value, mode in plan:
+            parts = path.lstrip('/').split('/')
+            key = tuple(parts[:-1])
+            if key not in opened:
+                opened[key] = _open_chain(str(root), key, owner)
+            steps.append((opened[key], parts[-1], value, mode, _plan(opened[key], parts[-1], value, mode, owner)))
+        for directory, name, value, mode, action in steps:
+            if action == 'write':
+                _write(directory, name, value, mode, owner)
+    finally:
+        for descriptor in opened.values():
+            os.close(descriptor)
+    return [str(Path(root) / path.lstrip('/')) for path, _value, _mode in plan]
