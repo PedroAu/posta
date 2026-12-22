@@ -44,7 +44,7 @@ ENTRY = load('wiring_entry', 'scripts/posta-supervisor-operational-v2.py')
 INSTALLATION = 'install-1'
 SENDER = (4321, 777, 'a' * 32, '/system.slice/system-posta.slice/posta-owner-ses.service', 1001, 1001, 'f' * 64)
 WRITER_PID, WRITER_START, WRITER_INVOCATION = 5555, 888, 'b' * 32
-WRITER_IDS = (990, 990)
+WRITER_IDS = (990, 991)  # uid and gid differ so a swapped lookup is noticed
 HANDOFF_GID = 880
 # Strict: a group the session is not supposed to ask for raises KeyError.
 GROUPS = {'posta-owner-ses-channel': HANDOFF_GID, 'posta-owner-ses-writer': WRITER_IDS[1]}

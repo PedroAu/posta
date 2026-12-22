@@ -550,6 +550,8 @@ class LedgerTest(unittest.TestCase):
         self.root = self.directory / 'host'
         self.parent = self.root / INSTALL.LEDGER_PARENT.lstrip('/')
         self.parent.mkdir(parents=True)
+        self.marker = self.root / INSTALL.LEDGER_GENESIS.lstrip('/')
+        self.marker.parent.mkdir(parents=True)
         self.owner = os.geteuid()
         self.ledger = self.parent / INSTALL.LEDGER_NAME
 
@@ -565,6 +567,7 @@ class LedgerTest(unittest.TestCase):
             with self.subTest(umask=oct(umask)):
                 if self.ledger.exists():
                     self.ledger.rmdir()
+                    self.marker.unlink()  # a deliberate operator step, see test_a_lost_ledger_is_never_recreated
                 previous = os.umask(umask)
                 try:
                     self.assertEqual(self.make(), (str(self.ledger), True))
@@ -622,9 +625,51 @@ class LedgerTest(unittest.TestCase):
             self.make()
         self.assertFalse((outside / 'posta-supervisor' / INSTALL.LEDGER_NAME).exists())
 
+    def test_a_lost_ledger_is_never_recreated_silently(self):
+        # QA P2-1: an empty replacement of a lost ledger would let a job go out twice.
+        self.make()
+        self.assertEqual((self.marker.read_bytes(), oct(stat.S_IMODE(self.marker.stat().st_mode))),
+                         (INSTALL.GENESIS_CONTENT, '0o444'))
+        (self.ledger / 'attempt-1.outcome').write_bytes(b'x')
+        shutil.rmtree(self.ledger)  # the host lost it (restore from an old backup, a wiped disk)
+        with self.assertRaises(Exception):
+            self.make()
+        self.assertFalse(self.ledger.exists())
+        # The operator's decision, taken after checking the SES record: remove the marker by hand.
+        self.marker.unlink()
+        self.assertEqual(self.make(), (str(self.ledger), True))
+
+    def test_the_marker_is_written_only_when_this_run_created_the_ledger(self):
+        self.ledger.mkdir(mode=0o700)  # an existing ledger (from before the marker) is left alone
+        self.assertEqual(self.make(), (str(self.ledger), False))
+        self.assertFalse(self.marker.exists())
+
+    def test_a_foreign_marker_or_a_missing_marker_directory_refuses_before_creating_anything(self):
+        self.marker.write_bytes(b'something else\n')
+        os.chmod(self.marker, 0o444)
+        with self.assertRaises(Exception):
+            self.make()
+        self.assertFalse(self.ledger.exists())
+        self.marker.unlink()
+        shutil.rmtree(self.marker.parent)
+        with self.assertRaises(Exception):
+            self.make()
+        self.assertFalse(self.ledger.exists())
+
+    def test_a_symlinked_ledger_to_a_0700_directory_is_refused_by_nofollow(self):
+        target = self.directory / 'elsewhere'
+        target.mkdir(mode=0o700)
+        os.symlink(target, self.ledger)
+        with self.assertRaises(Exception):
+            self.make()
+        self.assertTrue(self.ledger.is_symlink())
+        self.assertFalse(self.marker.exists())
+
     @unittest.skipUnless(os.geteuid() == 0, 'ownership checks need root')
     def test_a_ledger_of_another_owner_is_refused_and_the_new_one_belongs_to_the_owner(self):
         self.make()
+        self.assertEqual(self.ledger.stat().st_uid, self.owner)
+        self.assertEqual(self.marker.stat().st_uid, self.owner)
         os.chown(self.ledger, 1000, 1000)
         with self.assertRaises(Exception):
             self.make()

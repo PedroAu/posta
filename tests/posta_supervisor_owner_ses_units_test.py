@@ -143,7 +143,8 @@ class AccountsTest(unittest.TestCase):
         self.assertEqual(len(ids), len(set(ids)))
         taken = set()
         for path in (ROOT / 'tests/linux').glob('*.py'):
-            taken |= {int(value) for value in re.findall(r"""['"](231[0-9]{2})['"]""", path.read_text())}
+            taken |= {int(value) for value in re.findall(r'\b(231[0-9]{2})\b', path.read_text())}
+        self.assertTrue({23101, 23106, 23110} <= taken, taken)  # the scan really sees the lab allocations
         owned = {23114, 23115}  # the lab fixtures create these two with the same names
         self.assertFalse((set(ids) - owned) & taken, set(ids) & taken)
         self.assertLessEqual(owned, set(ids))

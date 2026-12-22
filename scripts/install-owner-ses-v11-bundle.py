@@ -37,6 +37,9 @@ HANDOFF_PAIR_DIGEST = '/etc/posta/intake/posta-owner-ses-handoff-pair-sha256'
 LEDGER_PARENT = '/var/lib/posta-supervisor'
 LEDGER_NAME = 'owner-ses-attempts'
 LEDGER_MODE = 0o700
+# Durable proof, outside the ledger and outside /var/lib/posta-supervisor, that a ledger was created here.
+LEDGER_GENESIS = '/etc/posta/intake/posta-owner-ses-ledger-genesis'
+GENESIS_CONTENT = b'POSTA_OWNER_SES_LEDGER_GENESIS_V1\n'
 LAUNCHER = '/opt/posta/libexec/posta-owner-ses-v11-supervised-openat.py'
 UNIT = '/etc/systemd/system/posta-owner-ses.service'
 UNIT_MODE = 0o644
@@ -231,33 +234,59 @@ def install(bundle, expected_manifest_sha256, unit, *, root, owner=0):
 def install_ledger(*, root, owner=0):
     """Create the owner SES attempt ledger directory once. Returns (path, created).
 
-    The ledger is the durable record of every send attempt (``ledger-has-send``): systemd must never create
-    it (an empty replacement of a lost ledger would let a job go out twice), so this is a separate operator
-    step, not part of ``install``. The parent must already exist (owner, not group/other writable, no
-    symlink on the way). An existing ledger directory is left exactly as it is, and refused unless it is a
-    real directory of ``owner`` with mode 0700: it is never replaced, emptied or repaired here."""
-    parts = LEDGER_PARENT.lstrip('/').split('/')
-    parent = _open_chain(str(root), parts, owner)
+    The ledger is the durable record of every send attempt (``ledger-has-send``, ``job-claimed``): an empty
+    replacement of a lost one would let a job go out twice, and the supervisor would re-pin it silently. So
+    this is a separate operator step, not part of ``install``, and it leaves a durable genesis marker outside
+    the ledger (LEDGER_GENESIS, root 0444, in the credential directory). A missing ledger is created only
+    when the marker is absent too; a marker without a ledger means the ledger was lost, and this refuses:
+    starting a new ledger after a loss is a decision of the operator, taken by removing the marker by hand
+    after confirming against the SES sending record that no job can be sent twice.
+
+    The parent must already exist (owner, not group/other writable, no symlink on the way). An existing
+    ledger directory is left exactly as it is, and refused unless it is a real directory of ``owner`` with
+    mode 0700: it is never replaced, emptied or repaired here."""
+    marker_parts = LEDGER_GENESIS.lstrip('/').split('/')
+    marker_dir = _open_chain(str(root), marker_parts[:-1], owner)
     try:
-        created = False
+        parts = LEDGER_PARENT.lstrip('/').split('/')
+        parent = _open_chain(str(root), parts, owner)
         try:
-            os.mkdir(LEDGER_NAME, LEDGER_MODE, dir_fd=parent)
-            created = True
-        except FileExistsError:
-            pass
-        descriptor = os.open(LEDGER_NAME, DIR_FLAGS, dir_fd=parent)
-        try:
+            marker = _marker_state(marker_dir, marker_parts[-1], owner)
+            created = False
+            try:
+                info = os.lstat(LEDGER_NAME, dir_fd=parent)
+                exists = True
+            except FileNotFoundError:
+                exists = False
+            if not exists:
+                _require(marker == 'absent')  # a marker without a ledger: the ledger was lost
+                os.mkdir(LEDGER_NAME, LEDGER_MODE, dir_fd=parent)
+                created = True
+            descriptor = os.open(LEDGER_NAME, DIR_FLAGS, dir_fd=parent)
+            try:
+                if created:
+                    if os.geteuid() == 0:
+                        os.fchown(descriptor, owner, owner)
+                    os.fchmod(descriptor, LEDGER_MODE)  # mkdir obeys the umask
+                    os.fsync(descriptor)
+                info = os.fstat(descriptor)
+                _require(stat.S_ISDIR(info.st_mode) and info.st_uid == owner
+                         and stat.S_IMODE(info.st_mode) == LEDGER_MODE)
+            finally:
+                os.close(descriptor)
             if created:
-                if os.geteuid() == 0:
-                    os.fchown(descriptor, owner, owner)
-                os.fchmod(descriptor, LEDGER_MODE)  # mkdir is subject to the umask and the parent's ACLs
-                os.fsync(descriptor)
-            info = os.fstat(descriptor)
-            _require(stat.S_ISDIR(info.st_mode) and info.st_uid == owner and stat.S_IMODE(info.st_mode) == LEDGER_MODE)
+                os.fsync(parent)
+                _write(marker_dir, marker_parts[-1], GENESIS_CONTENT, 0o444, owner)
         finally:
-            os.close(descriptor)
-        if created:
-            os.fsync(parent)
+            os.close(parent)
     finally:
-        os.close(parent)
+        os.close(marker_dir)
     return str(Path(root) / LEDGER_PARENT.lstrip('/') / LEDGER_NAME), created
+
+
+def _marker_state(directory, name, owner):
+    """'absent', or 'present' for exactly the genesis marker; anything else refuses."""
+    try:
+        return 'present' if _plan(directory, name, GENESIS_CONTENT, 0o444, owner) == 'same' else 'absent'
+    except FileNotFoundError:
+        return 'absent'
