@@ -155,7 +155,17 @@ def owner_class():
     return build
 
 
-class FakeHolderArbitration(VETO.ArbitrationOwner):
+class RigArbitration(VETO.ArbitrationOwner):
+    """The real owner. The session asks for the writer's group (fictional here); an unprivileged test process
+    can only chown to its own group, so the request is recorded and that group is applied instead."""
+    requested = []
+
+    def __init__(self, path, boot_id, group_id=None):
+        RigArbitration.requested.append(group_id)
+        super().__init__(path, boot_id, group_id=None if group_id is None else os.getegid())
+
+
+class FakeHolderArbitration(RigArbitration):
     """Real descriptor and locks; only the F_GETLK answer (Linux only) names the writer as the reader."""
 
     def reader(self):
@@ -164,7 +174,7 @@ class FakeHolderArbitration(VETO.ArbitrationOwner):
 
 class Rig:
     def __init__(self, case, directory=None, *, job_source=None, pending=lambda: False, generation='gen-1',
-                 broker=FakeBroker, handoff=FakeHandoff, clock=time.monotonic, arbitration=VETO.ArbitrationOwner):
+                 broker=FakeBroker, handoff=FakeHandoff, clock=time.monotonic, arbitration=RigArbitration):
         self.case = case
         base = '/tmp' if os.path.isdir('/tmp') else None
         self.directory = Path(directory or tempfile.mkdtemp(prefix='s4w', dir=base))
@@ -665,6 +675,14 @@ class MeasuredConfigTest(unittest.TestCase):
                 rig = Rig(self)
                 change(rig)
                 ConfigHashTest.refused(self, rig, configHash=digest)
+
+    def test_the_lock_is_owned_by_the_writer_group_not_world_readable(self):
+        # Lot S4b-4b-2 (QA P2-2): the session asks for the writer's group, so only the launcher can open it.
+        RigArbitration.requested.clear()
+        rig = Rig(self)
+        self.assertEqual(RigArbitration.requested, [WRITER_IDS[1]])
+        mode = os.stat(SESSION.ARBITRATION_PATH).st_mode & 0o7777
+        self.assertEqual(oct(mode), '0o640')
 
     def test_the_unchanged_measured_pair_arms(self):
         rig = Rig(self, job_source=lambda: item())

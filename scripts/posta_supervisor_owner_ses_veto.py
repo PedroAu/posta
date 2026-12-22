@@ -168,22 +168,29 @@ def notice_hash(kind, source):
 
 # ----------------------------------------------------------------- arbitration
 class ArbitrationOwner:
-    """The supervisor's single descriptor of the arbitration inode."""
+    """The supervisor's single descriptor of the arbitration inode.
 
-    def __init__(self, path, boot_id):
+    With group_id (production, lot S4b-4b-2) the inode is root:group_id 0640: the writer's launcher, which
+    runs as that group, opens it read-only for fd 37, and no other local account can open it to hold a
+    read lock (that would only deny service, never cause a send). Without group_id it is 0644."""
+
+    def __init__(self, path, boot_id, group_id=None):
         if not (isinstance(path, str) and os.path.isabs(path) and '\0' not in path
-                and isinstance(boot_id, str) and 0 < len(boot_id) <= 64):
+                and isinstance(boot_id, str) and 0 < len(boot_id) <= 64
+                and (group_id is None or (type(group_id) is int and group_id >= 0))):
             raise Refused('arbitration')
+        mode = 0o644 if group_id is None else 0o640
         flags = os.O_RDWR | os.O_CLOEXEC | os.O_NOFOLLOW
         try:
             try:
                 fd = os.open(path, flags)
             except FileNotFoundError:
-                fd = os.open(path, flags | os.O_CREAT | os.O_EXCL, 0o644)
-                # The supervisor unit runs with UMask=0077, which would leave the new inode 0600; the
-                # writer's launcher (another account) opens it read-only for fd 37 (lot S4b-4b-2).
+                fd = os.open(path, flags | os.O_CREAT | os.O_EXCL, 0o600)
+                # The supervisor unit runs with UMask=0077; the mode is set explicitly, not by the umask.
                 try:
-                    os.fchmod(fd, 0o644)
+                    os.fchmod(fd, mode)
+                    if group_id is not None:
+                        os.fchown(fd, -1, group_id)
                 except BaseException:
                     os.close(fd)
                     raise
@@ -191,9 +198,10 @@ class ArbitrationOwner:
             raise Refused('arbitration') from None
         try:
             info = os.fstat(fd)
-            # Exactly 0644: never writable by others, always readable by the writer's launcher.
+            # Exactly the expected mode (and group): never writable by others, readable by the launcher only.
             if not (stat.S_ISREG(info.st_mode) and info.st_uid == os.geteuid() and info.st_size == 0
-                    and info.st_nlink == 1 and stat.S_IMODE(info.st_mode) == 0o644
+                    and info.st_nlink == 1 and stat.S_IMODE(info.st_mode) == mode
+                    and (group_id is None or info.st_gid == group_id)
                     and os.path.samestat(info, os.lstat(path))):
                 raise Refused('arbitration')
         except BaseException:

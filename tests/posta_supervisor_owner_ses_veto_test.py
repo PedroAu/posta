@@ -22,6 +22,7 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 MODULE = ROOT / 'scripts/posta_supervisor_owner_ses_veto.py'
@@ -831,18 +832,72 @@ class LockHazardTest(unittest.TestCase):
             VETO.ArbitrationOwner(str(path), 'boot')
         path.unlink()
         # Lot S4b-4b-2: a lock left unreadable by others (the writer's launcher) is refused too.
-        for mode in (0o666, 0o664, 0o606, 0o600, 0o640, 0o444, 0o4644):
+        for mode in (0o666, 0o664, 0o606, 0o600, 0o640, 0o444, 0o4644, 0o744, 0o654, 0o755):
             path.touch(mode=mode)
             os.chmod(path, mode)
             with self.assertRaises(VETO.Refused, msg=oct(mode)):
                 VETO.ArbitrationOwner(str(path), 'boot')
             path.unlink()
-        path.touch(mode=0o644)
+        path.touch()
+        os.chmod(path, 0o644)  # explicit: touch(mode=) is subject to the umask
         os.link(path, directory / 'second-name')
         with self.assertRaises(VETO.Refused):
             VETO.ArbitrationOwner(str(path), 'boot')
         (directory / 'second-name').unlink()
         VETO.ArbitrationOwner(str(path), 'boot').close()  # control: the same file is fine with one name
+
+    def test_the_lock_of_the_writer_group_is_0640_and_refuses_other_modes_or_groups(self):
+        # Lot S4b-4b-2 (QA P2-2): with a group the lock is root:group 0640, not readable by other accounts.
+        directory = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, directory, True)
+        path = directory / 'sender.lock'
+        group = os.getegid()
+        previous = os.umask(0o077)
+        try:
+            owner = VETO.ArbitrationOwner(str(path), 'boot', group_id=group)
+        finally:
+            os.umask(previous)
+        owner.close()
+        info = path.stat()
+        self.assertEqual((oct(info.st_mode & 0o7777), info.st_gid), ('0o640', group))
+        VETO.ArbitrationOwner(str(path), 'boot', group_id=group).close()  # an existing lock of the group is fine
+        for mode in (0o644, 0o600, 0o660, 0o666, 0o444, 0o740):
+            os.chmod(path, mode)
+            with self.assertRaises(VETO.Refused, msg=oct(mode)):
+                VETO.ArbitrationOwner(str(path), 'boot', group_id=group)
+        os.chmod(path, 0o640)
+        for bad in (-1, True, '1', 1.0):
+            with self.assertRaises(VETO.Refused, msg=repr(bad)):
+                VETO.ArbitrationOwner(str(path), 'boot', group_id=bad)
+        # Another group (when the account has one) is refused: the file must belong to the requested group.
+        others = [gid for gid in os.getgroups() if gid != group]
+        if others:
+            with self.assertRaises(VETO.Refused):
+                VETO.ArbitrationOwner(str(path), 'boot', group_id=others[0])
+        # A lock without a group request stays 0644-only, so a 0640 file is refused there.
+        with self.assertRaises(VETO.Refused):
+            VETO.ArbitrationOwner(str(path), 'boot')
+
+    def test_a_failed_chown_or_chmod_closes_the_descriptor_and_refuses(self):
+        directory = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, directory, True)
+        for name in ('fchmod', 'fchown'):
+            path = directory / (name + '.lock')
+            opened = []
+            real_open = os.open
+
+            def spy(*args, **kwargs):
+                fd = real_open(*args, **kwargs)
+                opened.append(fd)
+                return fd
+
+            with patch.object(VETO.os, 'open', spy), \
+                    patch.object(VETO.os, name, side_effect=PermissionError()):
+                with self.assertRaises(VETO.Refused, msg=name):
+                    VETO.ArbitrationOwner(str(path), 'boot', group_id=os.getegid())
+            for fd in opened:
+                with self.assertRaises(OSError):
+                    os.fstat(fd)  # closed: no leaked descriptor
 
     def test_the_lock_is_created_0644_under_the_supervisor_umask(self):
         # Lot S4b-4b-2: the supervisor unit runs with UMask=0077.

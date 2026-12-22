@@ -165,7 +165,6 @@ class Rig:
         self.ledger = self.dir / 'attempts'
         self.ledger.mkdir(mode=0o700)
         self.arbitration = VETO.ArbitrationOwner(str(self.lock), 'boot-1')
-        os.chmod(self.lock, 0o644)
         self.owner = VETO.VetoOwner(
             installation=IDENTITY['installationId'], arbitration=self.arbitration,
             ledger=VETO.AttemptLedger(str(self.ledger)), supervisor={'generation': 'gen-1', 'bootId': 'boot-1',

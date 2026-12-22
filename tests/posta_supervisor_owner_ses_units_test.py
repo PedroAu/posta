@@ -36,6 +36,11 @@ def properties(path):
         if not line or line.startswith(('#', ';', '[')):
             continue
         key, _, value = line.partition('=')
+        key, value = key.strip(), value.strip()
+        if not value:
+            values.pop(key, None)  # systemd: an empty assignment resets the list
+            values.setdefault(key, []).append('')  # ...but the key is still set, so "forbidden key" tests see it
+            continue
         values.setdefault(key, []).append(value)
     return values
 
@@ -54,6 +59,8 @@ class SupervisorUnitTest(unittest.TestCase):
             self.assertIn(os.path.dirname(path), runtime, path)
         # Traversable by the writer's launcher and the sender (other accounts).
         self.assertEqual(self.unit.get('RuntimeDirectoryMode'), ['0755'])
+        # A later empty RuntimeDirectory= would reset the list in systemd: exactly one assignment is allowed.
+        self.assertEqual(len(self.unit.get('RuntimeDirectory', [])), 1)
         # The lock is created under this umask, hence the explicit fchmod in ArbitrationOwner.
         self.assertEqual(self.unit.get('UMask'), ['0077'])
 
@@ -67,7 +74,8 @@ class SupervisorUnitTest(unittest.TestCase):
 
     def test_nothing_strips_sys_admin_or_setns(self):
         for key in ('CapabilityBoundingSet', 'AmbientCapabilities', 'SystemCallFilter', 'RestrictNamespaces',
-                    'PrivateNetwork', 'User', 'DynamicUser', 'PrivateUsers'):
+                    'RestrictAddressFamilies', 'PrivateNetwork', 'IPAddressDeny', 'SocketBindDeny', 'ProtectProc',
+                    'User', 'DynamicUser', 'PrivateUsers'):
             self.assertNotIn(key, self.unit, key)
 
     def test_no_placeholder_token_remains(self):
@@ -88,6 +96,9 @@ class WriterUnitTest(unittest.TestCase):
             for hidden in blocked:
                 self.assertFalse(path == hidden or path.startswith(hidden.rstrip('/') + '/'), (path, hidden))
         self.assertIn('posta-coordinator-supervisor.service', words(unit.get('BindsTo', [])))
+        # Nothing may replace or hide /run for the writer: the launcher reaches the lock and the broker there.
+        for key in ('TemporaryFileSystem', 'BindPaths', 'BindReadOnlyPaths', 'RootDirectory', 'RootImage'):
+            self.assertNotIn(key, unit, key)
 
 
 if __name__ == '__main__':

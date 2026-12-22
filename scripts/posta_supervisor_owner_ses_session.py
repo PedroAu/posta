@@ -176,7 +176,7 @@ class OwnerSesWriterSession:
             installation = self._installation()
             # The measured config must match its pin before READY: a mismatch refuses the session, hence READY.
             self._config_hash()
-            self.arbitration = veto.ArbitrationOwner(ARBITRATION_PATH, before[0])
+            self.arbitration = veto.ArbitrationOwner(ARBITRATION_PATH, before[0], group_id=self._writer_ids()[1])
             self.ledger = veto.AttemptLedger(LEDGER_PATH)
             self.owner = veto.VetoOwner(
                 installation=installation, arbitration=self.arbitration, ledger=self.ledger,

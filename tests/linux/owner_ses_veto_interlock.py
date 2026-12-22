@@ -325,6 +325,7 @@ def run(scenario):
         lock = Path(production.PRODUCTION_ARBITRATION)
         lock.parent.mkdir(mode=0o755, exist_ok=True)
         lock.touch()
+        os.chmod(lock, 0o644)  # explicit: touch() is subject to the umask (the supervisor runs with 0077)
     else:
         lock = work / 'sender.lock'
 

@@ -35,9 +35,12 @@ RuntimeDirectoryMode=0755
 # ledger-has-send record. The installer creates it once; missing, the policy 11
 # session refuses before READY.
 ReadWritePaths=-/var/lib/posta-supervisor
-# Policy 11: the sock_diag proof of the fd 35 pair runs setns(CLONE_NEWNET) into
-# the sender's network namespace, which needs CAP_SYS_ADMIN and the setns
-# syscall. Do not add CapabilityBoundingSet=, SystemCallFilter=,
-# RestrictNamespaces= or PrivateNetwork= here without keeping both.
+# Policy 11: the sock_diag proof of the fd 35 pair opens an AF_NETLINK
+# (NETLINK_SOCK_DIAG) socket and runs setns(CLONE_NEWNET) into the sender's
+# network namespace, which needs CAP_SYS_ADMIN and the setns syscall. Do not add
+# CapabilityBoundingSet=, SystemCallFilter=, RestrictNamespaces=,
+# RestrictAddressFamilies= or PrivateNetwork= here without keeping all of them.
+# (PrivateDevices=yes installs a @raw-io syscall filter and drops CAP_MKNOD and
+# CAP_SYS_RAWIO; neither is used.)
 
 # No Install section: authority and application admission remain closed.
