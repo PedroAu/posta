@@ -14,6 +14,7 @@ import json
 import os
 from pathlib import Path
 import secrets
+import shutil
 import socket
 import subprocess
 import sys
@@ -829,7 +830,8 @@ class LockHazardTest(unittest.TestCase):
         with self.assertRaises(VETO.Refused):
             VETO.ArbitrationOwner(str(path), 'boot')
         path.unlink()
-        for mode in (0o666, 0o664, 0o606):
+        # Lot S4b-4b-2: a lock left unreadable by others (the writer's launcher) is refused too.
+        for mode in (0o666, 0o664, 0o606, 0o600, 0o640, 0o444, 0o4644):
             path.touch(mode=mode)
             os.chmod(path, mode)
             with self.assertRaises(VETO.Refused, msg=oct(mode)):
@@ -841,6 +843,19 @@ class LockHazardTest(unittest.TestCase):
             VETO.ArbitrationOwner(str(path), 'boot')
         (directory / 'second-name').unlink()
         VETO.ArbitrationOwner(str(path), 'boot').close()  # control: the same file is fine with one name
+
+    def test_the_lock_is_created_0644_under_the_supervisor_umask(self):
+        # Lot S4b-4b-2: the supervisor unit runs with UMask=0077.
+        directory = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, directory, True)
+        path = directory / 'sender.lock'
+        previous = os.umask(0o077)
+        try:
+            owner = VETO.ArbitrationOwner(str(path), 'boot')
+        finally:
+            os.umask(previous)
+        owner.close()
+        self.assertEqual(oct(path.stat().st_mode & 0o7777), '0o644')
 
 
 @unittest.skipUnless(LINUX, 'Linux F_GETLK layout and memfd')

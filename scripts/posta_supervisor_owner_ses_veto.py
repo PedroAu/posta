@@ -180,12 +180,20 @@ class ArbitrationOwner:
                 fd = os.open(path, flags)
             except FileNotFoundError:
                 fd = os.open(path, flags | os.O_CREAT | os.O_EXCL, 0o644)
+                # The supervisor unit runs with UMask=0077, which would leave the new inode 0600; the
+                # writer's launcher (another account) opens it read-only for fd 37 (lot S4b-4b-2).
+                try:
+                    os.fchmod(fd, 0o644)
+                except BaseException:
+                    os.close(fd)
+                    raise
         except OSError:
             raise Refused('arbitration') from None
         try:
             info = os.fstat(fd)
+            # Exactly 0644: never writable by others, always readable by the writer's launcher.
             if not (stat.S_ISREG(info.st_mode) and info.st_uid == os.geteuid() and info.st_size == 0
-                    and info.st_nlink == 1 and not info.st_mode & 0o022
+                    and info.st_nlink == 1 and stat.S_IMODE(info.st_mode) == 0o644
                     and os.path.samestat(info, os.lstat(path))):
                 raise Refused('arbitration')
         except BaseException:
