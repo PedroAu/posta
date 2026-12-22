@@ -57,8 +57,10 @@ LEDGER_PATH = '/var/lib/posta-supervisor/owner-ses-attempts'
 HANDOFF_SOCKET = '/run/posta-supervisor/owner-ses-handoff.sock'
 WRITER_SOCKET = '/run/posta-supervisor/owner-ses-writer.sock'
 HANDOFF_GROUP = 'posta-owner-ses-channel'
-WRITER_GROUP = 'posta-owner-ses-writer-channel'
 WRITER_UNIT = 'posta-owner-ses-writer.service'
+# The writer's launcher connects to the broker socket as this account, whose unit has no supplementary
+# groups (the writer verifier forbids them): the socket and the arbitration lock belong to its primary
+# group, which carries the account's name (lot S4b-4b-3).
 WRITER_ACCOUNT = 'posta-owner-ses-writer'
 ANCHOR = '/etc/posta/intake/posta-intake-main-anchor.json'
 ANCHOR_PIN = '/etc/posta/intake/posta-intake-main-anchor.sha256'
@@ -188,7 +190,7 @@ class OwnerSesWriterSession:
                 path=HANDOFF_SOCKET, group_id=grp.getgrnam(HANDOFF_GROUP).gr_gid, sender=self._sender,
                 pair_proof=diag.paired_for_pid)
             self.broker = veto.WriterBroker(
-                self.owner, path=WRITER_SOCKET, group_id=grp.getgrnam(WRITER_GROUP).gr_gid,
+                self.owner, path=WRITER_SOCKET, group_id=self._writer_ids()[1],
                 writer_main=self._writer_main, process_start=self._process_start, writer_ids=self._writer_ids(),
                 handoff=self.handoff.take_writer_end, launcher_proof=self._launcher_proof)
         except BaseException:

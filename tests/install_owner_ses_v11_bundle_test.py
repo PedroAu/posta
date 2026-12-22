@@ -541,5 +541,94 @@ class InertTest(unittest.TestCase):
         self.assertNotIn('owner-ses-v11', json.dumps(catalog.CATALOG))
 
 
+class LedgerTest(unittest.TestCase):
+    """Lot S4b-4b-3: the operator step that creates the attempt ledger once, never replacing it."""
+
+    def setUp(self):
+        self.directory = Path(tempfile.mkdtemp(prefix='s4b4b3-ledger-'))
+        self.addCleanup(shutil.rmtree, self.directory)
+        self.root = self.directory / 'host'
+        self.parent = self.root / INSTALL.LEDGER_PARENT.lstrip('/')
+        self.parent.mkdir(parents=True)
+        self.owner = os.geteuid()
+        self.ledger = self.parent / INSTALL.LEDGER_NAME
+
+    def make(self):
+        return INSTALL.install_ledger(root=self.root, owner=self.owner)
+
+    def test_the_path_is_the_one_the_session_uses(self):
+        session = load('session_for_ledger_install_test', 'scripts/posta_supervisor_owner_ses_session.py')
+        self.assertEqual(INSTALL.LEDGER_PARENT + '/' + INSTALL.LEDGER_NAME, session.LEDGER_PATH)
+
+    def test_it_creates_the_ledger_0700_even_under_a_permissive_or_a_restrictive_umask(self):
+        for umask in (0o000, 0o077, 0o022, 0o277):
+            with self.subTest(umask=oct(umask)):
+                if self.ledger.exists():
+                    self.ledger.rmdir()
+                previous = os.umask(umask)
+                try:
+                    self.assertEqual(self.make(), (str(self.ledger), True))
+                finally:
+                    os.umask(previous)
+                info = self.ledger.stat()
+                self.assertEqual((stat.S_ISDIR(info.st_mode), oct(stat.S_IMODE(info.st_mode)), info.st_uid),
+                                 (True, '0o700', self.owner))
+
+    def test_a_second_run_changes_nothing_and_keeps_what_the_ledger_holds(self):
+        self.make()
+        record = self.ledger / 'attempt-1.outcome'
+        record.write_bytes(b'{"outcome":"sent"}\n')
+        before = (record.read_bytes(), sorted(os.listdir(self.ledger)))
+        self.assertEqual(self.make(), (str(self.ledger), False))
+        self.assertEqual((record.read_bytes(), sorted(os.listdir(self.ledger))), before)
+
+    def test_an_existing_ledger_that_is_not_exactly_a_0700_directory_of_the_owner_is_refused_untouched(self):
+        for name, build in (('0755', lambda: (self.ledger.mkdir(), os.chmod(self.ledger, 0o755))),
+                            ('0770', lambda: (self.ledger.mkdir(), os.chmod(self.ledger, 0o770))),
+                            ('0500', lambda: (self.ledger.mkdir(), os.chmod(self.ledger, 0o500))),
+                            ('file', lambda: self.ledger.write_bytes(b'x')),
+                            ('symlink', lambda: os.symlink(self.parent, self.ledger))):
+            with self.subTest(name=name):
+                build()
+                before = os.lstat(self.ledger)
+                with self.assertRaises(Exception) as caught:
+                    self.make()
+                self.assertIsInstance(caught.exception, (PACKAGE.PackageError, OSError))
+                after = os.lstat(self.ledger)
+                self.assertEqual((before.st_mode, before.st_ino), (after.st_mode, after.st_ino))
+                if self.ledger.is_symlink() or self.ledger.is_file():
+                    self.ledger.unlink()
+                else:
+                    os.chmod(self.ledger, 0o700)
+                    self.ledger.rmdir()
+
+    def test_the_parent_must_exist_and_be_safe_and_nothing_is_created_otherwise(self):
+        shutil.rmtree(self.parent)
+        with self.assertRaises(Exception):
+            self.make()
+        self.assertFalse(self.parent.exists())
+        self.parent.mkdir(parents=True)
+        os.chmod(self.parent, 0o777)
+        with self.assertRaises(Exception):
+            self.make()
+        self.assertFalse(self.ledger.exists())
+        os.chmod(self.parent, 0o755)
+        # an ancestor that is a symlink redirects nothing
+        outside = self.directory / 'outside'
+        (outside / 'posta-supervisor').mkdir(parents=True)
+        shutil.rmtree(self.root / 'var/lib')
+        os.symlink(outside, self.root / 'var/lib')
+        with self.assertRaises(Exception):
+            self.make()
+        self.assertFalse((outside / 'posta-supervisor' / INSTALL.LEDGER_NAME).exists())
+
+    @unittest.skipUnless(os.geteuid() == 0, 'ownership checks need root')
+    def test_a_ledger_of_another_owner_is_refused_and_the_new_one_belongs_to_the_owner(self):
+        self.make()
+        os.chown(self.ledger, 1000, 1000)
+        with self.assertRaises(Exception):
+            self.make()
+
+
 if __name__ == '__main__':
     unittest.main()

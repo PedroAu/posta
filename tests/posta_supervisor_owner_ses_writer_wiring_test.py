@@ -45,6 +45,9 @@ INSTALLATION = 'install-1'
 SENDER = (4321, 777, 'a' * 32, '/system.slice/system-posta.slice/posta-owner-ses.service', 1001, 1001, 'f' * 64)
 WRITER_PID, WRITER_START, WRITER_INVOCATION = 5555, 888, 'b' * 32
 WRITER_IDS = (990, 990)
+HANDOFF_GID = 880
+# Strict: a group the session is not supposed to ask for raises KeyError.
+GROUPS = {'posta-owner-ses-channel': HANDOFF_GID, 'posta-owner-ses-writer': WRITER_IDS[1]}
 ATTEMPT_ID = '0b6f4f2e-3c1d-4a8b-9e7f-1a2b3c4d5e6f'
 JOB_ID = '7d1e2f3a-4b5c-4d6e-8f70-8192a3b4c5d6'
 # The approved owner SES config (shape only: the session binds its digest, Node validates the fields).
@@ -226,7 +229,7 @@ class Rig:
                    patch.object(SESSION, 'LEDGER_PATH', str(ledger)),
                    patch.object(SESSION, 'HANDOFF_SOCKET', str(self.directory / 'h.sock')),
                    patch.object(SESSION, 'WRITER_SOCKET', str(self.directory / 'w.sock')),
-                   patch.object(SESSION, 'grp', SimpleNamespace(getgrnam=lambda name: SimpleNamespace(gr_gid=WRITER_IDS[1]))),
+                   patch.object(SESSION, 'grp', SimpleNamespace(getgrnam=lambda name: SimpleNamespace(gr_gid=GROUPS[name]))),
                    patch.object(SESSION, 'pwd', SimpleNamespace(getpwnam=lambda name: SimpleNamespace(pw_uid=WRITER_IDS[0])))]
         for item_patch in patches:
             item_patch.start()
@@ -1032,7 +1035,8 @@ class ProductionConstructionTest(unittest.TestCase):
         self.assertIs(built['receiver']['pair_proof'], diag.paired_for_pid)
         self.assertEqual(built['receiver']['path'], SESSION.HANDOFF_SOCKET)
         self.assertEqual(built['broker']['path'], SESSION.WRITER_SOCKET)
-        self.assertEqual((built['receiver']['group_id'], built['broker']['group_id']), (WRITER_IDS[1],) * 2)
+        # The receiver's socket belongs to the sender's channel group, the broker's to the writer's primary group.
+        self.assertEqual((built['receiver']['group_id'], built['broker']['group_id']), (HANDOFF_GID, WRITER_IDS[1]))
         self.assertEqual(built['broker']['writer_ids'], WRITER_IDS)
         self.assertIs(built['broker']['handoff'].__self__, rig.session.handoff)
         self.assertEqual(built['broker']['handoff'].__name__, 'take_writer_end')

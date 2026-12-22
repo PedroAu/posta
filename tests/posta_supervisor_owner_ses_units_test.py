@@ -9,11 +9,15 @@ the arbitration lock its launcher opens.
 import importlib.util
 from pathlib import Path
 import os
+import re
+import shlex
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 SUPERVISOR_UNIT = ROOT / 'infra/aws/candidates/operational-v2/posta-coordinator-supervisor.service'
 WRITER_UNIT = ROOT / 'infra/aws/candidates/owner-ses-writer/posta-owner-ses-writer.service'
+SENDER_UNIT = ROOT / 'infra/aws/candidates/owner-ses-v11/posta-owner-ses.service'
+SYSUSERS = ROOT / 'infra/aws/candidates/owner-ses-accounts/posta-owner-ses.sysusers.conf'
 
 
 def load(name, relative):
@@ -99,6 +103,50 @@ class WriterUnitTest(unittest.TestCase):
         # Nothing may replace or hide /run for the writer: the launcher reaches the lock and the broker there.
         for key in ('TemporaryFileSystem', 'BindPaths', 'BindReadOnlyPaths', 'RootDirectory', 'RootImage'):
             self.assertNotIn(key, unit, key)
+
+
+class AccountsTest(unittest.TestCase):
+    """Lot S4b-4b-3: the sysusers.d candidate creates exactly the accounts and groups the units and the
+    session name, with ids that collide with no other lab allocation."""
+
+    def setUp(self):
+        self.groups, self.users = {}, {}
+        for line in SYSUSERS.read_text().splitlines():
+            line = line.strip()
+            if not line or line.startswith('#'):
+                continue
+            fields = shlex.split(line)
+            if fields[0] == 'g':
+                self.assertEqual(len(fields), 4, line)
+                self.groups[fields[1]] = int(fields[2])
+            elif fields[0] == 'u':
+                self.assertEqual(len(fields), 6, line)
+                uid, _, gid = fields[2].partition(':')
+                self.users[fields[1]] = (int(uid), int(gid), fields[4], fields[5])
+            else:
+                self.fail('unexpected sysusers type: ' + line)
+
+    def test_every_account_the_units_and_the_session_name_exists(self):
+        sender, writer = properties(SENDER_UNIT), properties(WRITER_UNIT)
+        self.assertEqual(sender['User'] + sender['Group'], ['posta-owner-ses'] * 2)
+        self.assertEqual(writer['User'] + writer['Group'], [SESSION.WRITER_ACCOUNT] * 2)
+        self.assertEqual(sender['SupplementaryGroups'], [SESSION.HANDOFF_GROUP])
+        self.assertNotIn('SupplementaryGroups', writer)  # so the broker socket must use the primary group
+        self.assertEqual(set(self.users), {'posta-owner-ses', SESSION.WRITER_ACCOUNT})
+        self.assertEqual(set(self.groups), {'posta-owner-ses', SESSION.HANDOFF_GROUP, SESSION.WRITER_ACCOUNT})
+        for name, (uid, gid, home, shell) in self.users.items():
+            self.assertEqual((uid, gid), (self.groups[name],) * 2, name)  # user and primary group share an id
+            self.assertEqual((home, shell), ('-', '/usr/sbin/nologin'), name)
+
+    def test_ids_are_unique_and_collide_with_no_other_lab_allocation(self):
+        ids = list(self.groups.values())
+        self.assertEqual(len(ids), len(set(ids)))
+        taken = set()
+        for path in (ROOT / 'tests/linux').glob('*.py'):
+            taken |= {int(value) for value in re.findall(r"""['"](231[0-9]{2})['"]""", path.read_text())}
+        owned = {23114, 23115}  # the lab fixtures create these two with the same names
+        self.assertFalse((set(ids) - owned) & taken, set(ids) & taken)
+        self.assertLessEqual(owned, set(ids))
 
 
 if __name__ == '__main__':

@@ -34,6 +34,9 @@ import stat
 SCRIPTS = Path(__file__).resolve().parent
 HANDOFF_PAIR = '/opt/posta/libexec/posta_owner_ses_handoff_pair.py'
 HANDOFF_PAIR_DIGEST = '/etc/posta/intake/posta-owner-ses-handoff-pair-sha256'
+LEDGER_PARENT = '/var/lib/posta-supervisor'
+LEDGER_NAME = 'owner-ses-attempts'
+LEDGER_MODE = 0o700
 LAUNCHER = '/opt/posta/libexec/posta-owner-ses-v11-supervised-openat.py'
 UNIT = '/etc/systemd/system/posta-owner-ses.service'
 UNIT_MODE = 0o644
@@ -223,3 +226,38 @@ def install(bundle, expected_manifest_sha256, unit, *, root, owner=0):
         for descriptor in opened.values():
             os.close(descriptor)
     return [str(Path(root) / path.lstrip('/')) for path, _value, _mode in plan]
+
+
+def install_ledger(*, root, owner=0):
+    """Create the owner SES attempt ledger directory once. Returns (path, created).
+
+    The ledger is the durable record of every send attempt (``ledger-has-send``): systemd must never create
+    it (an empty replacement of a lost ledger would let a job go out twice), so this is a separate operator
+    step, not part of ``install``. The parent must already exist (owner, not group/other writable, no
+    symlink on the way). An existing ledger directory is left exactly as it is, and refused unless it is a
+    real directory of ``owner`` with mode 0700: it is never replaced, emptied or repaired here."""
+    parts = LEDGER_PARENT.lstrip('/').split('/')
+    parent = _open_chain(str(root), parts, owner)
+    try:
+        created = False
+        try:
+            os.mkdir(LEDGER_NAME, LEDGER_MODE, dir_fd=parent)
+            created = True
+        except FileExistsError:
+            pass
+        descriptor = os.open(LEDGER_NAME, DIR_FLAGS, dir_fd=parent)
+        try:
+            if created:
+                if os.geteuid() == 0:
+                    os.fchown(descriptor, owner, owner)
+                os.fchmod(descriptor, LEDGER_MODE)  # mkdir is subject to the umask and the parent's ACLs
+                os.fsync(descriptor)
+            info = os.fstat(descriptor)
+            _require(stat.S_ISDIR(info.st_mode) and info.st_uid == owner and stat.S_IMODE(info.st_mode) == LEDGER_MODE)
+        finally:
+            os.close(descriptor)
+        if created:
+            os.fsync(parent)
+    finally:
+        os.close(parent)
+    return str(Path(root) / LEDGER_PARENT.lstrip('/') / LEDGER_NAME), created
